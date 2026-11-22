@@ -1,0 +1,275 @@
+"""Google Drive API v3 implementation of StorageProvider protocol."""
+
+import asyncio
+from datetime import datetime
+import json
+import logging
+from pathlib import Path
+import time
+from typing import Any, AsyncIterator, Callable, Dict, Optional
+
+import httpx
+
+from backend.providers.base import ConnectionStatus, PageResult, RemoteFileMetadata
+
+logger = logging.getLogger(__name__)
+
+
+class GoogleDriveProvider:
+    """StorageProvider backed by Google Drive API v3."""
+
+    DRIVE_API_BASE = "https://www.googleapis.com/drive/v3"
+
+    def __init__(
+        self,
+        api_key: Optional[str] = None,
+        credentials_json: Optional[Dict] = None,
+        credentials_file: Optional[Path] = None,
+        drive_service: Optional[Any] = None,
+        httpx_client: Optional[httpx.AsyncClient] = None,
+    ):
+        self.api_key = api_key
+        self.credentials_json = credentials_json
+        self.credentials_file = credentials_file
+        self._drive_service = drive_service
+        self._http_client = httpx_client
+        self._access_token: Optional[str] = None
+        self._token_expiry: float = 0.0
+
+    async def _get_client(self) -> httpx.AsyncClient:
+        if self._http_client is None or self._http_client.is_closed:
+            self._http_client = httpx.AsyncClient(timeout=30.0)
+        return self._http_client
+
+    def _get_auth_headers(self) -> Dict[str, str]:
+        headers = {}
+        if self._access_token:
+            headers["Authorization"] = f"Bearer {self._access_token}"
+        return headers
+
+    def _get_auth_params(self) -> Dict[str, str]:
+        params = {}
+        if self.api_key and not self._access_token:
+            params["key"] = self.api_key
+        return params
+
+    async def get_metadata(self, file_id: str) -> RemoteFileMetadata:
+        # If service injected (e.g. Google API client mock)
+        if self._drive_service is not None:
+            def _sync_get():
+                return self._drive_service.files().get(
+                    fileId=file_id,
+                    fields="id, name, size, mimeType, modifiedTime, md5Checksum, thumbnailLink",
+                    supportsAllDrives=True,
+                ).execute()
+            data = await asyncio.to_thread(_sync_get)
+            size = int(data.get("size", 0))
+            mod_time = None
+            if data.get("modifiedTime"):
+                try:
+                    mod_time = datetime.fromisoformat(data["modifiedTime"].replace("Z", "+00:00"))
+                except Exception:
+                    pass
+            return RemoteFileMetadata(
+                id=data["id"],
+                name=data.get("name", file_id),
+                size=size,
+                mime_type=data.get("mimeType", "video/mp4"),
+                modified_time=mod_time,
+                md5_checksum=data.get("md5Checksum"),
+                thumbnail_url=data.get("thumbnailLink"),
+                is_directory=data.get("mimeType") == "application/vnd.google-apps.folder",
+            )
+
+        client = await self._get_client()
+        url = f"{self.DRIVE_API_BASE}/files/{file_id}"
+        params = self._get_auth_params()
+        params["fields"] = "id, name, size, mimeType, modifiedTime, md5Checksum, thumbnailLink"
+        params["supportsAllDrives"] = "true"
+
+        resp = await client.get(url, params=params, headers=self._get_auth_headers())
+        if resp.status_code == 404:
+            raise FileNotFoundError(f"Google Drive file not found: {file_id}")
+        resp.raise_for_status()
+        data = resp.json()
+
+        size = int(data.get("size", 0))
+        mod_time = None
+        if data.get("modifiedTime"):
+            try:
+                mod_time = datetime.fromisoformat(data["modifiedTime"].replace("Z", "+00:00"))
+            except Exception:
+                pass
+
+        return RemoteFileMetadata(
+            id=data["id"],
+            name=data.get("name", file_id),
+            size=size,
+            mime_type=data.get("mimeType", "video/mp4"),
+            modified_time=mod_time,
+            md5_checksum=data.get("md5Checksum"),
+            thumbnail_url=data.get("thumbnailLink"),
+            is_directory=data.get("mimeType") == "application/vnd.google-apps.folder",
+        )
+
+    async def read_range(
+        self, file_id: str, start: int, end: int
+    ) -> AsyncIterator[bytes]:
+        """Pipes byte range directly from Drive media endpoint using Range header."""
+        if self._drive_service is not None and hasattr(self._drive_service, "get_media"):
+            def _sync_media():
+                req = self._drive_service.get_media(fileId=file_id)
+                return req.execute()
+            data = await asyncio.to_thread(_sync_media)
+            sliced = data[start : end + 1]
+            chunk_size = 64 * 1024
+            for i in range(0, len(sliced), chunk_size):
+                yield sliced[i : i + chunk_size]
+            return
+
+        client = await self._get_client()
+        url = f"{self.DRIVE_API_BASE}/files/{file_id}"
+        params = self._get_auth_params()
+        params["alt"] = "media"
+        params["supportsAllDrives"] = "true"
+
+        headers = self._get_auth_headers()
+        headers["Range"] = f"bytes={start}-{end}"
+
+        async with client.stream("GET", url, params=params, headers=headers) as resp:
+            if resp.status_code not in (200, 206):
+                resp.raise_for_status()
+            async for chunk in resp.aiter_bytes(chunk_size=64 * 1024):
+                yield chunk
+
+    async def download_file(
+        self,
+        file_id: str,
+        dest_path: Path,
+        progress_cb: Optional[Callable[[int, int], None]] = None,
+    ) -> int:
+        dest_path = Path(dest_path).resolve()
+        dest_path.parent.mkdir(parents=True, exist_ok=True)
+
+        meta = await self.get_metadata(file_id)
+        total_size = meta.size
+        bytes_downloaded = 0
+
+        with open(dest_path, "wb") as f:
+            async for chunk in self.read_range(file_id, 0, total_size - 1):
+                f.write(chunk)
+                bytes_downloaded += len(chunk)
+                if progress_cb:
+                    progress_cb(bytes_downloaded, total_size)
+
+        return bytes_downloaded
+
+    async def list_items(
+        self, folder_id: Optional[str] = None, page_token: Optional[str] = None
+    ) -> PageResult:
+        if self._drive_service is not None:
+            def _sync_list():
+                query = "trashed = false"
+                if folder_id:
+                    query += f" and '{folder_id}' in parents"
+                req = self._drive_service.files().list(
+                    q=query,
+                    pageSize=100,
+                    pageToken=page_token,
+                    fields="files(id, name, size, mimeType, modifiedTime, md5Checksum, thumbnailLink), nextPageToken",
+                    supportsAllDrives=True,
+                    includeItemsFromAllDrives=True,
+                )
+                return req.execute()
+
+            data = await asyncio.to_thread(_sync_list)
+            items = []
+            for f in data.get("files", []):
+                items.append(
+                    RemoteFileMetadata(
+                        id=f["id"],
+                        name=f.get("name", f["id"]),
+                        size=int(f.get("size", 0)),
+                        mime_type=f.get("mimeType", "video/mp4"),
+                        thumbnail_url=f.get("thumbnailLink"),
+                        md5_checksum=f.get("md5Checksum"),
+                        is_directory=f.get("mimeType") == "application/vnd.google-apps.folder",
+                    )
+                )
+            return PageResult(items=items, next_page_token=data.get("nextPageToken"))
+
+        client = await self._get_client()
+        url = f"{self.DRIVE_API_BASE}/files"
+        params = self._get_auth_params()
+        query = "trashed = false"
+        if folder_id:
+            query += f" and '{folder_id}' in parents"
+        params["q"] = query
+        params["pageSize"] = "100"
+        params["fields"] = "files(id, name, size, mimeType, modifiedTime, md5Checksum, thumbnailLink), nextPageToken"
+        params["supportsAllDrives"] = "true"
+        params["includeItemsFromAllDrives"] = "true"
+        if page_token:
+            params["pageToken"] = page_token
+
+        resp = await client.get(url, params=params, headers=self._get_auth_headers())
+        resp.raise_for_status()
+        data = resp.json()
+
+        items = []
+        for f in data.get("files", []):
+            items.append(
+                RemoteFileMetadata(
+                    id=f["id"],
+                    name=f.get("name", f["id"]),
+                    size=int(f.get("size", 0)),
+                    mime_type=f.get("mimeType", "video/mp4"),
+                    thumbnail_url=f.get("thumbnailLink"),
+                    md5_checksum=f.get("md5Checksum"),
+                    is_directory=f.get("mimeType") == "application/vnd.google-apps.folder",
+                )
+            )
+        return PageResult(items=items, next_page_token=data.get("nextPageToken"))
+
+    async def test_connection(self) -> ConnectionStatus:
+        t0 = time.perf_counter()
+        try:
+            if self._drive_service is not None:
+                def _sync_test():
+                    return self._drive_service.files().list(pageSize=1).execute()
+                await asyncio.to_thread(_sync_test)
+                latency = (time.perf_counter() - t0) * 1000.0
+                return ConnectionStatus(
+                    connected=True,
+                    message="Google Drive service connected",
+                    latency_ms=latency,
+                    storage_type="gdrive",
+                )
+
+            client = await self._get_client()
+            url = f"{self.DRIVE_API_BASE}/about"
+            params = self._get_auth_params()
+            params["fields"] = "user"
+            resp = await client.get(url, params=params, headers=self._get_auth_headers())
+            latency = (time.perf_counter() - t0) * 1000.0
+            if resp.status_code == 200:
+                return ConnectionStatus(
+                    connected=True,
+                    message="Google Drive API connected successfully",
+                    latency_ms=latency,
+                    storage_type="gdrive",
+                )
+            return ConnectionStatus(
+                connected=False,
+                message=f"Drive API returned HTTP {resp.status_code}",
+                latency_ms=latency,
+                storage_type="gdrive",
+            )
+        except Exception as e:
+            latency = (time.perf_counter() - t0) * 1000.0
+            return ConnectionStatus(
+                connected=False,
+                message=f"Connection error: {str(e)}",
+                latency_ms=latency,
+                storage_type="gdrive",
+            )

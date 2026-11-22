@@ -305,7 +305,7 @@ class DeploymentFixtureIntegrationTests(unittest.TestCase):
         shutil.copyfile(ROOT / 'tests/deployment_fixture_launcher.py', launcher)
         self.env['DC_DRIVER_SCRIPT'] = str(driver)
         executable = sys.executable.replace('\\', '/')
-        for command in ('git', 'docker', 'mountpoint', 'du', 'df', 'stat', 'curl'):
+        for command in ('git', 'docker', 'mountpoint', 'findmnt', 'du', 'df', 'stat', 'curl'):
             tool = self.tools / command
             tool.write_text('#!/usr/bin/env bash\nexec "' + executable + '" -I "' + driver.as_posix() + '" ' + command + ' "$@"\n')
             tool.chmod(0o755)
@@ -600,6 +600,10 @@ def values():
     return dict(line.split('=', 1) for line in (root / '.env').read_text().splitlines()
                 if line and not line.startswith('#'))
 
+def storage_path():
+    return Path(values()['STORAGE_DIR']) if (root / '.env').exists() else base / 'storage'
+
+
 names = {'mongodb': 'media_mongodb', 'backend': 'media_backend', 'media-worker': 'media_worker',
          'mongo-express': 'media_mongo_express', 'jdownloader': 'media_jdownloader', 'nginx': 'media_nginx'}
 
@@ -609,7 +613,7 @@ def configuration():
     services = {s: {'container_name': n} for s, n in names.items()}
     services['mongodb'].update(image='mongo:7.0', environment={k: env[k] for k in
             ('MONGO_INITDB_ROOT_USERNAME', 'MONGO_INITDB_ROOT_PASSWORD', 'MONGO_INITDB_DATABASE')},
-            volumes=[{'target': '/data/db', 'type': 'bind', 'source': str(base / 'storage' / 'mongodb')}])
+            volumes=[{'target': '/data/db', 'type': 'bind', 'source': str(storage_path() / 'mongodb')}])
     for s in ('backend', 'media-worker'):
         services[s]['environment'] = {'MONGODB_URL': url, 'DATABASE_NAME': env['MONGO_INITDB_DATABASE'],
                                       **{key: env[key] for key in ('JWT_SECRET_KEY', 'ADMIN_USERNAME', 'ADMIN_DEFAULT_PASSWORD', 'STORAGE_DIR')}}
@@ -632,7 +636,7 @@ def containers():
                 'Labels': {'com.docker.compose.project': 'driveconnector',
                     'com.docker.compose.service': s,
                     'com.docker.compose.project.working_dir': str(root)}},
-            'Mounts': ([{'Destination': '/data/db', 'Type': 'bind', 'Source': str(base / 'storage' / 'mongodb')}] if s == 'mongodb' else []),
+            'Mounts': ([{'Destination': '/data/db', 'Type': 'bind', 'Source': str(storage_path() / 'mongodb')}] if s == 'mongodb' else []),
             'NetworkSettings': {'Networks': {'fixture-net': {}}}})
     if result and flags.get('foreign_project'):
         result[0]['Config']['Labels']['com.docker.compose.project'] = 'another-project'
@@ -640,7 +644,7 @@ def containers():
         result[0]['Config']['Env'] = ['MONGO_INITDB_ROOT_PASSWORD=different']
     if flags.get('concurrent_container'):
         result.append({'Id': 'f' * 64, 'Name': '/unrelated-database', 'State': {'Running': True},
-                       'Mounts': [{'Type': 'bind', 'Source': str(base / 'storage' / 'mongodb')} ]})
+                       'Mounts': [{'Type': 'bind', 'Source': str(storage_path() / 'mongodb')} ]})
     if started and flags.get('worker_unhealthy'):
         next(c for c in result if c['Name'] == '/media_worker')['State']['Health']['Status'] = 'unhealthy'
     return result
@@ -695,6 +699,8 @@ if cmd == 'docker':
             sys.exit(1 if flags.get('dump_fail') else 0)
     done('unhandled fixture docker command', 99)
 if cmd == 'mountpoint': done(code=1 if flags.get('missing_mount') else 0)
+if cmd == 'findmnt':
+    done('/' if flags.get('root_storage') else '/synthetic-mounted-volume')
 if cmd == 'du':
     if flags.get('du_error'): done('synthetic listing failed', 1)
     done('100\t' + str(base / 'storage' / 'mongodb'))
@@ -755,7 +761,7 @@ class DeploymentIntegrationTests(unittest.TestCase):
         self.env.update(DC_FIXTURE=str(self.base), DC_EUID=uid)
         # The shell performs native path conversion for the Windows interpreter.
         import shlex
-        for cmd in ('git', 'docker', 'mountpoint', 'du', 'df', 'stat', 'curl'):
+        for cmd in ('git', 'docker', 'mountpoint', 'findmnt', 'du', 'df', 'stat', 'curl'):
             wrapper = '#!/usr/bin/env bash\nexec ' + shlex.quote(sys.executable.replace('\\', '/')) + ' -I ' + shlex.quote((self.base / 'driver.py').as_posix()) + ' ' + cmd + ' "$@"\n'
             path = self.tools / cmd
             path.write_text(wrapper, newline='\n')
@@ -784,13 +790,16 @@ class DeploymentIntegrationTests(unittest.TestCase):
         self.flags = flags
         (self.base / 'flags.json').write_text(json.dumps(flags))
 
-    def command(self, init=False):
+    def command(self, init=False, root_storage=False):
+        flags = ['--init'] if init else []
+        if root_storage:
+            flags.append('--allow-root-storage')
         return [self.bash, '-c', 'export PATH="$1:$PATH"; shift; exec bash "$@"',
                 'fixture', self.shell_env_path, self.shellpath(self.root / 'update.sh'),
-                self.shellpath(self.backup), *(['--init'] if init else [])]
+                self.shellpath(self.backup), *flags]
 
-    def run_deploy(self, init=False):
-        return subprocess.run(self.command(init), env=self.env, cwd=self.base,
+    def run_deploy(self, init=False, root_storage=False):
+        return subprocess.run(self.command(init, root_storage), env=self.env, cwd=self.base,
                               capture_output=True, text=True, timeout=90)
 
     def events(self):
@@ -840,6 +849,45 @@ class DeploymentIntegrationTests(unittest.TestCase):
         self.assertEqual((self.root / '.env').read_bytes(), generated)
         self.assertEqual(len(list(self.backup.iterdir())), 2)
         self.assertFalse(any(e[0] == 'docker' and 'mongodump' in e[1][-1] for e in self.events()))
+
+    def test_explicit_root_storage_mode_is_required_and_preserves_default_rejection(self):
+        root_storage = self.base / 'root-data'
+        root_storage.mkdir()
+        content = self.envbytes.decode().replace(self.storage.as_posix(), root_storage.as_posix())
+        (self.root / '.env').write_bytes(content.encode())
+        self.envbytes = content.encode()
+        self.set_flags(missing_mount=True, root_storage=True)
+        rejected = self.run_deploy()
+        self.assertNotEqual(rejected.returncode, 0)
+        self.assertIn('allow-root-storage', rejected.stderr)
+        self.assert_no_update()
+        allowed = self.run_deploy(root_storage=True)
+        self.assertEqual(allowed.returncode, 0, allowed.stderr)
+        self.assertIn('root-storage mode is active', allowed.stderr)
+        self.assertTrue((self.base / 'started').exists())
+
+    def test_fresh_root_storage_mode_creates_private_sibling_storage(self):
+        (self.root / '.env').unlink()
+        (self.storage / 'mongodb' / 'fixture-data').unlink()
+        self.set_flags(fresh=True, missing_mount=True, root_storage=True)
+        result = self.run_deploy(init=True, root_storage=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        generated_storage = self.root.with_name(self.root.name + '-data')
+        self.assertTrue(generated_storage.is_dir())
+        self.assertEqual(oct(generated_storage.stat().st_mode & 0o777), '0o700')
+        self.assertIn('STORAGE_DIR=' + generated_storage.as_posix(), (self.root / '.env').read_text())
+        self.assertIn('root-storage mode is active', result.stderr)
+
+    def test_root_storage_mode_rejects_a_non_root_filesystem(self):
+        root_storage = self.base / 'root-data'
+        root_storage.mkdir()
+        content = self.envbytes.decode().replace(self.storage.as_posix(), root_storage.as_posix())
+        (self.root / '.env').write_bytes(content.encode())
+        self.set_flags(missing_mount=True)
+        result = self.run_deploy(root_storage=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('root filesystem', result.stderr)
+        self.assert_no_update()
 
     def test_preflight_failures_never_update(self):
         for flag in ('dirty', 'worktrees', 'wrong_branch', 'wrong_owner', 'writable_checkout',

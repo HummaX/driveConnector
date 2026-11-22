@@ -12,13 +12,24 @@ from google.auth.transport.requests import Request
 from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
 
-from config import settings
-from database import (
-    upsert_drive_video,
-    get_video_by_drive_id,
-    get_drive_config_from_db,
-    save_drive_config_to_db
-)
+try:
+    from backend.config import settings
+    from backend.database import (
+        upsert_drive_video,
+        get_video_by_drive_id,
+        get_drive_config_from_db,
+        save_drive_config_to_db,
+        get_repository
+    )
+except ImportError:
+    from config import settings
+    from database import (
+        upsert_drive_video,
+        get_video_by_drive_id,
+        get_drive_config_from_db,
+        save_drive_config_to_db,
+        get_repository
+    )
 
 SCOPES = ['https://www.googleapis.com/auth/drive.readonly']
 
@@ -548,21 +559,68 @@ async def download_drive_thumbnail(
 
     return False
 
-async def sync_drive_catalog(folder_id: Optional[str] = None) -> Dict[str, Any]:
+class DriveCatalogService:
+    """Service governing Google Drive catalog synchronization with concurrency control."""
+
+    def __init__(self, drive_service: Optional[Any] = None, repository: Optional[Any] = None):
+        self.drive_service = drive_service
+        self.repository = repository
+        self._lock = asyncio.Lock()
+        self._is_syncing: bool = False
+        self._last_result: Optional[Dict[str, Any]] = None
+
+    @property
+    def is_syncing(self) -> bool:
+        return self._is_syncing
+
+    @property
+    def last_result(self) -> Optional[Dict[str, Any]]:
+        return self._last_result
+
+    async def trigger_sync(self, folder_id: Optional[str] = None) -> Dict[str, Any]:
+        if self._is_syncing:
+            return {
+                "status": "in_progress",
+                "message": "Catalog sync is already in progress. Please wait for completion.",
+                "total_cataloged": 0,
+            }
+        async with self._lock:
+            self._is_syncing = True
+            try:
+                res = await sync_drive_catalog(
+                    folder_id=folder_id,
+                    service_override=self.drive_service,
+                    repo_override=self.repository,
+                )
+                self._last_result = res
+                return res
+            finally:
+                self._is_syncing = False
+
+
+async def sync_drive_catalog(
+    folder_id: Optional[str] = None,
+    service_override: Optional[Any] = None,
+    repo_override: Optional[Any] = None,
+) -> Dict[str, Any]:
     """
     Lightweight Google Drive Catalog Sync:
     Scans Google Drive for all video files, downloads thumbnails, and inserts REMOTE_ONLY records.
     Supports subfolder traversal when a folder is specified.
     """
-    service = get_drive_service()
-    auth_headers = get_auth_headers(service)
+    if service_override is not None:
+        service = service_override
+        auth_headers = {}
+    else:
+        service = get_drive_service()
+        auth_headers = get_auth_headers(service)
 
     raw_folder = folder_id or _ACTIVE_DRIVE_CONFIG.get("folder_id") or settings.GOOGLE_DRIVE_FOLDER_ID
     target_folder = extract_drive_id(raw_folder)
     config = get_active_drive_config()
     auth_type = config.get("auth_type", "api_key")
 
-    if auth_type == "api_key" and (not target_folder or target_folder.lower() == "root"):
+    if service_override is None and auth_type == "api_key" and (not target_folder or target_folder.lower() == "root"):
         raise ValueError(
             "Google Drive API Key requires a target folder. "
             "Please provide a Google Drive Folder Link or ID shared as 'Anyone with the link can view'."
@@ -572,6 +630,9 @@ async def sync_drive_catalog(folder_id: Optional[str] = None) -> Dict[str, Any]:
     visited_folders = set(folders_to_scan)
     total_found = 0
     synced_items = []
+
+    get_existing_fn = repo_override.get_by_drive_id if repo_override else get_video_by_drive_id
+    upsert_fn = repo_override.upsert_drive_video if repo_override else upsert_drive_video
 
     while folders_to_scan:
         current_folder = folders_to_scan.pop(0)
@@ -608,7 +669,7 @@ async def sync_drive_catalog(folder_id: Optional[str] = None) -> Dict[str, Any]:
                 total_found += 1
 
                 # Consistent UUID preservation
-                existing_doc = await get_video_by_drive_id(file_id)
+                existing_doc = await get_existing_fn(file_id)
                 if existing_doc:
                     video_id = existing_doc["video_id"]
                 else:
@@ -627,7 +688,7 @@ async def sync_drive_catalog(folder_id: Optional[str] = None) -> Dict[str, Any]:
                     poster_url = f"/metadata/{video_id}/poster.jpg"
 
                 # Atomic upsert
-                doc = await upsert_drive_video(
+                doc = await upsert_fn(
                     drive_file_id=file_id,
                     title=title,
                     file_size_bytes=file_size,

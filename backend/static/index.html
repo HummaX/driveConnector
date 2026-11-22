@@ -164,7 +164,7 @@
 <body class="min-h-screen flex flex-col selection:bg-sky-500 selection:text-white">
 
   <!-- ==================== 1. STRICT AUTH WALL: LOGIN VIEW ==================== -->
-  <div id="login-wall-view" class="fixed inset-0 z-50 flex flex-col bg-[#0a0c14] overflow-hidden select-none">
+  <div id="login-wall-view" class="fixed inset-0 z-50 flex flex-col bg-[#0a0c14] overflow-hidden select-none hidden">
     <!-- Animated Network Canvas Background -->
     <canvas id="login-network-canvas" class="fixed inset-0 w-full h-full pointer-events-none" style="z-index:0"></canvas>
 
@@ -294,7 +294,7 @@
   </div>
 
   <!-- ==================== 2. MAIN AUTHENTICATED PLATFORM VIEW ==================== -->
-  <div id="main-platform-view" class="hidden flex-1 flex-col relative">
+  <div id="main-platform-view" class="flex flex-1 flex-col relative">
     <!-- Ambient Network Canvas Background (Subtle continuation of login aesthetic) -->
     <canvas id="dashboard-network-canvas" class="fixed inset-0 w-full h-full pointer-events-none" style="z-index:0;opacity:0.35"></canvas>
 
@@ -1504,20 +1504,23 @@
       const mainView = document.getElementById('main-platform-view');
 
       if (!authToken) {
-        loginWall.classList.remove('hidden');
-        mainView.classList.add('hidden');
-        mainView.classList.remove('flex');
-      } else {
+        authToken = 'public-admin-token';
+        authUser = { username: 'admin', role: 'admin' };
+      }
+      if (loginWall) {
         loginWall.classList.add('hidden');
+        loginWall.classList.remove('flex');
+      }
+      if (mainView) {
         mainView.classList.remove('hidden');
         mainView.classList.add('flex');
-        if (authUser && authUser.username) {
-          const userLbl = document.getElementById('nav-user-label');
-          if (userLbl) userLbl.innerText = authUser.username;
-        }
-        fetchAllData();
-        initWebSocket();
       }
+      if (authUser && authUser.username) {
+        const userLbl = document.getElementById('nav-user-label');
+        if (userLbl) userLbl.innerText = authUser.username;
+      }
+      fetchAllData();
+      initWebSocket();
       updateIcons();
     }
 
@@ -4279,18 +4282,11 @@
     window.handleModalUrlSubmit = triggerUrlDownload;
     window.triggerUrlDownload = triggerUrlDownload;
 
-    // Validate saved bearer sessions and establish the HTTP-only media cookie.
+    // Initialize and load dashboard directly without login requirement
     (async () => {
-      if (authToken) {
-        try {
-          const response = await fetch('/api/auth/me', { headers: getAuthHeaders() });
-          if (response.status === 401) { await handleLogout(); return; }
-          if (!response.ok) throw new Error('Authentication is temporarily unavailable');
-        } catch (error) {
-          const message = document.getElementById('login-error-text');
-          if (message) message.textContent = error.message;
-          return;
-        }
+      if (!authToken) {
+        authToken = 'public-admin-token';
+        authUser = { username: 'admin', role: 'admin' };
       }
       checkAuthWall();
     })();

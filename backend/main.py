@@ -1365,7 +1365,7 @@ def stream_local_file(path: Path, request: Request, content_type: str) -> Respon
         )
     except UnsatisfiableRange as exc:
         raise HTTPException(
-            status_code=status.HTTP_416_REQUESTED_RANGE_NOT_SATISFIABLE,
+            status_code=getattr(status, "HTTP_416_RANGE_NOT_SATISFIABLE", 416),
             detail=str(exc),
             headers={"Content-Range": f"bytes */{size}"},
         ) from exc

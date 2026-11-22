@@ -76,9 +76,16 @@ def load(path):
     return validate(entries(path.read_text(encoding='utf-8')))
 
 
-def initialize(path, template):
+def initialize(path, template, storage=None):
     regular(template)
     text = template.read_text(encoding='utf-8')
+    if storage is not None:
+        override = canonical_directory(str(storage))
+        matches = re.findall(r'^STORAGE_DIR=[^\r\n]*$', text, flags=re.M)
+        if len(matches) != 1:
+            raise ValueError('fresh template must contain STORAGE_DIR exactly once')
+        storage_value = override.as_posix()
+        text = re.sub(r'^STORAGE_DIR=[^\r\n]*$', lambda _: 'STORAGE_DIR=' + storage_value, text, count=1, flags=re.M)
     data = entries(text)
     for key in SECRET_KEYS:
         if data.get(key) != '':
@@ -149,7 +156,10 @@ def overlaps(a, b):
 
 
 def paths(storage, backup, root):
+    storage = canonical_directory(str(storage))
     backup = canonical_directory(str(backup))
+    if overlaps(storage, root):
+        raise ValueError('storage directory must be outside the checkout')
     if overlaps(backup, root) or backup == storage or storage in backup.parents:
         raise ValueError('backup directory must be outside checkout and storage')
 
@@ -314,12 +324,13 @@ def main():
                    'inventory', 'ready', 'space', 'archive', 'health'])
     p.add_argument('args', nargs='*')
     p.add_argument('--template', type=Path)
+    p.add_argument('--storage', type=Path)
     args = p.parse_args()
     cmd, a = args.command, args.args
     if cmd == 'init':
         if not args.template:
             raise ValueError('template required')
-        initialize(Path(a[0]), args.template)
+        initialize(Path(a[0]), args.template, args.storage)
     elif cmd in ('validate', 'storage'):
         data = load(Path(a[0]))
         if cmd == 'storage':

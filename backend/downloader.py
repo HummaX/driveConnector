@@ -15,9 +15,14 @@ from fastapi import WebSocket, WebSocketDisconnect
 import httpx
 import yt_dlp
 
-from config import settings
-from database import get_video, update_video
-import drive_catalog
+try:
+    from backend.config import settings
+    from backend.database import get_video, update_video
+    import backend.drive_catalog as drive_catalog
+except ImportError:
+    from config import settings
+    from database import get_video, update_video
+    import drive_catalog
 
 # Worker mode keeps the ingestion pipeline inside its leased job.
 worker_inline_processing = contextvars.ContextVar("worker_inline_processing", default=False)

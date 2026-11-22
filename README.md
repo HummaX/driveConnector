@@ -174,9 +174,7 @@ See [current verification and blockers](docs/rebuild-status.md).
 
 Do not use the previous root installer, pipe a remote script into a shell, or
 run the `main` updater for this branch. No server was modified during development.
-The owner-run helper requires an already provisioned Ubuntu host, mounted
-storage, a clean checkout on `claude-code`, a private configuration, an existing
-backup destination, and an exclusive database maintenance window.
+The owner-run helper requires an already provisioned Ubuntu host, a clean checkout on `claude-code`, a private configuration, an existing backup destination, and an exclusive database maintenance window. A dedicated mounted storage volume remains the supported mode. Explicit staging-only root-storage mode is available only through `--allow-root-storage`; it keeps the default rejection in place and places media, MongoDB, Docker and the operating system on one filesystem.
 
 The reviewed entrypoints and their strict refusal conditions are documented in
 [docs/deployment.md](docs/deployment.md). They do not format disks, rewrite

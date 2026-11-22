@@ -1,0 +1,17 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "frontend-preview",
+      "runtimeExecutable": "python",
+      "runtimeArgs": ["-m", "http.server", "4173", "--directory", "frontend"],
+      "port": 4173
+    },
+    {
+      "name": "dashboard-demo",
+      "runtimeExecutable": "python",
+      "runtimeArgs": ["-I", ".claude/dashboard_preview.py"],
+      "port": 4180
+    }
+  ]
+}

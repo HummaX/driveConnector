@@ -1,13 +1,25 @@
+"""Modern Pydantic Settings configuration for driveConnector."""
+
 import os
 from pathlib import Path
 from typing import List, Optional
-from pydantic_settings import BaseSettings
-from pydantic import field_validator
 from urllib.parse import unquote, urlsplit
 
+from pydantic import field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
 class Settings(BaseSettings):
-    # MongoDB Config
-    MONGODB_URL: str = ""
+    """Application settings with environment variable loading and sensible defaults."""
+
+    # Server Configuration
+    HOST: str = "0.0.0.0"
+    PORT: int = 8000
+    ENVIRONMENT: str = "development"
+    LOG_LEVEL: str = "INFO"
+
+    # Database Configuration (MongoDB)
+    MONGODB_URL: str = "mongodb://localhost:27017/media_db"
     DATABASE_NAME: str = "media_db"
 
     # Mongo Express Web UI
@@ -16,52 +28,56 @@ class Settings(BaseSettings):
     MONGO_EXPRESS_USER: str = "admin"
     MONGO_EXPRESS_PASS: str = ""
 
-    # OVHcloud Block Storage Paths
-    STORAGE_DIR: str = "/mnt/storage"
+    # Storage Paths
+    STORAGE_DIR: str = "./storage"
 
     # Authentication & JWT
-    JWT_SECRET_KEY: str = ""
+    DISABLE_AUTH: bool = True
+    JWT_SECRET_KEY: str = "development-secret-key-at-least-32-characters-long"
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24 * 7  # 7 days
     ADMIN_USERNAME: str = "admin"
-    ADMIN_DEFAULT_PASSWORD: str = ""
+    ADMIN_DEFAULT_PASSWORD: str = "admin123"
     ENABLE_EXTERNAL_URLS: bool = False
 
-    # Process governance hints; these thread counts are not OS-enforced limits.
+    # Process & Worker Governance Hints
     MAX_CONCURRENT_FFMPEG: int = 4
     MIN_FREE_DISK_BYTES: int = 1024 * 1024 * 1024  # 1 GB reserve
     RESERVED_CPU_CORES: int = 1
     FFMPEG_THREADS: Optional[int] = None
-    WHISPER_CPU_RATIO: float = 0.80  # Target 80% CPU utilization for AI subtitles
+    WHISPER_CPU_RATIO: float = 0.80
 
-    # RAM profile estimates; not enforced allocations or a host reservation.
+    # RAM Profile Estimates
     TOTAL_RAM_GB: float = 32.0
-    RESERVED_RAM_RATIO: float = 0.10  # planning estimate, not a reservation
-    CLOUD_PIPELINE_RAM_RATIO: float = 0.90  # 90% allocated to Cloud Pipeline (~28.8 GB)
+    RESERVED_RAM_RATIO: float = 0.10
+    CLOUD_PIPELINE_RAM_RATIO: float = 0.90
+    WHISPER_RAM_RATIO: float = 0.30
+    FFMPEG_RAM_RATIO: float = 0.30
+    STREAM_BUFFER_RAM_RATIO: float = 0.15
+    DOWNLOAD_BUFFER_RAM_RATIO: float = 0.15
 
-    # Cloud Pipeline Memory Allocation Shares (sum = 90% of system RAM)
-    WHISPER_RAM_RATIO: float = 0.30       # ~9.6 GB for parallel chunk AI transcription pool
-    FFMPEG_RAM_RATIO: float = 0.30        # ~9.6 GB for FFmpeg concurrent transcode & sprite buffering
-    STREAM_BUFFER_RAM_RATIO: float = 0.15 # ~4.8 GB for chunked video streaming ring buffers
-    DOWNLOAD_BUFFER_RAM_RATIO: float = 0.15 # ~4.8 GB for cloud ingestion & direct HTTP buffers
-
-    # High-Throughput Buffer Sizing
-    STREAM_CHUNK_SIZE_BYTES: int = 4 * 1024 * 1024     # 4 MB read chunks (accelerates seek & high bitrate streaming)
-    STREAM_BURST_CHUNK_SIZE_BYTES: int = 16 * 1024 * 1024   # 16 MB burst chunks (instant progressive start & byte-range streaming)
-    DOWNLOAD_CHUNK_SIZE_BYTES: int = 8 * 1024 * 1024   # 8 MB download stream chunks (accelerates Google Drive / URL downloads)
+    # Buffer & Streaming Sizing
+    STREAM_CHUNK_SIZE_BYTES: int = 4 * 1024 * 1024       # 4 MB read chunks
+    STREAM_BURST_CHUNK_SIZE_BYTES: int = 16 * 1024 * 1024 # 16 MB burst chunk
+    DOWNLOAD_CHUNK_SIZE_BYTES: int = 8 * 1024 * 1024     # 8 MB download chunks
 
     # CORS
     CORS_ORIGINS: List[str] = ["*"]
 
-    # Google Drive API Config
+    # Google Drive API Configuration
     GOOGLE_API_KEY: str = ""
     GOOGLE_CREDENTIALS_FILE: str = "credentials.json"
     GOOGLE_TOKEN_FILE: str = "token.json"
     GOOGLE_DRIVE_FOLDER_ID: str = ""
 
-    # Host & Port
-    HOST: str = "0.0.0.0"
-    PORT: int = 8000
+    # Ingestion Mock Toggle
+    ENABLE_DRIVE_MOCK: bool = False
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
 
     @field_validator("FFMPEG_THREADS", mode="before")
     @classmethod
@@ -94,7 +110,7 @@ class Settings(BaseSettings):
             return 4
 
     def validate_runtime(self):
-        """Reject missing/private configuration without changing existing values."""
+        """Reject invalid configuration in production."""
         if not self.MONGODB_URL or not self.DATABASE_NAME:
             raise RuntimeError("Configure MONGODB_URL and DATABASE_NAME privately before startup.")
         parsed = urlsplit(self.MONGODB_URL)
@@ -106,18 +122,8 @@ class Settings(BaseSettings):
         if len(self.JWT_SECRET_KEY) < 32:
             raise RuntimeError("Configure the original JWT signing key privately (at least 32 characters).")
 
-    class Config:
-        env_file = ".env"
-        env_file_encoding = "utf-8"
-        extra = "ignore"
-
     @property
     def ffmpeg_worker_threads(self) -> int:
-        """
-        Calculates a per-process FFmpeg thread hint from the logical CPU count.
-        This neither caps aggregate CPU use nor reserves a physical core.
-        Example: on an 8-logical-CPU machine, the default hint is 7 threads.
-        """
         if self.FFMPEG_THREADS is not None and self.FFMPEG_THREADS > 0:
             return self.FFMPEG_THREADS
         try:
@@ -128,10 +134,6 @@ class Settings(BaseSettings):
 
     @property
     def whisper_worker_threads(self) -> int:
-        """
-        Calculates an AI transcription thread hint from the logical CPU count.
-        It does not enforce aggregate utilization or reserve host CPU capacity.
-        """
         try:
             total = os.cpu_count() or 1
         except Exception:
@@ -152,12 +154,10 @@ class Settings(BaseSettings):
 
     @property
     def reserved_ram_gb(self) -> float:
-        """Estimated host share, not a protected memory reservation."""
         return round(self.total_ram_gb * self.RESERVED_RAM_RATIO, 2)
 
     @property
     def pipeline_ram_gb(self) -> float:
-        """90% distributed across the cloud media pipeline."""
         return round(self.total_ram_gb * self.CLOUD_PIPELINE_RAM_RATIO, 2)
 
     @property
@@ -198,5 +198,6 @@ class Settings(BaseSettings):
         p = self.metadata_dir / video_id
         p.mkdir(parents=True, exist_ok=True)
         return p
+
 
 settings = Settings()

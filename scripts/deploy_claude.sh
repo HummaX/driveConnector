@@ -45,8 +45,22 @@ container_inventory() {
     done <<< "$ids"
     if (( ${#all[@]} )); then docker inspect -- "${all[@]}"; else printf '[]\n'; fi
 }
-check_mount() {
-    [[ -d "$STORAGE" && ! -L "$STORAGE" ]] && mountpoint -q -- "$STORAGE" || fail 'Storage is not an active ordinary mount point.'
+check_storage() {
+    [[ -d "$STORAGE" && ! -L "$STORAGE" ]] || fail 'Storage must be an ordinary existing directory.'
+    if mountpoint -q -- "$STORAGE"; then
+        :
+    elif (( ALLOW_ROOT_STORAGE )); then
+        local mount_target
+        mount_target=$(findmnt -n -o TARGET -T "$STORAGE") || fail 'Cannot determine the filesystem containing storage.'
+        [[ "$mount_target" == '/' ]] || fail 'Root-storage mode only permits a directory on the root filesystem.'
+        owned_directory "$STORAGE"
+        if (( ROOT_STORAGE_WARNING == 0 )); then
+            echo "WARNING: root-storage mode is active; media, MongoDB, Docker and the operating system share the root filesystem. This is staging-only and can exhaust the host disk." >&2
+            ROOT_STORAGE_WARNING=1
+        fi
+    else
+        fail 'Storage is not an active ordinary mount point. Use --allow-root-storage only for an explicit staging root-disk install.'
+    fi
     # Also reject a symlink/non-directory MongoDB path, even on an existing installation.
     [[ ! -L "$STORAGE/mongodb" && ( ! -e "$STORAGE/mongodb" || -d "$STORAGE/mongodb" ) ]] || fail 'Unsafe MongoDB storage path.'
 }
@@ -73,7 +87,7 @@ check_clients() {
 main() {
     ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
     cd "$ROOT"
-    phase=preflight LOCKED=0 RUN_BACKUP=''
+    phase=preflight LOCKED=0 RUN_BACKUP='' ROOT_STORAGE_WARNING=0
     LOCK_DIR="$ROOT/.git/driveconnector-deploy.lock"
     HELPER="$LOCK_DIR/prepare_environment.py"
     trap cleanup EXIT
@@ -81,7 +95,7 @@ main() {
     trap 'exit 143' TERM
     trap 'exit 129' HUP
     [[ ${EUID} -ne 0 && -z ${SUDO_USER:-} && -z ${SUDO_UID:-} ]] || fail 'Run directly as the repository owner, not root or sudo.'
-    for cmd in git docker python3 mountpoint curl du df stat realpath mktemp timeout awk cp rm rmdir; do
+    for cmd in git docker python3 mountpoint findmnt curl du df stat realpath mktemp timeout awk cp rm rmdir mkdir; do
         command -v "$cmd" >/dev/null || fail "Missing $cmd"
     done
     owned_directory "$ROOT"
@@ -95,30 +109,54 @@ main() {
         case "$key" in COMPOSE_*|DOCKER_*|GIT_*) fail "Unset $key before deploying.";; esac
     done < <(compgen -e)
     helper repository "$ROOT"
-    [[ $# -ge 1 ]] || fail 'Usage: bash update.sh /absolute/existing/backup-directory [--init]'
+    [[ $# -ge 1 ]] || fail 'Usage: bash update.sh /absolute/existing/backup-directory [--init] [--allow-root-storage]'
     BACKUP_DIR=$1; shift
-    INIT=0
-    if [[ ${1:-} == --init ]]; then INIT=1; shift; fi
-    [[ $# == 0 ]] || fail 'Unknown argument.'
+    INIT=0 ALLOW_ROOT_STORAGE=0
+    while (( $# )); do
+        case "$1" in
+            --init)
+                (( INIT == 0 )) || fail 'Duplicate --init argument.'
+                INIT=1
+                ;;
+            --allow-root-storage)
+                (( ALLOW_ROOT_STORAGE == 0 )) || fail 'Duplicate --allow-root-storage argument.'
+                ALLOW_ROOT_STORAGE=1
+                ;;
+            *) fail 'Unknown argument.' ;;
+        esac
+        shift
+    done
     [[ "$BACKUP_DIR" == /* && -d "$BACKUP_DIR" && ! -L "$BACKUP_DIR" ]] || fail 'Supply an existing absolute backup directory.'
     [[ "$BACKUP_DIR" == "$(realpath -e -- "$BACKUP_DIR")" ]] || fail 'Use a canonical backup directory without symlink components.'
     owned_directory "$BACKUP_DIR"
     if [[ ! -e .env && ! -L .env ]]; then
         (( INIT )) || fail 'Missing .env; --init is only for a genuinely empty installation.'
-        STORAGE=$(helper template-storage .env.example)
-        check_mount
+        if (( ALLOW_ROOT_STORAGE )); then
+            STORAGE="${ROOT}-data"
+            if [[ ! -e "$STORAGE" && ! -L "$STORAGE" ]]; then
+                mkdir --mode=700 -- "$STORAGE" || fail 'Cannot create the explicit root-storage directory.'
+            fi
+            STORAGE=$(realpath -e -- "$STORAGE") || fail 'Cannot canonicalize the explicit root-storage directory.'
+        else
+            STORAGE=$(helper template-storage .env.example)
+        fi
+        check_storage
         helper paths "$STORAGE" "$BACKUP_DIR" "$ROOT"
         helper empty "$STORAGE"
         container_inventory | helper fresh-inventory "$STORAGE" "$ROOT" || fail 'Cannot prove fresh storage/container state.'
         check_capacity
         # Prove that a private backup can be created before generating any credentials.
         RUN_BACKUP=$(mktemp -d "$BACKUP_DIR/driveconnector-$(date -u +%Y%m%dT%H%M%SZ)-XXXXXXXX")
-        helper init .env --template .env.example
+        if (( ALLOW_ROOT_STORAGE )); then
+            helper init .env --template .env.example --storage "$STORAGE"
+        else
+            helper init .env --template .env.example
+        fi
         echo 'Created fresh .env with distinct secrets; no previous file was replaced.'
     fi
     private_env
     STORAGE=$(helper storage .env)
-    check_mount
+    check_storage
     helper paths "$STORAGE" "$BACKUP_DIR" "$ROOT"
     COMPOSE=(docker compose --project-name driveconnector --project-directory "$ROOT" --env-file "$ROOT/.env" -f "$ROOT/docker-compose.yml")
     IMAGE=$(config_image) || fail 'Compose configuration validation failed.'
@@ -150,7 +188,7 @@ main() {
     # Recheck state after a possibly slow backup/fetch and before mutating the checkout.
     helper repository "$ROOT"
     helper unchanged .env "$RUN_BACKUP"
-    check_mount
+    check_storage
     check_capacity
     check_existing
     if (( EXISTING )); then check_clients; fi
@@ -158,7 +196,7 @@ main() {
     git -c core.hooksPath=/dev/null merge --ff-only --no-edit "$REMOTE"
     helper unchanged .env "$RUN_BACKUP"
     helper validate .env
-    check_mount
+    check_storage
     NEW_IMAGE=$(config_image) || fail 'Updated Compose configuration is unsafe.'
     [[ "$NEW_IMAGE" == "$IMAGE" ]] || fail 'MongoDB image changes require a separately reviewed migration.'
     check_existing
@@ -168,7 +206,7 @@ main() {
     phase=readiness
     local ready=0
     for _ in {1..30}; do
-        check_mount
+        check_storage
         helper unchanged .env "$RUN_BACKUP"
         if container_inventory | helper ready "$ROOT" 2>/dev/null && curl --noproxy '*' -fsS --connect-timeout 2 --max-time 3 http://127.0.0.1/api/ready | helper health 2>/dev/null; then
             ready=1; break

@@ -8,11 +8,17 @@ Run the checked-in wrappers **directly as the checkout owner**, not as root, thr
 bash /absolute/path/to/checkout/update.sh /absolute/path/to/existing/backup-directory
 ```
 
+The optional `--allow-root-storage` mode is for an explicitly accepted **staging-only** root-disk deployment. It is never implicit, does not relax credential, backup, clean-checkout, or readiness checks, and must be passed on every later update that uses root-backed storage:
+
+```bash
+bash /absolute/path/to/checkout/update.sh /absolute/path/to/existing/backup-directory --allow-root-storage
+```
+
 The checkout must already be a clean, ordinary Git repository on `claude-code`, with an ordinary owner-controlled `.git` directory and no additional linked worktrees or unfinished Git operations. Resolve tracked/untracked changes yourself. The helper never switches branches, stashes, resets, force-fetches, edits remotes, or force-pushes. Review and trust the incoming branch before running: a fast-forward and Compose build execute that branch's code. Hooks are disabled for the helper's Git mutation commands.
 
-Provision Git, Bash, Python 3, Docker Compose v2, Docker access for this owner, GNU coreutils (`stat`, `realpath`, `mktemp`, `timeout`, `du`, `df`), `mountpoint`, `awk`, and curl independently. The helper does not install software, grant Docker privileges, mount/format disks, provision cgroups, change ownership/permissions, install aliases, or remove images, containers, volumes or backups. Docker access is itself powerful; this script is not a security boundary against a hostile owner or daemon.
+Provision Git, Bash, Python 3, Docker Compose v2, Docker access for this owner, GNU coreutils (`stat`, `realpath`, `mktemp`, `timeout`, `du`, `df`), `mountpoint`, `findmnt`, `awk`, and curl independently. The helper does not install software, grant Docker privileges, mount/format disks, provision cgroups, change ownership/permissions, install aliases, or remove images, containers, volumes or backups. Docker access is itself powerful; this script is not a security boundary against a hostile owner or daemon.
 
-Use an already mounted, canonical absolute `STORAGE_DIR`, an existing owner-controlled backup directory outside both the checkout and storage, and sufficient free space. The checkout, `.git`, and backup directory must be owned by the executing user and not group/world writable. `.env` must be an owner-owned regular file with one link, no group/world permissions, and no symlink. Fix any permissions **manually**; the helper will not change them. An owner unable to list/measure Docker-owned database files cannot safely use this helper: arrange a reviewed owner-readable backup arrangement separately, not a sudo rerun.
+Use an already mounted, canonical absolute `STORAGE_DIR`, an existing owner-controlled backup directory outside both the checkout and storage, and sufficient free space. The only exception is the explicit `--allow-root-storage` mode described below: a fresh setup creates its sibling root-backed storage directory itself, while an existing install must already have an owner-controlled canonical directory on the root filesystem. The checkout, `.git`, and backup directory must be owned by the executing user and not group/world writable. `.env` must be an owner-owned regular file with one link, no group/world permissions, and no symlink. Fix any permissions **manually**; the helper will not change them. An owner unable to list/measure Docker-owned database files cannot safely use this helper: arrange a reviewed owner-readable backup arrangement separately, not a sudo rerun.
 
 Only the default local Docker configuration is supported. Unset `DOCKER_*`, `COMPOSE_*`, `GIT_*` environment controls and all shell variables referenced by Compose or dotenv. The fixed Compose project is `driveconnector`. Existing containers must identify the same project, service and checkout through their Compose labels. A `.git` file, foreign owner, foreign container, alternate context/daemon or ambiguous configuration is rejected.
 
@@ -49,6 +55,14 @@ For a genuinely new installation, pre-provision storage at the template's `STORA
 ```bash
 bash /absolute/path/to/checkout/setup.sh /absolute/path/to/existing/backup-directory --init
 ```
+
+For the explicit staging-only root-disk mode, no separate mount is required. With no existing `.env`, the helper creates a private sibling directory named `<checkout>-data`, for example `/home/ubuntu/driveConnector-data`, records that canonical path in the new `.env`, and requires the opt-in on every later update:
+
+```bash
+bash /absolute/path/to/checkout/setup.sh /absolute/path/to/existing/backup-directory --init --allow-root-storage
+```
+
+This mode never accepts `/` itself, symlinks, a storage path inside the checkout, or a non-root unmounted filesystem. It still requires the directory to be owner-controlled and the backup directory to be outside both checkout and storage. The operating system, Docker images, MongoDB database, media files and job workspaces share the same filesystem; monitor disk capacity and use it only for staging/testing.
 
 The entire template is validated before exclusive creation. Blank secret entries receive independent random values, and `.env` is created with mode 600 without replacing any previous file. Storage, empty-directory inspection, daemon inventory and backup-directory creation must succeed first. A listing permission error is not an empty directory.
 
