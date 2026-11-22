@@ -178,21 +178,36 @@ class Settings(BaseSettings):
 
     @property
     def storage_dir(self) -> Path:
-        p = Path(self.STORAGE_DIR)
-        p.mkdir(parents=True, exist_ok=True)
-        return p
+        try:
+            p = Path(self.STORAGE_DIR).resolve()
+            p.mkdir(parents=True, exist_ok=True)
+            return p
+        except (PermissionError, OSError):
+            fallback = (Path(__file__).resolve().parent.parent / "storage").resolve()
+            fallback.mkdir(parents=True, exist_ok=True)
+            return fallback
 
     @property
     def videos_dir(self) -> Path:
-        p = Path(self.STORAGE_DIR) / "videos"
-        p.mkdir(parents=True, exist_ok=True)
-        return p
+        try:
+            p = self.storage_dir / "videos"
+            p.mkdir(parents=True, exist_ok=True)
+            return p
+        except (PermissionError, OSError):
+            fallback = (Path(__file__).resolve().parent.parent / "storage" / "videos").resolve()
+            fallback.mkdir(parents=True, exist_ok=True)
+            return fallback
 
     @property
     def metadata_dir(self) -> Path:
-        p = Path(self.STORAGE_DIR) / "metadata"
-        p.mkdir(parents=True, exist_ok=True)
-        return p
+        try:
+            p = self.storage_dir / "metadata"
+            p.mkdir(parents=True, exist_ok=True)
+            return p
+        except (PermissionError, OSError):
+            fallback = (Path(__file__).resolve().parent.parent / "storage" / "metadata").resolve()
+            fallback.mkdir(parents=True, exist_ok=True)
+            return fallback
 
     def get_video_metadata_dir(self, video_id: str) -> Path:
         p = self.metadata_dir / video_id

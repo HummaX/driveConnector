@@ -50,6 +50,25 @@ mkdir -p storage/videos storage/metadata storage/config storage/temp
 if [ ! -f .env ]; then
     cp .env.example .env
 fi
+# Point STORAGE_DIR to the user's accessible storage directory instead of /mnt/storage
+sed -i "s|^STORAGE_DIR=.*|STORAGE_DIR=${INSTALL_DIR}/storage|" .env
+sed -i "s|^PORT=.*|PORT=${PORT}|" .env
+
+# Open firewall port if ufw or iptables are active
+if command -v ufw &>/dev/null; then
+    if [ "$(id -u)" -eq 0 ]; then
+        ufw allow "${PORT}/tcp" || true
+    else
+        sudo ufw allow "${PORT}/tcp" || true
+    fi
+fi
+if command -v iptables &>/dev/null; then
+    if [ "$(id -u)" -eq 0 ]; then
+        iptables -I INPUT -p tcp --dport "${PORT}" -j ACCEPT || true
+    else
+        sudo iptables -I INPUT -p tcp --dport "${PORT}" -j ACCEPT || true
+    fi
+fi
 
 # 5. Set Up Systemd Background Service
 echo "[5/6] Registering and starting background systemd service..."
