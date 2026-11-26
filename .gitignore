@@ -3,7 +3,6 @@ __pycache__/
 *.py[cod]
 *$py.class
 *.so
-.env
 
 # Node / Frontend
 node_modules/
