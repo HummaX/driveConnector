@@ -575,6 +575,7 @@ function seekPlayer(sec) {
   const vid = document.getElementById('cinema-video');
   vid.currentTime = Math.max(0, sec);
   syncCompanionAudio();
+  updateBufferUI();
 }
 
 function flashSkipIndicator(text) {
@@ -710,22 +711,78 @@ function computeNextVideo(current) {
   return null;
 }
 
+function computeBufferedMetrics(vid) {
+  const empty = { bufferedAhead: 0, bufferedEnd: 0, bufferedPercent: 0, rangeCount: 0 };
+  if (!vid || !vid.buffered || vid.buffered.length === 0) return empty;
+  const cur = Number(vid.currentTime || 0);
+  const dur = Number(vid.duration || 0);
+  const rangeCount = vid.buffered.length;
+  const EPS = 0.75;
+
+  const ranges = [];
+  for (let i = 0; i < rangeCount; i++) {
+    const s = vid.buffered.start(i);
+    const e = vid.buffered.end(i);
+    if (!Number.isFinite(s) || !Number.isFinite(e) || e <= s) continue;
+    if (ranges.length > 0 && s <= ranges[ranges.length - 1].end + EPS) {
+      ranges[ranges.length - 1].end = Math.max(ranges[ranges.length - 1].end, e);
+    } else {
+      ranges.push({ start: s, end: e });
+    }
+  }
+  if (ranges.length === 0) return empty;
+
+  let activeRange = ranges.find((r) => cur + EPS >= r.start && cur <= r.end + EPS) || null;
+  if (!activeRange) {
+    activeRange = ranges.find((r) => r.start >= cur && r.start - cur <= 2.0) || null;
+  }
+  if (!activeRange) {
+    return { bufferedAhead: 0, bufferedEnd: 0, bufferedPercent: 0, rangeCount };
+  }
+
+  const bufferedEnd = activeRange.end;
+  const bufferedAhead = Math.max(0, bufferedEnd - cur);
+  const bufferedPercent = dur > 0 ? Math.min(100, Math.max(0, (bufferedEnd / dur) * 100)) : 0;
+  return { bufferedAhead, bufferedEnd, bufferedPercent, rangeCount };
+}
+
+function setBufferingOverlay(visible) {
+  const el = document.getElementById('player-buffering-spinner');
+  if (!el) return;
+  if (visible && state.activeVideo) el.classList.remove('hidden');
+  else el.classList.add('hidden');
+}
+
+function updateBufferUI() {
+  const vid = document.getElementById('cinema-video');
+  const bufFill = document.getElementById('hud-buffered-fill');
+  const bufBadge = document.getElementById('hud-buffer-badge');
+  const m = computeBufferedMetrics(vid);
+  if (bufFill) bufFill.style.width = `${m.bufferedPercent.toFixed(2)}%`;
+  if (bufBadge) {
+    const isBuffering = Boolean(vid.getAttribute('src')) && vid.readyState < 3 && !vid.ended;
+    if (m.bufferedAhead > 0.1) {
+      bufBadge.textContent = `+${m.bufferedAhead.toFixed(1)}s buf`;
+    } else if (isBuffering) {
+      bufBadge.textContent = 'Buffering...';
+    } else {
+      bufBadge.textContent = '';
+    }
+  }
+  updateStatsNerds();
+}
+
 function updateStatsNerds() {
   const panel = document.getElementById('stats-nerds-panel');
   if (panel.classList.contains('hidden') || !state.activeVideo) return;
   const vid = document.getElementById('cinema-video');
-  let bufferedAhead = 0;
-  for (let i = 0; i < vid.buffered.length; i++) {
-    if (vid.currentTime >= vid.buffered.start(i) && vid.currentTime <= vid.buffered.end(i)) {
-      bufferedAhead = vid.buffered.end(i) - vid.currentTime;
-      break;
-    }
-  }
+  const m = computeBufferedMetrics(vid);
   panel.innerHTML = `
     <div class="font-bold text-accent mb-1">Stats for Nerds</div>
     <div>Resolution: ${vid.videoWidth || '--'}x${vid.videoHeight || '--'}</div>
     <div>Duration: ${formatDuration(vid.duration) || '--'}</div>
-    <div>Buffered Ahead: ${bufferedAhead.toFixed(1)}s</div>
+    <div>Buffered Ahead: ${m.bufferedAhead.toFixed(1)}s (${m.bufferedPercent.toFixed(0)}%)</div>
+    <div>Network / Ready: ${vid.networkState} / ${vid.readyState}</div>
     <div>Speed: ${vid.playbackRate}x</div>
     <div>Source: ${escapeHtml(state.activeVideo.source || 'MEDIA')} (${escapeHtml(state.activeVideo.status || '')})</div>
     <div>Size: ${formatBytes(state.activeVideo.file_size_bytes)}</div>
@@ -782,9 +839,15 @@ async function openPlayer(videoId) {
   const aud = document.getElementById('player-companion-audio');
   aud.pause();
   aud.removeAttribute('src');
+  document.getElementById('hud-buffered-fill').style.width = '0%';
+  document.getElementById('scrub-progress-fill').style.width = '0%';
+  document.getElementById('hud-buffer-badge').textContent = 'Buffering...';
+  setBufferingOverlay(true);
   vid.muted = false;
+  vid.preload = 'auto';
   vid.src = window.dcApi.getStreamUrl(video.video_id);
   vid.playbackRate = Number(document.getElementById('player-speed-select').value || 1);
+  vid.load();
 
   populateTrackSelectors(video);
   state.upNextTarget = computeNextVideo(video);
@@ -795,6 +858,7 @@ async function openPlayer(videoId) {
       vid.currentTime = resumePos;
       showToast(`Resumed at ${formatDuration(resumePos)}`, 'info');
     }
+    updateBufferUI();
     vid.play().catch(() => {});
   };
 
@@ -824,6 +888,10 @@ async function closePlayer() {
   vid.load();
   aud.pause();
   aud.removeAttribute('src');
+  document.getElementById('hud-buffered-fill').style.width = '0%';
+  document.getElementById('scrub-progress-fill').style.width = '0%';
+  document.getElementById('hud-buffer-badge').textContent = '';
+  setBufferingOverlay(false);
   state.customSubtitles.forEach((c) => { try { URL.revokeObjectURL(c.url); } catch (_) {} });
   state.customSubtitles = [];
   state.isMiniMode = false;
@@ -1451,23 +1519,36 @@ document.addEventListener('DOMContentLoaded', () => {
     syncCompanionAudio();
     showHudBriefly();
   });
+  vid.addEventListener('playing', () => {
+    setBufferingOverlay(false);
+    updateBufferUI();
+  });
   vid.addEventListener('pause', () => {
     document.getElementById('hud-play-icon').setAttribute('data-lucide', 'play');
     refreshIcons();
     vp.classList.remove('hud-hidden');
+    setBufferingOverlay(false);
     syncCompanionAudio();
+    updateBufferUI();
     persistWatchProgress();
   });
-  vid.addEventListener('seeked', syncCompanionAudio);
+  vid.addEventListener('loadstart', () => { setBufferingOverlay(true); updateBufferUI(); });
+  vid.addEventListener('waiting', () => { setBufferingOverlay(true); updateBufferUI(); });
+  vid.addEventListener('stalled', () => { setBufferingOverlay(true); updateBufferUI(); });
+  vid.addEventListener('seeking', () => { setBufferingOverlay(true); updateBufferUI(); });
+  vid.addEventListener('progress', updateBufferUI);
+  vid.addEventListener('loadedmetadata', updateBufferUI);
+  vid.addEventListener('loadeddata', updateBufferUI);
+  vid.addEventListener('canplay', () => { setBufferingOverlay(false); updateBufferUI(); });
+  vid.addEventListener('canplaythrough', () => { setBufferingOverlay(false); updateBufferUI(); });
+  vid.addEventListener('seeked', () => { setBufferingOverlay(false); syncCompanionAudio(); updateBufferUI(); });
+  vid.addEventListener('error', () => { setBufferingOverlay(false); updateBufferUI(); });
   vid.addEventListener('timeupdate', () => {
+    updateBufferUI();
     if (vid.duration > 0) {
       document.getElementById('scrub-progress-fill').style.width = `${(vid.currentTime / vid.duration) * 100}%`;
       document.getElementById('hud-time-text').textContent =
         `${formatDuration(vid.currentTime) || '0:00'} / ${formatDuration(vid.duration) || '0:00'}`;
-      if (vid.buffered.length > 0) {
-        const bufEnd = vid.buffered.end(vid.buffered.length - 1);
-        document.getElementById('hud-buffered-fill').style.width = `${Math.min(100, (bufEnd / vid.duration) * 100)}%`;
-      }
       if (state.upNextTarget && !state.upNextCancelled && (vid.duration - vid.currentTime) <= 12 && (vid.duration - vid.currentTime) > 0) {
         const upOverlay = document.getElementById('up-next-overlay');
         if (upOverlay.classList.contains('hidden')) {
@@ -1479,6 +1560,8 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   });
   vid.addEventListener('ended', () => {
+    setBufferingOverlay(false);
+    updateBufferUI();
     if (state.upNextTarget && !state.upNextCancelled) openPlayer(state.upNextTarget.video_id);
   });
 

@@ -112,11 +112,15 @@ class EndToEndAppIntegrationTests(unittest.TestCase):
             full_res = client.get(f"/api/media/{video_id}/stream")
             self.assertEqual(full_res.status_code, 200)
             self.assertEqual(full_res.content, payload)
+            self.assertEqual(full_res.headers["cache-control"], "private, max-age=3600")
+            self.assertIn("etag", full_res.headers)
 
             part_res = client.get(f"/api/media/{video_id}/stream", headers={"Range": "bytes=10-29"})
             self.assertEqual(part_res.status_code, 206)
             self.assertEqual(part_res.content, payload[10:30])
             self.assertEqual(part_res.headers["content-range"], f"bytes 10-29/{len(payload)}")
+            self.assertEqual(part_res.headers["cache-control"], "private, max-age=3600")
+            self.assertIn("etag", part_res.headers)
 
             bad_res = client.get(f"/api/media/{video_id}/stream", headers={"Range": "bytes=999999-"})
             self.assertEqual(bad_res.status_code, 416)

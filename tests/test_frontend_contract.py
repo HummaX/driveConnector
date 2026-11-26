@@ -35,9 +35,22 @@ class FrontendContractTests(unittest.TestCase):
             self.assertNotIn(forbidden, combined)
 
     def test_library_and_accessible_controls(self):
-        for token in ('id="library-heading"', 'id="search-input"', 'id="view-list-btn"', "aria-pressed="):
+        for token in (
+            'id="library-heading"',
+            'id="search-input"',
+            'id="view-list-btn"',
+            "aria-pressed=",
+            'preload="auto"',
+            'id="player-buffering-spinner"',
+            'id="hud-buffer-badge"',
+        ):
             self.assertIn(token, self.html)
-        for token in ("function deleteVideo(", "confirm(`Delete"):
+        for token in (
+            "function deleteVideo(",
+            "confirm(`Delete",
+            "function computeBufferedMetrics(",
+            "addEventListener('progress'",
+        ):
             self.assertIn(token, self.ui_js)
 
     def test_dom_references_present(self):
@@ -138,6 +151,88 @@ class FrontendContractTests(unittest.TestCase):
         )
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "test.html"
+            path.write_text(page, encoding="utf-8")
+            result = subprocess.run(
+                [
+                    str(browser),
+                    "--headless",
+                    "--disable-gpu",
+                    "--no-first-run",
+                    "--disable-background-networking",
+                    "--host-resolver-rules=MAP * ~NOTFOUND",
+                    "--user-data-dir=" + str(Path(tmp) / "profile"),
+                    "--dump-dom",
+                    path.as_uri(),
+                ],
+                capture_output=True,
+                text=True,
+                timeout=40,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('data-result="PASS"', result.stdout, result.stdout[-2000:])
+
+    def test_compute_buffered_metrics_in_browser(self):
+        browser = next(
+            (
+                p
+                for p in (
+                    Path(r"C:\Program Files\Google\Chrome\Application\chrome.exe"),
+                    Path(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"),
+                )
+                if p.is_file()
+            ),
+            None,
+        )
+        if not browser:
+            self.skipTest("Chrome or Edge not installed")
+
+        match = re.search(
+            r"function computeBufferedMetrics\(vid\)\s*\{.*?\n\}",
+            self.ui_js,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(match, "computeBufferedMetrics function not found in ui.js")
+        fn_code = match.group(0)
+
+        script = fn_code + """
+          function mkRanges(pairs) {
+            return {
+              length: pairs.length,
+              start: (i) => pairs[i][0],
+              end: (i) => pairs[i][1],
+            };
+          }
+          try {
+            // 1. PTS/keyframe offset at t=0 (start=0.04) should NOT report 0
+            const r1 = computeBufferedMetrics({ currentTime: 0, duration: 100, buffered: mkRanges([[0.04, 18.5]]) });
+            if (Math.abs(r1.bufferedAhead - 18.5) > 0.01) throw Error('offset range failed: ' + r1.bufferedAhead);
+            if (Math.abs(r1.bufferedPercent - 18.5) > 0.01) throw Error('offset pct failed: ' + r1.bufferedPercent);
+
+            // 2. Coalesce adjacent ranges and ignore distant EOF moov range
+            const r2 = computeBufferedMetrics({
+              currentTime: 2.0,
+              duration: 1000,
+              buffered: mkRanges([[0.0, 10.0], [10.3, 25.0], [998.0, 1000.0]]),
+            });
+            if (Math.abs(r2.bufferedAhead - 23.0) > 0.01) throw Error('coalesce/ignore tail failed: ' + r2.bufferedAhead);
+            if (Math.abs(r2.bufferedPercent - 2.5) > 0.01) throw Error('tail leaked into pct: ' + r2.bufferedPercent);
+
+            // 3. Empty buffered returns zeros
+            const r3 = computeBufferedMetrics({ currentTime: 0, duration: 100, buffered: mkRanges([]) });
+            if (r3.bufferedAhead !== 0 || r3.bufferedPercent !== 0) throw Error('empty failed');
+
+            document.body.setAttribute('data-result', 'PASS');
+          } catch (e) {
+            document.body.setAttribute('data-result', 'FAIL ' + e.message);
+          }
+        """
+        page = (
+            '<!doctype html><meta http-equiv="Content-Security-Policy" '
+            'content="default-src \'none\'; script-src \'unsafe-inline\'">'
+            f"<body><script>{script}</script></body>"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "test_buf.html"
             path.write_text(page, encoding="utf-8")
             result = subprocess.run(
                 [

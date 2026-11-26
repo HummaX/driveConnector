@@ -1050,7 +1050,8 @@ async def stream_media(
                     "Content-Type": mime_type,
                     "Content-Length": str(file_size),
                     "Accept-Ranges": "bytes",
-                    "Cache-Control": "private, no-store",
+                    "Cache-Control": "private, max-age=3600",
+                    "ETag": f'"{clean_id}-{file_size}"',
                     "X-Content-Type-Options": "nosniff",
                 },
             )
@@ -1085,7 +1086,8 @@ async def stream_media(
                     "Content-Type": mime_type,
                     "Content-Length": str(file_size),
                     "Accept-Ranges": "bytes",
-                    "Cache-Control": "private, no-store",
+                    "Cache-Control": "private, max-age=3600",
+                    "ETag": f'"{clean_id}-{file_size}"',
                     "X-Content-Type-Options": "nosniff",
                 },
             )
@@ -1100,7 +1102,8 @@ async def stream_media(
                 "Content-Range": format_content_range(start, end, file_size),
                 "Content-Length": str(content_length),
                 "Accept-Ranges": "bytes",
-                "Cache-Control": "private, no-store",
+                "Cache-Control": "private, max-age=3600",
+                "ETag": f'"{clean_id}-{file_size}"',
                 "X-Content-Type-Options": "nosniff",
             },
         )
@@ -1123,7 +1126,8 @@ async def stream_media(
                         "Content-Type": mime_type,
                         "Content-Length": str(file_size),
                         "Accept-Ranges": "bytes",
-                        "Cache-Control": "private, no-store",
+                        "Cache-Control": "private, max-age=3600",
+                        "ETag": f'"{clean_id}-{file_size}"',
                     },
                 )
 
@@ -1153,7 +1157,8 @@ async def stream_media(
                     "Content-Type": mime_type,
                     "Content-Length": str(file_size),
                     "Accept-Ranges": "bytes",
-                    "Cache-Control": "private, no-store",
+                    "Cache-Control": "private, max-age=3600",
+                    "ETag": f'"{clean_id}-{file_size}"',
                 }
             else:
                 start, end = byte_range
@@ -1164,7 +1169,8 @@ async def stream_media(
                     "Content-Range": format_content_range(start, end, file_size),
                     "Content-Length": str(content_length),
                     "Accept-Ranges": "bytes",
-                    "Cache-Control": "private, no-store",
+                    "Cache-Control": "private, max-age=3600",
+                    "ETag": f'"{clean_id}-{file_size}"',
                 }
 
             async def cloud_stream():
