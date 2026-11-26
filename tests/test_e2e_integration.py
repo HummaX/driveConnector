@@ -150,6 +150,20 @@ class EndToEndAppIntegrationTests(unittest.TestCase):
             audio_head = client.head("/api/media/vid-meta-1/audio/0")
             self.assertEqual(audio_head.status_code, 200)
             self.assertEqual(int(audio_head.headers["content-length"]), 16)
+            self.assertEqual(audio_head.headers["cache-control"], "private, max-age=3600")
+            self.assertIn("etag", audio_head.headers)
+
+            audio_part = client.get("/api/media/vid-meta-1/audio/0", headers={"Range": "bytes=0-"})
+            self.assertEqual(audio_part.status_code, 206)
+            self.assertEqual(audio_part.headers["cache-control"], "private, max-age=3600")
+            self.assertEqual(audio_part.headers["content-range"], "bytes 0-15/16")
+
+            # Large audio range is capped at 2 MB burst
+            (poster_dir / "audio_track_1.m4a").write_bytes(b"A" * (3 * 1024 * 1024))
+            big_audio = client.get("/api/media/vid-meta-1/audio/1", headers={"Range": "bytes=0-"})
+            self.assertEqual(big_audio.status_code, 206)
+            self.assertEqual(int(big_audio.headers["content-length"]), 2 * 1024 * 1024)
+            self.assertEqual(big_audio.headers["content-range"], f"bytes 0-{2 * 1024 * 1024 - 1}/{3 * 1024 * 1024}")
 
             sub_get = client.get("/api/media/vid-meta-1/subtitles/0")
             self.assertEqual(sub_get.status_code, 200)
@@ -357,6 +371,9 @@ class EndToEndAppIntegrationTests(unittest.TestCase):
             self.assertEqual(len(calls), 1)
             cmd = calls[0]
             self.assertIn("copy", cmd)
+            self.assertIn("+faststart", cmd)
+            self.assertIn("-ac", cmd)
+            self.assertIn("2", cmd)
             self.assertIn("webvtt", cmd)
             self.assertIn("-threads", cmd)
             self.assertTrue(all(a["extracted"] for a in res_audio))

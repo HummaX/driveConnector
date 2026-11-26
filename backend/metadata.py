@@ -99,20 +99,14 @@ def format_resolution_tag(width: int, height: int) -> str:
 
 
 def _ffmpeg_resource_args() -> Tuple[List[str], Dict[str, Any]]:
-    """Return FFmpeg thread flags and POSIX RAM/nice limits (90% cap, 10% reserve)."""
+    """Return FFmpeg thread flags (90% CPU cap) and POSIX low-priority nice limit."""
     threads = int(getattr(settings, "processing_cpu_threads", 1) or 1)
-    ram_limit = int(getattr(settings, "processing_ram_limit_bytes", 512 * 1024 * 1024) or (512 * 1024 * 1024))
     subproc_kwargs: Dict[str, Any] = {}
     if os.name == "posix":
         def _limit_process() -> None:
             try:
                 os.nice(5)
             except OSError:
-                pass
-            try:
-                import resource
-                resource.setrlimit(resource.RLIMIT_AS, (ram_limit, ram_limit))
-            except (ImportError, OSError, ValueError):
                 pass
         subproc_kwargs["preexec_fn"] = _limit_process
     return ["-threads", str(threads), "-filter_threads", str(threads)], subproc_kwargs
@@ -393,6 +387,17 @@ TEXT_SUBTITLE_CODECS = {
     "ttml",
 }
 BITMAP_SUBTITLE_CODECS = {"hdmv_pgs_subtitle", "dvd_subtitle", "dvb_subtitle", "xsub"}
+NON_BROWSER_AUDIO_CODECS = {
+    "eac3",
+    "ac3",
+    "dts",
+    "dca",
+    "truehd",
+    "mlp",
+    "pcm_s16le",
+    "pcm_s24le",
+    "flac",
+}
 MAX_SUBTITLE_TRACKS_TO_EXTRACT = 20
 
 
@@ -404,6 +409,73 @@ def _is_text_subtitle(track: Dict[str, Any]) -> bool:
     )
 
 
+async def extract_single_audio_track(
+    video_path: Path,
+    output_dir: Path,
+    track_index: int,
+    codec: str = "",
+) -> Optional[Path]:
+    """Extract or transcode one audio stream into a faststart stereo .m4a file."""
+    ffmpeg_bin = shutil.which("ffmpeg")
+    if not ffmpeg_bin or track_index < 0:
+        return None
+
+    output_dir = Path(output_dir).resolve()
+    output_dir.mkdir(parents=True, exist_ok=True)
+    out_path = output_dir / f"audio_track_{track_index}.m4a"
+    if out_path.is_file() and out_path.stat().st_size > 0:
+        return out_path
+
+    tmp_path = output_dir / f"audio_track_{track_index}.tmp.m4a"
+    thread_args, proc_kwargs = _ffmpeg_resource_args()
+    norm_codec = str(codec or "").lower()
+    attempts = [True, False] if norm_codec in {"aac", "mp4a"} else [False]
+
+    for copy_mode in attempts:
+        if tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
+        cmd = [
+            ffmpeg_bin,
+            "-y",
+            "-v", "error",
+            *thread_args,
+            "-i", str(video_path),
+            "-map", f"0:a:{track_index}",
+            "-vn",
+            "-sn",
+        ]
+        if copy_mode:
+            cmd.extend(["-c:a", "copy", "-movflags", "+faststart", str(tmp_path)])
+        else:
+            cmd.extend(["-c:a", "aac", "-ac", "2", "-b:a", "192k", "-movflags", "+faststart", str(tmp_path)])
+
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                *cmd, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE, **proc_kwargs
+            )
+            try:
+                await asyncio.wait_for(proc.communicate(), timeout=180)
+            except asyncio.TimeoutError:
+                logger.warning("On-demand audio track %s extraction timed out", track_index)
+                await _terminate_proc(proc)
+                continue
+            if proc.returncode == 0 and tmp_path.is_file() and tmp_path.stat().st_size > 0:
+                os.replace(tmp_path, out_path)
+                return out_path
+        except Exception as exc:
+            logger.warning("On-demand audio track %s extraction failed: %s", track_index, exc)
+
+    if tmp_path.exists():
+        try:
+            tmp_path.unlink()
+        except OSError:
+            pass
+    return None
+
+
 async def extract_tracks_single_pass(
     video_path: Path,
     output_dir: Path,
@@ -411,9 +483,9 @@ async def extract_tracks_single_pass(
     subtitle_tracks: List[Dict[str, Any]],
     video_id: str,
 ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
-    """Extract companion audio (.m4a) and text subtitles (.vtt) in ONE FFmpeg pass.
+    """Extract companion faststart audio (.m4a) and text subtitles (.vtt) in ONE FFmpeg pass.
 
-    AAC audio streams are stream-copied (-c:a copy) without re-encoding.
+    AAC audio streams use -c:a copy +faststart; non-browser codecs downmix to stereo AAC +faststart.
     """
     output_dir = Path(output_dir).resolve()
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -429,18 +501,22 @@ async def extract_tracks_single_pass(
     )
     has_outputs = False
 
-    extract_audio = len(audio_tracks) > 1
+    has_non_browser_audio = any(
+        str(t.get("codec") or "").lower() in NON_BROWSER_AUDIO_CODECS for t in audio_tracks
+    )
+    extract_audio = len(audio_tracks) > 1 or has_non_browser_audio
     for idx, track in enumerate(audio_tracks):
         item = dict(track)
         item["track_index"] = idx
         out_path = output_dir / f"audio_track_{idx}.m4a"
-        if extract_audio and ffmpeg_bin and not out_path.is_file():
+        needs_extract = not out_path.is_file() or out_path.stat().st_size == 0
+        if extract_audio and ffmpeg_bin and needs_extract:
             codec = str(track.get("codec") or "").lower()
             cmd.extend(["-map", f"0:a:{idx}", "-vn", "-sn"])
             if codec in {"aac", "mp4a"}:
-                cmd.extend(["-c:a", "copy"])
+                cmd.extend(["-c:a", "copy", "-movflags", "+faststart"])
             else:
-                cmd.extend(["-c:a", "aac", "-b:a", "192k"])
+                cmd.extend(["-c:a", "aac", "-ac", "2", "-b:a", "192k", "-movflags", "+faststart"])
             cmd.append(str(out_path))
             has_outputs = True
         audio_items.append(item)
@@ -451,7 +527,8 @@ async def extract_tracks_single_pass(
         item["track_index"] = idx
         is_text = _is_text_subtitle(track)
         out_path = output_dir / f"sub_track_{idx}.vtt"
-        if is_text and ffmpeg_bin and not out_path.is_file() and text_count < MAX_SUBTITLE_TRACKS_TO_EXTRACT:
+        needs_extract = not out_path.is_file() or out_path.stat().st_size == 0
+        if is_text and ffmpeg_bin and needs_extract and text_count < MAX_SUBTITLE_TRACKS_TO_EXTRACT:
             cmd.extend(["-map", f"0:s:{idx}", "-vn", "-an", "-c:s", "webvtt", str(out_path)])
             text_count += 1
             has_outputs = True
@@ -479,10 +556,23 @@ async def extract_tracks_single_pass(
             logger.warning("Single-pass track extraction failed: %s", exc)
 
     for idx, item in enumerate(audio_items):
-        item["extracted"] = (output_dir / f"audio_track_{idx}.m4a").is_file()
+        out_path = output_dir / f"audio_track_{idx}.m4a"
+        ok = out_path.is_file() and out_path.stat().st_size > 0
+        if out_path.is_file() and not ok:
+            try:
+                out_path.unlink()
+            except OSError:
+                pass
+        item["extracted"] = ok
 
     for idx, item in enumerate(sub_items):
-        extracted = (output_dir / f"sub_track_{idx}.vtt").is_file()
+        out_path = output_dir / f"sub_track_{idx}.vtt"
+        extracted = out_path.is_file() and out_path.stat().st_size > 0
+        if out_path.is_file() and not extracted:
+            try:
+                out_path.unlink()
+            except OSError:
+                pass
         item["extracted"] = extracted
         if extracted:
             item["url"] = f"/api/media/{video_id}/subtitles/{idx}"

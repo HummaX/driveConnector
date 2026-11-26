@@ -24,6 +24,7 @@ try:
     import backend.drive_catalog as drive_catalog
     from backend.metadata import (
         extract_audio_tracks,
+        extract_single_audio_track,
         extract_subtitle_tracks,
         extract_tracks_single_pass,
         format_resolution_tag,
@@ -52,6 +53,7 @@ except ImportError:
     import drive_catalog
     from metadata import (
         extract_audio_tracks,
+        extract_single_audio_track,
         extract_subtitle_tracks,
         extract_tracks_single_pass,
         format_resolution_tag,
@@ -157,8 +159,16 @@ async def _get_cloud_provider(request: Request):
     return provider
 
 
+AUDIO_STREAM_BURST_BYTES: int = 2 * 1024 * 1024  # 2 MB max burst per audio range request
+AUDIO_READ_CHUNK_BYTES: int = 256 * 1024          # 256 KB read chunks for companion audio
+_AUDIO_EXTRACT_LOCKS: Dict[str, asyncio.Lock] = {}
+
+
 async def _async_file_reader(
-    file_path: Path, start: int = 0, length: Optional[int] = None
+    file_path: Path,
+    start: int = 0,
+    length: Optional[int] = None,
+    chunk_size: int = STREAM_CHUNK_SIZE_BYTES,
 ) -> AsyncIterator[bytes]:
     """Stream local file bytes without blocking the asyncio event loop."""
 
@@ -173,9 +183,9 @@ async def _async_file_reader(
     try:
         while length is None or bytes_sent < length:
             to_read = (
-                STREAM_CHUNK_SIZE_BYTES
+                chunk_size
                 if length is None
-                else min(STREAM_CHUNK_SIZE_BYTES, length - bytes_sent)
+                else min(chunk_size, length - bytes_sent)
             )
             chunk = await asyncio.to_thread(f.read, to_read)
             if not chunk:
@@ -1350,13 +1360,45 @@ async def stream_audio_track(
     audio_path = resolve_metadata_asset(
         clean_id, f"audio_track_{track_index}.m4a", storage_dir=app_settings.storage_dir
     )
-    if not audio_path.is_file():
+    if not audio_path.is_file() or audio_path.stat().st_size == 0:
+        # On-demand extraction fallback when a track was not extracted beforehand
+        lock_key = f"{clean_id}:{track_index}"
+        lock = _AUDIO_EXTRACT_LOCKS.setdefault(lock_key, asyncio.Lock())
+        async with lock:
+            if not audio_path.is_file() or audio_path.stat().st_size == 0:
+                repo = getattr(request.app.state, "repository", None) or get_repository()
+                video = await repo.get_by_id(clean_id) if repo is not None else None
+                local_video: Optional[Path] = None
+                if video and video.get("local_path"):
+                    try:
+                        cand = validate_storage_path(video["local_path"], storage_dir=app_settings.storage_dir)
+                        if cand.is_file():
+                            local_video = cand
+                    except HTTPException:
+                        local_video = None
+                if local_video is None:
+                    for ext in MEDIA_EXTENSIONS:
+                        cand = app_settings.videos_dir / f"{clean_id}{ext}"
+                        if cand.is_file():
+                            local_video = cand
+                            break
+                if local_video is not None and video:
+                    tracks = video.get("audio_tracks") or []
+                    codec = ""
+                    if 0 <= track_index < len(tracks):
+                        codec = str(tracks[track_index].get("codec") or "")
+                    await extract_single_audio_track(
+                        local_video, audio_path.parent, track_index, codec=codec
+                    )
+
+    if not audio_path.is_file() or audio_path.stat().st_size == 0:
         raise HTTPException(
             status_code=404,
             detail=f"Audio track {track_index} for video '{clean_id}' not found.",
         )
 
     file_size = audio_path.stat().st_size
+    etag = f'"{clean_id}-a{track_index}-{file_size}"'
     range_header = request.headers.get("range") or request.headers.get("Range")
 
     if request.method == "HEAD":
@@ -1367,30 +1409,44 @@ async def stream_audio_track(
                 "Content-Type": "audio/mp4",
                 "Content-Length": str(file_size),
                 "Accept-Ranges": "bytes",
+                "Cache-Control": "private, max-age=3600",
+                "ETag": etag,
             },
         )
 
     try:
-        byte_range = select_byte_range(range_header, file_size, STREAM_BURST_CHUNK_SIZE_BYTES)
+        byte_range = select_byte_range(range_header, file_size, AUDIO_STREAM_BURST_BYTES)
     except UnsatisfiableRange:
         return PlainResponse(
             status_code=416, headers={"Content-Range": f"bytes */{file_size}"}
         )
 
     if byte_range is None:
-        return FileResponse(audio_path, media_type="audio/mp4")
+        return FileResponse(
+            audio_path,
+            media_type="audio/mp4",
+            headers={
+                "Accept-Ranges": "bytes",
+                "Cache-Control": "private, max-age=3600",
+                "ETag": etag,
+            },
+        )
 
     start, end = byte_range
     content_length = end - start + 1
 
     return StreamingResponse(
-        _async_file_reader(audio_path, start=start, length=content_length),
+        _async_file_reader(
+            audio_path, start=start, length=content_length, chunk_size=AUDIO_READ_CHUNK_BYTES
+        ),
         status_code=206,
         headers={
             "Content-Type": "audio/mp4",
             "Content-Range": format_content_range(start, end, file_size),
             "Content-Length": str(content_length),
             "Accept-Ranges": "bytes",
+            "Cache-Control": "private, max-age=3600",
+            "ETag": etag,
         },
     )
 

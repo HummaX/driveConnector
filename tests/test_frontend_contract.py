@@ -51,6 +51,8 @@ class FrontendContractTests(unittest.TestCase):
             "confirm(`Delete",
             "function computeBufferedMetrics(",
             "function resolutionBadgeHtml(",
+            "function activateCompanionAudio(",
+            "function applyVolumeAndMute(",
             "addEventListener('progress'",
         ):
             self.assertIn(token, self.ui_js)
