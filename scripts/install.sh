@@ -29,11 +29,11 @@ fi
 echo "[2/6] Syncing driveConnector repository..."
 if [ -d "${INSTALL_DIR}/.git" ]; then
     cd "${INSTALL_DIR}"
-    git fetch origin claude-code
-    git checkout claude-code
-    git pull origin claude-code
+    git fetch origin main
+    git checkout main
+    git pull origin main
 else
-    git clone -b claude-code https://github.com/HummaX/driveConnector.git "${INSTALL_DIR}"
+    git clone -b main https://github.com/HummaX/driveConnector.git "${INSTALL_DIR}"
     cd "${INSTALL_DIR}"
 fi
 
