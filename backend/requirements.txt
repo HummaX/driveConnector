@@ -15,3 +15,5 @@ bcrypt>=4.1.2
 PyJWT>=2.8.0
 psutil>=5.9.8
 faster-whisper>=1.0.0
+dnspython>=2.6.1
+certifi>=2024.2.2

@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 from backend.app import create_app
 from backend.config import Settings
 from backend.database import SQLiteMediaRepository
-from backend.metadata import extract_tracks_single_pass
+from backend.metadata import extract_tracks_single_pass, format_resolution_tag
 from backend.providers.local import LocalFileSystemProvider
 from backend.providers.mock import MockStorageProvider
 
@@ -357,9 +357,27 @@ class EndToEndAppIntegrationTests(unittest.TestCase):
             cmd = calls[0]
             self.assertIn("copy", cmd)
             self.assertIn("webvtt", cmd)
+            self.assertIn("-threads", cmd)
             self.assertTrue(all(a["extracted"] for a in res_audio))
             self.assertTrue(all(s["extracted"] for s in res_subs))
             self.assertEqual(res_subs[0]["url"], "/api/media/vid-1/subtitles/0")
+
+    def test_resolution_tag_and_90_percent_resource_caps(self):
+        self.assertEqual(format_resolution_tag(3840, 2160), "4K")
+        self.assertEqual(format_resolution_tag(1920, 800), "1080p")
+        self.assertEqual(format_resolution_tag(1280, 720), "720p")
+        self.assertEqual(format_resolution_tag(854, 480), "480p")
+        self.assertEqual(format_resolution_tag(640, 360), "SD")
+        self.assertEqual(format_resolution_tag(0, 0), "")
+
+        cfg = Settings(_env_file=None)
+        self.assertEqual(cfg.PROCESSING_CPU_RATIO, 0.90)
+        self.assertEqual(cfg.PROCESSING_RAM_RATIO, 0.90)
+        self.assertEqual(cfg.RESERVED_RAM_RATIO, 0.10)
+        self.assertGreaterEqual(cfg.processing_cpu_threads, 1)
+        with patch("backend.config.os.cpu_count", return_value=10):
+            self.assertEqual(cfg.processing_cpu_threads, 9)
+        self.assertEqual(cfg.processing_ram_limit_bytes, int(cfg.total_ram_bytes * 0.90))
 
 
 if __name__ == "__main__":

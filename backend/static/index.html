@@ -343,9 +343,6 @@
           <button id="player-mini-btn" type="button" title="Minimize to mini-player" class="p-2 rounded-lg bg-white/5 hover:bg-white/10 text-slate-300 border border-white/10 transition">
             <i data-lucide="minimize-2" class="w-4 h-4"></i>
           </button>
-          <button id="player-pip-btn" type="button" title="Picture in Picture" class="p-2 rounded-lg bg-white/5 hover:bg-white/10 text-slate-300 border border-white/10 transition">
-            <i data-lucide="picture-in-picture-2" class="w-4 h-4"></i>
-          </button>
           <button id="player-close-btn" type="button" aria-label="Close player" class="p-2 rounded-lg bg-white/5 hover:bg-rose-500/20 hover:text-rose-300 text-slate-300 border border-white/10 transition">
             <i data-lucide="x" class="w-4 h-4"></i>
           </button>
@@ -355,7 +352,7 @@
       <!-- Custom Cinema Viewport + Auto-Hiding HUD -->
       <div id="cinema-viewport" class="relative bg-black aspect-video w-full flex items-center justify-center overflow-hidden select-none">
         <div id="cinema-video-slot" class="w-full h-full flex items-center justify-center">
-          <video id="cinema-video" class="w-full h-full object-contain" playsinline preload="auto"></video>
+          <video id="cinema-video" class="w-full h-full object-contain" playsinline preload="auto" disablePictureInPicture></video>
         </div>
         <audio id="player-companion-audio" class="hidden" preload="none"></audio>
 

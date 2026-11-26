@@ -26,6 +26,7 @@ try:
         extract_audio_tracks,
         extract_subtitle_tracks,
         extract_tracks_single_pass,
+        format_resolution_tag,
         generate_hover_preview,
         generate_poster,
         generate_vtt_sprites,
@@ -53,6 +54,7 @@ except ImportError:
         extract_audio_tracks,
         extract_subtitle_tracks,
         extract_tracks_single_pass,
+        format_resolution_tag,
         generate_hover_preview,
         generate_poster,
         generate_vtt_sprites,
@@ -210,6 +212,9 @@ async def _extract_and_save_metadata(
         _set_stage("Probing streams (ffprobe: duration, audio & subtitles)", 15.0)
         info = await probe_video(file_path)
         duration = float(info.get("duration") or 0.0)
+        width = int(info.get("width") or 0)
+        height = int(info.get("height") or 0)
+        resolution_tag = info.get("resolution_tag") or format_resolution_tag(width, height)
         meta_dir = app_settings.metadata_dir / video_id
         meta_dir.mkdir(parents=True, exist_ok=True)
 
@@ -228,6 +233,9 @@ async def _extract_and_save_metadata(
         # Mark catalog record playable right after ffprobe + poster extraction
         updates.update({
             "duration_seconds": duration,
+            "width": width or None,
+            "height": height or None,
+            "resolution_tag": resolution_tag or None,
             "audio_tracks": audio_tracks,
             "subtitle_tracks": subtitle_tracks,
             "status": "LOCAL_READY",

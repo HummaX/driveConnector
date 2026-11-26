@@ -53,6 +53,20 @@ fi
 # Point STORAGE_DIR to the user's accessible storage directory instead of /mnt/storage
 sed -i "s|^STORAGE_DIR=.*|STORAGE_DIR=${INSTALL_DIR}/storage|" .env
 sed -i "s|^PORT=.*|PORT=${PORT}|" .env
+if [ -n "${MONGODB_URL:-}" ]; then
+    if grep -q '^MONGODB_URL=' .env; then
+        sed -i "s|^MONGODB_URL=.*|MONGODB_URL=${MONGODB_URL}|" .env
+    else
+        echo "MONGODB_URL=${MONGODB_URL}" >> .env
+    fi
+fi
+if [ -n "${DATABASE_NAME:-}" ]; then
+    if grep -q '^DATABASE_NAME=' .env; then
+        sed -i "s|^DATABASE_NAME=.*|DATABASE_NAME=${DATABASE_NAME}|" .env
+    else
+        echo "DATABASE_NAME=${DATABASE_NAME}" >> .env
+    fi
+fi
 
 # Open firewall port if ufw or iptables are active
 if command -v ufw &>/dev/null; then
@@ -74,6 +88,8 @@ fi
 echo "[5/6] Registering and starting background systemd service..."
 SERVICE_FILE="/etc/systemd/system/driveconnector.service"
 CURRENT_USER="$(whoami)"
+CPU_CORES="$(nproc 2>/dev/null || echo 1)"
+CPU_QUOTA="$(( CPU_CORES * 90 ))%"
 
 SERVICE_CONTENT="[Unit]
 Description=driveConnector Media Streaming Server
@@ -85,6 +101,8 @@ User=${CURRENT_USER}
 WorkingDirectory=${INSTALL_DIR}
 Environment=\"PATH=${INSTALL_DIR}/.venv/bin:/usr/local/bin:/usr/bin\"
 ExecStart=${INSTALL_DIR}/.venv/bin/uvicorn backend.app:app --host 0.0.0.0 --port ${PORT}
+CPUQuota=${CPU_QUOTA}
+MemoryHigh=90%
 Restart=always
 RestartSec=5
 

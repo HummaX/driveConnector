@@ -77,6 +77,47 @@ def resolve_metadata_asset(
     return target
 
 
+def format_resolution_tag(width: int, height: int) -> str:
+    """Map pixel dimensions to a compact quality badge (8K/4K/1440p/1080p/720p/480p/SD)."""
+    w = int(width or 0)
+    h = int(height or 0)
+    if w <= 0 and h <= 0:
+        return ""
+    if w >= 7600 or h >= 4200:
+        return "8K"
+    if w >= 3800 or h >= 2000:
+        return "4K"
+    if w >= 2500 or h >= 1400:
+        return "1440p"
+    if w >= 1880 or h >= 1000:
+        return "1080p"
+    if w >= 1240 or h >= 700:
+        return "720p"
+    if w >= 800 or h >= 460:
+        return "480p"
+    return "SD"
+
+
+def _ffmpeg_resource_args() -> Tuple[List[str], Dict[str, Any]]:
+    """Return FFmpeg thread flags and POSIX RAM/nice limits (90% cap, 10% reserve)."""
+    threads = int(getattr(settings, "processing_cpu_threads", 1) or 1)
+    ram_limit = int(getattr(settings, "processing_ram_limit_bytes", 512 * 1024 * 1024) or (512 * 1024 * 1024))
+    subproc_kwargs: Dict[str, Any] = {}
+    if os.name == "posix":
+        def _limit_process() -> None:
+            try:
+                os.nice(5)
+            except OSError:
+                pass
+            try:
+                import resource
+                resource.setrlimit(resource.RLIMIT_AS, (ram_limit, ram_limit))
+            except (ImportError, OSError, ValueError):
+                pass
+        subproc_kwargs["preexec_fn"] = _limit_process
+    return ["-threads", str(threads), "-filter_threads", str(threads)], subproc_kwargs
+
+
 def format_vtt_time(seconds: float) -> str:
     """Format seconds into WebVTT timestamp: HH:MM:SS.mmm (strictly 3 ASCII digits for ms)."""
     total_ms = max(0, int(round(seconds * 1000)))
@@ -101,6 +142,7 @@ async def probe_video(video_path: Path) -> Dict[str, Any]:
             "duration": 0.0,
             "width": 1920,
             "height": 1080,
+            "resolution_tag": format_resolution_tag(1920, 1080),
             "format_name": video_path.suffix.lstrip("."),
             "size": stat.st_size,
             "bit_rate": 0,
@@ -165,6 +207,7 @@ async def probe_video(video_path: Path) -> Dict[str, Any]:
             "duration": duration,
             "width": width,
             "height": height,
+            "resolution_tag": format_resolution_tag(width, height),
             "format_name": fmt.get("format_name", ""),
             "size": int(fmt.get("size") or video_path.stat().st_size),
             "bit_rate": int(fmt.get("bit_rate") or 0),
@@ -187,10 +230,12 @@ async def generate_poster(
     output_path = Path(output_path).resolve()
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
+    thread_args, proc_kwargs = _ffmpeg_resource_args()
     cmd = [
         ffmpeg_bin,
         "-y",
         "-ss", str(max(0.1, offset_seconds)),
+        *thread_args,
         "-i", str(video_path),
         "-vframes", "1",
         "-q:v", "2",
@@ -199,7 +244,7 @@ async def generate_poster(
 
     try:
         proc = await asyncio.create_subprocess_exec(
-            *cmd, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL
+            *cmd, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL, **proc_kwargs
         )
         await proc.communicate()
         return proc.returncode == 0 and output_path.exists()
@@ -233,6 +278,7 @@ async def generate_hover_preview(
     c3 = max(0.0, duration * 0.60)
     c4 = max(0.0, duration * 0.80)
 
+    thread_args, proc_kwargs = _ffmpeg_resource_args()
     cmd = [
         ffmpeg_bin,
         "-y",
@@ -242,6 +288,7 @@ async def generate_hover_preview(
         "-ss", f"{c4:.2f}", "-t", "1", "-i", str(video_path),
         "-filter_complex", "[0:v][1:v][2:v][3:v]concat=n=4:v=1:a=0,scale=480:-2[outv]",
         "-map", "[outv]",
+        *thread_args,
         "-c:v", "libx264",
         "-crf", "28",
         "-preset", "ultrafast",
@@ -252,7 +299,7 @@ async def generate_hover_preview(
 
     try:
         proc = await asyncio.create_subprocess_exec(
-            *cmd, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL
+            *cmd, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL, **proc_kwargs
         )
         try:
             await asyncio.wait_for(proc.communicate(), timeout=60)
@@ -285,6 +332,7 @@ async def generate_vtt_sprites(
 
     ffmpeg_bin = shutil.which("ffmpeg")
     if ffmpeg_bin:
+        thread_args, proc_kwargs = _ffmpeg_resource_args()
         vf_filter = (
             f"fps=1/{interval},scale={thumb_w}:{thumb_h},"
             f"tile={columns}x{rows}:padding=0:margin=0"
@@ -293,6 +341,7 @@ async def generate_vtt_sprites(
             ffmpeg_bin,
             "-y",
             "-skip_frame", "nokey",
+            *thread_args,
             "-i", str(video_path),
             "-vf", vf_filter,
             "-q:v", "4",
@@ -300,7 +349,7 @@ async def generate_vtt_sprites(
         ]
         try:
             proc = await asyncio.create_subprocess_exec(
-                *cmd, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL
+                *cmd, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL, **proc_kwargs
             )
             try:
                 await asyncio.wait_for(proc.communicate(), timeout=90)
@@ -372,7 +421,12 @@ async def extract_tracks_single_pass(
 
     audio_items: List[Dict[str, Any]] = []
     sub_items: List[Dict[str, Any]] = []
-    cmd: List[str] = [ffmpeg_bin, "-y", "-v", "error", "-i", str(video_path)] if ffmpeg_bin else []
+    thread_args, proc_kwargs = _ffmpeg_resource_args()
+    cmd: List[str] = (
+        [ffmpeg_bin, "-y", "-v", "error", *thread_args, "-i", str(video_path)]
+        if ffmpeg_bin
+        else []
+    )
     has_outputs = False
 
     extract_audio = len(audio_tracks) > 1
@@ -408,7 +462,7 @@ async def extract_tracks_single_pass(
     if has_outputs and ffmpeg_bin:
         try:
             proc = await asyncio.create_subprocess_exec(
-                *cmd, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE
+                *cmd, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE, **proc_kwargs
             )
             try:
                 _, stderr_data = await asyncio.wait_for(proc.communicate(), timeout=300)

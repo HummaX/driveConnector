@@ -41,6 +41,9 @@ class VideoModel(BaseModel):
     local_path: Optional[str] = None
     status: str = "REMOTE_ONLY"  # "REMOTE_ONLY", "DOWNLOADING", "PROCESSING", "LOCAL_READY", "READY", "FAILED"
     duration_seconds: float = 0.0
+    width: Optional[int] = None
+    height: Optional[int] = None
+    resolution_tag: Optional[str] = None
     poster_url: Optional[str] = None
     preview_url: Optional[str] = None
     vtt_url: Optional[str] = None
@@ -830,17 +833,25 @@ async def save_drive_config_to_db(config: Dict[str, Any]) -> Dict[str, Any]:
 async def init_db():
     global client, db
     try:
-        candidate_client = AsyncIOMotorClient(
-            settings.MONGODB_URL,
-            serverSelectionTimeoutMS=2000,
-            maxPoolSize=50,
-            minPoolSize=5,
-        )
+        is_srv = settings.MONGODB_URL.startswith("mongodb+srv://")
+        client_kwargs: Dict[str, Any] = {
+            "serverSelectionTimeoutMS": 10000 if is_srv else 2000,
+            "maxPoolSize": 50,
+            "minPoolSize": 5,
+        }
+        if is_srv:
+            try:
+                import certifi
+                client_kwargs["tlsCAFile"] = certifi.where()
+            except ImportError:
+                pass
+        candidate_client = AsyncIOMotorClient(settings.MONGODB_URL, **client_kwargs)
         await candidate_client.admin.command("ping")
         candidate_db = candidate_client[settings.DATABASE_NAME]
         client = candidate_client
         db = candidate_db
         set_repository(MongoMediaRepository(db))
+        print(f"[Database] Connected to MongoDB ({settings.DATABASE_NAME})")
 
         # Initialize indexes
         videos_col = db["videos"]

@@ -45,11 +45,13 @@ class Settings(BaseSettings):
     MIN_FREE_DISK_BYTES: int = 1024 * 1024 * 1024  # 1 GB reserve
     RESERVED_CPU_CORES: int = 1
     FFMPEG_THREADS: Optional[int] = None
+    PROCESSING_CPU_RATIO: float = 0.90
     WHISPER_CPU_RATIO: float = 0.80
 
     # RAM Profile Estimates
     TOTAL_RAM_GB: float = 32.0
     RESERVED_RAM_RATIO: float = 0.10
+    PROCESSING_RAM_RATIO: float = 0.90
     CLOUD_PIPELINE_RAM_RATIO: float = 0.90
     WHISPER_RAM_RATIO: float = 0.30
     FFMPEG_RAM_RATIO: float = 0.30
@@ -74,7 +76,7 @@ class Settings(BaseSettings):
     ENABLE_DRIVE_MOCK: bool = False
 
     model_config = SettingsConfigDict(
-        env_file=".env",
+        env_file=(Path(__file__).resolve().parent.parent / ".env", ".env"),
         env_file_encoding="utf-8",
         extra="ignore",
     )
@@ -131,6 +133,24 @@ class Settings(BaseSettings):
         except Exception:
             total = 1
         return max(1, total - self.RESERVED_CPU_CORES)
+
+    @property
+    def processing_cpu_threads(self) -> int:
+        """Use up to 90% of CPU cores while always leaving at least 1 core (~10%) free."""
+        if self.FFMPEG_THREADS is not None and self.FFMPEG_THREADS > 0:
+            return self.FFMPEG_THREADS
+        try:
+            total = os.cpu_count() or 1
+        except Exception:
+            total = 1
+        if total <= 1:
+            return 1
+        return max(1, min(total - 1, int(total * self.PROCESSING_CPU_RATIO)))
+
+    @property
+    def processing_ram_limit_bytes(self) -> int:
+        """Cap processing RAM at 90% of total host RAM, keeping 10% for other processes."""
+        return max(256 * 1024 * 1024, int(self.total_ram_bytes * self.PROCESSING_RAM_RATIO))
 
     @property
     def whisper_worker_threads(self) -> int:

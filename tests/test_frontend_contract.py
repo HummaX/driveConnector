@@ -31,7 +31,7 @@ class FrontendContractTests(unittest.TestCase):
 
     def test_excluded_features_not_added(self):
         combined = (self.html + "\n" + self.app_js + "\n" + self.ui_js).lower()
-        for forbidden in ("vlc://", "iina://", "mpv://", "infuse://", "master.m3u8", "/api/settings/tmdb", "/enrich", "tmdb-modal"):
+        for forbidden in ("vlc://", "iina://", "mpv://", "infuse://", "master.m3u8", "/api/settings/tmdb", "/enrich", "tmdb-modal", "player-pip-btn", "requestpictureinpicture"):
             self.assertNotIn(forbidden, combined)
 
     def test_library_and_accessible_controls(self):
@@ -43,12 +43,14 @@ class FrontendContractTests(unittest.TestCase):
             'preload="auto"',
             'id="player-buffering-spinner"',
             'id="hud-buffer-badge"',
+            "disablePictureInPicture",
         ):
             self.assertIn(token, self.html)
         for token in (
             "function deleteVideo(",
             "confirm(`Delete",
             "function computeBufferedMetrics(",
+            "function resolutionBadgeHtml(",
             "addEventListener('progress'",
         ):
             self.assertIn(token, self.ui_js)

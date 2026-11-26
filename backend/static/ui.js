@@ -239,6 +239,35 @@ function applyClientFiltersAndRender() {
   renderLibrary();
 }
 
+function inferResolutionTag(v) {
+  if (v && v.resolution_tag) return String(v.resolution_tag);
+  const w = Number((v && v.width) || 0);
+  const h = Number((v && v.height) || 0);
+  if (w > 0 || h > 0) {
+    if (w >= 7600 || h >= 4200) return '8K';
+    if (w >= 3800 || h >= 2000) return '4K';
+    if (w >= 2500 || h >= 1400) return '1440p';
+    if (w >= 1880 || h >= 1000) return '1080p';
+    if (w >= 1240 || h >= 700) return '720p';
+    if (w >= 800 || h >= 460) return '480p';
+    return 'SD';
+  }
+  const name = String((v && v.title) || '');
+  const m = name.match(/(?:^|[\s._\-\[\(])(8k|4k|2160p|1440p|1080p|720p|480p)(?:$|[\s._\-\]\)])/i);
+  if (!m) return '';
+  const tok = m[1].toUpperCase();
+  return tok === '2160P' ? '4K' : tok.replace('P', 'p');
+}
+
+function resolutionBadgeHtml(tag, extraCls = '') {
+  if (!tag) return '';
+  let tone = 'bg-slate-600/80 text-slate-100 border-white/15';
+  if (tag === '8K' || tag === '4K') tone = 'bg-amber-500/85 text-slate-950 border-amber-300/60';
+  else if (tag === '1440p' || tag === '1080p') tone = 'bg-sky-500/85 text-slate-950 border-sky-300/60';
+  else if (tag === '720p') tone = 'bg-emerald-500/85 text-slate-950 border-emerald-300/60';
+  return `<span class="px-1.5 py-0.5 rounded border text-[10px] font-mono font-bold tracking-wide backdrop-blur-md ${tone} ${extraCls}">${escapeHtml(tag)}</span>`;
+}
+
 function renderHeroSpotlight() {
   const hero = document.getElementById('hero-spotlight');
   const pool = state.allItems;
@@ -257,8 +286,9 @@ function renderHeroSpotlight() {
   hero.classList.remove('hidden');
   const art = featured.poster_url || window.dcApi.getPosterUrl(featured.video_id);
   document.getElementById('hero-backdrop').style.backgroundImage = `url('${art}')`;
+  const resTag = inferResolutionTag(featured);
   document.getElementById('hero-title').textContent = featured.title || 'Featured';
-  document.getElementById('hero-badge').textContent = `${featured.status || 'READY'} • ${formatBytes(featured.file_size_bytes)}`;
+  document.getElementById('hero-badge').textContent = `${featured.status || 'READY'} • ${formatBytes(featured.file_size_bytes)}${resTag ? ` • ${resTag}` : ''}`;
 
   document.getElementById('hero-overview').textContent =
     featured.folder_path ? `Folder: ${featured.folder_path}` : 'Instant progressive range streaming from cloud or local storage.';
@@ -420,6 +450,7 @@ function renderLibrary() {
               <h3 class="text-sm font-semibold text-white truncate">${escapeHtml(v.title)}</h3>
               <div class="flex items-center gap-2 text-[11px] text-slate-400 font-mono mt-0.5">
                 <span class="px-1.5 py-0.5 rounded border text-[10px] ${badge.cls}">${badge.text}</span>
+                ${resolutionBadgeHtml(inferResolutionTag(v))}
                 <span>${formatBytes(v.file_size_bytes)}</span>
                 ${dur ? `<span>• ${dur}</span>` : ''}
               </div>
@@ -455,6 +486,7 @@ function renderLibrary() {
             </div>
             ${state.bulkMode ? `<input type="checkbox" ${checked ? 'checked' : ''} onclick="event.stopPropagation();toggleSelectId('${escapeHtml(v.video_id)}')" class="absolute top-2.5 right-2.5 z-10 w-4 h-4 accent-sky-400" />` : ''}
             <span class="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-md border text-[10px] font-bold tracking-wide backdrop-blur-md ${badge.cls}">${badge.text}</span>
+            ${resolutionBadgeHtml(inferResolutionTag(v), `absolute top-2.5 ${state.bulkMode ? 'right-9' : 'right-2.5'}`)}
             ${dur ? `<span class="absolute bottom-2 right-2 px-1.5 py-0.5 rounded bg-black/75 text-[10px] font-mono text-slate-100">${dur}</span>` : ''}
             ${pct > 0 ? `<div class="absolute bottom-0 inset-x-0 h-1 bg-white/15"><div class="h-full bg-accent-fill" style="width:${pct}%"></div></div>` : ''}
           </div>
@@ -820,9 +852,10 @@ async function openPlayer(videoId) {
   clearInterval(state.upNextTimer);
   document.getElementById('up-next-overlay').classList.add('hidden');
 
+  const baseMeta = `${formatBytes(video.file_size_bytes)} • ${video.status || 'READY'} • ${video.source || 'MEDIA'}`;
+  const initTag = inferResolutionTag(video);
   document.getElementById('player-title').textContent = video.title || 'Untitled';
-  document.getElementById('player-meta').textContent =
-    `${formatBytes(video.file_size_bytes)} • ${video.status || 'READY'} • ${video.source || 'MEDIA'}`;
+  document.getElementById('player-meta').textContent = `${baseMeta}${initTag ? ` • ${initTag}` : ''}`;
 
   const dlBtn = document.getElementById('player-download-btn');
   const probeBtn = document.getElementById('player-probe-btn');
@@ -854,6 +887,8 @@ async function openPlayer(videoId) {
 
   const resumePos = Number(video.last_position_seconds || 0);
   vid.onloadedmetadata = () => {
+    const liveTag = inferResolutionTag({ ...video, width: vid.videoWidth, height: vid.videoHeight });
+    if (liveTag) document.getElementById('player-meta').textContent = `${baseMeta} • ${liveTag}`;
     if (resumePos > 5 && (!vid.duration || resumePos < vid.duration - 5)) {
       vid.currentTime = resumePos;
       showToast(`Resumed at ${formatDuration(resumePos)}`, 'info');
@@ -1461,12 +1496,6 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('player-rw-btn').addEventListener('click', () => seekPlayer(Math.max(0, vid.currentTime - 10)));
   document.getElementById('player-ff-btn').addEventListener('click', () => seekPlayer(Math.min(vid.duration || 1e9, vid.currentTime + 10)));
   document.getElementById('player-add-bookmark-btn').addEventListener('click', addBookmark);
-  document.getElementById('player-pip-btn').addEventListener('click', async () => {
-    try {
-      if (document.pictureInPictureElement) await document.exitPictureInPicture();
-      else if (vid.requestPictureInPicture) await vid.requestPictureInPicture();
-    } catch (_) {}
-  });
   document.getElementById('player-speed-select').addEventListener('change', (e) => {
     vid.playbackRate = Number(e.target.value || 1);
     syncCompanionAudio();
