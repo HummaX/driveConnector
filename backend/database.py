@@ -51,6 +51,18 @@ class VideoModel(BaseModel):
     processing_info: Optional[Dict[str, Any]] = None
     last_position_seconds: float = 0.0
     watched: bool = False
+    folder_path: str = ""
+    is_favorite: bool = False
+    watch_later: bool = False
+    tmdb_id: Optional[int] = None
+    media_type: Optional[str] = None
+    release_year: Optional[int] = None
+    overview: Optional[str] = None
+    rating: Optional[float] = None
+    genres: List[str] = Field(default_factory=list)
+    backdrop_url: Optional[str] = None
+    season: Optional[int] = None
+    episode: Optional[int] = None
     created_at: datetime = Field(default_factory=datetime.utcnow)
     updated_at: datetime = Field(default_factory=datetime.utcnow)
 
@@ -90,6 +102,7 @@ class AbstractMediaRepository(ABC):
         file_size_bytes: int,
         poster_url: Optional[str] = None,
         assigned_video_id: Optional[str] = None,
+        folder_path: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Atomically upsert a video from Google Drive."""
         ...
@@ -193,6 +206,7 @@ class InMemoryMediaRepository(AbstractMediaRepository):
         file_size_bytes: int,
         poster_url: Optional[str] = None,
         assigned_video_id: Optional[str] = None,
+        folder_path: Optional[str] = None,
     ) -> Dict[str, Any]:
         async with self._lock:
             now = datetime.utcnow()
@@ -204,6 +218,8 @@ class InMemoryMediaRepository(AbstractMediaRepository):
                 doc["updated_at"] = now
                 if poster_url:
                     doc["poster_url"] = poster_url
+                if folder_path is not None:
+                    doc["folder_path"] = folder_path
                 return dict(doc)
 
             new_vid = assigned_video_id or str(uuid.uuid4())
@@ -215,6 +231,11 @@ class InMemoryMediaRepository(AbstractMediaRepository):
                 "file_size_bytes": file_size_bytes,
                 "status": "REMOTE_ONLY",
                 "duration_seconds": 0.0,
+                "last_position_seconds": 0.0,
+                "watched": False,
+                "folder_path": folder_path or "",
+                "is_favorite": False,
+                "watch_later": False,
                 "poster_url": poster_url,
                 "preview_url": None,
                 "audio_tracks": [],
@@ -341,6 +362,7 @@ class MongoMediaRepository(AbstractMediaRepository):
         file_size_bytes: int,
         poster_url: Optional[str] = None,
         assigned_video_id: Optional[str] = None,
+        folder_path: Optional[str] = None,
     ) -> Dict[str, Any]:
         now = datetime.utcnow()
         video_id = assigned_video_id or str(uuid.uuid4())
@@ -351,6 +373,8 @@ class MongoMediaRepository(AbstractMediaRepository):
         }
         if poster_url:
             set_fields["poster_url"] = poster_url
+        if folder_path is not None:
+            set_fields["folder_path"] = folder_path
 
         set_on_insert: Dict[str, Any] = {
             "video_id": video_id,
@@ -358,6 +382,10 @@ class MongoMediaRepository(AbstractMediaRepository):
             "drive_file_id": drive_file_id,
             "status": "REMOTE_ONLY",
             "duration_seconds": 0.0,
+            "last_position_seconds": 0.0,
+            "watched": False,
+            "is_favorite": False,
+            "watch_later": False,
             "created_at": now,
         }
 
@@ -543,6 +571,7 @@ class SQLiteMediaRepository(AbstractMediaRepository):
         file_size_bytes: int,
         poster_url: Optional[str] = None,
         assigned_video_id: Optional[str] = None,
+        folder_path: Optional[str] = None,
     ) -> Dict[str, Any]:
         now_iso = datetime.utcnow().isoformat()
 
@@ -560,6 +589,8 @@ class SQLiteMediaRepository(AbstractMediaRepository):
                         doc["updated_at"] = now_iso
                         if poster_url:
                             doc["poster_url"] = poster_url
+                        if folder_path is not None:
+                            doc["folder_path"] = folder_path
                         conn.execute(
                             """
                             UPDATE videos
@@ -581,6 +612,9 @@ class SQLiteMediaRepository(AbstractMediaRepository):
                         "duration_seconds": 0.0,
                         "last_position_seconds": 0.0,
                         "watched": False,
+                        "folder_path": folder_path or "",
+                        "is_favorite": False,
+                        "watch_later": False,
                         "poster_url": poster_url,
                         "preview_url": None,
                         "audio_tracks": [],
@@ -875,6 +909,7 @@ async def upsert_drive_video(
     file_size_bytes: int,
     poster_url: Optional[str] = None,
     assigned_video_id: Optional[str] = None,
+    folder_path: Optional[str] = None,
 ) -> Dict[str, Any]:
     repo = get_repository()
     return await repo.upsert_drive_video(
@@ -883,6 +918,7 @@ async def upsert_drive_video(
         file_size_bytes=file_size_bytes,
         poster_url=poster_url,
         assigned_video_id=assigned_video_id,
+        folder_path=folder_path,
     )
 
 

@@ -180,6 +180,151 @@ class DriveConnectorAPI {
     const res = await this.request('/api/sync/status');
     return this._jsonOrThrow(res, 'Failed to fetch sync status');
   }
+
+  uploadFile(file, folderPath = '', onProgress = null) {
+    return new Promise((resolve, reject) => {
+      const form = new FormData();
+      form.append('file', file);
+      form.append('folder_path', folderPath || '');
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', `${this.baseUrl}/api/media/upload`);
+      if (this.token) xhr.setRequestHeader('Authorization', `Bearer ${this.token}`);
+      let lastTime = performance.now();
+      let lastLoaded = 0;
+      xhr.upload.onprogress = (ev) => {
+        if (!ev.lengthComputable || !onProgress) return;
+        const now = performance.now();
+        const dt = (now - lastTime) / 1000;
+        const bps = dt > 0.15 ? (ev.loaded - lastLoaded) / dt : 0;
+        if (dt > 0.15) { lastTime = now; lastLoaded = ev.loaded; }
+        onProgress({ loaded: ev.loaded, total: ev.total, speedBps: bps });
+      };
+      xhr.onload = () => {
+        try {
+          const data = JSON.parse(xhr.responseText || '{}');
+          if (xhr.status >= 200 && xhr.status < 300) resolve(data);
+          else reject(new Error(data.detail || 'Upload failed'));
+        } catch (err) {
+          reject(err);
+        }
+      };
+      xhr.onerror = () => reject(new Error('Network error during upload'));
+      xhr.send(form);
+    });
+  }
+
+  async setMediaFlags(videoId, flags) {
+    const res = await this.request(`/api/media/${encodeURIComponent(videoId)}/flags`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(flags),
+    });
+    return this._jsonOrThrow(res, 'Failed to update media flags');
+  }
+
+  async bulkAction(action, videoIds) {
+    const res = await this.request('/api/media/bulk', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action, video_ids: videoIds }),
+    });
+    return this._jsonOrThrow(res, 'Bulk action failed');
+  }
+
+  async clearCloudCache() {
+    const res = await this.request('/api/media/clear-cache', { method: 'POST' });
+    return this._jsonOrThrow(res, 'Failed to clear cloud cache');
+  }
+
+  async enrichVideo(videoId) {
+    const res = await this.request(`/api/media/${encodeURIComponent(videoId)}/enrich`, { method: 'POST' });
+    return this._jsonOrThrow(res, 'Failed to enrich video');
+  }
+
+  async enrichAll() {
+    const res = await this.request('/api/media/enrich-all', { method: 'POST' });
+    return this._jsonOrThrow(res, 'Failed to enrich library');
+  }
+
+  async getFolders() {
+    const res = await this.request('/api/media/folders');
+    return this._jsonOrThrow(res, 'Failed to load folders');
+  }
+
+  async getPlaylists() {
+    const res = await this.request('/api/playlists');
+    return this._jsonOrThrow(res, 'Failed to load playlists');
+  }
+
+  async createPlaylist(name, videoIds = []) {
+    const res = await this.request('/api/playlists', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name, video_ids: videoIds }),
+    });
+    return this._jsonOrThrow(res, 'Failed to create playlist');
+  }
+
+  async deletePlaylist(playlistId) {
+    const res = await this.request(`/api/playlists/${encodeURIComponent(playlistId)}`, { method: 'DELETE' });
+    return this._jsonOrThrow(res, 'Failed to delete playlist');
+  }
+
+  async updatePlaylistItems(playlistId, videoIds, mode = 'add') {
+    const res = await this.request(`/api/playlists/${encodeURIComponent(playlistId)}/items`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ video_ids: videoIds, mode }),
+    });
+    return this._jsonOrThrow(res, 'Failed to update playlist');
+  }
+
+  async getTmdbConfig() {
+    const res = await this.request('/api/settings/tmdb');
+    return this._jsonOrThrow(res, 'Failed to load TMDB config');
+  }
+
+  async saveTmdbConfig(apiKey = null, clear = false) {
+    const res = await this.request('/api/settings/tmdb', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ api_key: apiKey, clear }),
+    });
+    return this._jsonOrThrow(res, 'Failed to save TMDB config');
+  }
+
+  async getSyncFolders() {
+    const res = await this.request('/api/sync/folders');
+    return this._jsonOrThrow(res, 'Failed to fetch Drive folders');
+  }
+
+  async addSyncFolder(name, folderId) {
+    const res = await this.request('/api/sync/folders', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name, folder_id: folderId }),
+    });
+    return this._jsonOrThrow(res, 'Failed to add Drive folder');
+  }
+
+  async removeSyncFolder(entryId) {
+    const res = await this.request(`/api/sync/folders/${encodeURIComponent(entryId)}`, { method: 'DELETE' });
+    return this._jsonOrThrow(res, 'Failed to remove Drive folder');
+  }
+
+  async setSyncSchedule(intervalMinutes) {
+    const res = await this.request('/api/sync/schedule', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ interval_minutes: intervalMinutes }),
+    });
+    return this._jsonOrThrow(res, 'Failed to save sync schedule');
+  }
+
+  async getStorageBreakdown() {
+    const res = await this.request('/api/health/storage-breakdown');
+    return this._jsonOrThrow(res, 'Failed to load storage breakdown');
+  }
 }
 
 window.dcApi = new DriveConnectorAPI();

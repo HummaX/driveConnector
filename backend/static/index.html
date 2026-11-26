@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en" class="dark">
+<html lang="en" class="dark" data-theme="cyan">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -24,26 +24,74 @@
   <style>
     :root {
       color-scheme: dark;
+      --accent: #38bdf8;
+      --accent-solid: #0ea5e9;
+      --accent-text: #020617;
+      --glow-1: rgba(14, 165, 233, 0.16);
+      --glow-2: rgba(99, 102, 241, 0.12);
+      --bg-base: #07090f;
+    }
+    html[data-theme="crimson"] {
+      --accent: #fb7185;
+      --accent-solid: #e11d48;
+      --accent-text: #ffffff;
+      --glow-1: rgba(225, 29, 72, 0.18);
+      --glow-2: rgba(168, 85, 247, 0.10);
+      --bg-base: #08070b;
+    }
+    html[data-theme="amoled"] {
+      --accent: #e2e8f0;
+      --accent-solid: #f8fafc;
+      --accent-text: #020617;
+      --glow-1: rgba(255, 255, 255, 0.05);
+      --glow-2: rgba(148, 163, 184, 0.04);
+      --bg-base: #000000;
+    }
+    html[data-theme="emerald"] {
+      --accent: #34d399;
+      --accent-solid: #10b981;
+      --accent-text: #022c22;
+      --glow-1: rgba(16, 185, 129, 0.16);
+      --glow-2: rgba(14, 165, 233, 0.10);
+      --bg-base: #050a09;
     }
     body {
-      background-color: #07090f;
+      background-color: var(--bg-base);
       background-image:
-        radial-gradient(ellipse 70% 45% at 15% -10%, rgba(14, 165, 233, 0.14), transparent 70%),
-        radial-gradient(ellipse 60% 40% at 85% 0%, rgba(99, 102, 241, 0.12), transparent 70%);
+        radial-gradient(ellipse 70% 45% at 15% -10%, var(--glow-1), transparent 70%),
+        radial-gradient(ellipse 60% 40% at 85% 0%, var(--glow-2), transparent 70%);
       color: #f1f5f9;
       font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     }
+    .btn-accent { background-color: var(--accent-solid); color: var(--accent-text); }
+    .btn-accent:hover { filter: brightness(1.1); }
+    .text-accent { color: var(--accent); }
+    .bg-accent-fill { background-color: var(--accent); }
     ::-webkit-scrollbar { width: 8px; height: 8px; }
-    ::-webkit-scrollbar-track { background: #07090f; }
+    ::-webkit-scrollbar-track { background: var(--bg-base); }
     ::-webkit-scrollbar-thumb { background: #1e293b; border-radius: 9999px; }
     ::-webkit-scrollbar-thumb:hover { background: #334155; }
     .cinema-card:hover .card-poster { transform: scale(1.04); }
     .cinema-card:hover .card-overlay { opacity: 1; }
     .no-scrollbar::-webkit-scrollbar { display: none; }
     .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    #cinema-viewport.hud-hidden #cinema-hud { opacity: 0; pointer-events: none; }
+    #cinema-viewport:hover #cinema-hud { opacity: 1; pointer-events: auto; }
   </style>
 </head>
-<body class="min-h-screen flex flex-col selection:bg-sky-500 selection:text-white">
+<body class="min-h-screen flex flex-col pb-16 sm:pb-0 selection:bg-sky-500 selection:text-white">
+
+  <!-- Full-Window Drag & Drop Upload Overlay -->
+  <div id="dropzone-overlay" class="hidden fixed inset-0 z-[70] bg-black/80 backdrop-blur-md border-4 border-dashed border-sky-400/70 flex flex-col items-center justify-center gap-3 pointer-events-none">
+    <div class="w-16 h-16 rounded-2xl bg-sky-500/20 border border-sky-400/40 flex items-center justify-center text-sky-300">
+      <i data-lucide="upload-cloud" class="w-8 h-8"></i>
+    </div>
+    <p class="text-lg font-bold text-white">Drop video files to upload</p>
+    <p class="text-xs text-slate-300">MP4, MKV, WebM, MOV, AVI, TS — streamed straight to your library</p>
+  </div>
+
+  <!-- Hidden File Upload Picker -->
+  <input id="upload-file-input" type="file" multiple accept=".mp4,.mkv,.webm,.mov,.avi,.m4v,.ts,video/*" class="hidden" />
 
   <!-- Sticky Top Navigation & Telemetry -->
   <header class="sticky top-0 z-40 border-b border-white/10 bg-[#07090f]/80 backdrop-blur-xl">
@@ -57,40 +105,50 @@
           </span>
           <span class="text-slate-600">|</span>
           <span id="health-db-badge" class="px-1.5 py-0.5 rounded bg-white/5 text-slate-300 border border-white/10">DB: --</span>
-          <span id="health-storage-text" class="hidden sm:inline">Storage: --</span>
+          <button id="health-storage-btn" type="button" title="View storage analytics &amp; cache" class="hidden sm:inline-flex items-center gap-1 hover:text-white transition">
+            <i data-lucide="hard-drive" class="w-3 h-3"></i>
+            <span id="health-storage-text">Storage: --</span>
+          </button>
         </div>
         <div class="flex items-center gap-3">
           <span id="health-cpu-text">CPU: --</span>
           <span id="health-ram-text">RAM: --</span>
           <span id="health-uptime-text" class="hidden md:inline">Uptime: --</span>
+          <select id="theme-select" aria-label="Theme accent" class="bg-white/5 border border-white/10 rounded px-1.5 py-0.5 text-[10px] text-slate-300 focus:outline-none">
+            <option value="cyan" class="bg-slate-900">Obsidian Cyan</option>
+            <option value="crimson" class="bg-slate-900">Netflix Crimson</option>
+            <option value="amoled" class="bg-slate-900">AMOLED Black</option>
+            <option value="emerald" class="bg-slate-900">Emerald Studio</option>
+          </select>
         </div>
       </div>
 
       <!-- Main Navbar -->
       <div class="py-3 flex flex-wrap items-center justify-between gap-3">
         <div class="flex items-center gap-3">
-          <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-sky-500/20 to-indigo-500/20 border border-sky-400/30 flex items-center justify-center shadow-lg shadow-sky-500/10">
+          <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-sky-500/20 to-indigo-500/20 border border-white/15 flex items-center justify-center shadow-lg">
             <img src="/static/favicon.svg" alt="driveConnector" class="w-5 h-5" />
           </div>
           <div>
             <div class="flex items-center gap-2">
               <span class="text-base font-bold tracking-tight text-white">driveConnector</span>
-              <span class="text-[10px] font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded-md bg-sky-500/15 text-sky-300 border border-sky-400/20">Cinema</span>
+              <span class="text-[10px] font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded-md bg-white/10 text-accent border border-white/10">Cinema</span>
             </div>
-            <p class="text-[11px] text-slate-400 hidden sm:block">Zero-Download Cloud &amp; Local Range Streamer</p>
+            <p class="text-[11px] text-slate-400 hidden sm:block">Cloud &amp; Local Range Streamer</p>
           </div>
         </div>
 
-        <!-- Search Input -->
-        <div class="flex-1 max-w-md min-w-[200px] relative">
+        <!-- Search Input + Ctrl+K Hint -->
+        <div class="flex-1 max-w-md min-w-[180px] relative">
           <i data-lucide="search" class="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"></i>
           <input
             id="search-input"
             type="text"
             aria-label="Search media library"
-            placeholder="Search videos... (press /)"
-            class="w-full pl-9 pr-9 py-2 rounded-xl bg-white/5 border border-white/10 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-sky-400/60 focus:bg-white/[0.07] transition"
+            placeholder="Search library... (/ or Ctrl+K)"
+            class="w-full pl-9 pr-16 py-2 rounded-xl bg-white/5 border border-white/10 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-sky-400/60 focus:bg-white/[0.07] transition"
           />
+          <button id="cmd-palette-trigger" type="button" title="Command Palette (Ctrl+K)" class="hidden sm:inline-block absolute right-8 top-1/2 -translate-y-1/2 px-1.5 py-0.5 rounded bg-white/10 text-[10px] font-mono text-slate-400 hover:text-white">Ctrl+K</button>
           <button
             id="search-clear-btn"
             type="button"
@@ -102,39 +160,29 @@
         </div>
 
         <!-- Quick Actions -->
-        <div class="flex items-center gap-2">
-          <button
-            id="open-sync-btn"
-            type="button"
-            class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-sky-500 hover:bg-sky-400 text-slate-950 transition shadow-lg shadow-sky-500/20"
-          >
+        <div class="hidden sm:flex items-center gap-1.5">
+          <button id="open-sync-btn" type="button" class="btn-accent inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold transition shadow-lg">
             <i data-lucide="cloud" class="w-3.5 h-3.5"></i>
             <span>Drive Sync</span>
           </button>
-          <button
-            id="open-url-btn"
-            type="button"
-            class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium bg-white/5 hover:bg-white/10 text-slate-200 border border-white/10 transition"
-          >
+          <button id="open-upload-btn" type="button" class="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl text-xs font-medium bg-white/5 hover:bg-white/10 text-slate-200 border border-white/10 transition">
+            <i data-lucide="upload" class="w-3.5 h-3.5"></i>
+            <span class="hidden md:inline">Upload</span>
+          </button>
+          <button id="open-url-btn" type="button" class="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl text-xs font-medium bg-white/5 hover:bg-white/10 text-slate-200 border border-white/10 transition">
             <i data-lucide="link" class="w-3.5 h-3.5"></i>
-            <span class="hidden sm:inline">Add URL</span>
+            <span class="hidden lg:inline">Add URL</span>
           </button>
-          <button
-            id="scan-local-btn"
-            type="button"
-            class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium bg-white/5 hover:bg-white/10 text-slate-200 border border-white/10 transition"
-          >
+          <button id="scan-local-btn" type="button" class="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl text-xs font-medium bg-white/5 hover:bg-white/10 text-slate-200 border border-white/10 transition">
             <i data-lucide="folder-search" class="w-3.5 h-3.5"></i>
-            <span class="hidden sm:inline">Scan Local</span>
+            <span class="hidden lg:inline">Scan</span>
           </button>
-          <button
-            id="open-transfers-btn"
-            type="button"
-            aria-label="Open active transfers"
-            class="relative inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium bg-white/5 hover:bg-white/10 text-slate-200 border border-white/10 transition"
-          >
+          <button id="open-tmdb-btn" type="button" title="TMDB Metadata &amp; Artwork" class="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl text-xs font-medium bg-white/5 hover:bg-white/10 text-slate-200 border border-white/10 transition">
+            <i data-lucide="sparkles" class="w-3.5 h-3.5"></i>
+            <span class="hidden xl:inline">Artwork</span>
+          </button>
+          <button id="open-transfers-btn" type="button" aria-label="Open active transfers" class="relative inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl text-xs font-medium bg-white/5 hover:bg-white/10 text-slate-200 border border-white/10 transition">
             <i data-lucide="activity" class="w-3.5 h-3.5"></i>
-            <span class="hidden md:inline">Transfers</span>
             <span id="transfers-badge" class="hidden px-1.5 py-0.5 text-[10px] font-bold rounded-full bg-amber-500 text-slate-950">0</span>
           </button>
         </div>
@@ -143,44 +191,94 @@
   </header>
 
   <!-- Main Content -->
-  <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-8">
+  <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-7">
+
+    <!-- Hero Spotlight Banner -->
+    <section id="hero-spotlight" class="hidden relative rounded-3xl overflow-hidden border border-white/15 bg-slate-900/70 shadow-2xl">
+      <div id="hero-backdrop" class="absolute inset-0 bg-cover bg-center opacity-35 scale-105 blur-[2px]"></div>
+      <div class="absolute inset-0 bg-gradient-to-r from-[#07090f] via-[#07090f]/85 to-transparent"></div>
+      <div class="relative z-10 p-6 sm:p-8 flex flex-col md:flex-row md:items-end justify-between gap-6 min-h-[220px]">
+        <div class="max-w-2xl space-y-3">
+          <div class="flex flex-wrap items-center gap-2 text-[11px] font-mono">
+            <span class="px-2 py-0.5 rounded-md bg-white/10 text-accent font-semibold uppercase">Spotlight</span>
+            <span id="hero-badge" class="px-2 py-0.5 rounded-md bg-white/10 text-slate-200">MEDIA</span>
+            <span id="hero-year" class="hidden text-slate-300"></span>
+            <span id="hero-rating" class="hidden text-amber-300 font-semibold"></span>
+          </div>
+          <h2 id="hero-title" class="text-2xl sm:text-3xl font-extrabold text-white tracking-tight line-clamp-2">Featured Title</h2>
+          <p id="hero-overview" class="text-xs sm:text-sm text-slate-300 line-clamp-2 leading-relaxed"></p>
+          <div id="hero-genres" class="flex flex-wrap gap-1.5"></div>
+          <div class="flex flex-wrap items-center gap-2.5 pt-1">
+            <button id="hero-play-btn" type="button" class="btn-accent inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-bold shadow-lg transition">
+              <i data-lucide="play" class="w-4 h-4"></i>
+              <span id="hero-play-label">Play Now</span>
+            </button>
+            <button id="hero-fav-btn" type="button" class="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs font-medium bg-white/10 hover:bg-white/15 text-white border border-white/10 transition">
+              <i data-lucide="heart" class="w-3.5 h-3.5"></i>
+              <span>Favorite</span>
+            </button>
+            <button id="hero-enrich-btn" type="button" class="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs font-medium bg-white/10 hover:bg-white/15 text-white border border-white/10 transition">
+              <i data-lucide="sparkles" class="w-3.5 h-3.5"></i>
+              <span>Fetch Info</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
 
     <!-- Continue Watching Rail -->
     <section id="continue-section" class="hidden space-y-3">
       <div class="flex items-center justify-between">
-        <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-300 flex items-center gap-2">
-          <i data-lucide="play-circle" class="w-4 h-4 text-sky-400"></i>
+        <h2 class="text-xs font-semibold uppercase tracking-wider text-slate-300 flex items-center gap-2">
+          <i data-lucide="play-circle" class="w-4 h-4 text-accent"></i>
           <span>Continue Watching</span>
         </h2>
       </div>
       <div id="continue-rail" class="flex gap-4 overflow-x-auto pb-2 no-scrollbar"></div>
     </section>
 
+    <!-- Playlists Bar -->
+    <section id="playlists-section" class="flex flex-wrap items-center gap-2">
+      <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mr-1">Playlists:</span>
+      <div id="playlists-bar" class="flex flex-wrap items-center gap-1.5"></div>
+      <button id="new-playlist-btn" type="button" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium bg-white/5 hover:bg-white/10 text-slate-300 border border-white/10 transition">
+        <i data-lucide="plus" class="w-3 h-3"></i>
+        <span>New Playlist</span>
+      </button>
+    </section>
+
     <!-- Library Toolbar -->
     <section class="space-y-4">
       <div class="flex flex-wrap items-center justify-between gap-3">
-        <div class="flex items-center gap-3">
+        <div class="flex flex-wrap items-center gap-3">
           <h1 id="library-heading" class="text-xl font-bold text-white tracking-tight">Media Library</h1>
           <span id="library-count-badge" class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-white/5 text-slate-300 border border-white/10">0 items</span>
+          <div id="folder-breadcrumbs" class="hidden flex items-center gap-1 text-xs text-slate-400 font-mono"></div>
         </div>
 
         <div class="flex flex-wrap items-center gap-2">
-          <!-- Status Filter Pills -->
-          <div class="inline-flex items-center p-1 rounded-xl bg-white/5 border border-white/10">
-            <button type="button" data-filter="" class="filter-pill px-3 py-1 rounded-lg text-xs font-medium bg-sky-500/20 text-sky-300 transition">All</button>
-            <button type="button" data-filter="REMOTE_ONLY" class="filter-pill px-3 py-1 rounded-lg text-xs font-medium text-slate-400 hover:text-white transition">Cloud</button>
-            <button type="button" data-filter="LOCAL_READY" class="filter-pill px-3 py-1 rounded-lg text-xs font-medium text-slate-400 hover:text-white transition">Local</button>
-            <button type="button" data-filter="DOWNLOADING" class="filter-pill px-3 py-1 rounded-lg text-xs font-medium text-slate-400 hover:text-white transition">Active</button>
+          <!-- Status & Collection Filter Pills -->
+          <div class="inline-flex flex-wrap items-center p-1 rounded-xl bg-white/5 border border-white/10">
+            <button type="button" data-filter="all" class="filter-pill px-2.5 py-1 rounded-lg text-xs font-semibold bg-white/10 text-white transition">All</button>
+            <button type="button" data-filter="favorites" class="filter-pill px-2.5 py-1 rounded-lg text-xs font-medium text-slate-400 hover:text-white transition">Favorites</button>
+            <button type="button" data-filter="watch_later" class="filter-pill px-2.5 py-1 rounded-lg text-xs font-medium text-slate-400 hover:text-white transition">Watch Later</button>
+            <button type="button" data-filter="unwatched" class="filter-pill px-2.5 py-1 rounded-lg text-xs font-medium text-slate-400 hover:text-white transition">Unwatched</button>
+            <button type="button" data-filter="REMOTE_ONLY" class="filter-pill px-2.5 py-1 rounded-lg text-xs font-medium text-slate-400 hover:text-white transition">Cloud</button>
+            <button type="button" data-filter="LOCAL_READY" class="filter-pill px-2.5 py-1 rounded-lg text-xs font-medium text-slate-400 hover:text-white transition">Local</button>
           </div>
 
-          <!-- Sort Select -->
-          <select id="sort-select" aria-label="Sort media" class="px-3 py-1.5 rounded-xl bg-white/5 border border-white/10 text-xs text-slate-200 focus:outline-none focus:border-sky-400/60">
-            <option value="newest" class="bg-slate-900">Newest First</option>
+          <select id="sort-select" aria-label="Sort media" class="px-2.5 py-1.5 rounded-xl bg-white/5 border border-white/10 text-xs text-slate-200 focus:outline-none">
+            <option value="newest" class="bg-slate-900">Newest</option>
             <option value="title" class="bg-slate-900">Title A–Z</option>
-            <option value="largest" class="bg-slate-900">Largest Size</option>
+            <option value="largest" class="bg-slate-900">Largest</option>
+            <option value="rating" class="bg-slate-900">Top Rated</option>
           </select>
 
-          <!-- View Toggle -->
+          <button id="bulk-toggle-btn" type="button" aria-pressed="false" class="px-2.5 py-1.5 rounded-xl text-xs font-medium bg-white/5 hover:bg-white/10 text-slate-300 border border-white/10 transition">
+            Select
+          </button>
+
+          <!-- View Mode Toggle: Grid / List / Folders -->
           <div class="inline-flex items-center p-1 rounded-xl bg-white/5 border border-white/10">
             <button id="view-grid-btn" type="button" aria-label="Grid view" aria-pressed="true" class="p-1.5 rounded-lg bg-white/10 text-white transition">
               <i data-lucide="layout-grid" class="w-3.5 h-3.5"></i>
@@ -188,30 +286,32 @@
             <button id="view-list-btn" type="button" aria-label="List view" aria-pressed="false" class="p-1.5 rounded-lg text-slate-400 hover:text-white transition">
               <i data-lucide="list" class="w-3.5 h-3.5"></i>
             </button>
+            <button id="view-folders-btn" type="button" aria-label="Folder view" aria-pressed="false" class="p-1.5 rounded-lg text-slate-400 hover:text-white transition">
+              <i data-lucide="folder" class="w-3.5 h-3.5"></i>
+            </button>
           </div>
         </div>
       </div>
 
       <!-- Empty State -->
       <div id="empty-state" class="hidden rounded-2xl border border-dashed border-white/15 bg-white/[0.02] p-12 text-center space-y-4">
-        <div class="w-14 h-14 mx-auto rounded-2xl bg-sky-500/10 border border-sky-400/20 flex items-center justify-center text-sky-400">
+        <div class="w-14 h-14 mx-auto rounded-2xl bg-white/5 border border-white/10 flex items-center justify-center text-accent">
           <i data-lucide="film" class="w-7 h-7"></i>
         </div>
         <div class="space-y-1 max-w-md mx-auto">
-          <h3 class="text-base font-semibold text-white">Your library is empty</h3>
+          <h3 class="text-base font-semibold text-white">No matching media found</h3>
           <p class="text-xs text-slate-400 leading-relaxed">
-            Connect a Google Drive folder for zero-download instant streaming, ingest a direct video URL, or scan your local storage directory.
+            Connect Google Drive folders, drop video files anywhere to upload, ingest a direct URL, or scan local storage.
           </p>
         </div>
         <div class="flex flex-wrap items-center justify-center gap-2 pt-2">
-          <button id="empty-sync-btn" type="button" class="px-4 py-2 rounded-xl text-xs font-semibold bg-sky-500 hover:bg-sky-400 text-slate-950 transition">
-            Connect Google Drive
-          </button>
-          <button id="empty-scan-btn" type="button" class="px-4 py-2 rounded-xl text-xs font-medium bg-white/5 hover:bg-white/10 text-slate-200 border border-white/10 transition">
-            Scan Local Folder
-          </button>
+          <button id="empty-sync-btn" type="button" class="btn-accent px-4 py-2 rounded-xl text-xs font-semibold transition">Connect Google Drive</button>
+          <button id="empty-scan-btn" type="button" class="px-4 py-2 rounded-xl text-xs font-medium bg-white/5 hover:bg-white/10 text-slate-200 border border-white/10 transition">Scan Local Folder</button>
         </div>
       </div>
+
+      <!-- Folders Grid -->
+      <div id="folders-grid" class="hidden grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4"></div>
 
       <!-- Media Container -->
       <div id="media-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5"></div>
@@ -227,19 +327,33 @@
     </section>
   </main>
 
+  <!-- Bulk Action Floating Bar -->
+  <div id="bulk-action-bar" class="hidden fixed bottom-16 sm:bottom-4 left-1/2 -translate-x-1/2 z-40 px-4 py-2.5 rounded-2xl bg-[#0d1424]/95 backdrop-blur-xl border border-white/20 shadow-2xl flex flex-wrap items-center gap-2 text-xs">
+    <span id="bulk-count-label" class="font-semibold text-white mr-1">0 selected</span>
+    <button id="bulk-fav-btn" type="button" class="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/15 text-slate-100">Favorite</button>
+    <button id="bulk-wl-btn" type="button" class="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/15 text-slate-100">Watch Later</button>
+    <button id="bulk-dl-btn" type="button" class="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/15 text-slate-100">Download</button>
+    <button id="bulk-pl-btn" type="button" class="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/15 text-slate-100">+ Playlist</button>
+    <button id="bulk-del-btn" type="button" class="px-2.5 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 text-rose-300">Delete</button>
+    <button id="bulk-clear-btn" type="button" class="px-2 py-1 rounded-lg text-slate-400 hover:text-white">Cancel</button>
+  </div>
+
   <!-- ==================== Cinema Video Player Modal ==================== -->
-  <div id="player-modal" class="hidden fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-3 sm:p-6">
-    <div class="w-full max-w-5xl rounded-2xl bg-[#0c101b] border border-white/15 shadow-2xl overflow-hidden flex flex-col max-h-[95vh]">
+  <div id="player-modal" class="hidden fixed inset-0 z-50 bg-black/90 backdrop-blur-md flex items-center justify-center p-2 sm:p-5">
+    <div class="w-full max-w-5xl rounded-2xl bg-[#0c101b] border border-white/15 shadow-2xl overflow-hidden flex flex-col max-h-[96vh]">
       <!-- Modal Header -->
-      <div class="px-5 py-3.5 border-b border-white/10 flex items-center justify-between gap-4">
+      <div class="px-5 py-3 border-b border-white/10 flex items-center justify-between gap-4">
         <div class="min-w-0">
           <h2 id="player-title" class="text-sm sm:text-base font-semibold text-white truncate">Video Title</h2>
           <p id="player-meta" class="text-[11px] text-slate-400 font-mono truncate">--</p>
         </div>
-        <div class="flex items-center gap-2 shrink-0">
+        <div class="flex items-center gap-1.5 shrink-0">
           <button id="player-download-btn" type="button" class="hidden inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-white/5 hover:bg-white/10 text-slate-200 border border-white/10 transition">
             <i data-lucide="download" class="w-3.5 h-3.5"></i>
             <span>Save Local</span>
+          </button>
+          <button id="player-mini-btn" type="button" title="Minimize to mini-player" class="p-2 rounded-lg bg-white/5 hover:bg-white/10 text-slate-300 border border-white/10 transition">
+            <i data-lucide="minimize-2" class="w-4 h-4"></i>
           </button>
           <button id="player-pip-btn" type="button" title="Picture in Picture" class="p-2 rounded-lg bg-white/5 hover:bg-white/10 text-slate-300 border border-white/10 transition">
             <i data-lucide="picture-in-picture-2" class="w-4 h-4"></i>
@@ -250,29 +364,70 @@
         </div>
       </div>
 
-      <!-- Video Viewport -->
-      <div class="relative bg-black aspect-video w-full flex items-center justify-center group">
-        <video id="cinema-video" class="w-full h-full object-contain" controls playsinline preload="metadata"></video>
+      <!-- Custom Cinema Viewport + Auto-Hiding HUD -->
+      <div id="cinema-viewport" class="relative bg-black aspect-video w-full flex items-center justify-center overflow-hidden select-none">
+        <div id="cinema-video-slot" class="w-full h-full flex items-center justify-center">
+          <video id="cinema-video" class="w-full h-full object-contain" playsinline preload="metadata"></video>
+        </div>
         <audio id="player-companion-audio" class="hidden" preload="none"></audio>
 
+        <!-- Double-Click Left/Right Skip Indicator -->
+        <div id="player-skip-indicator" class="hidden pointer-events-none absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 px-4 py-2 rounded-full bg-black/75 border border-white/20 text-sm font-mono font-bold text-white"></div>
+
+        <!-- Stats for Nerds Overlay -->
+        <div id="stats-nerds-panel" class="hidden absolute top-3 left-3 z-20 p-3 rounded-xl bg-black/80 backdrop-blur-md border border-white/15 text-[11px] font-mono text-slate-200 space-y-1 min-w-[220px]"></div>
+
+        <!-- Up Next Auto-Play Overlay -->
+        <div id="up-next-overlay" class="hidden absolute bottom-16 right-4 z-20 w-72 p-3 rounded-2xl bg-[#0b101b]/95 backdrop-blur-xl border border-white/20 shadow-2xl space-y-2">
+          <div class="flex items-center justify-between text-[11px] font-mono text-accent">
+            <span id="up-next-countdown">Up Next in 10s</span>
+            <button id="up-next-cancel-btn" type="button" class="text-slate-400 hover:text-white">Cancel</button>
+          </div>
+          <p id="up-next-title" class="text-xs font-semibold text-white truncate">--</p>
+          <button id="up-next-play-btn" type="button" class="btn-accent w-full py-1.5 rounded-lg text-xs font-semibold">Play Next Now</button>
+        </div>
+
         <!-- WebVTT Hover Thumbnail Preview -->
-        <div id="vtt-hover-preview" class="hidden pointer-events-none absolute bottom-14 left-1/2 -translate-x-1/2 rounded-lg border border-white/25 bg-black/90 shadow-2xl overflow-hidden">
+        <div id="vtt-hover-preview" class="hidden pointer-events-none absolute bottom-16 left-1/2 -translate-x-1/2 z-30 rounded-lg border border-white/25 bg-black/90 shadow-2xl overflow-hidden">
           <div id="vtt-sprite-box" class="w-[160px] h-[90px] bg-no-repeat"></div>
           <div id="vtt-time-label" class="text-[10px] font-mono text-center py-0.5 text-slate-200 bg-black/80">00:00</div>
         </div>
+
+        <!-- Custom Auto-Hiding Cinema HUD -->
+        <div id="cinema-hud" class="absolute inset-x-0 bottom-0 z-20 bg-gradient-to-t from-black/95 via-black/70 to-transparent px-4 pt-8 pb-3 space-y-2 transition-opacity duration-200">
+          <!-- Custom Seekbar with Buffered & Played Progress -->
+          <div id="scrub-bar-wrap" class="relative h-2 rounded-full bg-white/20 cursor-pointer overflow-hidden group/bar hover:h-2.5 transition-all">
+            <div id="hud-buffered-fill" class="absolute inset-y-0 left-0 bg-white/30 w-0 pointer-events-none"></div>
+            <div id="scrub-progress-fill" class="relative h-full bg-accent-fill w-0 pointer-events-none"></div>
+          </div>
+
+          <div class="flex items-center justify-between gap-2 text-xs text-white">
+            <div class="flex items-center gap-2">
+              <button id="hud-play-btn" type="button" aria-label="Play or pause" class="p-1.5 rounded-lg hover:bg-white/15">
+                <i id="hud-play-icon" data-lucide="play" class="w-4 h-4"></i>
+              </button>
+              <button id="player-rw-btn" type="button" class="px-2 py-1 rounded bg-white/10 hover:bg-white/20 font-mono text-[11px]">-10s</button>
+              <button id="player-ff-btn" type="button" class="px-2 py-1 rounded bg-white/10 hover:bg-white/20 font-mono text-[11px]">+10s</button>
+              <button id="hud-mute-btn" type="button" aria-label="Mute toggle" class="p-1.5 rounded-lg hover:bg-white/15">
+                <i data-lucide="volume-2" class="w-4 h-4"></i>
+              </button>
+              <input id="hud-volume-slider" type="range" min="0" max="1" step="0.05" value="1" aria-label="Volume" class="w-16 sm:w-20 accent-sky-400 cursor-pointer" />
+              <span id="hud-time-text" class="text-[11px] font-mono text-slate-300 ml-1">0:00 / 0:00</span>
+            </div>
+            <div class="flex items-center gap-1.5">
+              <button id="hud-stats-btn" type="button" title="Stats for Nerds" class="px-2 py-1 rounded bg-white/10 hover:bg-white/20 text-[11px] font-mono">Stats</button>
+              <button id="hud-fullscreen-btn" type="button" aria-label="Fullscreen" class="p-1.5 rounded-lg hover:bg-white/15">
+                <i data-lucide="maximize" class="w-4 h-4"></i>
+              </button>
+            </div>
+          </div>
+        </div>
       </div>
 
-      <!-- Custom Seekbar Hover Trigger + Controls Bar -->
-      <div class="px-5 py-3 bg-[#090c14] border-t border-white/10 space-y-3 overflow-y-auto">
-        <!-- Scrub Preview Track -->
-        <div id="scrub-bar-wrap" class="hidden relative h-2 rounded-full bg-white/10 cursor-pointer overflow-hidden">
-          <div id="scrub-progress-fill" class="h-full bg-sky-500 w-0 pointer-events-none"></div>
-        </div>
-
-        <div class="flex flex-wrap items-center justify-between gap-3">
+      <!-- Lower Track, Speed & Bookmark Controls -->
+      <div class="px-5 py-3 bg-[#090c14] border-t border-white/10 space-y-2.5 overflow-y-auto">
+        <div class="flex flex-wrap items-center justify-between gap-2">
           <div class="flex flex-wrap items-center gap-2">
-            <button id="player-rw-btn" type="button" class="px-2.5 py-1 rounded-lg text-xs font-mono bg-white/5 hover:bg-white/10 text-slate-200 border border-white/10">-10s</button>
-            <button id="player-ff-btn" type="button" class="px-2.5 py-1 rounded-lg text-xs font-mono bg-white/5 hover:bg-white/10 text-slate-200 border border-white/10">+10s</button>
             <select id="player-speed-select" aria-label="Playback speed" class="px-2.5 py-1 rounded-lg text-xs bg-white/5 border border-white/10 text-slate-200">
               <option value="0.5" class="bg-slate-900">0.5x</option>
               <option value="0.75" class="bg-slate-900">0.75x</option>
@@ -297,82 +452,167 @@
               <span>Scan Tracks</span>
             </button>
           </div>
-
-          <div class="flex items-center gap-2">
-            <button id="player-add-bookmark-btn" type="button" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-400/20 transition">
-              <i data-lucide="bookmark-plus" class="w-3.5 h-3.5"></i>
-              <span>Bookmark</span>
-            </button>
-          </div>
+          <button id="player-add-bookmark-btn" type="button" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium bg-white/10 hover:bg-white/15 text-accent border border-white/10 transition">
+            <i data-lucide="bookmark-plus" class="w-3.5 h-3.5"></i>
+            <span>Bookmark</span>
+          </button>
         </div>
-
-        <!-- Bookmarks Strip -->
         <div id="player-bookmarks" class="flex flex-wrap items-center gap-1.5"></div>
       </div>
     </div>
   </div>
 
-  <!-- ==================== Google Drive Sync Modal ==================== -->
+  <!-- Floating Mini-Player Dock -->
+  <div id="mini-player-dock" class="hidden fixed bottom-16 sm:bottom-4 left-4 z-50 w-72 rounded-2xl bg-[#0b101b]/95 backdrop-blur-xl border border-white/20 shadow-2xl overflow-hidden">
+    <div id="mini-video-slot" class="aspect-video bg-black w-full"></div>
+    <div class="px-3 py-2 flex items-center justify-between gap-2 text-xs">
+      <span id="mini-player-title" class="font-medium text-white truncate">Playing...</span>
+      <div class="flex items-center gap-1 shrink-0">
+        <button id="mini-expand-btn" type="button" title="Expand player" class="p-1 rounded hover:bg-white/10 text-slate-300"><i data-lucide="maximize-2" class="w-3.5 h-3.5"></i></button>
+        <button id="mini-close-btn" type="button" title="Close player" class="p-1 rounded hover:bg-rose-500/20 text-slate-300"><i data-lucide="x" class="w-3.5 h-3.5"></i></button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== Multi-Folder Drive Sync Modal ==================== -->
   <div id="sync-modal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-    <div class="w-full max-w-lg rounded-2xl bg-[#0d121f] border border-white/15 shadow-2xl overflow-hidden">
+    <div class="w-full max-w-xl rounded-2xl bg-[#0d121f] border border-white/15 shadow-2xl overflow-hidden max-h-[92vh] flex flex-col">
       <div class="px-5 py-4 border-b border-white/10 flex items-center justify-between">
         <div class="flex items-center gap-2">
-          <i data-lucide="cloud" class="w-4 h-4 text-sky-400"></i>
-          <h2 class="text-sm font-semibold text-white">Google Drive Sync &amp; Credentials</h2>
+          <i data-lucide="cloud" class="w-4 h-4 text-accent"></i>
+          <h2 class="text-sm font-semibold text-white">Google Drive Multi-Folder Sync</h2>
         </div>
         <button id="sync-close-btn" type="button" aria-label="Close Drive sync modal" class="p-1.5 rounded-lg hover:bg-white/10 text-slate-400 hover:text-white">
           <i data-lucide="x" class="w-4 h-4"></i>
         </button>
       </div>
 
-      <div class="p-5 space-y-4">
-        <div id="sync-current-badge" class="p-3 rounded-xl bg-white/5 border border-white/10 text-xs text-slate-300">
-          Checking current Drive configuration...
-        </div>
+      <div class="p-5 space-y-4 overflow-y-auto">
+        <div id="sync-current-badge" class="p-3 rounded-xl bg-white/5 border border-white/10 text-xs text-slate-300">Checking current Drive configuration...</div>
 
-        <!-- Auth Type Selector -->
         <div class="grid grid-cols-2 gap-2 p-1 rounded-xl bg-white/5 border border-white/10">
-          <button id="auth-tab-apikey" type="button" class="py-1.5 rounded-lg text-xs font-semibold bg-sky-500/20 text-sky-300 transition">API Key (Public Folder)</button>
+          <button id="auth-tab-apikey" type="button" class="py-1.5 rounded-lg text-xs font-semibold bg-white/10 text-accent transition">API Key (Public Folder)</button>
           <button id="auth-tab-sa" type="button" class="py-1.5 rounded-lg text-xs font-semibold text-slate-400 hover:text-white transition">Service Account JSON</button>
         </div>
 
         <div id="sync-apikey-group" class="space-y-1.5">
           <label for="sync-api-key" class="block text-xs font-medium text-slate-300">Google Drive API Key</label>
-          <input id="sync-api-key" type="password" placeholder="AIzaSy..." class="w-full px-3 py-2 rounded-xl bg-black/40 border border-white/10 text-xs text-white placeholder-slate-600 focus:outline-none focus:border-sky-400/60" />
+          <input id="sync-api-key" type="password" placeholder="AIzaSy..." class="w-full px-3 py-2 rounded-xl bg-black/40 border border-white/10 text-xs text-white placeholder-slate-600 focus:outline-none" />
         </div>
 
         <div id="sync-sa-group" class="hidden space-y-1.5">
           <div class="flex items-center justify-between">
             <label for="sync-sa-json" class="block text-xs font-medium text-slate-300">Service Account JSON</label>
-            <label class="text-[11px] text-sky-400 hover:text-sky-300 cursor-pointer">
+            <label class="text-[11px] text-accent cursor-pointer">
               <span>Upload .json</span>
               <input id="sync-sa-file" type="file" accept=".json,application/json" class="hidden" />
             </label>
           </div>
-          <textarea id="sync-sa-json" rows="4" placeholder='{"type": "service_account", ...}' class="w-full px-3 py-2 rounded-xl bg-black/40 border border-white/10 text-xs font-mono text-white placeholder-slate-600 focus:outline-none focus:border-sky-400/60"></textarea>
+          <textarea id="sync-sa-json" rows="3" placeholder='{"type": "service_account", ...}' class="w-full px-3 py-2 rounded-xl bg-black/40 border border-white/10 text-xs font-mono text-white placeholder-slate-600 focus:outline-none"></textarea>
         </div>
 
         <div class="space-y-1.5">
-          <label for="sync-folder-id" class="block text-xs font-medium text-slate-300">Google Drive Folder Link or ID</label>
-          <input id="sync-folder-id" type="text" placeholder="https://drive.google.com/drive/folders/..." class="w-full px-3 py-2 rounded-xl bg-black/40 border border-white/10 text-xs text-white placeholder-slate-600 focus:outline-none focus:border-sky-400/60" />
+          <label for="sync-folder-id" class="block text-xs font-medium text-slate-300">Primary Folder Link or ID</label>
+          <input id="sync-folder-id" type="text" placeholder="https://drive.google.com/drive/folders/..." class="w-full px-3 py-2 rounded-xl bg-black/40 border border-white/10 text-xs text-white placeholder-slate-600 focus:outline-none" />
+        </div>
+
+        <!-- Multi-Folder Sources + Auto-Sync Schedule -->
+        <div class="pt-2 border-t border-white/10 space-y-2.5">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-semibold text-slate-200">Saved Drive Folders</span>
+            <div class="flex items-center gap-2 text-xs">
+              <span class="text-slate-400">Auto-Sync:</span>
+              <select id="sync-schedule-select" class="px-2 py-1 rounded-lg bg-black/40 border border-white/10 text-xs text-slate-200">
+                <option value="0" class="bg-slate-900">Manual</option>
+                <option value="15" class="bg-slate-900">Every 15m</option>
+                <option value="30" class="bg-slate-900">Every 30m</option>
+                <option value="60" class="bg-slate-900">Hourly</option>
+                <option value="360" class="bg-slate-900">Every 6h</option>
+              </select>
+            </div>
+          </div>
+          <div id="sync-folders-list" class="space-y-1.5 max-h-28 overflow-y-auto"></div>
+          <div class="flex gap-2">
+            <input id="sync-add-folder-name" type="text" placeholder="Label (e.g. Movies)" class="w-1/3 px-2.5 py-1.5 rounded-lg bg-black/40 border border-white/10 text-xs text-white" />
+            <input id="sync-add-folder-id" type="text" placeholder="Folder URL or ID" class="flex-1 px-2.5 py-1.5 rounded-lg bg-black/40 border border-white/10 text-xs text-white" />
+            <button id="sync-add-folder-btn" type="button" class="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-xs font-semibold text-white">Add</button>
+          </div>
         </div>
 
         <div id="sync-feedback" class="hidden p-3 rounded-xl text-xs"></div>
 
         <div class="flex flex-wrap items-center justify-between gap-2 pt-2">
-          <button id="sync-test-btn" type="button" class="px-3.5 py-2 rounded-xl text-xs font-medium bg-white/5 hover:bg-white/10 text-slate-200 border border-white/10 transition">
-            Test Connection
-          </button>
+          <button id="sync-test-btn" type="button" class="px-3.5 py-2 rounded-xl text-xs font-medium bg-white/5 hover:bg-white/10 text-slate-200 border border-white/10 transition">Test Connection</button>
           <div class="flex items-center gap-2">
-            <button id="sync-save-btn" type="button" class="px-3.5 py-2 rounded-xl text-xs font-medium bg-white/10 hover:bg-white/15 text-white border border-white/10 transition">
-              Save
-            </button>
-            <button id="sync-trigger-btn" type="button" class="px-4 py-2 rounded-xl text-xs font-semibold bg-sky-500 hover:bg-sky-400 text-slate-950 transition">
-              Save &amp; Sync Library
-            </button>
+            <button id="sync-save-btn" type="button" class="px-3.5 py-2 rounded-xl text-xs font-medium bg-white/10 hover:bg-white/15 text-white border border-white/10 transition">Save</button>
+            <button id="sync-trigger-btn" type="button" class="btn-accent px-4 py-2 rounded-xl text-xs font-semibold transition">Save &amp; Sync Library</button>
           </div>
         </div>
       </div>
+    </div>
+  </div>
+
+  <!-- ==================== TMDB Artwork & Metadata Modal ==================== -->
+  <div id="tmdb-modal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="w-full max-w-md rounded-2xl bg-[#0d121f] border border-white/15 shadow-2xl overflow-hidden">
+      <div class="px-5 py-4 border-b border-white/10 flex items-center justify-between">
+        <div class="flex items-center gap-2">
+          <i data-lucide="sparkles" class="w-4 h-4 text-accent"></i>
+          <h2 class="text-sm font-semibold text-white">TMDB Artwork &amp; Metadata</h2>
+        </div>
+        <button id="tmdb-close-btn" type="button" class="p-1.5 rounded-lg hover:bg-white/10 text-slate-400 hover:text-white"><i data-lucide="x" class="w-4 h-4"></i></button>
+      </div>
+      <div class="p-5 space-y-4 text-xs">
+        <p class="text-slate-400 leading-relaxed">
+          Automatically parse movie/episode titles, release years, ratings, genres, and fetch HD posters &amp; backdrops via optional TMDB v3 API key.
+        </p>
+        <div id="tmdb-status-badge" class="p-2.5 rounded-xl bg-white/5 border border-white/10 text-slate-300">Checking TMDB status...</div>
+        <div class="space-y-1.5">
+          <label for="tmdb-api-key" class="block font-medium text-slate-300">TMDB API Key (optional)</label>
+          <input id="tmdb-api-key" type="password" placeholder="Enter TMDB v3 API key..." class="w-full px-3 py-2 rounded-xl bg-black/40 border border-white/10 text-white" />
+        </div>
+        <div class="flex items-center justify-between gap-2 pt-1">
+          <button id="tmdb-save-btn" type="button" class="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-white font-medium">Save Key</button>
+          <button id="tmdb-enrich-all-btn" type="button" class="btn-accent px-4 py-2 rounded-xl font-semibold">Enrich Library Now</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== Storage Analytics Modal ==================== -->
+  <div id="storage-modal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="w-full max-w-md rounded-2xl bg-[#0d121f] border border-white/15 shadow-2xl overflow-hidden">
+      <div class="px-5 py-4 border-b border-white/10 flex items-center justify-between">
+        <div class="flex items-center gap-2">
+          <i data-lucide="hard-drive" class="w-4 h-4 text-accent"></i>
+          <h2 class="text-sm font-semibold text-white">Storage Analytics &amp; Cache</h2>
+        </div>
+        <button id="storage-close-btn" type="button" class="p-1.5 rounded-lg hover:bg-white/10 text-slate-400 hover:text-white"><i data-lucide="x" class="w-4 h-4"></i></button>
+      </div>
+      <div class="p-5 space-y-4 text-xs">
+        <div class="h-3 rounded-full bg-white/10 overflow-hidden flex">
+          <div id="storage-bar-videos" class="h-full bg-sky-500" style="width:0%"></div>
+          <div id="storage-bar-meta" class="h-full bg-indigo-500" style="width:0%"></div>
+          <div id="storage-bar-db" class="h-full bg-emerald-500" style="width:0%"></div>
+        </div>
+        <div id="storage-breakdown-list" class="space-y-1.5 font-mono text-slate-300">Loading...</div>
+        <div class="pt-2 border-t border-white/10 flex items-center justify-between gap-2">
+          <span class="text-[11px] text-slate-400">Deletes local copies of Drive videos (keeps catalog &amp; progress)</span>
+          <button id="clear-cache-btn" type="button" class="px-3.5 py-2 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 font-semibold shrink-0">Clear Cloud Cache</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== Command Palette (Ctrl+K) ==================== -->
+  <div id="cmd-palette-modal" class="hidden fixed inset-0 z-[65] bg-black/70 backdrop-blur-sm flex items-start justify-center pt-20 p-4">
+    <div class="w-full max-w-lg rounded-2xl bg-[#0d121f] border border-white/20 shadow-2xl overflow-hidden">
+      <div class="px-4 py-3 border-b border-white/10 flex items-center gap-2.5">
+        <i data-lucide="command" class="w-4 h-4 text-accent"></i>
+        <input id="cmd-palette-input" type="text" placeholder="Jump to video or run command..." class="w-full bg-transparent text-sm text-white placeholder-slate-500 focus:outline-none" />
+        <span class="text-[10px] font-mono text-slate-500">ESC</span>
+      </div>
+      <div id="cmd-palette-results" class="max-h-72 overflow-y-auto p-2 space-y-1 text-xs"></div>
     </div>
   </div>
 
@@ -381,44 +621,38 @@
     <div class="w-full max-w-md rounded-2xl bg-[#0d121f] border border-white/15 shadow-2xl overflow-hidden">
       <div class="px-5 py-4 border-b border-white/10 flex items-center justify-between">
         <div class="flex items-center gap-2">
-          <i data-lucide="link" class="w-4 h-4 text-sky-400"></i>
+          <i data-lucide="link" class="w-4 h-4 text-accent"></i>
           <h2 class="text-sm font-semibold text-white">Ingest Direct Video URL</h2>
         </div>
-        <button id="url-close-btn" type="button" aria-label="Close URL modal" class="p-1.5 rounded-lg hover:bg-white/10 text-slate-400 hover:text-white">
-          <i data-lucide="x" class="w-4 h-4"></i>
-        </button>
+        <button id="url-close-btn" type="button" aria-label="Close URL modal" class="p-1.5 rounded-lg hover:bg-white/10 text-slate-400 hover:text-white"><i data-lucide="x" class="w-4 h-4"></i></button>
       </div>
       <form id="url-ingest-form" class="p-5 space-y-4">
         <div class="space-y-1.5">
           <label for="url-input" class="block text-xs font-medium text-slate-300">Direct Media URL (MP4, MKV, WebM)</label>
-          <input id="url-input" type="url" required placeholder="https://example.com/movie.mp4" class="w-full px-3 py-2 rounded-xl bg-black/40 border border-white/10 text-xs text-white placeholder-slate-600 focus:outline-none focus:border-sky-400/60" />
+          <input id="url-input" type="url" required placeholder="https://example.com/movie.mp4" class="w-full px-3 py-2 rounded-xl bg-black/40 border border-white/10 text-xs text-white placeholder-slate-600 focus:outline-none" />
         </div>
         <div class="space-y-1.5">
           <label for="url-title-input" class="block text-xs font-medium text-slate-300">Title (optional)</label>
-          <input id="url-title-input" type="text" placeholder="Auto-detected from URL if blank" class="w-full px-3 py-2 rounded-xl bg-black/40 border border-white/10 text-xs text-white placeholder-slate-600 focus:outline-none focus:border-sky-400/60" />
+          <input id="url-title-input" type="text" placeholder="Auto-detected from URL if blank" class="w-full px-3 py-2 rounded-xl bg-black/40 border border-white/10 text-xs text-white placeholder-slate-600 focus:outline-none" />
         </div>
         <div class="flex justify-end gap-2 pt-1">
           <button id="url-cancel-btn" type="button" class="px-3.5 py-2 rounded-xl text-xs font-medium bg-white/5 hover:bg-white/10 text-slate-300">Cancel</button>
-          <button id="url-submit-btn" type="submit" class="px-4 py-2 rounded-xl text-xs font-semibold bg-sky-500 hover:bg-sky-400 text-slate-950 transition">Start Download</button>
+          <button id="url-submit-btn" type="submit" class="btn-accent px-4 py-2 rounded-xl text-xs font-semibold transition">Start Download</button>
         </div>
       </form>
     </div>
   </div>
 
   <!-- ==================== Compact Active Transfers Window ==================== -->
-  <aside id="transfers-drawer" class="hidden fixed bottom-4 right-4 z-50 w-80 max-w-[calc(100vw-2rem)] rounded-2xl bg-[#0b101b]/95 backdrop-blur-xl border border-white/15 shadow-2xl overflow-hidden flex flex-col">
+  <aside id="transfers-drawer" class="hidden fixed bottom-16 sm:bottom-4 right-4 z-50 w-80 max-w-[calc(100vw-2rem)] rounded-2xl bg-[#0b101b]/95 backdrop-blur-xl border border-white/15 shadow-2xl overflow-hidden flex flex-col">
     <div class="px-3.5 py-2.5 border-b border-white/10 flex items-center justify-between bg-white/[0.03]">
       <div class="flex items-center gap-2">
-        <i data-lucide="activity" class="w-3.5 h-3.5 text-sky-400"></i>
+        <i data-lucide="activity" class="w-3.5 h-3.5 text-accent"></i>
         <h2 class="text-xs font-semibold text-white">Active Transfers</h2>
       </div>
       <div class="flex items-center gap-1">
-        <button id="transfers-minimize-btn" type="button" aria-label="Minimize transfers window" class="p-1 rounded-lg hover:bg-white/10 text-slate-400 hover:text-white">
-          <i data-lucide="minus" class="w-3.5 h-3.5"></i>
-        </button>
-        <button id="transfers-close-btn" type="button" aria-label="Close transfers window" class="p-1 rounded-lg hover:bg-white/10 text-slate-400 hover:text-white">
-          <i data-lucide="x" class="w-3.5 h-3.5"></i>
-        </button>
+        <button id="transfers-minimize-btn" type="button" aria-label="Minimize transfers window" class="p-1 rounded-lg hover:bg-white/10 text-slate-400 hover:text-white"><i data-lucide="minus" class="w-3.5 h-3.5"></i></button>
+        <button id="transfers-close-btn" type="button" aria-label="Close transfers window" class="p-1 rounded-lg hover:bg-white/10 text-slate-400 hover:text-white"><i data-lucide="x" class="w-3.5 h-3.5"></i></button>
       </div>
     </div>
     <div id="transfers-list" class="max-h-60 overflow-y-auto p-2.5 space-y-2">
@@ -426,944 +660,19 @@
     </div>
   </aside>
 
+  <!-- Mobile Bottom Bar -->
+  <nav id="mobile-bottom-nav" class="sm:hidden fixed bottom-0 inset-x-0 z-40 bg-[#07090f]/95 backdrop-blur-xl border-t border-white/10 px-4 py-2 flex items-center justify-around text-[10px] text-slate-300">
+    <button id="mob-library-btn" type="button" class="flex flex-col items-center gap-0.5"><i data-lucide="film" class="w-4 h-4"></i><span>Library</span></button>
+    <button id="mob-search-btn" type="button" class="flex flex-col items-center gap-0.5"><i data-lucide="search" class="w-4 h-4"></i><span>Search</span></button>
+    <button id="mob-upload-btn" type="button" class="flex flex-col items-center gap-0.5"><i data-lucide="upload" class="w-4 h-4"></i><span>Upload</span></button>
+    <button id="mob-sync-btn" type="button" class="flex flex-col items-center gap-0.5"><i data-lucide="cloud" class="w-4 h-4"></i><span>Drive</span></button>
+    <button id="mob-transfers-btn" type="button" class="flex flex-col items-center gap-0.5"><i data-lucide="activity" class="w-4 h-4"></i><span>Transfers</span></button>
+  </nav>
+
   <!-- Toast Container -->
   <div id="toast-container" class="fixed top-20 right-4 z-[60] flex flex-col gap-2 max-w-sm"></div>
 
   <script src="/static/app.js"></script>
-  <script>
-    const state = {
-      items: [],
-      page: 1,
-      limit: 24,
-      totalPages: 1,
-      total: 0,
-      statusFilter: '',
-      search: '',
-      sort: 'newest',
-      viewMode: localStorage.getItem('dc_view_mode') || 'grid',
-      activeVideo: null,
-      vttCues: [],
-      customSubtitles: [],
-      transfersMinimized: false,
-      syncAuthMode: 'api_key',
-      transfersTimer: null,
-      progressTimer: null,
-    };
-
-    function escapeHtml(str) {
-      if (str === null || str === undefined) return '';
-      return String(str)
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#39;');
-    }
-
-    function formatBytes(bytes) {
-      const b = Number(bytes || 0);
-      if (b <= 0) return '0 MB';
-      if (b < 1024 * 1024) return (b / 1024).toFixed(1) + ' KB';
-      if (b < 1024 * 1024 * 1024) return (b / (1024 * 1024)).toFixed(1) + ' MB';
-      return (b / (1024 * 1024 * 1024)).toFixed(2) + ' GB';
-    }
-
-    function formatDuration(sec) {
-      const s = Math.max(0, Math.floor(Number(sec || 0)));
-      if (!s) return '';
-      const h = Math.floor(s / 3600);
-      const m = Math.floor((s % 3600) / 60);
-      const r = s % 60;
-      const pad = (n) => String(n).padStart(2, '0');
-      return h > 0 ? `${h}:${pad(m)}:${pad(r)}` : `${m}:${pad(r)}`;
-    }
-
-    function refreshIcons() {
-      if (window.lucide) window.lucide.createIcons();
-    }
-
-    function showToast(message, type = 'info') {
-      const box = document.getElementById('toast-container');
-      const colors = {
-        info: 'border-sky-400/30 bg-[#0d1424]/95 text-slate-100',
-        success: 'border-emerald-400/30 bg-emerald-950/90 text-emerald-100',
-        error: 'border-rose-400/30 bg-rose-950/90 text-rose-100',
-      };
-      const el = document.createElement('div');
-      el.className = `px-4 py-2.5 rounded-xl border text-xs font-medium shadow-xl backdrop-blur-md transition ${colors[type] || colors.info}`;
-      el.textContent = message;
-      box.appendChild(el);
-      setTimeout(() => el.remove(), 4000);
-    }
-
-    // ==================== Health & Telemetry ====================
-    async function refreshHealth() {
-      try {
-        const h = await window.dcApi.getHealth();
-        document.getElementById('health-status-text').textContent = 'Online';
-        document.getElementById('health-dot').className = 'w-2 h-2 rounded-full bg-emerald-400';
-        document.getElementById('health-db-badge').textContent = `DB: ${(h.db_backend || 'ready').toUpperCase()}`;
-        if (h.storage && h.storage.total_bytes > 0) {
-          document.getElementById('health-storage-text').textContent =
-            `Free: ${formatBytes(h.storage.free_bytes)} / ${formatBytes(h.storage.total_bytes)}`;
-        }
-        if (h.system) {
-          document.getElementById('health-cpu-text').textContent = `CPU: ${h.system.cpu_percent || 0}%`;
-          document.getElementById('health-ram-text').textContent =
-            `RAM: ${h.system.ram_used_gb || 0}/${h.system.ram_total_gb || 0} GB`;
-        }
-        document.getElementById('health-uptime-text').textContent = `Uptime: ${Math.floor(h.uptime_seconds || 0)}s`;
-      } catch (_) {
-        document.getElementById('health-status-text').textContent = 'Offline';
-        document.getElementById('health-dot').className = 'w-2 h-2 rounded-full bg-rose-400';
-      }
-    }
-
-    // ==================== Library Loading & Rendering ====================
-    async function loadLibrary() {
-      try {
-        const data = await window.dcApi.listMedia({
-          page: state.page,
-          limit: state.limit,
-          status: state.statusFilter || undefined,
-          search: state.search || undefined,
-        });
-        state.items = data.items || [];
-        state.total = data.total || 0;
-        state.totalPages = data.total_pages || 1;
-        renderLibrary();
-      } catch (err) {
-        showToast(err.message || 'Failed to load library', 'error');
-      }
-    }
-
-    function sortedItems() {
-      const list = [...state.items];
-      if (state.sort === 'title') {
-        list.sort((a, b) => (a.title || '').localeCompare(b.title || ''));
-      } else if (state.sort === 'largest') {
-        list.sort((a, b) => Number(b.file_size_bytes || 0) - Number(a.file_size_bytes || 0));
-      }
-      return list;
-    }
-
-    function statusBadge(status) {
-      const map = {
-        LOCAL_READY: { text: 'LOCAL', cls: 'bg-emerald-500/20 text-emerald-300 border-emerald-400/30' },
-        READY: { text: 'LOCAL', cls: 'bg-emerald-500/20 text-emerald-300 border-emerald-400/30' },
-        REMOTE_ONLY: { text: 'CLOUD', cls: 'bg-sky-500/20 text-sky-300 border-sky-400/30' },
-        DOWNLOADING: { text: 'DOWNLOADING', cls: 'bg-amber-500/20 text-amber-300 border-amber-400/30' },
-        PROCESSING: { text: 'PROCESSING', cls: 'bg-indigo-500/20 text-indigo-300 border-indigo-400/30' },
-        FAILED: { text: 'FAILED', cls: 'bg-rose-500/20 text-rose-300 border-rose-400/30' },
-      };
-      return map[status] || { text: status || 'MEDIA', cls: 'bg-white/10 text-slate-300 border-white/15' };
-    }
-
-    function renderContinueWatching() {
-      const section = document.getElementById('continue-section');
-      const rail = document.getElementById('continue-rail');
-      const resumable = state.items.filter((v) => Number(v.last_position_seconds || 0) > 5 && !v.watched);
-      if (resumable.length === 0) {
-        section.classList.add('hidden');
-        rail.innerHTML = '';
-        return;
-      }
-      section.classList.remove('hidden');
-      rail.innerHTML = resumable.slice(0, 10).map((v) => {
-        const dur = Number(v.duration_seconds || 0);
-        const pos = Number(v.last_position_seconds || 0);
-        const pct = dur > 0 ? Math.min(100, Math.round((pos / dur) * 100)) : 25;
-        const poster = v.poster_url || window.dcApi.getPosterUrl(v.video_id);
-        return `
-          <div onclick="openPlayer('${escapeHtml(v.video_id)}')" class="shrink-0 w-60 rounded-xl bg-white/5 border border-white/10 hover:border-sky-400/50 overflow-hidden cursor-pointer transition group">
-            <div class="relative aspect-video bg-slate-900">
-              <img src="${escapeHtml(poster)}" alt="${escapeHtml(v.title)}" onerror="this.style.display='none'" class="w-full h-full object-cover" />
-              <div class="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent"></div>
-              <span class="absolute bottom-2 left-2 px-1.5 py-0.5 rounded bg-black/70 text-[10px] font-mono text-sky-300">Resume ${formatDuration(pos)}</span>
-              <div class="absolute bottom-0 inset-x-0 h-1 bg-white/15"><div class="h-full bg-sky-400" style="width:${pct}%"></div></div>
-            </div>
-            <div class="p-2.5">
-              <p class="text-xs font-medium text-white truncate">${escapeHtml(v.title)}</p>
-            </div>
-          </div>
-        `;
-      }).join('');
-    }
-
-    function renderLibrary() {
-      renderContinueWatching();
-      const grid = document.getElementById('media-grid');
-      const empty = document.getElementById('empty-state');
-      const countBadge = document.getElementById('library-count-badge');
-      const pagBar = document.getElementById('pagination-bar');
-
-      countBadge.textContent = `${state.total} ${state.total === 1 ? 'item' : 'items'}`;
-
-      const items = sortedItems();
-      if (items.length === 0) {
-        grid.innerHTML = '';
-        empty.classList.remove('hidden');
-        pagBar.classList.add('hidden');
-        refreshIcons();
-        return;
-      }
-      empty.classList.add('hidden');
-
-      if (state.totalPages > 1) {
-        pagBar.classList.remove('hidden');
-        document.getElementById('pagination-info').textContent = `Page ${state.page} of ${state.totalPages}`;
-        document.getElementById('prev-page-btn').disabled = state.page <= 1;
-        document.getElementById('next-page-btn').disabled = state.page >= state.totalPages;
-      } else {
-        pagBar.classList.add('hidden');
-      }
-
-      if (state.viewMode === 'list') {
-        grid.className = 'flex flex-col gap-2.5';
-        grid.innerHTML = items.map((v) => {
-          const badge = statusBadge(v.status);
-          const dur = formatDuration(v.duration_seconds);
-          return `
-            <div class="flex items-center justify-between gap-4 p-3 rounded-xl bg-white/[0.03] hover:bg-white/[0.06] border border-white/10 transition">
-              <div onclick="openPlayer('${escapeHtml(v.video_id)}')" class="flex items-center gap-3 min-w-0 flex-1 cursor-pointer">
-                <div class="w-24 aspect-video rounded-lg bg-slate-900 overflow-hidden shrink-0 flex items-center justify-center border border-white/10">
-                  <img src="${escapeHtml(v.poster_url || window.dcApi.getPosterUrl(v.video_id))}" alt="" onerror="this.style.display='none'" class="w-full h-full object-cover" />
-                </div>
-                <div class="min-w-0">
-                  <h3 class="text-sm font-semibold text-white truncate">${escapeHtml(v.title)}</h3>
-                  <div class="flex items-center gap-2 text-[11px] text-slate-400 font-mono mt-0.5">
-                    <span class="px-1.5 py-0.5 rounded border text-[10px] ${badge.cls}">${badge.text}</span>
-                    <span>${formatBytes(v.file_size_bytes)}</span>
-                    ${dur ? `<span>• ${dur}</span>` : ''}
-                  </div>
-                </div>
-              </div>
-              <div class="flex items-center gap-1.5 shrink-0">
-                <button type="button" onclick="openPlayer('${escapeHtml(v.video_id)}')" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-sky-500 hover:bg-sky-400 text-slate-950 transition">Play</button>
-                ${v.status === 'REMOTE_ONLY' ? `<button type="button" onclick="queueDownload('${escapeHtml(v.video_id)}')" title="Download locally" class="p-2 rounded-lg bg-white/5 hover:bg-white/10 text-slate-300 border border-white/10"><i data-lucide="download" class="w-3.5 h-3.5"></i></button>` : ''}
-                <button type="button" onclick="deleteVideo('${escapeHtml(v.video_id)}', '${escapeHtml(v.title)}')" title="Delete" class="p-2 rounded-lg bg-white/5 hover:bg-rose-500/20 text-slate-300 hover:text-rose-300 border border-white/10"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>
-              </div>
-            </div>
-          `;
-        }).join('');
-      } else {
-        grid.className = 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5';
-        grid.innerHTML = items.map((v) => {
-          const badge = statusBadge(v.status);
-          const dur = formatDuration(v.duration_seconds);
-          const pos = Number(v.last_position_seconds || 0);
-          const pct = Number(v.duration_seconds || 0) > 0 ? Math.min(100, Math.round((pos / v.duration_seconds) * 100)) : 0;
-          const poster = v.poster_url || window.dcApi.getPosterUrl(v.video_id);
-          return `
-            <article class="cinema-card group rounded-2xl bg-white/[0.03] border border-white/10 hover:border-sky-400/40 overflow-hidden flex flex-col transition shadow-lg">
-              <div onclick="openPlayer('${escapeHtml(v.video_id)}')" class="relative aspect-video bg-gradient-to-br from-slate-900 to-slate-950 overflow-hidden cursor-pointer">
-                <img src="${escapeHtml(poster)}" alt="${escapeHtml(v.title)}" onerror="this.style.display='none'" class="card-poster w-full h-full object-cover transition duration-300" />
-                ${v.preview_url ? `<video src="${escapeHtml(v.preview_url)}" muted loop playsinline preload="none" onmouseenter="this.play().catch(()=>{})" onmouseleave="this.pause();this.currentTime=0" class="opacity-0 group-hover:opacity-100 absolute inset-0 w-full h-full object-cover transition duration-300"></video>` : ''}
-                <div class="card-overlay opacity-0 transition duration-200 absolute inset-0 bg-black/40 flex items-center justify-center">
-                  <div class="w-12 h-12 rounded-full bg-sky-500 text-slate-950 flex items-center justify-center shadow-xl shadow-sky-500/40">
-                    <i data-lucide="play" class="w-5 h-5 ml-0.5"></i>
-                  </div>
-                </div>
-                <span class="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-md border text-[10px] font-bold tracking-wide backdrop-blur-md ${badge.cls}">${badge.text}</span>
-                ${dur ? `<span class="absolute bottom-2 right-2 px-1.5 py-0.5 rounded bg-black/75 text-[10px] font-mono text-slate-100">${dur}</span>` : ''}
-                ${pct > 0 ? `<div class="absolute bottom-0 inset-x-0 h-1 bg-white/15"><div class="h-full bg-sky-400" style="width:${pct}%"></div></div>` : ''}
-              </div>
-              <div class="p-3.5 flex-1 flex flex-col justify-between gap-3">
-                <div class="min-w-0">
-                  <h3 onclick="openPlayer('${escapeHtml(v.video_id)}')" class="text-sm font-semibold text-white truncate cursor-pointer hover:text-sky-300 transition">${escapeHtml(v.title)}</h3>
-                  <p class="text-[11px] text-slate-400 font-mono mt-1">${formatBytes(v.file_size_bytes)}${v.source ? ` • ${escapeHtml(v.source)}` : ''}</p>
-                </div>
-                <div class="flex items-center justify-between gap-2 pt-1 border-t border-white/5">
-                  <button type="button" onclick="openPlayer('${escapeHtml(v.video_id)}')" class="flex-1 inline-flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-xs font-semibold bg-white/5 hover:bg-sky-500 hover:text-slate-950 text-slate-200 transition">
-                    <i data-lucide="play" class="w-3.5 h-3.5"></i>
-                    <span>Stream</span>
-                  </button>
-                  ${v.status === 'REMOTE_ONLY' ? `<button type="button" onclick="queueDownload('${escapeHtml(v.video_id)}')" title="Download to local server" class="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-slate-300 border border-white/10 transition"><i data-lucide="download" class="w-3.5 h-3.5"></i></button>` : ''}
-                  <button type="button" onclick="deleteVideo('${escapeHtml(v.video_id)}', '${escapeHtml(v.title)}')" title="Delete" class="p-1.5 rounded-lg bg-white/5 hover:bg-rose-500/20 text-slate-400 hover:text-rose-300 border border-white/10 transition"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>
-                </div>
-              </div>
-            </article>
-          `;
-        }).join('');
-      }
-      refreshIcons();
-    }
-
-    // ==================== Cinema Player & Bookmarks ====================
-    function bookmarkKey(videoId) {
-      return `dc_bookmarks_${videoId}`;
-    }
-
-    function readBookmarks(videoId) {
-      try {
-        const raw = JSON.parse(localStorage.getItem(bookmarkKey(videoId)) || '[]');
-        return Array.isArray(raw) ? raw.map(Number).filter((n) => !Number.isNaN(n)).sort((a, b) => a - b) : [];
-      } catch (_) {
-        return [];
-      }
-    }
-
-    function renderBookmarks(videoId) {
-      const wrap = document.getElementById('player-bookmarks');
-      const list = readBookmarks(videoId);
-      if (list.length === 0) {
-        wrap.innerHTML = '<span class="text-[11px] text-slate-500">No bookmarks yet — press B or click Bookmark while watching.</span>';
-        return;
-      }
-      wrap.innerHTML = list.map((sec) => `
-        <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-white/5 border border-white/10 text-[11px] font-mono text-sky-300">
-          <button type="button" onclick="seekPlayer(${sec})" class="hover:underline">${formatDuration(sec) || '0:00'}</button>
-          <button type="button" onclick="removeBookmark(${sec})" aria-label="Remove bookmark" class="text-slate-400 hover:text-rose-300 ml-0.5">&times;</button>
-        </span>
-      `).join('');
-    }
-
-    function addBookmark() {
-      if (!state.activeVideo) return;
-      const vid = document.getElementById('cinema-video');
-      const sec = Math.floor(vid.currentTime || 0);
-      const list = readBookmarks(state.activeVideo.video_id);
-      if (!list.includes(sec)) {
-        list.push(sec);
-        list.sort((a, b) => a - b);
-        localStorage.setItem(bookmarkKey(state.activeVideo.video_id), JSON.stringify(list));
-      }
-      renderBookmarks(state.activeVideo.video_id);
-      showToast(`Bookmarked at ${formatDuration(sec) || '0:00'}`, 'success');
-    }
-
-    function removeBookmark(sec) {
-      if (!state.activeVideo) return;
-      const list = readBookmarks(state.activeVideo.video_id).filter((t) => t !== sec);
-      localStorage.setItem(bookmarkKey(state.activeVideo.video_id), JSON.stringify(list));
-      renderBookmarks(state.activeVideo.video_id);
-    }
-
-    function seekPlayer(sec) {
-      const vid = document.getElementById('cinema-video');
-      vid.currentTime = sec;
-      syncCompanionAudio();
-    }
-
-    function parseVttTime(ts) {
-      const parts = ts.trim().split(':');
-      if (parts.length === 3) return Number(parts[0]) * 3600 + Number(parts[1]) * 60 + Number(parts[2]);
-      if (parts.length === 2) return Number(parts[0]) * 60 + Number(parts[1]);
-      return 0;
-    }
-
-    async function loadVttCues(videoId) {
-      state.vttCues = [];
-      const scrubWrap = document.getElementById('scrub-bar-wrap');
-      scrubWrap.classList.add('hidden');
-      try {
-        const vttUrl = window.dcApi.getThumbnailsVttUrl(videoId);
-        const res = await fetch(vttUrl);
-        if (!res.ok) return;
-        const text = await res.text();
-        const lines = text.split(/\r?\n/);
-        const cues = [];
-        for (let i = 0; i < lines.length; i++) {
-          if (lines[i].includes('-->')) {
-            const [s, e] = lines[i].split('-->');
-            const assetLine = (lines[i + 1] || '').trim();
-            if (assetLine) {
-              const [urlPart, hashPart] = assetLine.split('#xywh=');
-              const resolvedUrl = new URL(urlPart, new URL(vttUrl, document.baseURI)).href;
-              const xywh = hashPart ? hashPart.split(',').map(Number) : [0, 0, 160, 90];
-              cues.push({ start: parseVttTime(s), end: parseVttTime(e), url: resolvedUrl, xywh });
-            }
-          }
-        }
-        state.vttCues = cues;
-        if (cues.length > 0) scrubWrap.classList.remove('hidden');
-      } catch (_) {}
-    }
-
-    function syncCompanionAudio() {
-      const vid = document.getElementById('cinema-video');
-      const aud = document.getElementById('player-companion-audio');
-      if (!aud.src) return;
-      if (Math.abs(aud.currentTime - vid.currentTime) > 0.35) {
-        aud.currentTime = vid.currentTime;
-      }
-      aud.playbackRate = vid.playbackRate;
-      if (vid.paused) aud.pause();
-      else aud.play().catch(() => {});
-    }
-
-    async function persistWatchProgress() {
-      if (!state.activeVideo) return;
-      const vid = document.getElementById('cinema-video');
-      const pos = vid.currentTime || 0;
-      const dur = Number.isFinite(vid.duration) ? vid.duration : 0;
-      if (pos < 1) return;
-      try {
-        await window.dcApi.saveProgress(state.activeVideo.video_id, {
-          positionSeconds: pos,
-          durationSeconds: dur > 0 ? dur : null,
-        });
-      } catch (_) {}
-    }
-
-    async function openPlayer(videoId) {
-      let video = state.items.find((v) => v.video_id === videoId);
-      try {
-        video = await window.dcApi.getMedia(videoId);
-      } catch (_) {}
-      if (!video) return;
-
-      state.activeVideo = video;
-      document.getElementById('player-title').textContent = video.title || 'Untitled';
-      document.getElementById('player-meta').textContent =
-        `${formatBytes(video.file_size_bytes)} • ${video.status || 'READY'} • ${video.source || 'MEDIA'}`;
-
-      const dlBtn = document.getElementById('player-download-btn');
-      const probeBtn = document.getElementById('player-probe-btn');
-      if (video.status === 'REMOTE_ONLY' && video.drive_file_id) {
-        dlBtn.classList.remove('hidden');
-        dlBtn.onclick = () => queueDownload(video.video_id);
-        probeBtn.classList.add('hidden');
-      } else {
-        dlBtn.classList.add('hidden');
-        probeBtn.classList.remove('hidden');
-      }
-
-      const vid = document.getElementById('cinema-video');
-      const aud = document.getElementById('player-companion-audio');
-      aud.pause();
-      aud.removeAttribute('src');
-      vid.muted = false;
-      vid.src = window.dcApi.getStreamUrl(video.video_id);
-      vid.playbackRate = Number(document.getElementById('player-speed-select').value || 1);
-
-      populateTrackSelectors(video);
-
-      const resumePos = Number(video.last_position_seconds || 0);
-      vid.onloadedmetadata = () => {
-        if (resumePos > 5 && (!vid.duration || resumePos < vid.duration - 5)) {
-          vid.currentTime = resumePos;
-          showToast(`Resumed at ${formatDuration(resumePos)}`, 'info');
-        }
-        vid.play().catch(() => {});
-      };
-
-      renderBookmarks(video.video_id);
-      loadVttCues(video.video_id);
-
-      clearInterval(state.progressTimer);
-      state.progressTimer = setInterval(persistWatchProgress, 5000);
-
-      document.getElementById('player-modal').classList.remove('hidden');
-      refreshIcons();
-    }
-
-    async function closePlayer() {
-      clearInterval(state.progressTimer);
-      await persistWatchProgress();
-      const vid = document.getElementById('cinema-video');
-      const aud = document.getElementById('player-companion-audio');
-      vid.pause();
-      vid.removeAttribute('src');
-      vid.querySelectorAll('track').forEach((el) => el.remove());
-      vid.load();
-      aud.pause();
-      aud.removeAttribute('src');
-      state.customSubtitles.forEach((c) => { try { URL.revokeObjectURL(c.url); } catch (_) {} });
-      state.customSubtitles = [];
-      document.getElementById('player-modal').classList.add('hidden');
-      document.getElementById('vtt-hover-preview').classList.add('hidden');
-      state.activeVideo = null;
-      loadLibrary();
-    }
-
-    // ==================== Actions (Delete, Download, Scan, URL, Sync) ====================
-    async function deleteVideo(videoId, title) {
-      if (!confirm(`Delete "${title}" from library?`)) return;
-      try {
-        await window.dcApi.deleteMedia(videoId);
-        showToast(`Deleted "${title}"`, 'success');
-        loadLibrary();
-      } catch (err) {
-        showToast(err.message, 'error');
-      }
-    }
-
-    async function queueDownload(videoId) {
-      try {
-        await window.dcApi.downloadToLocal(videoId);
-        showToast('Download queued', 'success');
-        openTransfersDrawer();
-        loadLibrary();
-      } catch (err) {
-        showToast(err.message, 'error');
-      }
-    }
-
-    async function runLocalScan() {
-      try {
-        const res = await window.dcApi.scanLocal();
-        showToast(`Scanned ${res.scanned} files, added ${res.added} new.`, 'success');
-        loadLibrary();
-      } catch (err) {
-        showToast(err.message, 'error');
-      }
-    }
-
-    function populateTrackSelectors(video) {
-      const audioSelect = document.getElementById('player-audio-select');
-      const aTracks = video.audio_tracks || [];
-      const extractedAudio = aTracks.filter((t) => t.extracted !== false && aTracks.length > 1);
-      let audioHtml = `<option value="-1" class="bg-slate-900">Audio: Default${aTracks[0] ? ` (${escapeHtml(aTracks[0].language || aTracks[0].codec || 'auto')})` : ''}</option>`;
-      extractedAudio.forEach((t, i) => {
-        const idx = t.track_index !== undefined ? t.track_index : i;
-        audioHtml += `<option value="${idx}" class="bg-slate-900">Audio ${idx + 1}: ${escapeHtml(t.title || t.language || 'Track')} (${escapeHtml(t.codec || 'aac')})</option>`;
-      });
-      audioSelect.innerHTML = audioHtml;
-
-      const subSelect = document.getElementById('player-subtitle-select');
-      const sTracks = (video.subtitle_tracks || []).filter((t) => t.extracted && t.url);
-      let subHtml = `<option value="off" class="bg-slate-900">Subtitles: Off</option>`;
-      sTracks.forEach((t, i) => {
-        const idx = t.track_index !== undefined ? t.track_index : i;
-        subHtml += `<option value="srv:${idx}" class="bg-slate-900">Sub: ${escapeHtml(t.title || t.language || `Track ${idx + 1}`)}</option>`;
-      });
-      state.customSubtitles.forEach((c, i) => {
-        subHtml += `<option value="local:${i}" class="bg-slate-900">Sub: ${escapeHtml(c.label)}</option>`;
-      });
-      if (video.subtitles_url && sTracks.length === 0) {
-        subHtml += `<option value="url:${escapeHtml(video.subtitles_url)}" class="bg-slate-900">Sub: Embedded VTT</option>`;
-      }
-      subSelect.innerHTML = subHtml;
-    }
-
-    function applySubtitleSelection(val) {
-      const vid = document.getElementById('cinema-video');
-      vid.querySelectorAll('track').forEach((el) => el.remove());
-      for (let i = 0; i < vid.textTracks.length; i++) {
-        vid.textTracks[i].mode = 'disabled';
-      }
-      if (!val || val === 'off' || !state.activeVideo) return;
-
-      let src = '';
-      let label = 'Subtitles';
-      if (val.startsWith('srv:')) {
-        const idx = Number(val.slice(4));
-        src = window.dcApi.getSubtitleUrl(state.activeVideo.video_id, idx);
-        label = `Track ${idx + 1}`;
-      } else if (val.startsWith('local:')) {
-        const item = state.customSubtitles[Number(val.slice(6))];
-        if (item) { src = item.url; label = item.label; }
-      } else if (val.startsWith('url:')) {
-        src = val.slice(4);
-      }
-      if (!src) return;
-
-      const trackEl = document.createElement('track');
-      trackEl.kind = 'subtitles';
-      trackEl.label = label;
-      trackEl.srclang = 'en';
-      trackEl.src = src;
-      trackEl.default = true;
-      vid.appendChild(trackEl);
-      if (vid.textTracks[0]) vid.textTracks[0].mode = 'showing';
-    }
-
-    function srtToVtt(srtText) {
-      const clean = srtText.replace(/\r\n/g, '\n').replace(/(\d{2}:\d{2}:\d{2}),(\d{3})/g, '$1.$2');
-      return `WEBVTT\n\n${clean}`;
-    }
-
-    // ==================== Transfers Window ====================
-    function formatEta(sec) {
-      const s = Math.max(0, Math.floor(Number(sec || 0)));
-      if (s <= 0) return '';
-      if (s < 60) return `ETA ${s}s`;
-      const m = Math.floor(s / 60);
-      const r = s % 60;
-      return `ETA ${m}m ${r}s`;
-    }
-
-    async function pollTransfers() {
-      try {
-        const data = await window.dcApi.getActiveTransfers();
-        const list = data.transfers || [];
-        const activeCount = list.filter((t) => t.status === 'DOWNLOADING' || t.status === 'PROCESSING').length;
-        const badge = document.getElementById('transfers-badge');
-        if (activeCount > 0) {
-          badge.textContent = String(activeCount);
-          badge.classList.remove('hidden');
-        } else {
-          badge.classList.add('hidden');
-        }
-
-        const container = document.getElementById('transfers-list');
-        if (list.length === 0) {
-          container.innerHTML = '<p class="text-[11px] text-slate-500 text-center py-4">No active transfers.</p>';
-        } else {
-          container.innerHTML = list.map((t) => {
-            const speedText = Number(t.speed_mbs || 0) > 0 ? `${Number(t.speed_mbs).toFixed(2)} MB/s` : '';
-            const etaText = formatEta(t.eta_seconds);
-            const stageText = t.stage || (t.status === 'PROCESSING' ? 'FFmpeg processing...' : t.status);
-            const isDone = t.status === 'LOCAL_READY';
-            const isErr = t.status === 'FAILED';
-            const pillCls = isDone ? 'bg-emerald-500/20 text-emerald-300' : (isErr ? 'bg-rose-500/20 text-rose-300' : 'bg-sky-500/20 text-sky-300');
-            return `
-              <div class="p-2.5 rounded-xl bg-white/5 border border-white/10 space-y-1.5">
-                <div class="flex items-center justify-between gap-2">
-                  <span class="text-[11px] font-medium text-white truncate">${escapeHtml(t.title || t.video_id)}</span>
-                  <span class="text-[9px] font-mono px-1.5 py-0.5 rounded shrink-0 ${pillCls}">${escapeHtml(t.status)}</span>
-                </div>
-                <p class="text-[10px] text-slate-400 truncate">${escapeHtml(stageText)}</p>
-                <div class="h-1 rounded-full bg-white/10 overflow-hidden">
-                  <div class="h-full bg-sky-400 transition-all" style="width:${Math.min(100, Number(t.percentage || 0))}%"></div>
-                </div>
-                <div class="flex items-center justify-between gap-2 text-[10px] font-mono text-slate-400">
-                  <span class="truncate">${formatBytes(t.downloaded_bytes)} / ${formatBytes(t.total_bytes)}</span>
-                  <span class="shrink-0 text-sky-300">${speedText ? `${speedText}` : `${Number(t.percentage || 0).toFixed(0)}%`}</span>
-                </div>
-                ${(speedText || etaText) ? `<div class="flex items-center justify-between text-[9px] font-mono text-slate-500"><span>${Number(t.percentage || 0).toFixed(1)}%</span><span>${etaText}</span></div>` : ''}
-                ${t.error ? `<p class="text-[10px] text-rose-400 truncate" title="${escapeHtml(t.error)}">${escapeHtml(t.error)}</p>` : ''}
-              </div>
-            `;
-          }).join('');
-        }
-
-        if (activeCount === 0 && state.transfersTimer) {
-          clearInterval(state.transfersTimer);
-          state.transfersTimer = null;
-          loadLibrary();
-        }
-      } catch (_) {}
-    }
-
-    function openTransfersDrawer() {
-      state.transfersMinimized = false;
-      document.getElementById('transfers-list').classList.remove('hidden');
-      document.getElementById('transfers-drawer').classList.remove('hidden');
-      pollTransfers();
-      if (!state.transfersTimer) {
-        state.transfersTimer = setInterval(pollTransfers, 1500);
-      }
-    }
-
-    // ==================== Drive Sync Modal ====================
-    function setSyncAuthMode(mode) {
-      state.syncAuthMode = mode;
-      const apiBtn = document.getElementById('auth-tab-apikey');
-      const saBtn = document.getElementById('auth-tab-sa');
-      const apiGrp = document.getElementById('sync-apikey-group');
-      const saGrp = document.getElementById('sync-sa-group');
-      if (mode === 'service_account') {
-        saBtn.className = 'py-1.5 rounded-lg text-xs font-semibold bg-sky-500/20 text-sky-300 transition';
-        apiBtn.className = 'py-1.5 rounded-lg text-xs font-semibold text-slate-400 hover:text-white transition';
-        saGrp.classList.remove('hidden');
-        apiGrp.classList.add('hidden');
-      } else {
-        apiBtn.className = 'py-1.5 rounded-lg text-xs font-semibold bg-sky-500/20 text-sky-300 transition';
-        saBtn.className = 'py-1.5 rounded-lg text-xs font-semibold text-slate-400 hover:text-white transition';
-        apiGrp.classList.remove('hidden');
-        saGrp.classList.add('hidden');
-      }
-    }
-
-    function showSyncFeedback(msg, ok = true) {
-      const el = document.getElementById('sync-feedback');
-      el.className = `p-3 rounded-xl text-xs border ${ok ? 'bg-emerald-500/10 border-emerald-400/30 text-emerald-300' : 'bg-rose-500/10 border-rose-400/30 text-rose-300'}`;
-      el.textContent = msg;
-      el.classList.remove('hidden');
-    }
-
-    function collectSyncPayload() {
-      const payload = {
-        auth_type: state.syncAuthMode,
-        folder_id: document.getElementById('sync-folder-id').value.trim() || undefined,
-      };
-      if (state.syncAuthMode === 'api_key') {
-        const key = document.getElementById('sync-api-key').value.trim();
-        if (key) payload.api_key = key;
-      } else {
-        const sa = document.getElementById('sync-sa-json').value.trim();
-        if (sa) payload.service_account_json = sa;
-      }
-      return payload;
-    }
-
-    async function openSyncModal() {
-      document.getElementById('sync-modal').classList.remove('hidden');
-      document.getElementById('sync-feedback').classList.add('hidden');
-      try {
-        const cfg = await window.dcApi.getSyncConfig();
-        const badge = document.getElementById('sync-current-badge');
-        if (cfg.configured) {
-          const detail = cfg.api_key_masked ? `Key: ${cfg.api_key_masked}` : (cfg.service_account_email || 'Credentials configured');
-          badge.textContent = `Active: ${cfg.auth_type} (${detail}) • Folder: ${cfg.folder_id || 'root'}`;
-        } else {
-          badge.textContent = 'Not configured yet. Add an API Key or Service Account JSON below.';
-        }
-        if (cfg.folder_id) document.getElementById('sync-folder-id').value = cfg.folder_id;
-        if (cfg.auth_type === 'service_account') setSyncAuthMode('service_account');
-        else setSyncAuthMode('api_key');
-      } catch (_) {}
-      refreshIcons();
-    }
-
-    // ==================== Event Listeners ====================
-    document.addEventListener('DOMContentLoaded', () => {
-      refreshIcons();
-      refreshHealth();
-      loadLibrary();
-      pollTransfers();
-      setInterval(refreshHealth, 8000);
-
-      // Search with debounce
-      let searchTimer = null;
-      const searchInput = document.getElementById('search-input');
-      const clearBtn = document.getElementById('search-clear-btn');
-      searchInput.addEventListener('input', () => {
-        state.search = searchInput.value.trim();
-        clearBtn.classList.toggle('hidden', !state.search);
-        clearTimeout(searchTimer);
-        searchTimer = setTimeout(() => { state.page = 1; loadLibrary(); }, 250);
-      });
-      clearBtn.addEventListener('click', () => {
-        searchInput.value = '';
-        state.search = '';
-        clearBtn.classList.add('hidden');
-        state.page = 1;
-        loadLibrary();
-      });
-
-      // Filter pills
-      document.querySelectorAll('.filter-pill').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          document.querySelectorAll('.filter-pill').forEach((b) => {
-            b.className = 'filter-pill px-3 py-1 rounded-lg text-xs font-medium text-slate-400 hover:text-white transition';
-          });
-          btn.className = 'filter-pill px-3 py-1 rounded-lg text-xs font-semibold bg-sky-500/20 text-sky-300 transition';
-          state.statusFilter = btn.dataset.filter || '';
-          state.page = 1;
-          loadLibrary();
-        });
-      });
-
-      // Sort & View Mode
-      document.getElementById('sort-select').addEventListener('change', (e) => {
-        state.sort = e.target.value;
-        renderLibrary();
-      });
-      const gridBtn = document.getElementById('view-grid-btn');
-      const listBtn = document.getElementById('view-list-btn');
-      function updateViewButtons() {
-        gridBtn.setAttribute('aria-pressed', state.viewMode === 'grid' ? 'true' : 'false');
-        listBtn.setAttribute('aria-pressed', state.viewMode === 'list' ? 'true' : 'false');
-        gridBtn.className = state.viewMode === 'grid' ? 'p-1.5 rounded-lg bg-white/10 text-white transition' : 'p-1.5 rounded-lg text-slate-400 hover:text-white transition';
-        listBtn.className = state.viewMode === 'list' ? 'p-1.5 rounded-lg bg-white/10 text-white transition' : 'p-1.5 rounded-lg text-slate-400 hover:text-white transition';
-      }
-      updateViewButtons();
-      gridBtn.addEventListener('click', () => { state.viewMode = 'grid'; localStorage.setItem('dc_view_mode', 'grid'); updateViewButtons(); renderLibrary(); });
-      listBtn.addEventListener('click', () => { state.viewMode = 'list'; localStorage.setItem('dc_view_mode', 'list'); updateViewButtons(); renderLibrary(); });
-
-      // Pagination
-      document.getElementById('prev-page-btn').addEventListener('click', () => { if (state.page > 1) { state.page--; loadLibrary(); } });
-      document.getElementById('next-page-btn').addEventListener('click', () => { if (state.page < state.totalPages) { state.page++; loadLibrary(); } });
-
-      // Top & Empty buttons
-      document.getElementById('open-sync-btn').addEventListener('click', openSyncModal);
-      document.getElementById('empty-sync-btn').addEventListener('click', openSyncModal);
-      document.getElementById('scan-local-btn').addEventListener('click', runLocalScan);
-      document.getElementById('empty-scan-btn').addEventListener('click', runLocalScan);
-      document.getElementById('open-url-btn').addEventListener('click', () => document.getElementById('url-modal').classList.remove('hidden'));
-      document.getElementById('open-transfers-btn').addEventListener('click', openTransfersDrawer);
-      document.getElementById('transfers-minimize-btn').addEventListener('click', () => {
-        state.transfersMinimized = !state.transfersMinimized;
-        document.getElementById('transfers-list').classList.toggle('hidden', state.transfersMinimized);
-      });
-      document.getElementById('transfers-close-btn').addEventListener('click', () => document.getElementById('transfers-drawer').classList.add('hidden'));
-
-      // Sync Modal Actions
-      document.getElementById('sync-close-btn').addEventListener('click', () => document.getElementById('sync-modal').classList.add('hidden'));
-      document.getElementById('auth-tab-apikey').addEventListener('click', () => setSyncAuthMode('api_key'));
-      document.getElementById('auth-tab-sa').addEventListener('click', () => setSyncAuthMode('service_account'));
-      document.getElementById('sync-sa-file').addEventListener('change', async (e) => {
-        const f = e.target.files?.[0];
-        if (f) document.getElementById('sync-sa-json').value = await f.text();
-      });
-      document.getElementById('sync-test-btn').addEventListener('click', async () => {
-        try {
-          const res = await window.dcApi.testSyncConnection(collectSyncPayload());
-          showSyncFeedback(res.message || (res.success ? 'Connected' : 'Failed'), !!res.success);
-        } catch (err) {
-          showSyncFeedback(err.message, false);
-        }
-      });
-      document.getElementById('sync-save-btn').addEventListener('click', async () => {
-        try {
-          await window.dcApi.updateSyncConfig(collectSyncPayload());
-          showSyncFeedback('Drive configuration saved.', true);
-        } catch (err) {
-          showSyncFeedback(err.message, false);
-        }
-      });
-      document.getElementById('sync-trigger-btn').addEventListener('click', async () => {
-        const btn = document.getElementById('sync-trigger-btn');
-        btn.disabled = true;
-        btn.textContent = 'Syncing...';
-        try {
-          const payload = collectSyncPayload();
-          await window.dcApi.updateSyncConfig(payload);
-          const res = await window.dcApi.triggerSync(payload.folder_id || null);
-          showSyncFeedback(`Synced ${res.total_cataloged || 0} videos from Google Drive!`, true);
-          loadLibrary();
-        } catch (err) {
-          showSyncFeedback(err.message, false);
-        } finally {
-          btn.disabled = false;
-          btn.textContent = 'Save & Sync Library';
-        }
-      });
-
-      // URL Modal Actions
-      document.getElementById('url-close-btn').addEventListener('click', () => document.getElementById('url-modal').classList.add('hidden'));
-      document.getElementById('url-cancel-btn').addEventListener('click', () => document.getElementById('url-modal').classList.add('hidden'));
-      document.getElementById('url-ingest-form').addEventListener('submit', async (e) => {
-        e.preventDefault();
-        const url = document.getElementById('url-input').value.trim();
-        const title = document.getElementById('url-title-input').value.trim();
-        try {
-          await window.dcApi.ingestUrl(url, title || null);
-          document.getElementById('url-modal').classList.add('hidden');
-          document.getElementById('url-ingest-form').reset();
-          showToast('URL download started', 'success');
-          openTransfersDrawer();
-          loadLibrary();
-        } catch (err) {
-          showToast(err.message, 'error');
-        }
-      });
-
-      // Player Controls & Scrubbing
-      const vid = document.getElementById('cinema-video');
-      const aud = document.getElementById('player-companion-audio');
-      document.getElementById('player-close-btn').addEventListener('click', closePlayer);
-      document.getElementById('player-rw-btn').addEventListener('click', () => seekPlayer(Math.max(0, vid.currentTime - 10)));
-      document.getElementById('player-ff-btn').addEventListener('click', () => seekPlayer(Math.min(vid.duration || 1e9, vid.currentTime + 10)));
-      document.getElementById('player-add-bookmark-btn').addEventListener('click', addBookmark);
-      document.getElementById('player-pip-btn').addEventListener('click', async () => {
-        try {
-          if (document.pictureInPictureElement) await document.exitPictureInPicture();
-          else if (vid.requestPictureInPicture) await vid.requestPictureInPicture();
-        } catch (_) {}
-      });
-      document.getElementById('player-speed-select').addEventListener('change', (e) => {
-        vid.playbackRate = Number(e.target.value || 1);
-        syncCompanionAudio();
-      });
-      document.getElementById('player-audio-select').addEventListener('change', (e) => {
-        const idx = Number(e.target.value);
-        if (idx < 0 || !state.activeVideo) {
-          aud.pause();
-          aud.removeAttribute('src');
-          vid.muted = false;
-        } else {
-          vid.muted = true;
-          aud.src = window.dcApi.getAudioUrl(state.activeVideo.video_id, idx);
-          syncCompanionAudio();
-        }
-      });
-      document.getElementById('player-subtitle-select').addEventListener('change', (e) => {
-        applySubtitleSelection(e.target.value);
-      });
-      document.getElementById('player-sub-upload-input').addEventListener('change', async (e) => {
-        const file = e.target.files?.[0];
-        if (!file || !state.activeVideo) return;
-        let text = await file.text();
-        if (file.name.toLowerCase().endsWith('.srt')) text = srtToVtt(text);
-        const blobUrl = URL.createObjectURL(new Blob([text], { type: 'text/vtt' }));
-        const idx = state.customSubtitles.push({ label: file.name, url: blobUrl }) - 1;
-        populateTrackSelectors(state.activeVideo);
-        const subSel = document.getElementById('player-subtitle-select');
-        subSel.value = `local:${idx}`;
-        applySubtitleSelection(subSel.value);
-        showToast(`Loaded subtitle: ${file.name}`, 'success');
-      });
-      document.getElementById('player-probe-btn').addEventListener('click', async () => {
-        if (!state.activeVideo) return;
-        const btn = document.getElementById('player-probe-btn');
-        btn.disabled = true;
-        try {
-          const updated = await window.dcApi.probeMedia(state.activeVideo.video_id);
-          state.activeVideo = updated;
-          populateTrackSelectors(updated);
-          loadVttCues(updated.video_id);
-          showToast(`Tracks scanned: ${(updated.audio_tracks || []).length} audio, ${(updated.subtitle_tracks || []).length} subtitles`, 'success');
-        } catch (err) {
-          showToast(err.message, 'error');
-        } finally {
-          btn.disabled = false;
-        }
-      });
-      vid.addEventListener('play', syncCompanionAudio);
-      vid.addEventListener('pause', () => { syncCompanionAudio(); persistWatchProgress(); });
-      vid.addEventListener('seeked', syncCompanionAudio);
-      vid.addEventListener('timeupdate', () => {
-        if (vid.duration > 0) {
-          document.getElementById('scrub-progress-fill').style.width = `${(vid.currentTime / vid.duration) * 100}%`;
-        }
-      });
-
-      const scrubWrap = document.getElementById('scrub-bar-wrap');
-      const previewBox = document.getElementById('vtt-hover-preview');
-      const spriteBox = document.getElementById('vtt-sprite-box');
-      const timeLabel = document.getElementById('vtt-time-label');
-      scrubWrap.addEventListener('mousemove', (e) => {
-        if (!vid.duration || state.vttCues.length === 0) return;
-        const rect = scrubWrap.getBoundingClientRect();
-        const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-        const hoverSec = ratio * vid.duration;
-        const cue = state.vttCues.find((c) => hoverSec >= c.start && hoverSec <= c.end) || state.vttCues[state.vttCues.length - 1];
-        if (!cue) return;
-        const [x, y, w, h] = cue.xywh;
-        spriteBox.style.width = `${w}px`;
-        spriteBox.style.height = `${h}px`;
-        spriteBox.style.backgroundImage = `url('${cue.url}')`;
-        spriteBox.style.backgroundPosition = `-${x}px -${y}px`;
-        timeLabel.textContent = formatDuration(hoverSec) || '0:00';
-        previewBox.classList.remove('hidden');
-      });
-      scrubWrap.addEventListener('mouseleave', () => previewBox.classList.add('hidden'));
-      scrubWrap.addEventListener('click', (e) => {
-        if (!vid.duration) return;
-        const rect = scrubWrap.getBoundingClientRect();
-        const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-        seekPlayer(ratio * vid.duration);
-      });
-
-      // Global Keyboard Shortcuts
-      window.addEventListener('keydown', (e) => {
-        const tag = document.activeElement?.tagName;
-        const isInput = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
-        if (e.key === 'Escape') {
-          if (state.activeVideo) closePlayer();
-          document.getElementById('sync-modal').classList.add('hidden');
-          document.getElementById('url-modal').classList.add('hidden');
-          document.getElementById('transfers-drawer').classList.add('hidden');
-        } else if (e.key === '/' && !isInput) {
-          e.preventDefault();
-          searchInput.focus();
-        } else if (state.activeVideo && !isInput) {
-          const k = e.key.toLowerCase();
-          if (k === ' ' || k === 'k') { e.preventDefault(); vid.paused ? vid.play() : vid.pause(); }
-          else if (k === 'j') { e.preventDefault(); seekPlayer(Math.max(0, vid.currentTime - 10)); }
-          else if (k === 'l') { e.preventDefault(); seekPlayer(Math.min(vid.duration || 1e9, vid.currentTime + 10)); }
-          else if (e.key === 'ArrowLeft') { e.preventDefault(); seekPlayer(Math.max(0, vid.currentTime - 5)); }
-          else if (e.key === 'ArrowRight') { e.preventDefault(); seekPlayer(Math.min(vid.duration || 1e9, vid.currentTime + 5)); }
-          else if (k === 'm') { e.preventDefault(); vid.muted = !vid.muted; }
-          else if (k === 'b') { e.preventDefault(); addBookmark(); }
-          else if (k === 'f') { e.preventDefault(); document.fullscreenElement ? document.exitFullscreen() : vid.requestFullscreen?.(); }
-        }
-      });
-    });
-  </script>
+  <script src="/static/ui.js"></script>
 </body>
 </html>

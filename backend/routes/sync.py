@@ -1,6 +1,7 @@
 """Google Drive synchronization and cloud configuration routes."""
 
 from typing import Any, Dict, Optional
+import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel
@@ -29,6 +30,16 @@ class SyncConfigRequest(BaseModel):
 
 class SyncTriggerRequest(BaseModel):
     folder_id: Optional[str] = None
+    root_label: Optional[str] = None
+
+
+class AddFolderRequest(BaseModel):
+    name: str
+    folder_id: str
+
+
+class SyncScheduleRequest(BaseModel):
+    interval_minutes: int
 
 
 @router.get("/config")
@@ -93,6 +104,22 @@ async def trigger_drive_sync(
         )
 
     try:
+        drive_client = getattr(request.app.state, "drive_client", None)
+        cfg = await drive_catalog.get_drive_config()
+        folders = cfg.get("drive_folders") or []
+        if not folder_id and folders and drive_client is None:
+            total_cataloged = 0
+            all_items = []
+            for entry in folders:
+                res = await drive_catalog.sync_drive_catalog(
+                    folder_id=entry.get("folder_id"),
+                    repo_override=getattr(request.app.state, "repository", None) or get_repository(),
+                    root_label=entry.get("name", ""),
+                )
+                total_cataloged += res.get("total_cataloged", 0)
+                all_items.extend(res.get("items", []))
+            return {"status": "success", "total_cataloged": total_cataloged, "items": all_items}
+
         result = await sync_service.trigger_sync(folder_id=folder_id)
         return result
     except Exception as e:
@@ -100,6 +127,58 @@ async def trigger_drive_sync(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Synchronization failed: {str(e)}",
         )
+
+
+@router.get("/folders")
+async def list_sync_folders() -> Dict[str, Any]:
+    """List configured Drive sync folders and auto-sync interval."""
+    cfg = await drive_catalog.get_drive_config()
+    return {
+        "folders": cfg.get("drive_folders") or [],
+        "auto_sync_interval_minutes": int(cfg.get("auto_sync_interval_minutes") or 0),
+    }
+
+
+@router.post("/folders")
+async def add_sync_folder(payload: AddFolderRequest) -> Dict[str, Any]:
+    """Register an additional Google Drive folder source."""
+    clean_id = drive_catalog.extract_drive_id(payload.folder_id)
+    if not clean_id:
+        raise HTTPException(status_code=400, detail="Invalid Google Drive folder link or ID.")
+    name = payload.name.strip() or clean_id
+    cfg = await drive_catalog.get_drive_config()
+    folders = list(cfg.get("drive_folders") or [])
+    entry = {
+        "id": str(uuid.uuid4()),
+        "name": name,
+        "folder_id": clean_id,
+    }
+    folders.append(entry)
+    updated = await drive_catalog.save_drive_config({"drive_folders": folders})
+    return {"folders": updated.get("drive_folders") or [], "added": entry}
+
+
+@router.delete("/folders/{entry_id}")
+async def remove_sync_folder(entry_id: str) -> Dict[str, Any]:
+    """Remove a configured Google Drive folder source."""
+    cfg = await drive_catalog.get_drive_config()
+    folders = list(cfg.get("drive_folders") or [])
+    filtered = [f for f in folders if f.get("id") != entry_id]
+    if len(filtered) == len(folders):
+        raise HTTPException(status_code=404, detail="Drive folder entry not found.")
+    updated = await drive_catalog.save_drive_config({"drive_folders": filtered})
+    return {"folders": updated.get("drive_folders") or [], "deleted": True}
+
+
+@router.post("/schedule")
+async def update_sync_schedule(payload: SyncScheduleRequest) -> Dict[str, Any]:
+    """Set periodic automatic Drive catalog sync interval in minutes (0 disables)."""
+    if payload.interval_minutes < 0 or payload.interval_minutes > 1440:
+        raise HTTPException(status_code=400, detail="interval_minutes must be between 0 and 1440.")
+    updated = await drive_catalog.save_drive_config(
+        {"auto_sync_interval_minutes": payload.interval_minutes}
+    )
+    return {"auto_sync_interval_minutes": int(updated.get("auto_sync_interval_minutes") or 0)}
 
 
 @router.get("/status")

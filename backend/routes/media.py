@@ -12,7 +12,7 @@ from typing import Any, AsyncIterator, Dict, List, Optional
 from urllib.parse import unquote, urljoin, urlparse
 import uuid
 
-from fastapi import APIRouter, HTTPException, Query, Request, Response, status
+from fastapi import APIRouter, File, Form, HTTPException, Query, Request, Response, UploadFile, status
 from fastapi.responses import FileResponse, Response as PlainResponse, StreamingResponse
 import httpx
 from pydantic import BaseModel
@@ -22,6 +22,7 @@ try:
     from backend.database import VideoModel, get_repository
     from backend.downloader import get_media_extension, validate_external_url
     import backend.drive_catalog as drive_catalog
+    from backend.enrichment import enrich_video_metadata
     from backend.metadata import (
         extract_audio_tracks,
         extract_subtitle_tracks,
@@ -48,6 +49,7 @@ except ImportError:
     from database import VideoModel, get_repository
     from downloader import get_media_extension, validate_external_url
     import drive_catalog
+    from enrichment import enrich_video_metadata
     from metadata import (
         extract_audio_tracks,
         extract_subtitle_tracks,
@@ -86,6 +88,18 @@ class WatchProgressRequest(BaseModel):
     position_seconds: float
     duration_seconds: Optional[float] = None
     watched: Optional[bool] = None
+
+
+class BulkActionRequest(BaseModel):
+    action: str
+    video_ids: List[str]
+
+
+class MediaFlagsRequest(BaseModel):
+    is_favorite: Optional[bool] = None
+    watch_later: Optional[bool] = None
+    watched: Optional[bool] = None
+    folder_path: Optional[str] = None
 
 
 def _get_settings(request: Request):
@@ -280,7 +294,7 @@ async def scan_local_media(request: Request) -> Dict[str, Any]:
         if not videos_dir.exists():
             return []
         found = []
-        for entry in videos_dir.iterdir():
+        for entry in videos_dir.rglob("*"):
             if entry.is_file() and entry.suffix.lower() in MEDIA_EXTENSIONS:
                 found.append(entry)
         return sorted(found, key=lambda p: p.name.lower())
@@ -295,6 +309,11 @@ async def scan_local_media(request: Request) -> Dict[str, Any]:
             continue
 
         stat = await asyncio.to_thread(fpath.stat)
+        try:
+            rel_parent = fpath.relative_to(videos_dir).parent.as_posix()
+            folder_path = "" if rel_parent == "." else rel_parent
+        except ValueError:
+            folder_path = ""
         vid_id = str(uuid.uuid4())
         new_doc = VideoModel(
             video_id=vid_id,
@@ -303,6 +322,7 @@ async def scan_local_media(request: Request) -> Dict[str, Any]:
             local_path=str(fpath),
             file_size_bytes=stat.st_size,
             status="LOCAL_READY",
+            folder_path=folder_path,
         ).model_dump()
         created = await repo.create_video(new_doc)
         added_items.append(created)
@@ -509,6 +529,210 @@ async def get_active_transfers(request: Request) -> Dict[str, Any]:
     return {"transfers": list(transfers.values())}
 
 
+@router.post("/upload")
+async def upload_local_media(
+    request: Request,
+    file: UploadFile = File(...),
+    folder_path: str = Form(""),
+) -> Dict[str, Any]:
+    """Upload a video file directly from browser drag-and-drop into local storage."""
+    app_settings = _get_settings(request)
+    repo = getattr(request.app.state, "repository", None) or get_repository()
+    transfers = _get_transfers(request)
+
+    raw_name = Path(file.filename or "uploaded_video.mp4").name
+    ext = Path(raw_name).suffix.lower()
+    if ext not in MEDIA_EXTENSIONS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported media extension '{ext}'. Allowed: {', '.join(sorted(MEDIA_EXTENSIONS))}",
+        )
+
+    clean_folder = "/".join(
+        seg.strip() for seg in str(folder_path or "").replace("\\", "/").split("/")
+        if seg.strip() and seg.strip() not in (".", "..")
+    )
+    target_dir = (app_settings.videos_dir / clean_folder) if clean_folder else app_settings.videos_dir
+    validate_storage_path(target_dir, storage_dir=app_settings.storage_dir)
+    target_dir.mkdir(parents=True, exist_ok=True)
+
+    video_id = str(uuid.uuid4())
+    dest_path = target_dir / f"{video_id}{ext}"
+    part_path = target_dir / f"{video_id}.{uuid.uuid4().hex}.part"
+
+    transfers[video_id] = {
+        "video_id": video_id,
+        "title": Path(raw_name).stem,
+        "source": "UPLOAD",
+        "status": "DOWNLOADING",
+        "stage": "Receiving uploaded file",
+        "downloaded_bytes": 0,
+        "total_bytes": 0,
+        "speed_bytes_sec": 0,
+        "speed_mbs": 0.0,
+        "eta_seconds": 0,
+        "percentage": 0.0,
+        "error": None,
+        "updated_at": datetime.utcnow().isoformat(),
+    }
+
+    written = 0
+    try:
+        fh = await asyncio.to_thread(open, part_path, "wb")
+        try:
+            while True:
+                chunk = await file.read(1024 * 1024)
+                if not chunk:
+                    break
+                await asyncio.to_thread(fh.write, chunk)
+                written += len(chunk)
+                transfers[video_id]["downloaded_bytes"] = written
+        finally:
+            await asyncio.to_thread(fh.close)
+
+        await asyncio.to_thread(os.replace, str(part_path), str(dest_path))
+    except Exception as exc:
+        if part_path.exists():
+            part_path.unlink(missing_ok=True)
+        transfers[video_id].update({"status": "FAILED", "error": str(exc)})
+        raise HTTPException(status_code=500, detail=f"Upload failed: {exc}") from exc
+
+    doc = VideoModel(
+        video_id=video_id,
+        title=Path(raw_name).stem,
+        source="LOCAL",
+        local_path=str(dest_path),
+        file_size_bytes=written,
+        status="LOCAL_READY",
+        folder_path=clean_folder,
+    ).model_dump()
+    created = await repo.create_video(doc)
+
+    async def _post_upload():
+        await _extract_and_save_metadata(
+            repo, app_settings, video_id, dest_path, transfer_entry=transfers[video_id]
+        )
+        transfers[video_id].update({"status": "LOCAL_READY", "stage": "Ready to stream", "percentage": 100.0})
+
+    asyncio.create_task(_post_upload())
+    return {"status": "uploaded", "video": created}
+
+
+@router.post("/bulk")
+async def bulk_media_action(
+    payload: BulkActionRequest,
+    request: Request,
+) -> Dict[str, Any]:
+    """Apply a batch action (favorite, watch_later, watched, delete, download) to selected videos."""
+    action = payload.action.strip().lower()
+    allowed = {"delete", "favorite", "unfavorite", "watch_later", "unwatch_later", "watched", "unwatched", "download"}
+    if action not in allowed:
+        raise HTTPException(status_code=400, detail=f"Unsupported bulk action: {action}")
+
+    app_settings = _get_settings(request)
+    repo = getattr(request.app.state, "repository", None) or get_repository()
+    processed = 0
+    failed: List[str] = []
+
+    for raw_id in payload.video_ids:
+        try:
+            clean_id = validate_video_id(raw_id)
+            if action == "delete":
+                item = await repo.get_by_id(clean_id)
+                if item:
+                    await repo.delete_video(clean_id)
+                    if item.get("local_path"):
+                        try:
+                            p = validate_storage_path(item["local_path"], storage_dir=app_settings.storage_dir)
+                            if p.is_file():
+                                p.unlink()
+                        except Exception:
+                            pass
+                    processed += 1
+            elif action in ("favorite", "unfavorite"):
+                if await repo.update_video(clean_id, {"is_favorite": action == "favorite"}):
+                    processed += 1
+            elif action in ("watch_later", "unwatch_later"):
+                if await repo.update_video(clean_id, {"watch_later": action == "watch_later"}):
+                    processed += 1
+            elif action in ("watched", "unwatched"):
+                if await repo.update_video(clean_id, {"watched": action == "watched"}):
+                    processed += 1
+            elif action == "download":
+                await download_cloud_media_to_local(clean_id, request)
+                processed += 1
+        except Exception:
+            failed.append(raw_id)
+
+    return {"action": action, "processed": processed, "failed": failed}
+
+
+@router.post("/clear-cache")
+async def clear_cloud_local_cache(request: Request) -> Dict[str, Any]:
+    """Delete locally cached video payloads for GDRIVE items while keeping metadata & watch history."""
+    app_settings = _get_settings(request)
+    repo = getattr(request.app.state, "repository", None) or get_repository()
+    items, _ = await repo.list_videos(skip=0, limit=5000)
+
+    cleared_count = 0
+    freed_bytes = 0
+    for item in items:
+        if item.get("source") != "GDRIVE" or not item.get("local_path"):
+            continue
+        try:
+            lp = validate_storage_path(item["local_path"], storage_dir=app_settings.storage_dir)
+            if lp.is_file():
+                freed_bytes += lp.stat().st_size
+                lp.unlink()
+            await repo.update_video(item["video_id"], {"status": "REMOTE_ONLY", "local_path": None})
+            cleared_count += 1
+        except Exception:
+            pass
+
+    return {"cleared_count": cleared_count, "freed_bytes": freed_bytes}
+
+
+@router.post("/enrich-all")
+async def enrich_all_media(request: Request) -> Dict[str, Any]:
+    """Parse filenames and optionally enrich catalog artwork/metadata via TMDB."""
+    repo = getattr(request.app.state, "repository", None) or get_repository()
+    tmdb_doc = await repo.get_setting("tmdb_config") or {}
+    api_key = (tmdb_doc.get("api_key") or "").strip() or None
+    items, _ = await repo.list_videos(skip=0, limit=50)
+
+    enriched = 0
+    for item in items:
+        updates = await enrich_video_metadata(item, api_key=api_key)
+        if updates:
+            await repo.update_video(item["video_id"], updates)
+            enriched += 1
+    return {"enriched": enriched}
+
+
+@router.get("/folders")
+async def list_media_folders(request: Request) -> Dict[str, Any]:
+    """Return folder/collection summaries aggregated from the catalog."""
+    repo = getattr(request.app.state, "repository", None) or get_repository()
+    items, _ = await repo.list_videos(skip=0, limit=5000)
+    folder_map: Dict[str, Dict[str, Any]] = {}
+    for item in items:
+        fp = (item.get("folder_path") or "").strip().strip("/")
+        if not fp:
+            continue
+        if fp not in folder_map:
+            folder_map[fp] = {
+                "path": fp,
+                "name": fp.split("/")[-1],
+                "count": 0,
+                "poster_url": item.get("poster_url"),
+            }
+        folder_map[fp]["count"] += 1
+        if not folder_map[fp]["poster_url"] and item.get("poster_url"):
+            folder_map[fp]["poster_url"] = item.get("poster_url")
+    folders = sorted(folder_map.values(), key=lambda x: x["path"].lower())
+    return {"folders": folders}
+
+
 @router.get("/{video_id}")
 async def get_media_detail(video_id: str, request: Request) -> Dict[str, Any]:
     """Retrieve detailed metadata for a single video item."""
@@ -595,6 +819,43 @@ async def save_watch_progress(
         "watched": updated.get("watched", watched),
         "duration_seconds": updated.get("duration_seconds", duration),
     }
+
+
+@router.post("/{video_id}/flags")
+async def update_media_flags(
+    video_id: str,
+    payload: MediaFlagsRequest,
+    request: Request,
+) -> Dict[str, Any]:
+    """Update favorite, watch_later, watched, or folder_path flags."""
+    clean_id = validate_video_id(video_id)
+    repo = getattr(request.app.state, "repository", None) or get_repository()
+    updates = payload.model_dump(exclude_unset=True)
+    if not updates:
+        item = await repo.get_by_id(clean_id)
+        if not item:
+            raise HTTPException(status_code=404, detail=f"Media item with ID '{clean_id}' was not found.")
+        return item
+
+    updated = await repo.update_video(clean_id, updates)
+    if not updated:
+        raise HTTPException(status_code=404, detail=f"Media item with ID '{clean_id}' was not found.")
+    return updated
+
+
+@router.post("/{video_id}/enrich")
+async def enrich_single_media(video_id: str, request: Request) -> Dict[str, Any]:
+    """Parse filename and enrich single video metadata via TMDB if configured."""
+    clean_id = validate_video_id(video_id)
+    repo = getattr(request.app.state, "repository", None) or get_repository()
+    item = await repo.get_by_id(clean_id)
+    if not item:
+        raise HTTPException(status_code=404, detail=f"Media item with ID '{clean_id}' was not found.")
+    tmdb_doc = await repo.get_setting("tmdb_config") or {}
+    api_key = (tmdb_doc.get("api_key") or "").strip() or None
+    updates = await enrich_video_metadata(item, api_key=api_key)
+    updated = await repo.update_video(clean_id, updates)
+    return updated or item
 
 
 @router.post("/{video_id}/download")

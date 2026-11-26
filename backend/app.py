@@ -5,8 +5,10 @@ and clean dependency injection.
 """
 
 from contextlib import asynccontextmanager
+import asyncio
 import logging
 from pathlib import Path
+import time
 from typing import Any, Optional
 
 from fastapi import FastAPI, Request, Response, status
@@ -31,6 +33,7 @@ from backend.providers.local import LocalFileSystemProvider
 from backend.routes.auth import router as auth_router
 from backend.routes.health import router as health_router
 from backend.routes.media import router as media_router
+from backend.routes.playlists import router as playlists_router
 from backend.routes.sync import router as sync_router
 
 logger = logging.getLogger("driveconnector")
@@ -71,6 +74,7 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        auto_sync_task = None
         if not testing and db is None:
             try:
                 await init_db()
@@ -92,9 +96,57 @@ def create_app(
             except Exception as e:
                 logger.info(f"Admin initialization notice: {e}")
 
+            async def _auto_sync_loop():
+                last_run = time.monotonic()
+                while True:
+                    await asyncio.sleep(60)
+                    try:
+                        cfg = drive_catalog.get_active_drive_config()
+                        interval = int(cfg.get("auto_sync_interval_minutes") or 0)
+                        if interval <= 0:
+                            continue
+                        if (time.monotonic() - last_run) < interval * 60:
+                            continue
+                        last_run = time.monotonic()
+                        sync_svc = getattr(app.state, "drive_sync_service", None)
+                        if sync_svc is None:
+                            sync_svc = drive_catalog.DriveCatalogService(
+                                drive_service=getattr(app.state, "drive_client", None),
+                                repository=app.state.repository,
+                            )
+                            app.state.drive_sync_service = sync_svc
+                        if sync_svc.is_syncing:
+                            continue
+                        folders = cfg.get("drive_folders") or []
+                        if folders:
+                            for entry in folders:
+                                fid = entry.get("folder_id")
+                                if fid:
+                                    await drive_catalog.sync_drive_catalog(
+                                        folder_id=fid,
+                                        service_override=getattr(app.state, "drive_client", None),
+                                        repo_override=app.state.repository,
+                                        root_label=entry.get("name", ""),
+                                    )
+                        elif cfg.get("folder_id") or cfg.get("service_account_json"):
+                            await sync_svc.trigger_sync()
+                    except asyncio.CancelledError:
+                        break
+                    except Exception as exc:
+                        logger.warning("Auto-sync tick skipped: %s", exc)
+
+            auto_sync_task = asyncio.create_task(_auto_sync_loop())
+
         yield
 
         # Shutdown cleanup
+        if auto_sync_task is not None:
+            auto_sync_task.cancel()
+            try:
+                await auto_sync_task
+            except asyncio.CancelledError:
+                pass
+
         cloud_provider = getattr(app.state, "cloud_provider", None)
         if cloud_provider is not None and hasattr(cloud_provider, "close"):
             try:
@@ -138,6 +190,7 @@ def create_app(
     app.include_router(health_router)
     app.include_router(auth_router)
     app.include_router(media_router)
+    app.include_router(playlists_router)
     app.include_router(sync_router)
 
     # Serve protected metadata assets (posters, hover previews, VTT, sprites)

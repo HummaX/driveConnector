@@ -40,6 +40,8 @@ _ACTIVE_DRIVE_CONFIG: Dict[str, Any] = {
     "service_account_json": "",
     "oauth_token": "",
     "folder_id": "",
+    "drive_folders": [],
+    "auto_sync_interval_minutes": 0,
     "status": "not_configured",
     "last_tested_at": None,
     "last_error": None
@@ -143,6 +145,8 @@ def mask_drive_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
         "project_id": project_id,
         "has_oauth_token": has_oauth,
         "folder_id": folder_id or settings.GOOGLE_DRIVE_FOLDER_ID,
+        "drive_folders": cfg.get("drive_folders") or [],
+        "auto_sync_interval_minutes": int(cfg.get("auto_sync_interval_minutes") or 0),
         "status": status,
         "last_tested_at": cfg.get("last_tested_at"),
         "last_error": cfg.get("last_error")
@@ -231,6 +235,12 @@ async def save_drive_config(new_data: Dict[str, Any]) -> Dict[str, Any]:
         # Folder ID / URL
         if "folder_id" in new_data and new_data["folder_id"] is not None:
             updated["folder_id"] = extract_drive_id(new_data["folder_id"]) or ""
+
+        if "drive_folders" in new_data and isinstance(new_data["drive_folders"], list):
+            updated["drive_folders"] = new_data["drive_folders"]
+
+        if "auto_sync_interval_minutes" in new_data and new_data["auto_sync_interval_minutes"] is not None:
+            updated["auto_sync_interval_minutes"] = max(0, int(new_data["auto_sync_interval_minutes"]))
 
     _ACTIVE_DRIVE_CONFIG.update(updated)
     await save_drive_config_to_db(_ACTIVE_DRIVE_CONFIG)
@@ -594,11 +604,12 @@ async def sync_drive_catalog(
     folder_id: Optional[str] = None,
     service_override: Optional[Any] = None,
     repo_override: Optional[Any] = None,
+    root_label: str = "",
 ) -> Dict[str, Any]:
     """
     Lightweight Google Drive Catalog Sync:
     Scans Google Drive for all video files, downloads thumbnails, and inserts REMOTE_ONLY records.
-    Supports subfolder traversal when a folder is specified.
+    Supports subfolder traversal with folder_path preservation.
     """
     if service_override is not None:
         service = service_override
@@ -618,8 +629,13 @@ async def sync_drive_catalog(
             "Please provide a Google Drive Folder Link or ID shared as 'Anyone with the link can view'."
         )
 
-    folders_to_scan = [target_folder] if (target_folder and target_folder.lower() != "root") else [None]
-    visited_folders = set(folders_to_scan)
+    clean_root_label = root_label.strip().strip("/")
+    folders_to_scan = (
+        [(target_folder, clean_root_label)]
+        if (target_folder and target_folder.lower() != "root")
+        else [(None, clean_root_label)]
+    )
+    visited_folders = {folders_to_scan[0][0]}
     total_found = 0
     synced_items = []
 
@@ -627,7 +643,7 @@ async def sync_drive_catalog(
     upsert_fn = repo_override.upsert_drive_video if repo_override else upsert_drive_video
 
     while folders_to_scan:
-        current_folder = folders_to_scan.pop(0)
+        current_folder, current_path = folders_to_scan.pop(0)
 
         # 1. Query videos inside current folder
         query_parts = ["mimeType contains 'video/'", "trashed = false"]
@@ -685,7 +701,8 @@ async def sync_drive_catalog(
                     title=title,
                     file_size_bytes=file_size,
                     poster_url=poster_url,
-                    assigned_video_id=video_id
+                    assigned_video_id=video_id,
+                    folder_path=current_path,
                 )
                 synced_items.append(doc)
 
@@ -713,9 +730,11 @@ async def sync_drive_catalog(
 
                     for sf in sf_results.get('files', []):
                         sf_id = sf.get('id')
+                        sf_name = (sf.get('name') or 'Folder').strip().strip('/')
                         if sf_id and sf_id not in visited_folders and len(visited_folders) < 100:
                             visited_folders.add(sf_id)
-                            folders_to_scan.append(sf_id)
+                            sub_path = f"{current_path}/{sf_name}" if current_path else sf_name
+                            folders_to_scan.append((sf_id, sub_path))
 
                     sf_page_token = sf_results.get('nextPageToken')
                     if not sf_page_token or len(visited_folders) >= 100:

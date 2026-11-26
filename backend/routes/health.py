@@ -1,6 +1,8 @@
-"""Health check and system telemetry route."""
+"""Health check, system telemetry, and storage breakdown routes."""
 
+import asyncio
 from datetime import datetime
+from pathlib import Path
 import shutil
 import time
 from typing import Any, Dict
@@ -93,3 +95,67 @@ async def health_check(request: Request) -> Any:
         "storage": storage_stats,
         "system": system_stats,
     }
+
+
+def _dir_size_bytes(path: Path) -> int:
+    total = 0
+    if not path.exists():
+        return 0
+    for entry in path.rglob("*"):
+        if entry.is_file():
+            try:
+                total += entry.stat().st_size
+            except OSError:
+                pass
+    return total
+
+
+@router.get("/health/storage-breakdown")
+async def get_storage_breakdown(request: Request) -> Dict[str, Any]:
+    """Return disk breakdown across videos, metadata/sprites, database, and cloud cache."""
+    app_settings = getattr(request.app.state, "settings", None) or global_settings
+    storage_dir = app_settings.storage_dir
+    repo = getattr(request.app.state, "repository", None) or get_repository()
+
+    def _measure_disk() -> Dict[str, int]:
+        videos_bytes = _dir_size_bytes(app_settings.videos_dir)
+        metadata_bytes = _dir_size_bytes(app_settings.metadata_dir)
+        db_bytes = 0
+        for db_file in storage_dir.glob("driveconnector.db*"):
+            if db_file.is_file():
+                try:
+                    db_bytes += db_file.stat().st_size
+                except OSError:
+                    pass
+        total_disk = used_disk = free_disk = 0
+        if storage_dir.exists():
+            usage = shutil.disk_usage(storage_dir)
+            total_disk, used_disk, free_disk = usage.total, usage.used, usage.free
+        return {
+            "videos_bytes": videos_bytes,
+            "metadata_bytes": metadata_bytes,
+            "db_bytes": db_bytes,
+            "total_bytes": total_disk,
+            "used_bytes": used_disk,
+            "free_bytes": free_disk,
+        }
+
+    measured = await asyncio.to_thread(_measure_disk)
+    cloud_cached_bytes = 0
+    cloud_cached_count = 0
+    if repo is not None:
+        try:
+            items, _ = await repo.list_videos(skip=0, limit=5000)
+            for item in items:
+                if item.get("source") == "GDRIVE" and item.get("local_path"):
+                    lp = Path(item["local_path"])
+                    if lp.is_file():
+                        cloud_cached_count += 1
+                        cloud_cached_bytes += lp.stat().st_size
+        except Exception:
+            pass
+
+    measured["cloud_cached_bytes"] = cloud_cached_bytes
+    measured["cloud_cached_count"] = cloud_cached_count
+    measured["storage_path"] = str(storage_dir)
+    return measured

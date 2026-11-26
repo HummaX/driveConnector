@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 FRONT = ROOT / "frontend" / "index.html"
 BACK = ROOT / "backend" / "static" / "index.html"
 APP_JS = ROOT / "backend" / "static" / "app.js"
+UI_JS = ROOT / "backend" / "static" / "ui.js"
 
 
 class FrontendContractTests(unittest.TestCase):
@@ -19,31 +20,33 @@ class FrontendContractTests(unittest.TestCase):
     def setUpClass(cls):
         cls.html = BACK.read_text(encoding="utf-8")
         cls.app_js = APP_JS.read_text(encoding="utf-8")
+        cls.ui_js = UI_JS.read_text(encoding="utf-8")
 
-    def test_same_entrypoints_and_loads_api_client(self):
+    def test_same_entrypoints_and_loads_scripts(self):
         self.assertEqual(FRONT.read_bytes(), BACK.read_bytes())
         self.assertIn('<script src="/static/app.js"></script>', self.html)
+        self.assertIn('<script src="/static/ui.js"></script>', self.html)
         self.assertNotIn("login-wall-view", self.html)
-        self.assertEqual(self.html.count("async function openPlayer("), 1)
+        self.assertEqual(self.ui_js.count("async function openPlayer("), 1)
+
+    def test_excluded_features_not_added(self):
+        combined = (self.html + "\n" + self.app_js + "\n" + self.ui_js).lower()
+        for forbidden in ("vlc://", "iina://", "mpv://", "infuse://", "master.m3u8"):
+            self.assertNotIn(forbidden, combined)
 
     def test_library_and_accessible_controls(self):
-        for token in (
-            'id="library-heading"',
-            'id="search-input"',
-            'id="view-list-btn"',
-            'aria-pressed=',
-            'function deleteVideo(',
-            "confirm(`Delete",
-        ):
+        for token in ('id="library-heading"', 'id="search-input"', 'id="view-list-btn"', "aria-pressed="):
             self.assertIn(token, self.html)
+        for token in ("function deleteVideo(", "confirm(`Delete"):
+            self.assertIn(token, self.ui_js)
 
     def test_dom_references_present(self):
         ids = set(re.findall(r'''\bid=["']([^"']+)["']''', self.html))
-        refs = set(re.findall(r'''getElementById\(["']([^"']+)["']\)''', self.html))
+        refs = set(re.findall(r'''getElementById\(["']([^"']+)["']\)''', self.html + "\n" + self.ui_js))
         self.assertEqual(refs - ids, set())
 
     def test_frontend_endpoints_exist_in_backend_app(self):
-        """Every API endpoint referenced in app.js / index.html must exist on create_app()."""
+        """Every API endpoint referenced in app.js / ui.js / index.html must exist on create_app()."""
         app = create_app(testing=True)
         registered = []
         schema_paths = list(app.openapi().get("paths", {}).keys())
@@ -56,9 +59,9 @@ class FrontendContractTests(unittest.TestCase):
                 regex = "^" + re.sub(r"\{[^/]+\}", r"[^/]+", path) + "$"
                 registered.append(re.compile(regex))
 
-        raw_sources = self.app_js + "\n" + self.html
+        raw_sources = self.app_js + "\n" + self.ui_js + "\n" + self.html
         found_paths = set(re.findall(r"['\"`](/api/[^'\"`\s?]+)", raw_sources))
-        self.assertTrue(len(found_paths) >= 10)
+        self.assertTrue(len(found_paths) >= 20)
 
         for raw in found_paths:
             no_query = raw.split("?")[0]
@@ -70,7 +73,7 @@ class FrontendContractTests(unittest.TestCase):
                 f"Frontend calls '{raw}' (normalized '{normalized}') which is not registered in backend/app.py",
             )
 
-    def test_bookmarks_and_vtt_in_browser(self):
+    def test_bookmarks_in_browser(self):
         browser = next(
             (
                 p

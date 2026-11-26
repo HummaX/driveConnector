@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from backend.app import create_app
 from backend.config import Settings
 from backend.database import SQLiteMediaRepository
+from backend.enrichment import parse_media_filename
 from backend.providers.local import LocalFileSystemProvider
 from backend.providers.mock import MockStorageProvider
 
@@ -206,6 +207,125 @@ class EndToEndAppIntegrationTests(unittest.TestCase):
         provider = LocalFileSystemProvider(self.storage)
         with self.assertRaises(ValueError):
             asyncio.run(provider.list_items(folder_id="../storage_evil"))
+
+    def test_upload_folders_playlists_bulk_tmdb_sync_and_cache_clear(self):
+        # Nested subfolder for scan-local folder grouping
+        sub_dir = self.videos_dir / "Movies" / "SciFi"
+        sub_dir.mkdir(parents=True, exist_ok=True)
+        (sub_dir / "Inception.2010.1080p.BluRay.x264.mp4").write_bytes(b"MOVIEBYTES" * 100)
+
+        # Cached GDRIVE video to verify clear-cache preserves metadata & progress
+        cached_drive = self.videos_dir / "drive-cached-1.mp4"
+        cached_drive.write_bytes(b"DRIVECACHED" * 200)
+        asyncio.run(
+            self.repo.create_video(
+                {
+                    "video_id": "drive-cached-1",
+                    "title": "Drive Cached Film",
+                    "source": "GDRIVE",
+                    "drive_file_id": "gdrive-xyz",
+                    "local_path": str(cached_drive),
+                    "file_size_bytes": cached_drive.stat().st_size,
+                    "status": "LOCAL_READY",
+                    "last_position_seconds": 88.0,
+                }
+            )
+        )
+
+        # Filename parsing check
+        parsed_movie = parse_media_filename("Inception.2010.1080p.BluRay.x264.mp4")
+        self.assertEqual(parsed_movie["clean_title"], "Inception")
+        self.assertEqual(parsed_movie["release_year"], 2010)
+        self.assertEqual(parsed_movie["media_type"], "movie")
+
+        parsed_tv = parse_media_filename("Severance.S02E05.1080p.WEB-DL.mkv")
+        self.assertEqual(parsed_tv["clean_title"], "Severance")
+        self.assertEqual(parsed_tv["media_type"], "tv")
+        self.assertEqual(parsed_tv["season"], 2)
+        self.assertEqual(parsed_tv["episode"], 5)
+
+        app = create_app(
+            settings=self.settings,
+            db=self.repo,
+            storage_provider=LocalFileSystemProvider(self.videos_dir),
+            testing=True,
+        )
+
+        with TestClient(app) as client:
+            # 1. Recursive scan preserves folder_path & /api/media/folders aggregates it
+            scan = client.post("/api/media/scan-local").json()
+            self.assertEqual(scan["added"], 1)
+            scanned_vid = scan["items"][0]
+            self.assertEqual(scanned_vid["folder_path"], "Movies/SciFi")
+
+            folders_res = client.get("/api/media/folders").json()
+            self.assertTrue(any(f["path"] == "Movies/SciFi" for f in folders_res["folders"]))
+
+            # 2. Multipart upload + stream back
+            upload_res = client.post(
+                "/api/media/upload",
+                data={"folder_path": "Uploads"},
+                files={"file": ("Clip Test.mp4", b"UPLOADPAYLOAD1234", "video/mp4")},
+            )
+            self.assertEqual(upload_res.status_code, 200)
+            up_id = upload_res.json()["video"]["video_id"]
+            self.assertEqual(upload_res.json()["video"]["folder_path"], "Uploads")
+            self.assertEqual(client.get(f"/api/media/{up_id}/stream").content, b"UPLOADPAYLOAD1234")
+
+            # 3. Flags (favorite / watch_later) & Bulk action
+            flg = client.post(
+                f"/api/media/{up_id}/flags",
+                json={"is_favorite": True, "watch_later": True},
+            ).json()
+            self.assertTrue(flg["is_favorite"])
+            self.assertTrue(flg["watch_later"])
+
+            bulk = client.post(
+                "/api/media/bulk",
+                json={"action": "favorite", "video_ids": [scanned_vid["video_id"]]},
+            )
+            self.assertEqual(bulk.status_code, 200)
+            self.assertEqual(bulk.json()["processed"], 1)
+
+            # 4. Playlists CRUD
+            pl = client.post("/api/playlists", json={"name": "Weekend", "video_ids": [up_id]}).json()
+            pl_id = pl["playlist_id"]
+            self.assertEqual(len(client.get("/api/playlists").json()["playlists"]), 1)
+            pl2 = client.post(
+                f"/api/playlists/{pl_id}/items",
+                json={"video_ids": [scanned_vid["video_id"]], "mode": "add"},
+            ).json()
+            self.assertEqual(len(pl2["video_ids"]), 2)
+            self.assertEqual(client.delete(f"/api/playlists/{pl_id}").status_code, 200)
+
+            # 5. TMDB config + single enrich (offline filename parse fallback)
+            tmdb_save = client.post("/api/settings/tmdb", json={"api_key": "tmdb_test_123456"}).json()
+            self.assertTrue(tmdb_save["configured"])
+            self.assertNotIn("tmdb_test_123456", str(tmdb_save))
+            client.post("/api/settings/tmdb", json={"clear": True})
+            enriched = client.post(f"/api/media/{scanned_vid['video_id']}/enrich").json()
+            self.assertEqual(enriched["release_year"], 2010)
+
+            # 6. Multi-folder Drive sync & schedule routes
+            added_fld = client.post(
+                "/api/sync/folders",
+                json={"name": "Anime", "folder_id": "https://drive.google.com/drive/folders/abcXYZ123"},
+            ).json()
+            entry_id = added_fld["added"]["id"]
+            self.assertEqual(client.post("/api/sync/schedule", json={"interval_minutes": 30}).json()["auto_sync_interval_minutes"], 30)
+            self.assertEqual(client.delete(f"/api/sync/folders/{entry_id}").status_code, 200)
+
+            # 7. Storage breakdown & Clear Cloud Cache
+            brk = client.get("/api/health/storage-breakdown").json()
+            self.assertEqual(brk["cloud_cached_count"], 1)
+            self.assertGreater(brk["cloud_cached_bytes"], 0)
+
+            clr = client.post("/api/media/clear-cache").json()
+            self.assertEqual(clr["cleared_count"], 1)
+            self.assertFalse(cached_drive.exists())
+            refreshed = client.get("/api/media/drive-cached-1").json()
+            self.assertEqual(refreshed["status"], "REMOTE_ONLY")
+            self.assertEqual(refreshed["last_position_seconds"], 88.0)
 
 
 if __name__ == "__main__":
