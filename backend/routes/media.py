@@ -272,6 +272,137 @@ async def _extract_and_save_metadata(
     return updates
 
 
+async def recover_interrupted_jobs(
+    repo: Any,
+    app_settings: Any,
+    transfers: Optional[Dict[str, Any]] = None,
+    resume_metadata: bool = True,
+) -> Dict[str, int]:
+    """Reset or resume videos left in PROCESSING/DOWNLOADING across a server restart."""
+    summary = {
+        "recovered_ready": 0,
+        "reset_remote": 0,
+        "marked_failed": 0,
+        "resumed_metadata": 0,
+    }
+    if repo is None:
+        return summary
+
+    stale_items: List[Dict[str, Any]] = []
+    for stale_status in ("PROCESSING", "DOWNLOADING"):
+        try:
+            items, _ = await repo.list_videos(skip=0, limit=5000, status=stale_status)
+            stale_items.extend(items)
+        except Exception as exc:
+            logger.warning("Failed to list %s videos during recovery: %s", stale_status, exc)
+
+    seen_ids = set()
+    for video in stale_items:
+        vid_id = video.get("video_id")
+        if not vid_id or vid_id in seen_ids:
+            continue
+        seen_ids.add(vid_id)
+
+        if transfers is not None and vid_id in transfers:
+            if transfers[vid_id].get("status") in {"DOWNLOADING", "PROCESSING"}:
+                continue
+
+        try:
+            clean_id: Optional[str] = validate_video_id(str(vid_id))
+        except HTTPException:
+            clean_id = None
+
+        if clean_id:
+            part_path = app_settings.videos_dir / f"{clean_id}.part"
+            if part_path.is_file():
+                try:
+                    part_path.unlink()
+                except OSError:
+                    pass
+
+        local_file: Optional[Path] = None
+        if video.get("local_path"):
+            try:
+                cand = validate_storage_path(video["local_path"], storage_dir=app_settings.storage_dir)
+                if cand.is_file() and cand.stat().st_size > 0:
+                    local_file = cand
+            except HTTPException:
+                local_file = None
+        if local_file is None and clean_id:
+            for ext in MEDIA_EXTENSIONS:
+                cand = app_settings.videos_dir / f"{clean_id}{ext}"
+                if cand.is_file() and cand.stat().st_size > 0:
+                    local_file = cand
+                    break
+
+        if local_file is not None:
+            file_size = local_file.stat().st_size
+            await repo.update_video(
+                vid_id,
+                {
+                    "status": "LOCAL_READY",
+                    "local_path": str(local_file),
+                    "file_size_bytes": file_size,
+                },
+            )
+            summary["recovered_ready"] += 1
+
+            needs_meta = (
+                float(video.get("duration_seconds") or 0) <= 0
+                or not video.get("poster_url")
+                or not video.get("resolution_tag")
+                or not video.get("vtt_url")
+            )
+            if resume_metadata and needs_meta:
+                entry: Optional[Dict[str, Any]] = None
+                if transfers is not None:
+                    entry = {
+                        "video_id": vid_id,
+                        "title": video.get("title") or local_file.stem,
+                        "source": video.get("source") or "LOCAL",
+                        "status": "PROCESSING",
+                        "stage": "Resuming metadata extraction",
+                        "downloaded_bytes": file_size,
+                        "total_bytes": file_size,
+                        "speed_bytes_sec": 0,
+                        "speed_mbs": 0.0,
+                        "eta_seconds": 0,
+                        "percentage": 10.0,
+                        "error": None,
+                        "updated_at": datetime.utcnow().isoformat(),
+                    }
+                    transfers[vid_id] = entry
+
+                async def _resume_meta(
+                    target_id: str = vid_id,
+                    target_path: Path = local_file,
+                    target_entry: Optional[Dict[str, Any]] = entry,
+                ) -> None:
+                    await _extract_and_save_metadata(
+                        repo, app_settings, target_id, target_path, transfer_entry=target_entry
+                    )
+                    if target_entry is not None:
+                        target_entry.update(
+                            {
+                                "status": "LOCAL_READY",
+                                "stage": "Ready to stream",
+                                "percentage": 100.0,
+                                "updated_at": datetime.utcnow().isoformat(),
+                            }
+                        )
+
+                asyncio.create_task(_resume_meta())
+                summary["resumed_metadata"] += 1
+        elif video.get("drive_file_id"):
+            await repo.update_video(vid_id, {"status": "REMOTE_ONLY", "local_path": None})
+            summary["reset_remote"] += 1
+        else:
+            await repo.update_video(vid_id, {"status": "FAILED", "local_path": None})
+            summary["marked_failed"] += 1
+
+    return summary
+
+
 @router.get("")
 async def list_media(
     request: Request,
@@ -370,10 +501,13 @@ async def scan_local_media(request: Request) -> Dict[str, Any]:
 
         asyncio.create_task(_scan_meta())
 
+    recovery = await recover_interrupted_jobs(repo, app_settings, transfers, resume_metadata=True)
+
     return {
         "scanned": len(disk_files),
         "added": len(added_items),
         "items": added_items,
+        "recovered": recovery,
     }
 
 

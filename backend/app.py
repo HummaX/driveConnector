@@ -32,7 +32,7 @@ from backend.providers.base import StorageProvider
 from backend.providers.local import LocalFileSystemProvider
 from backend.routes.auth import router as auth_router
 from backend.routes.health import router as health_router
-from backend.routes.media import router as media_router
+from backend.routes.media import recover_interrupted_jobs, router as media_router
 from backend.routes.playlists import router as playlists_router
 from backend.routes.sync import router as sync_router
 
@@ -87,6 +87,15 @@ def create_app(
                 await drive_catalog.load_drive_config_from_db()
             except Exception as e:
                 logger.info(f"Drive config restore notice: {e}")
+
+            try:
+                recovery = await recover_interrupted_jobs(
+                    app.state.repository, app_settings, app.state.transfers, resume_metadata=True
+                )
+                if any(recovery.values()):
+                    logger.info("Startup recovery summary: %s", recovery)
+            except Exception as e:
+                logger.warning(f"Startup recovery notice: {e}")
 
         # Seed Admin User if not testing
         if not testing:

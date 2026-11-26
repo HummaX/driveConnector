@@ -14,6 +14,7 @@ from backend.database import SQLiteMediaRepository
 from backend.metadata import extract_tracks_single_pass, format_resolution_tag
 from backend.providers.local import LocalFileSystemProvider
 from backend.providers.mock import MockStorageProvider
+from backend.routes.media import recover_interrupted_jobs
 
 
 class SQLitePersistenceTests(unittest.IsolatedAsyncioTestCase):
@@ -378,6 +379,60 @@ class EndToEndAppIntegrationTests(unittest.TestCase):
         with patch("backend.config.os.cpu_count", return_value=10):
             self.assertEqual(cfg.processing_cpu_threads, 9)
         self.assertEqual(cfg.processing_ram_limit_bytes, int(cfg.total_ram_bytes * 0.90))
+
+    def test_startup_recovers_interrupted_processing_and_downloading_videos(self):
+        ready_file = self.videos_dir / "proc-stuck-1.mp4"
+        ready_file.write_bytes(b"READYBYTES" * 100)
+        part_file = self.videos_dir / "dl-drive-stuck.part"
+        part_file.write_bytes(b"PARTIAL")
+
+        async def _setup_and_recover():
+            await self.repo.create_video(
+                {
+                    "video_id": "proc-stuck-1",
+                    "title": "Interrupted Film.mp4",
+                    "source": "GDRIVE",
+                    "drive_file_id": "gd-1",
+                    "local_path": str(ready_file),
+                    "file_size_bytes": 0,
+                    "status": "PROCESSING",
+                }
+            )
+            await self.repo.create_video(
+                {
+                    "video_id": "dl-drive-stuck",
+                    "title": "Interrupted Drive DL.mp4",
+                    "source": "GDRIVE",
+                    "drive_file_id": "gd-2",
+                    "status": "DOWNLOADING",
+                }
+            )
+            await self.repo.create_video(
+                {
+                    "video_id": "dl-url-stuck",
+                    "title": "Interrupted URL DL.mp4",
+                    "source": "URL",
+                    "url": "https://example.com/v.mp4",
+                    "status": "DOWNLOADING",
+                }
+            )
+            summary = await recover_interrupted_jobs(
+                self.repo, self.settings, transfers={}, resume_metadata=False
+            )
+            v1 = await self.repo.get_by_id("proc-stuck-1")
+            v2 = await self.repo.get_by_id("dl-drive-stuck")
+            v3 = await self.repo.get_by_id("dl-url-stuck")
+            return summary, v1, v2, v3
+
+        summary, v1, v2, v3 = asyncio.run(_setup_and_recover())
+        self.assertEqual(summary["recovered_ready"], 1)
+        self.assertEqual(summary["reset_remote"], 1)
+        self.assertEqual(summary["marked_failed"], 1)
+        self.assertEqual(v1["status"], "LOCAL_READY")
+        self.assertEqual(v1["file_size_bytes"], ready_file.stat().st_size)
+        self.assertEqual(v2["status"], "REMOTE_ONLY")
+        self.assertFalse(part_file.exists())
+        self.assertEqual(v3["status"], "FAILED")
 
 
 if __name__ == "__main__":
