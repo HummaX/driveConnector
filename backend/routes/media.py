@@ -7,6 +7,7 @@ import math
 import os
 from pathlib import Path
 import shutil
+import time
 from typing import Any, AsyncIterator, Dict, List, Optional
 from urllib.parse import unquote, urljoin, urlparse
 import uuid
@@ -22,6 +23,8 @@ try:
     from backend.downloader import get_media_extension, validate_external_url
     import backend.drive_catalog as drive_catalog
     from backend.metadata import (
+        extract_audio_tracks,
+        extract_subtitle_tracks,
         generate_hover_preview,
         generate_poster,
         generate_vtt_sprites,
@@ -46,6 +49,8 @@ except ImportError:
     from downloader import get_media_extension, validate_external_url
     import drive_catalog
     from metadata import (
+        extract_audio_tracks,
+        extract_subtitle_tracks,
         generate_hover_preview,
         generate_poster,
         generate_vtt_sprites,
@@ -166,21 +171,38 @@ async def _async_file_reader(
 
 
 async def _extract_and_save_metadata(
-    repo: Any, app_settings: Any, video_id: str, file_path: Path
-) -> None:
-    """Probe local media and generate poster, hover preview, and WebVTT sprites."""
+    repo: Any,
+    app_settings: Any,
+    video_id: str,
+    file_path: Path,
+    transfer_entry: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Probe local media and generate poster, tracks, hover preview, and WebVTT sprites."""
+
+    def _set_stage(stage: str, pct: float) -> None:
+        if transfer_entry is not None:
+            transfer_entry.update({
+                "status": "PROCESSING",
+                "stage": stage,
+                "percentage": pct,
+                "speed_bytes_sec": 0,
+                "speed_mbs": 0.0,
+                "eta_seconds": 0,
+                "updated_at": datetime.utcnow().isoformat(),
+            })
+
+    updates: Dict[str, Any] = {}
     try:
+        _set_stage("Probing streams (ffprobe: duration, audio & subtitles)", 15.0)
         info = await probe_video(file_path)
         duration = float(info.get("duration") or 0.0)
         meta_dir = app_settings.metadata_dir / video_id
         meta_dir.mkdir(parents=True, exist_ok=True)
 
-        updates: Dict[str, Any] = {
-            "duration_seconds": duration,
-            "audio_tracks": info.get("audio_tracks", []),
-            "subtitle_tracks": info.get("subtitle_tracks", []),
-        }
+        audio_tracks = info.get("audio_tracks", [])
+        subtitle_tracks = info.get("subtitle_tracks", [])
 
+        _set_stage("Extracting HD poster frame", 35.0)
         poster_path = meta_dir / "poster.jpg"
         if not poster_path.exists():
             offset = min(5.0, max(1.0, duration * 0.1)) if duration > 2 else 0.5
@@ -189,18 +211,32 @@ async def _extract_and_save_metadata(
         else:
             updates["poster_url"] = f"/metadata/{video_id}/poster.jpg"
 
+        _set_stage("Extracting audio & subtitle tracks", 55.0)
+        audio_tracks = await extract_audio_tracks(file_path, meta_dir, audio_tracks)
+        subtitle_tracks = await extract_subtitle_tracks(file_path, meta_dir, subtitle_tracks, video_id)
+
+        updates.update({
+            "duration_seconds": duration,
+            "audio_tracks": audio_tracks,
+            "subtitle_tracks": subtitle_tracks,
+        })
+
+        _set_stage("Generating 4s hover preview", 75.0)
         preview_path = meta_dir / "preview.mp4"
         if duration >= 5 and await generate_hover_preview(file_path, preview_path, duration):
             updates["preview_url"] = f"/metadata/{video_id}/preview.mp4"
 
         if duration > 0:
+            _set_stage("Building WebVTT seekbar sprites", 90.0)
             ok, _, _ = await generate_vtt_sprites(file_path, meta_dir, video_id, duration)
             if ok:
                 updates["vtt_url"] = f"/api/media/{video_id}/thumbnails.vtt"
 
         await repo.update_video(video_id, updates)
+        _set_stage("Ready to stream", 100.0)
     except Exception as exc:
         logger.warning("Metadata generation warning for %s: %s", video_id, exc)
+    return updates
 
 
 @router.get("")
@@ -251,6 +287,7 @@ async def scan_local_media(request: Request) -> Dict[str, Any]:
 
     disk_files = await asyncio.to_thread(_find_files)
     added_items: List[Dict[str, Any]] = []
+    transfers = _get_transfers(request)
 
     for fpath in disk_files:
         real_f = os.path.realpath(str(fpath))
@@ -269,7 +306,30 @@ async def scan_local_media(request: Request) -> Dict[str, Any]:
         ).model_dump()
         created = await repo.create_video(new_doc)
         added_items.append(created)
-        asyncio.create_task(_extract_and_save_metadata(repo, app_settings, vid_id, fpath))
+
+        transfers[vid_id] = {
+            "video_id": vid_id,
+            "title": fpath.stem,
+            "source": "LOCAL",
+            "status": "PROCESSING",
+            "stage": "Queued for metadata probe",
+            "downloaded_bytes": stat.st_size,
+            "total_bytes": stat.st_size,
+            "speed_bytes_sec": 0,
+            "speed_mbs": 0.0,
+            "eta_seconds": 0,
+            "percentage": 5.0,
+            "error": None,
+            "updated_at": datetime.utcnow().isoformat(),
+        }
+
+        async def _scan_meta(target_id: str = vid_id, target_path: Path = fpath) -> None:
+            await _extract_and_save_metadata(
+                repo, app_settings, target_id, target_path, transfer_entry=transfers[target_id]
+            )
+            transfers[target_id].update({"status": "LOCAL_READY", "stage": "Ready to stream", "percentage": 100.0})
+
+        asyncio.create_task(_scan_meta())
 
     return {
         "scanned": len(disk_files),
@@ -315,8 +375,12 @@ async def ingest_external_url(
         "title": title,
         "source": "URL",
         "status": "DOWNLOADING",
+        "stage": "Connecting to URL",
         "downloaded_bytes": 0,
         "total_bytes": 0,
+        "speed_bytes_sec": 0,
+        "speed_mbs": 0.0,
+        "eta_seconds": 0,
         "percentage": 0.0,
         "error": None,
         "updated_at": datetime.utcnow().isoformat(),
@@ -347,6 +411,10 @@ async def ingest_external_url(
 
                         total_bytes = int(resp.headers.get("content-length") or 0)
                         downloaded = 0
+                        last_time = time.monotonic()
+                        last_bytes = 0
+                        transfers[video_id]["stage"] = "Downloading from URL"
+                        transfers[video_id]["total_bytes"] = total_bytes
 
                         def _open_part():
                             part_path.parent.mkdir(parents=True, exist_ok=True)
@@ -357,13 +425,28 @@ async def ingest_external_url(
                             async for chunk in resp.aiter_bytes(chunk_size=1024 * 1024):
                                 await asyncio.to_thread(fh.write, chunk)
                                 downloaded += len(chunk)
-                                pct = round((downloaded / total_bytes) * 100, 1) if total_bytes > 0 else 0.0
-                                transfers[video_id].update({
-                                    "downloaded_bytes": downloaded,
-                                    "total_bytes": total_bytes,
-                                    "percentage": min(100.0, pct),
-                                    "updated_at": datetime.utcnow().isoformat(),
-                                })
+                                now = time.monotonic()
+                                dt = now - last_time
+                                if dt >= 0.35 or (total_bytes > 0 and downloaded >= total_bytes):
+                                    speed_bps = (downloaded - last_bytes) / dt if dt > 0 else 0.0
+                                    speed_mbs = round(speed_bps / (1024 * 1024), 2)
+                                    eta_sec = (
+                                        int((total_bytes - downloaded) / speed_bps)
+                                        if speed_bps > 0 and total_bytes > downloaded
+                                        else 0
+                                    )
+                                    pct = round((downloaded / total_bytes) * 100, 1) if total_bytes > 0 else 0.0
+                                    transfers[video_id].update({
+                                        "downloaded_bytes": downloaded,
+                                        "total_bytes": total_bytes,
+                                        "speed_bytes_sec": int(speed_bps),
+                                        "speed_mbs": speed_mbs,
+                                        "eta_seconds": eta_sec,
+                                        "percentage": min(100.0, pct),
+                                        "updated_at": datetime.utcnow().isoformat(),
+                                    })
+                                    last_time = now
+                                    last_bytes = downloaded
                         finally:
                             await asyncio.to_thread(fh.close)
                     finally:
@@ -384,13 +467,19 @@ async def ingest_external_url(
             )
             transfers[video_id].update({
                 "status": "PROCESSING",
+                "stage": "Probing streams & generating media assets",
                 "downloaded_bytes": final_size,
                 "total_bytes": final_size,
-                "percentage": 100.0,
+                "speed_bytes_sec": 0,
+                "speed_mbs": 0.0,
+                "eta_seconds": 0,
+                "percentage": 10.0,
             })
-            await _extract_and_save_metadata(repo, app_settings, video_id, dest_path)
+            await _extract_and_save_metadata(
+                repo, app_settings, video_id, dest_path, transfer_entry=transfers[video_id]
+            )
             await repo.update_video(video_id, {"status": "LOCAL_READY"})
-            transfers[video_id]["status"] = "LOCAL_READY"
+            transfers[video_id].update({"status": "LOCAL_READY", "stage": "Ready to stream", "percentage": 100.0})
         except Exception as exc:
             logger.error("External URL download failed for %s: %s", video_id, exc)
             if part_path.exists():
@@ -401,6 +490,10 @@ async def ingest_external_url(
             await repo.update_video(video_id, {"status": "FAILED"})
             transfers[video_id].update({
                 "status": "FAILED",
+                "stage": "Download failed",
+                "speed_bytes_sec": 0,
+                "speed_mbs": 0.0,
+                "eta_seconds": 0,
                 "error": str(exc),
                 "updated_at": datetime.utcnow().isoformat(),
             })
@@ -545,8 +638,12 @@ async def download_cloud_media_to_local(
         "title": title,
         "source": "GDRIVE",
         "status": "DOWNLOADING",
+        "stage": "Downloading from Google Drive",
         "downloaded_bytes": 0,
         "total_bytes": int(video.get("file_size_bytes") or 0),
+        "speed_bytes_sec": 0,
+        "speed_mbs": 0.0,
+        "eta_seconds": 0,
         "percentage": 0.0,
         "error": None,
         "updated_at": datetime.utcnow().isoformat(),
@@ -554,15 +651,33 @@ async def download_cloud_media_to_local(
 
     async def _run_drive_dl():
         part_path = app_settings.videos_dir / f"{clean_id}.{uuid.uuid4().hex}.part"
+        last_time = time.monotonic()
+        last_bytes = 0
         try:
             def _progress(done: int, total: int):
-                pct = round((done / total) * 100, 1) if total > 0 else 0.0
-                transfers[clean_id].update({
-                    "downloaded_bytes": done,
-                    "total_bytes": total,
-                    "percentage": min(100.0, pct),
-                    "updated_at": datetime.utcnow().isoformat(),
-                })
+                nonlocal last_time, last_bytes
+                now = time.monotonic()
+                dt = now - last_time
+                if dt >= 0.35 or (total > 0 and done >= total):
+                    speed_bps = (done - last_bytes) / dt if dt > 0 else 0.0
+                    speed_mbs = round(speed_bps / (1024 * 1024), 2)
+                    eta_sec = (
+                        int((total - done) / speed_bps)
+                        if speed_bps > 0 and total > done
+                        else 0
+                    )
+                    pct = round((done / total) * 100, 1) if total > 0 else 0.0
+                    transfers[clean_id].update({
+                        "downloaded_bytes": done,
+                        "total_bytes": total,
+                        "speed_bytes_sec": int(speed_bps),
+                        "speed_mbs": speed_mbs,
+                        "eta_seconds": eta_sec,
+                        "percentage": min(100.0, pct),
+                        "updated_at": datetime.utcnow().isoformat(),
+                    })
+                    last_time = now
+                    last_bytes = done
 
             written = await provider.download_file(drive_file_id, part_path, progress_cb=_progress)
             await asyncio.to_thread(os.replace, str(part_path), str(dest_path))
@@ -575,10 +690,21 @@ async def download_cloud_media_to_local(
                     "file_size_bytes": written,
                 },
             )
-            transfers[clean_id].update({"status": "PROCESSING", "percentage": 100.0})
-            await _extract_and_save_metadata(repo, app_settings, clean_id, dest_path)
+            transfers[clean_id].update({
+                "status": "PROCESSING",
+                "stage": "Probing streams & generating media assets",
+                "downloaded_bytes": written,
+                "total_bytes": written,
+                "speed_bytes_sec": 0,
+                "speed_mbs": 0.0,
+                "eta_seconds": 0,
+                "percentage": 10.0,
+            })
+            await _extract_and_save_metadata(
+                repo, app_settings, clean_id, dest_path, transfer_entry=transfers[clean_id]
+            )
             await repo.update_video(clean_id, {"status": "LOCAL_READY"})
-            transfers[clean_id]["status"] = "LOCAL_READY"
+            transfers[clean_id].update({"status": "LOCAL_READY", "stage": "Ready to stream", "percentage": 100.0})
         except Exception as exc:
             logger.error("Cloud download failed for %s: %s", clean_id, exc)
             if part_path.exists():
@@ -589,12 +715,49 @@ async def download_cloud_media_to_local(
             await repo.update_video(clean_id, {"status": "REMOTE_ONLY"})
             transfers[clean_id].update({
                 "status": "FAILED",
+                "stage": "Download failed",
+                "speed_bytes_sec": 0,
+                "speed_mbs": 0.0,
+                "eta_seconds": 0,
                 "error": str(exc),
                 "updated_at": datetime.utcnow().isoformat(),
             })
 
     asyncio.create_task(_run_drive_dl())
     return {"status": "queued", "video_id": clean_id}
+
+
+@router.post("/{video_id}/probe")
+async def probe_and_extract_tracks(video_id: str, request: Request) -> Dict[str, Any]:
+    """Re-probe a local media file and extract audio/subtitle tracks & sprites."""
+    clean_id = validate_video_id(video_id)
+    app_settings = _get_settings(request)
+    repo = getattr(request.app.state, "repository", None) or get_repository()
+    video = await repo.get_by_id(clean_id)
+    if not video:
+        raise HTTPException(status_code=404, detail=f"Video '{clean_id}' not found.")
+
+    local_path = None
+    if video.get("local_path"):
+        cand = validate_storage_path(video["local_path"], storage_dir=app_settings.storage_dir)
+        if cand.is_file():
+            local_path = cand
+    if not local_path:
+        for ext in MEDIA_EXTENSIONS:
+            cand = app_settings.videos_dir / f"{clean_id}{ext}"
+            if cand.is_file():
+                local_path = cand
+                break
+
+    if not local_path:
+        raise HTTPException(
+            status_code=400,
+            detail="Track probing requires a locally downloaded file. Save the video locally first.",
+        )
+
+    await _extract_and_save_metadata(repo, app_settings, clean_id, local_path)
+    updated = await repo.get_by_id(clean_id)
+    return updated or video
 
 
 @router.api_route("/{video_id}/stream", methods=["GET", "HEAD"])
@@ -855,6 +1018,37 @@ async def get_thumbnails_vtt(video_id: str, request: Request) -> Response:
     if not vtt_path.is_file():
         return PlainResponse("WEBVTT\n", media_type="text/vtt")
     content = await asyncio.to_thread(vtt_path.read_text, encoding="utf-8")
+    return PlainResponse(content, media_type="text/vtt")
+
+
+@router.api_route("/{video_id}/subtitles/{track_index}", methods=["GET", "HEAD"])
+async def stream_subtitle_track(
+    video_id: str,
+    track_index: int,
+    request: Request,
+) -> Response:
+    """Serve an extracted embedded subtitle track as WebVTT."""
+    clean_id = validate_video_id(video_id)
+    app_settings = _get_settings(request)
+    if track_index < 0:
+        raise HTTPException(status_code=400, detail="Invalid subtitle track index")
+
+    sub_path = resolve_metadata_asset(
+        clean_id, f"sub_track_{track_index}.vtt", storage_dir=app_settings.storage_dir
+    )
+    if not sub_path.is_file():
+        raise HTTPException(
+            status_code=404,
+            detail=f"Subtitle track {track_index} for video '{clean_id}' not found.",
+        )
+
+    if request.method == "HEAD":
+        return PlainResponse(
+            content=b"",
+            status_code=200,
+            headers={"Content-Type": "text/vtt", "Content-Length": str(sub_path.stat().st_size)},
+        )
+    content = await asyncio.to_thread(sub_path.read_text, encoding="utf-8")
     return PlainResponse(content, media_type="text/vtt")
 
 

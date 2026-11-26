@@ -79,6 +79,7 @@ class EndToEndAppIntegrationTests(unittest.TestCase):
         poster_dir.mkdir(parents=True, exist_ok=True)
         (poster_dir / "poster.jpg").write_bytes(b"\xff\xd8\xff\xe0FAKEJPEG")
         (poster_dir / "audio_track_0.m4a").write_bytes(b"FAKEAUDIO0123456")
+        (poster_dir / "sub_track_0.vtt").write_text("WEBVTT\n\n00:00:00.000 --> 00:00:02.000\nHello world\n", encoding="utf-8")
 
         app = create_app(
             settings=self.settings,
@@ -142,6 +143,17 @@ class EndToEndAppIntegrationTests(unittest.TestCase):
             audio_head = client.head("/api/media/vid-meta-1/audio/0")
             self.assertEqual(audio_head.status_code, 200)
             self.assertEqual(int(audio_head.headers["content-length"]), 16)
+
+            sub_get = client.get("/api/media/vid-meta-1/subtitles/0")
+            self.assertEqual(sub_get.status_code, 200)
+            self.assertIn("Hello world", sub_get.text)
+            self.assertEqual(client.head("/api/media/vid-meta-1/subtitles/0").status_code, 200)
+            self.assertEqual(client.get("/api/media/vid-meta-1/subtitles/9").status_code, 404)
+
+            probe_res = client.post(f"/api/media/{video_id}/probe")
+            self.assertEqual(probe_res.status_code, 200)
+            self.assertIn("audio_tracks", probe_res.json())
+            self.assertIn("subtitle_tracks", probe_res.json())
 
             # 7. Active transfers & Drive test endpoint exist
             self.assertEqual(client.get("/api/media/transfers/active").status_code, 200)

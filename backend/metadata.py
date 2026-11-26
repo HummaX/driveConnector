@@ -317,3 +317,105 @@ async def generate_vtt_sprites(
 
     vtt_path.write_text("\n".join(vtt_content), encoding="utf-8")
     return vtt_path.exists(), sprites_path, vtt_path
+
+
+TEXT_SUBTITLE_CODECS = {
+    "subrip",
+    "srt",
+    "ass",
+    "ssa",
+    "webvtt",
+    "mov_text",
+    "text",
+    "ttml",
+}
+BITMAP_SUBTITLE_CODECS = {"hdmv_pgs_subtitle", "dvd_subtitle", "dvb_subtitle", "xsub"}
+
+
+async def extract_audio_tracks(
+    video_path: Path, output_dir: Path, audio_tracks: List[Dict[str, Any]]
+) -> List[Dict[str, Any]]:
+    """Extract companion AAC audio tracks (.m4a) when multiple audio streams exist."""
+    if not audio_tracks:
+        return []
+
+    ffmpeg_bin = shutil.which("ffmpeg")
+    output_dir = Path(output_dir).resolve()
+    output_dir.mkdir(parents=True, exist_ok=True)
+    enriched: List[Dict[str, Any]] = []
+
+    for idx, track in enumerate(audio_tracks):
+        item = dict(track)
+        item["track_index"] = idx
+        out_path = output_dir / f"audio_track_{idx}.m4a"
+        if len(audio_tracks) > 1 and ffmpeg_bin and not out_path.is_file():
+            cmd = [
+                ffmpeg_bin,
+                "-y",
+                "-i", str(video_path),
+                "-map", f"0:a:{idx}",
+                "-c:a", "aac",
+                "-b:a", "192k",
+                "-vn",
+                str(out_path),
+            ]
+            try:
+                proc = await asyncio.create_subprocess_exec(
+                    *cmd, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL
+                )
+                await proc.communicate()
+            except Exception as exc:
+                logger.warning("Audio track %s extraction failed: %s", idx, exc)
+        item["extracted"] = out_path.is_file()
+        enriched.append(item)
+
+    return enriched
+
+
+async def extract_subtitle_tracks(
+    video_path: Path,
+    output_dir: Path,
+    subtitle_tracks: List[Dict[str, Any]],
+    video_id: str,
+) -> List[Dict[str, Any]]:
+    """Extract embedded text subtitle streams into WebVTT (.vtt) files."""
+    if not subtitle_tracks:
+        return []
+
+    ffmpeg_bin = shutil.which("ffmpeg")
+    output_dir = Path(output_dir).resolve()
+    output_dir.mkdir(parents=True, exist_ok=True)
+    enriched: List[Dict[str, Any]] = []
+
+    for idx, track in enumerate(subtitle_tracks):
+        item = dict(track)
+        item["track_index"] = idx
+        codec = str(track.get("codec") or "").lower()
+        is_text = codec in TEXT_SUBTITLE_CODECS or (
+            codec not in BITMAP_SUBTITLE_CODECS
+            and not any(bad in codec for bad in ("pgs", "dvd", "dvb", "xsub"))
+        )
+        out_path = output_dir / f"sub_track_{idx}.vtt"
+        if is_text and ffmpeg_bin and not out_path.is_file():
+            cmd = [
+                ffmpeg_bin,
+                "-y",
+                "-i", str(video_path),
+                "-map", f"0:s:{idx}",
+                "-c:s", "webvtt",
+                str(out_path),
+            ]
+            try:
+                proc = await asyncio.create_subprocess_exec(
+                    *cmd, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL
+                )
+                await proc.communicate()
+            except Exception as exc:
+                logger.warning("Subtitle track %s extraction failed: %s", idx, exc)
+        extracted = out_path.is_file()
+        item["extracted"] = extracted
+        if extracted:
+            item["url"] = f"/api/media/{video_id}/subtitles/{idx}"
+        enriched.append(item)
+
+    return enriched

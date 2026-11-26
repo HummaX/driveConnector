@@ -125,6 +125,17 @@ class DriveConnectorAPI {
     return `${this.baseUrl}/api/media/${encodeURIComponent(videoId)}/audio/${encodeURIComponent(trackIndex)}`;
   }
 
+  getSubtitleUrl(videoId, trackIndex) {
+    return `${this.baseUrl}/api/media/${encodeURIComponent(videoId)}/subtitles/${encodeURIComponent(trackIndex)}`;
+  }
+
+  async probeMedia(videoId) {
+    const res = await this.request(`/api/media/${encodeURIComponent(videoId)}/probe`, {
+      method: 'POST',
+    });
+    return this._jsonOrThrow(res, 'Failed to probe media tracks');
+  }
+
   getThumbnailsVttUrl(videoId) {
     return `${this.baseUrl}/api/media/${encodeURIComponent(videoId)}/thumbnails.vtt`;
   }
