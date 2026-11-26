@@ -54,15 +54,6 @@ class VideoModel(BaseModel):
     folder_path: str = ""
     is_favorite: bool = False
     watch_later: bool = False
-    tmdb_id: Optional[int] = None
-    media_type: Optional[str] = None
-    release_year: Optional[int] = None
-    overview: Optional[str] = None
-    rating: Optional[float] = None
-    genres: List[str] = Field(default_factory=list)
-    backdrop_url: Optional[str] = None
-    season: Optional[int] = None
-    episode: Optional[int] = None
     created_at: datetime = Field(default_factory=datetime.utcnow)
     updated_at: datetime = Field(default_factory=datetime.utcnow)
 

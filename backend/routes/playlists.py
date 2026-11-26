@@ -1,4 +1,4 @@
-"""Custom playlists and TMDB metadata configuration routes."""
+"""Custom playlists routes."""
 
 from datetime import datetime
 from typing import Any, Dict, List, Optional
@@ -9,12 +9,10 @@ from pydantic import BaseModel
 
 try:
     from backend.database import get_repository
-    from backend.drive_catalog import mask_api_key
 except ImportError:
     from database import get_repository
-    from drive_catalog import mask_api_key
 
-router = APIRouter(prefix="/api", tags=["playlists", "settings"])
+router = APIRouter(prefix="/api", tags=["playlists"])
 
 
 class CreatePlaylistRequest(BaseModel):
@@ -25,11 +23,6 @@ class CreatePlaylistRequest(BaseModel):
 class PlaylistItemsRequest(BaseModel):
     video_ids: List[str]
     mode: str = "add"  # "add" or "remove"
-
-
-class TmdbSettingsRequest(BaseModel):
-    api_key: Optional[str] = None
-    clear: Optional[bool] = False
 
 
 async def _load_playlists(repo: Any) -> List[Dict[str, Any]]:
@@ -116,39 +109,3 @@ async def update_playlist_items(
     target["video_ids"] = current
     await _save_playlists(repo, items)
     return target
-
-
-@router.get("/settings/tmdb")
-async def get_tmdb_settings(request: Request) -> Dict[str, Any]:
-    """Return masked TMDB configuration without exposing raw API keys."""
-    repo = getattr(request.app.state, "repository", None) or get_repository()
-    doc = await repo.get_setting("tmdb_config") or {}
-    raw_key = (doc.get("api_key") or "").strip()
-    return {
-        "configured": bool(raw_key),
-        "api_key_masked": mask_api_key(raw_key) if raw_key else None,
-    }
-
-
-@router.post("/settings/tmdb")
-async def save_tmdb_settings(
-    payload: TmdbSettingsRequest,
-    request: Request,
-) -> Dict[str, Any]:
-    """Save or clear TMDB API key."""
-    repo = getattr(request.app.state, "repository", None) or get_repository()
-    if payload.clear:
-        await repo.save_setting("tmdb_config", {"api_key": ""})
-        return {"configured": False, "api_key_masked": None}
-
-    raw_key = (payload.api_key or "").strip()
-    if not raw_key:
-        doc = await repo.get_setting("tmdb_config") or {}
-        raw_key = (doc.get("api_key") or "").strip()
-    else:
-        await repo.save_setting("tmdb_config", {"api_key": raw_key})
-
-    return {
-        "configured": bool(raw_key),
-        "api_key_masked": mask_api_key(raw_key) if raw_key else None,
-    }

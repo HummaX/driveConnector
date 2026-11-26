@@ -31,7 +31,7 @@ class FrontendContractTests(unittest.TestCase):
 
     def test_excluded_features_not_added(self):
         combined = (self.html + "\n" + self.app_js + "\n" + self.ui_js).lower()
-        for forbidden in ("vlc://", "iina://", "mpv://", "infuse://", "master.m3u8"):
+        for forbidden in ("vlc://", "iina://", "mpv://", "infuse://", "master.m3u8", "/api/settings/tmdb", "/enrich", "tmdb-modal"):
             self.assertNotIn(forbidden, combined)
 
     def test_library_and_accessible_controls(self):

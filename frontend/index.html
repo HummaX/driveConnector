@@ -177,10 +177,6 @@
             <i data-lucide="folder-search" class="w-3.5 h-3.5"></i>
             <span class="hidden lg:inline">Scan</span>
           </button>
-          <button id="open-tmdb-btn" type="button" title="TMDB Metadata &amp; Artwork" class="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl text-xs font-medium bg-white/5 hover:bg-white/10 text-slate-200 border border-white/10 transition">
-            <i data-lucide="sparkles" class="w-3.5 h-3.5"></i>
-            <span class="hidden xl:inline">Artwork</span>
-          </button>
           <button id="open-transfers-btn" type="button" aria-label="Open active transfers" class="relative inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl text-xs font-medium bg-white/5 hover:bg-white/10 text-slate-200 border border-white/10 transition">
             <i data-lucide="activity" class="w-3.5 h-3.5"></i>
             <span id="transfers-badge" class="hidden px-1.5 py-0.5 text-[10px] font-bold rounded-full bg-amber-500 text-slate-950">0</span>
@@ -202,12 +198,9 @@
           <div class="flex flex-wrap items-center gap-2 text-[11px] font-mono">
             <span class="px-2 py-0.5 rounded-md bg-white/10 text-accent font-semibold uppercase">Spotlight</span>
             <span id="hero-badge" class="px-2 py-0.5 rounded-md bg-white/10 text-slate-200">MEDIA</span>
-            <span id="hero-year" class="hidden text-slate-300"></span>
-            <span id="hero-rating" class="hidden text-amber-300 font-semibold"></span>
           </div>
           <h2 id="hero-title" class="text-2xl sm:text-3xl font-extrabold text-white tracking-tight line-clamp-2">Featured Title</h2>
           <p id="hero-overview" class="text-xs sm:text-sm text-slate-300 line-clamp-2 leading-relaxed"></p>
-          <div id="hero-genres" class="flex flex-wrap gap-1.5"></div>
           <div class="flex flex-wrap items-center gap-2.5 pt-1">
             <button id="hero-play-btn" type="button" class="btn-accent inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-bold shadow-lg transition">
               <i data-lucide="play" class="w-4 h-4"></i>
@@ -216,10 +209,6 @@
             <button id="hero-fav-btn" type="button" class="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs font-medium bg-white/10 hover:bg-white/15 text-white border border-white/10 transition">
               <i data-lucide="heart" class="w-3.5 h-3.5"></i>
               <span>Favorite</span>
-            </button>
-            <button id="hero-enrich-btn" type="button" class="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs font-medium bg-white/10 hover:bg-white/15 text-white border border-white/10 transition">
-              <i data-lucide="sparkles" class="w-3.5 h-3.5"></i>
-              <span>Fetch Info</span>
             </button>
           </div>
         </div>
@@ -271,7 +260,6 @@
             <option value="newest" class="bg-slate-900">Newest</option>
             <option value="title" class="bg-slate-900">Title A–Z</option>
             <option value="largest" class="bg-slate-900">Largest</option>
-            <option value="rating" class="bg-slate-900">Top Rated</option>
           </select>
 
           <button id="bulk-toggle-btn" type="button" aria-pressed="false" class="px-2.5 py-1.5 rounded-xl text-xs font-medium bg-white/5 hover:bg-white/10 text-slate-300 border border-white/10 transition">
@@ -547,33 +535,6 @@
             <button id="sync-save-btn" type="button" class="px-3.5 py-2 rounded-xl text-xs font-medium bg-white/10 hover:bg-white/15 text-white border border-white/10 transition">Save</button>
             <button id="sync-trigger-btn" type="button" class="btn-accent px-4 py-2 rounded-xl text-xs font-semibold transition">Save &amp; Sync Library</button>
           </div>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <!-- ==================== TMDB Artwork & Metadata Modal ==================== -->
-  <div id="tmdb-modal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-    <div class="w-full max-w-md rounded-2xl bg-[#0d121f] border border-white/15 shadow-2xl overflow-hidden">
-      <div class="px-5 py-4 border-b border-white/10 flex items-center justify-between">
-        <div class="flex items-center gap-2">
-          <i data-lucide="sparkles" class="w-4 h-4 text-accent"></i>
-          <h2 class="text-sm font-semibold text-white">TMDB Artwork &amp; Metadata</h2>
-        </div>
-        <button id="tmdb-close-btn" type="button" class="p-1.5 rounded-lg hover:bg-white/10 text-slate-400 hover:text-white"><i data-lucide="x" class="w-4 h-4"></i></button>
-      </div>
-      <div class="p-5 space-y-4 text-xs">
-        <p class="text-slate-400 leading-relaxed">
-          Automatically parse movie/episode titles, release years, ratings, genres, and fetch HD posters &amp; backdrops via optional TMDB v3 API key.
-        </p>
-        <div id="tmdb-status-badge" class="p-2.5 rounded-xl bg-white/5 border border-white/10 text-slate-300">Checking TMDB status...</div>
-        <div class="space-y-1.5">
-          <label for="tmdb-api-key" class="block font-medium text-slate-300">TMDB API Key (optional)</label>
-          <input id="tmdb-api-key" type="password" placeholder="Enter TMDB v3 API key..." class="w-full px-3 py-2 rounded-xl bg-black/40 border border-white/10 text-white" />
-        </div>
-        <div class="flex items-center justify-between gap-2 pt-1">
-          <button id="tmdb-save-btn" type="button" class="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-white font-medium">Save Key</button>
-          <button id="tmdb-enrich-all-btn" type="button" class="btn-accent px-4 py-2 rounded-xl font-semibold">Enrich Library Now</button>
         </div>
       </div>
     </div>

@@ -1,7 +1,7 @@
 /**
  * driveConnector Cinema UI Controller
  * Manages Hero Spotlight, Custom Cinema HUD, Mini-Player, Up Next queue,
- * Folders, Playlists, Bulk Select, Drag-and-Drop Upload, TMDB, Storage & Ctrl+K Palette.
+ * Folders, Playlists, Bulk Select, Drag-and-Drop Upload, Storage & Ctrl+K Palette.
  */
 
 const state = {
@@ -231,7 +231,6 @@ function applyClientFiltersAndRender() {
 
   if (state.sort === 'title') list.sort((a, b) => (a.title || '').localeCompare(b.title || ''));
   else if (state.sort === 'largest') list.sort((a, b) => Number(b.file_size_bytes || 0) - Number(a.file_size_bytes || 0));
-  else if (state.sort === 'rating') list.sort((a, b) => Number(b.rating || 0) - Number(a.rating || 0));
 
   state.items = list;
   renderHeroSpotlight();
@@ -249,45 +248,25 @@ function renderHeroSpotlight() {
   }
   const featured =
     pool.find((v) => Number(v.last_position_seconds || 0) > 5 && !v.watched) ||
-    pool.find((v) => v.backdrop_url || v.poster_url) ||
+    pool.find((v) => v.poster_url) ||
     pool[0];
   if (!featured) {
     hero.classList.add('hidden');
     return;
   }
   hero.classList.remove('hidden');
-  const art = featured.backdrop_url || featured.poster_url || window.dcApi.getPosterUrl(featured.video_id);
+  const art = featured.poster_url || window.dcApi.getPosterUrl(featured.video_id);
   document.getElementById('hero-backdrop').style.backgroundImage = `url('${art}')`;
   document.getElementById('hero-title').textContent = featured.title || 'Featured';
   document.getElementById('hero-badge').textContent = `${featured.status || 'READY'} • ${formatBytes(featured.file_size_bytes)}`;
 
-  const yrEl = document.getElementById('hero-year');
-  if (featured.release_year) { yrEl.textContent = String(featured.release_year); yrEl.classList.remove('hidden'); }
-  else yrEl.classList.add('hidden');
-
-  const rtEl = document.getElementById('hero-rating');
-  if (featured.rating) { rtEl.textContent = `★ ${featured.rating}`; rtEl.classList.remove('hidden'); }
-  else rtEl.classList.add('hidden');
-
   document.getElementById('hero-overview').textContent =
-    featured.overview || (featured.folder_path ? `Folder: ${featured.folder_path}` : 'Instant progressive range streaming from cloud or local storage.');
-  document.getElementById('hero-genres').innerHTML = (featured.genres || []).slice(0, 4).map(
-    (g) => `<span class="px-2 py-0.5 rounded-md bg-white/10 text-[10px] text-slate-200">${escapeHtml(g)}</span>`
-  ).join('');
+    featured.folder_path ? `Folder: ${featured.folder_path}` : 'Instant progressive range streaming from cloud or local storage.';
 
   const resume = Number(featured.last_position_seconds || 0) > 5 && !featured.watched;
   document.getElementById('hero-play-label').textContent = resume ? `Resume (${formatDuration(featured.last_position_seconds)})` : 'Play Now';
   document.getElementById('hero-play-btn').onclick = () => openPlayer(featured.video_id);
   document.getElementById('hero-fav-btn').onclick = () => toggleFlag(featured.video_id, 'is_favorite', !featured.is_favorite);
-  document.getElementById('hero-enrich-btn').onclick = async () => {
-    try {
-      await window.dcApi.enrichVideo(featured.video_id);
-      showToast('Metadata updated', 'success');
-      loadLibrary();
-    } catch (err) {
-      showToast(err.message, 'error');
-    }
-  };
 }
 
 function renderContinueWatching() {
@@ -443,7 +422,6 @@ function renderLibrary() {
                 <span class="px-1.5 py-0.5 rounded border text-[10px] ${badge.cls}">${badge.text}</span>
                 <span>${formatBytes(v.file_size_bytes)}</span>
                 ${dur ? `<span>• ${dur}</span>` : ''}
-                ${v.rating ? `<span class="text-amber-300">★ ${v.rating}</span>` : ''}
               </div>
             </div>
           </div>
@@ -477,7 +455,6 @@ function renderLibrary() {
             </div>
             ${state.bulkMode ? `<input type="checkbox" ${checked ? 'checked' : ''} onclick="event.stopPropagation();toggleSelectId('${escapeHtml(v.video_id)}')" class="absolute top-2.5 right-2.5 z-10 w-4 h-4 accent-sky-400" />` : ''}
             <span class="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-md border text-[10px] font-bold tracking-wide backdrop-blur-md ${badge.cls}">${badge.text}</span>
-            ${v.rating ? `<span class="absolute top-2.5 ${state.bulkMode ? 'right-8' : 'right-2.5'} px-1.5 py-0.5 rounded bg-black/75 text-[10px] font-mono text-amber-300">★ ${v.rating}</span>` : ''}
             ${dur ? `<span class="absolute bottom-2 right-2 px-1.5 py-0.5 rounded bg-black/75 text-[10px] font-mono text-slate-100">${dur}</span>` : ''}
             ${pct > 0 ? `<div class="absolute bottom-0 inset-x-0 h-1 bg-white/15"><div class="h-full bg-accent-fill" style="width:${pct}%"></div></div>` : ''}
           </div>
@@ -485,7 +462,7 @@ function renderLibrary() {
             <div class="min-w-0">
               <h3 onclick="openPlayer('${escapeHtml(v.video_id)}')" class="text-sm font-semibold text-white truncate cursor-pointer hover:text-accent transition">${escapeHtml(v.title)}</h3>
               <p class="text-[11px] text-slate-400 font-mono mt-1 truncate">
-                ${formatBytes(v.file_size_bytes)}${v.release_year ? ` • ${v.release_year}` : ''}${v.folder_path ? ` • ${escapeHtml(v.folder_path)}` : ''}
+                ${formatBytes(v.file_size_bytes)}${v.folder_path ? ` • ${escapeHtml(v.folder_path)}` : ''}
               </p>
             </div>
             <div class="flex items-center justify-between gap-1.5 pt-1 border-t border-white/5">
@@ -1104,7 +1081,6 @@ function renderCommandResults(q) {
     { label: 'Sync Google Drive Library', hint: 'Action', fn: () => openSyncModal() },
     { label: 'Upload Video Files', hint: 'Action', fn: () => document.getElementById('upload-file-input').click() },
     { label: 'Scan Local Storage', hint: 'Action', fn: () => runLocalScan() },
-    { label: 'TMDB Artwork & Metadata', hint: 'Settings', fn: () => openTmdbModal() },
     { label: 'Storage Analytics & Cache', hint: 'System', fn: () => openStorageModal() },
     { label: 'Open Active Transfers', hint: 'View', fn: () => openTransfersDrawer() },
   ].filter((a) => !term || a.label.toLowerCase().includes(term));
@@ -1128,16 +1104,6 @@ function renderCommandResults(q) {
 function runCmdIndex(idx) {
   document.getElementById('cmd-palette-modal').classList.add('hidden');
   window.__cmdActions?.[idx]?.fn?.();
-}
-
-async function openTmdbModal() {
-  document.getElementById('tmdb-modal').classList.remove('hidden');
-  try {
-    const cfg = await window.dcApi.getTmdbConfig();
-    document.getElementById('tmdb-status-badge').textContent = cfg.configured
-      ? `TMDB Key Configured (${cfg.api_key_masked})`
-      : 'No TMDB key set — local filename year/episode parsing still works!';
-  } catch (_) {}
 }
 
 // ==================== Boot & Event Listeners ====================
@@ -1292,27 +1258,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (e.key === 'Enter') runCmdIndex(0);
   });
 
-  // TMDB & Storage Modals
-  document.getElementById('open-tmdb-btn').addEventListener('click', openTmdbModal);
-  document.getElementById('tmdb-close-btn').addEventListener('click', () => document.getElementById('tmdb-modal').classList.add('hidden'));
-  document.getElementById('tmdb-save-btn').addEventListener('click', async () => {
-    try {
-      await window.dcApi.saveTmdbConfig(document.getElementById('tmdb-api-key').value.trim(), false);
-      showToast('TMDB key saved', 'success');
-      openTmdbModal();
-    } catch (err) { showToast(err.message, 'error'); }
-  });
-  document.getElementById('tmdb-enrich-all-btn').addEventListener('click', async () => {
-    try {
-      const key = document.getElementById('tmdb-api-key').value.trim();
-      if (key) await window.dcApi.saveTmdbConfig(key, false);
-      const res = await window.dcApi.enrichAll();
-      showToast(`Enriched ${res.enriched} videos`, 'success');
-      document.getElementById('tmdb-modal').classList.add('hidden');
-      loadLibrary();
-    } catch (err) { showToast(err.message, 'error'); }
-  });
-
+  // Storage Modal
   document.getElementById('health-storage-btn').addEventListener('click', openStorageModal);
   document.getElementById('storage-close-btn').addEventListener('click', () => document.getElementById('storage-modal').classList.add('hidden'));
   document.getElementById('clear-cache-btn').addEventListener('click', async () => {
@@ -1576,7 +1522,6 @@ document.addEventListener('DOMContentLoaded', () => {
       document.getElementById('cmd-palette-modal').classList.add('hidden');
       document.getElementById('sync-modal').classList.add('hidden');
       document.getElementById('url-modal').classList.add('hidden');
-      document.getElementById('tmdb-modal').classList.add('hidden');
       document.getElementById('storage-modal').classList.add('hidden');
       document.getElementById('transfers-drawer').classList.add('hidden');
       if (state.activeVideo && !state.isMiniMode) closePlayer();

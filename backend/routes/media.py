@@ -22,10 +22,10 @@ try:
     from backend.database import VideoModel, get_repository
     from backend.downloader import get_media_extension, validate_external_url
     import backend.drive_catalog as drive_catalog
-    from backend.enrichment import enrich_video_metadata
     from backend.metadata import (
         extract_audio_tracks,
         extract_subtitle_tracks,
+        extract_tracks_single_pass,
         generate_hover_preview,
         generate_poster,
         generate_vtt_sprites,
@@ -49,10 +49,10 @@ except ImportError:
     from database import VideoModel, get_repository
     from downloader import get_media_extension, validate_external_url
     import drive_catalog
-    from enrichment import enrich_video_metadata
     from metadata import (
         extract_audio_tracks,
         extract_subtitle_tracks,
+        extract_tracks_single_pass,
         generate_hover_preview,
         generate_poster,
         generate_vtt_sprites,
@@ -225,15 +225,26 @@ async def _extract_and_save_metadata(
         else:
             updates["poster_url"] = f"/metadata/{video_id}/poster.jpg"
 
-        _set_stage("Extracting audio & subtitle tracks", 55.0)
-        audio_tracks = await extract_audio_tracks(file_path, meta_dir, audio_tracks)
-        subtitle_tracks = await extract_subtitle_tracks(file_path, meta_dir, subtitle_tracks, video_id)
+        # Mark catalog record playable right after ffprobe + poster extraction
+        updates.update({
+            "duration_seconds": duration,
+            "audio_tracks": audio_tracks,
+            "subtitle_tracks": subtitle_tracks,
+            "status": "LOCAL_READY",
+        })
+        await repo.update_video(video_id, updates)
+
+        _set_stage("Extracting audio & subtitle tracks (single pass)", 55.0)
+        audio_tracks, subtitle_tracks = await extract_tracks_single_pass(
+            file_path, meta_dir, audio_tracks, subtitle_tracks, video_id
+        )
 
         updates.update({
             "duration_seconds": duration,
             "audio_tracks": audio_tracks,
             "subtitle_tracks": subtitle_tracks,
         })
+        await repo.update_video(video_id, updates)
 
         _set_stage("Generating 4s hover preview", 75.0)
         preview_path = meta_dir / "preview.mp4"
@@ -692,23 +703,6 @@ async def clear_cloud_local_cache(request: Request) -> Dict[str, Any]:
     return {"cleared_count": cleared_count, "freed_bytes": freed_bytes}
 
 
-@router.post("/enrich-all")
-async def enrich_all_media(request: Request) -> Dict[str, Any]:
-    """Parse filenames and optionally enrich catalog artwork/metadata via TMDB."""
-    repo = getattr(request.app.state, "repository", None) or get_repository()
-    tmdb_doc = await repo.get_setting("tmdb_config") or {}
-    api_key = (tmdb_doc.get("api_key") or "").strip() or None
-    items, _ = await repo.list_videos(skip=0, limit=50)
-
-    enriched = 0
-    for item in items:
-        updates = await enrich_video_metadata(item, api_key=api_key)
-        if updates:
-            await repo.update_video(item["video_id"], updates)
-            enriched += 1
-    return {"enriched": enriched}
-
-
 @router.get("/folders")
 async def list_media_folders(request: Request) -> Dict[str, Any]:
     """Return folder/collection summaries aggregated from the catalog."""
@@ -841,21 +835,6 @@ async def update_media_flags(
     if not updated:
         raise HTTPException(status_code=404, detail=f"Media item with ID '{clean_id}' was not found.")
     return updated
-
-
-@router.post("/{video_id}/enrich")
-async def enrich_single_media(video_id: str, request: Request) -> Dict[str, Any]:
-    """Parse filename and enrich single video metadata via TMDB if configured."""
-    clean_id = validate_video_id(video_id)
-    repo = getattr(request.app.state, "repository", None) or get_repository()
-    item = await repo.get_by_id(clean_id)
-    if not item:
-        raise HTTPException(status_code=404, detail=f"Media item with ID '{clean_id}' was not found.")
-    tmdb_doc = await repo.get_setting("tmdb_config") or {}
-    api_key = (tmdb_doc.get("api_key") or "").strip() or None
-    updates = await enrich_video_metadata(item, api_key=api_key)
-    updated = await repo.update_video(clean_id, updates)
-    return updated or item
 
 
 @router.post("/{video_id}/download")

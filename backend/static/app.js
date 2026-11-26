@@ -236,16 +236,6 @@ class DriveConnectorAPI {
     return this._jsonOrThrow(res, 'Failed to clear cloud cache');
   }
 
-  async enrichVideo(videoId) {
-    const res = await this.request(`/api/media/${encodeURIComponent(videoId)}/enrich`, { method: 'POST' });
-    return this._jsonOrThrow(res, 'Failed to enrich video');
-  }
-
-  async enrichAll() {
-    const res = await this.request('/api/media/enrich-all', { method: 'POST' });
-    return this._jsonOrThrow(res, 'Failed to enrich library');
-  }
-
   async getFolders() {
     const res = await this.request('/api/media/folders');
     return this._jsonOrThrow(res, 'Failed to load folders');
@@ -277,20 +267,6 @@ class DriveConnectorAPI {
       body: JSON.stringify({ video_ids: videoIds, mode }),
     });
     return this._jsonOrThrow(res, 'Failed to update playlist');
-  }
-
-  async getTmdbConfig() {
-    const res = await this.request('/api/settings/tmdb');
-    return this._jsonOrThrow(res, 'Failed to load TMDB config');
-  }
-
-  async saveTmdbConfig(apiKey = null, clear = false) {
-    const res = await this.request('/api/settings/tmdb', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ api_key: apiKey, clear }),
-    });
-    return this._jsonOrThrow(res, 'Failed to save TMDB config');
   }
 
   async getSyncFolders() {

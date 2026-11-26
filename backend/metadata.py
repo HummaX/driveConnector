@@ -208,10 +208,19 @@ async def generate_poster(
         return False
 
 
+async def _terminate_proc(proc: Any) -> None:
+    """Safely terminate a timed-out subprocess."""
+    try:
+        proc.kill()
+        await proc.communicate()
+    except Exception:
+        pass
+
+
 async def generate_hover_preview(
     video_path: Path, output_path: Path, duration: float
 ) -> bool:
-    """Generate a 4-second preview loop compilation from 4 equidistant 1-second cuts."""
+    """Generate a 4-second preview loop compilation using fast input-seeking cuts."""
     ffmpeg_bin = shutil.which("ffmpeg")
     if not ffmpeg_bin or duration < 5:
         return False
@@ -219,28 +228,23 @@ async def generate_hover_preview(
     output_path = Path(output_path).resolve()
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
-    c1 = duration * 0.20
-    c2 = duration * 0.40
-    c3 = duration * 0.60
-    c4 = duration * 0.80
-
-    filter_complex = (
-        f"[0:v]trim=start={c1}:duration=1,setpts=PTS-STARTPTS[v0];"
-        f"[0:v]trim=start={c2}:duration=1,setpts=PTS-STARTPTS[v1];"
-        f"[0:v]trim=start={c3}:duration=1,setpts=PTS-STARTPTS[v2];"
-        f"[0:v]trim=start={c4}:duration=1,setpts=PTS-STARTPTS[v3];"
-        f"[v0][v1][v2][v3]concat=n=4:v=1:a=0,scale=480:-2[outv]"
-    )
+    c1 = max(0.0, duration * 0.20)
+    c2 = max(0.0, duration * 0.40)
+    c3 = max(0.0, duration * 0.60)
+    c4 = max(0.0, duration * 0.80)
 
     cmd = [
         ffmpeg_bin,
         "-y",
-        "-i", str(video_path),
-        "-filter_complex", filter_complex,
+        "-ss", f"{c1:.2f}", "-t", "1", "-i", str(video_path),
+        "-ss", f"{c2:.2f}", "-t", "1", "-i", str(video_path),
+        "-ss", f"{c3:.2f}", "-t", "1", "-i", str(video_path),
+        "-ss", f"{c4:.2f}", "-t", "1", "-i", str(video_path),
+        "-filter_complex", "[0:v][1:v][2:v][3:v]concat=n=4:v=1:a=0,scale=480:-2[outv]",
         "-map", "[outv]",
         "-c:v", "libx264",
         "-crf", "28",
-        "-preset", "veryfast",
+        "-preset", "ultrafast",
         "-an",
         "-movflags", "+faststart",
         str(output_path),
@@ -250,7 +254,12 @@ async def generate_hover_preview(
         proc = await asyncio.create_subprocess_exec(
             *cmd, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL
         )
-        await proc.communicate()
+        try:
+            await asyncio.wait_for(proc.communicate(), timeout=60)
+        except asyncio.TimeoutError:
+            logger.warning("Hover preview generation timed out for %s", video_path.name)
+            await _terminate_proc(proc)
+            return False
         return proc.returncode == 0 and output_path.exists()
     except Exception as e:
         logger.error(f"Failed to generate hover preview: {e}")
@@ -260,13 +269,13 @@ async def generate_hover_preview(
 async def generate_vtt_sprites(
     video_path: Path, output_dir: Path, video_id: str, duration: float
 ) -> Tuple[bool, Path, Path]:
-    """Generate a tiled storyboard sprite sheet (160x90) and matching thumbnails.vtt file."""
+    """Generate a keyframe-only storyboard sprite sheet (160x90) and matching thumbnails.vtt file."""
     output_dir = Path(output_dir).resolve()
     output_dir.mkdir(parents=True, exist_ok=True)
     sprites_path = output_dir / "sprites.jpg"
     vtt_path = output_dir / "thumbnails.vtt"
 
-    interval = 5.0
+    interval = max(5.0, round(duration / 80.0, 1)) if duration > 0 else 5.0
     thumb_w = 160
     thumb_h = 90
     columns = 10
@@ -283,16 +292,21 @@ async def generate_vtt_sprites(
         cmd = [
             ffmpeg_bin,
             "-y",
+            "-skip_frame", "nokey",
             "-i", str(video_path),
             "-vf", vf_filter,
-            "-q:v", "3",
+            "-q:v", "4",
             str(sprites_path),
         ]
         try:
             proc = await asyncio.create_subprocess_exec(
                 *cmd, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL
             )
-            await proc.communicate()
+            try:
+                await asyncio.wait_for(proc.communicate(), timeout=90)
+            except asyncio.TimeoutError:
+                logger.warning("VTT sprite generation timed out for %s", video_path.name)
+                await _terminate_proc(proc)
         except Exception as e:
             logger.error(f"Failed to run ffmpeg tile generation: {e}")
 
@@ -330,46 +344,106 @@ TEXT_SUBTITLE_CODECS = {
     "ttml",
 }
 BITMAP_SUBTITLE_CODECS = {"hdmv_pgs_subtitle", "dvd_subtitle", "dvb_subtitle", "xsub"}
+MAX_SUBTITLE_TRACKS_TO_EXTRACT = 20
+
+
+def _is_text_subtitle(track: Dict[str, Any]) -> bool:
+    codec = str(track.get("codec") or "").lower()
+    return codec in TEXT_SUBTITLE_CODECS or (
+        codec not in BITMAP_SUBTITLE_CODECS
+        and not any(bad in codec for bad in ("pgs", "dvd", "dvb", "xsub"))
+    )
+
+
+async def extract_tracks_single_pass(
+    video_path: Path,
+    output_dir: Path,
+    audio_tracks: List[Dict[str, Any]],
+    subtitle_tracks: List[Dict[str, Any]],
+    video_id: str,
+) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """Extract companion audio (.m4a) and text subtitles (.vtt) in ONE FFmpeg pass.
+
+    AAC audio streams are stream-copied (-c:a copy) without re-encoding.
+    """
+    output_dir = Path(output_dir).resolve()
+    output_dir.mkdir(parents=True, exist_ok=True)
+    ffmpeg_bin = shutil.which("ffmpeg")
+
+    audio_items: List[Dict[str, Any]] = []
+    sub_items: List[Dict[str, Any]] = []
+    cmd: List[str] = [ffmpeg_bin, "-y", "-v", "error", "-i", str(video_path)] if ffmpeg_bin else []
+    has_outputs = False
+
+    extract_audio = len(audio_tracks) > 1
+    for idx, track in enumerate(audio_tracks):
+        item = dict(track)
+        item["track_index"] = idx
+        out_path = output_dir / f"audio_track_{idx}.m4a"
+        if extract_audio and ffmpeg_bin and not out_path.is_file():
+            codec = str(track.get("codec") or "").lower()
+            cmd.extend(["-map", f"0:a:{idx}", "-vn", "-sn"])
+            if codec in {"aac", "mp4a"}:
+                cmd.extend(["-c:a", "copy"])
+            else:
+                cmd.extend(["-c:a", "aac", "-b:a", "192k"])
+            cmd.append(str(out_path))
+            has_outputs = True
+        audio_items.append(item)
+
+    text_count = 0
+    for idx, track in enumerate(subtitle_tracks):
+        item = dict(track)
+        item["track_index"] = idx
+        is_text = _is_text_subtitle(track)
+        out_path = output_dir / f"sub_track_{idx}.vtt"
+        if is_text and ffmpeg_bin and not out_path.is_file() and text_count < MAX_SUBTITLE_TRACKS_TO_EXTRACT:
+            cmd.extend(["-map", f"0:s:{idx}", "-vn", "-an", "-c:s", "webvtt", str(out_path)])
+            text_count += 1
+            has_outputs = True
+        elif is_text:
+            text_count += 1
+        sub_items.append(item)
+
+    if has_outputs and ffmpeg_bin:
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                *cmd, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE
+            )
+            try:
+                _, stderr_data = await asyncio.wait_for(proc.communicate(), timeout=300)
+                if proc.returncode != 0 and stderr_data:
+                    logger.warning(
+                        "Single-pass track extraction finished with code %s: %s",
+                        proc.returncode,
+                        stderr_data.decode("utf-8", errors="ignore").strip()[:300],
+                    )
+            except asyncio.TimeoutError:
+                logger.warning("Single-pass track extraction timed out for %s", video_path.name)
+                await _terminate_proc(proc)
+        except Exception as exc:
+            logger.warning("Single-pass track extraction failed: %s", exc)
+
+    for idx, item in enumerate(audio_items):
+        item["extracted"] = (output_dir / f"audio_track_{idx}.m4a").is_file()
+
+    for idx, item in enumerate(sub_items):
+        extracted = (output_dir / f"sub_track_{idx}.vtt").is_file()
+        item["extracted"] = extracted
+        if extracted:
+            item["url"] = f"/api/media/{video_id}/subtitles/{idx}"
+
+    return audio_items, sub_items
 
 
 async def extract_audio_tracks(
     video_path: Path, output_dir: Path, audio_tracks: List[Dict[str, Any]]
 ) -> List[Dict[str, Any]]:
-    """Extract companion AAC audio tracks (.m4a) when multiple audio streams exist."""
+    """Extract companion audio tracks (.m4a) when multiple audio streams exist."""
     if not audio_tracks:
         return []
-
-    ffmpeg_bin = shutil.which("ffmpeg")
-    output_dir = Path(output_dir).resolve()
-    output_dir.mkdir(parents=True, exist_ok=True)
-    enriched: List[Dict[str, Any]] = []
-
-    for idx, track in enumerate(audio_tracks):
-        item = dict(track)
-        item["track_index"] = idx
-        out_path = output_dir / f"audio_track_{idx}.m4a"
-        if len(audio_tracks) > 1 and ffmpeg_bin and not out_path.is_file():
-            cmd = [
-                ffmpeg_bin,
-                "-y",
-                "-i", str(video_path),
-                "-map", f"0:a:{idx}",
-                "-c:a", "aac",
-                "-b:a", "192k",
-                "-vn",
-                str(out_path),
-            ]
-            try:
-                proc = await asyncio.create_subprocess_exec(
-                    *cmd, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL
-                )
-                await proc.communicate()
-            except Exception as exc:
-                logger.warning("Audio track %s extraction failed: %s", idx, exc)
-        item["extracted"] = out_path.is_file()
-        enriched.append(item)
-
-    return enriched
+    audio_items, _ = await extract_tracks_single_pass(video_path, output_dir, audio_tracks, [], "")
+    return audio_items
 
 
 async def extract_subtitle_tracks(
@@ -381,41 +455,5 @@ async def extract_subtitle_tracks(
     """Extract embedded text subtitle streams into WebVTT (.vtt) files."""
     if not subtitle_tracks:
         return []
-
-    ffmpeg_bin = shutil.which("ffmpeg")
-    output_dir = Path(output_dir).resolve()
-    output_dir.mkdir(parents=True, exist_ok=True)
-    enriched: List[Dict[str, Any]] = []
-
-    for idx, track in enumerate(subtitle_tracks):
-        item = dict(track)
-        item["track_index"] = idx
-        codec = str(track.get("codec") or "").lower()
-        is_text = codec in TEXT_SUBTITLE_CODECS or (
-            codec not in BITMAP_SUBTITLE_CODECS
-            and not any(bad in codec for bad in ("pgs", "dvd", "dvb", "xsub"))
-        )
-        out_path = output_dir / f"sub_track_{idx}.vtt"
-        if is_text and ffmpeg_bin and not out_path.is_file():
-            cmd = [
-                ffmpeg_bin,
-                "-y",
-                "-i", str(video_path),
-                "-map", f"0:s:{idx}",
-                "-c:s", "webvtt",
-                str(out_path),
-            ]
-            try:
-                proc = await asyncio.create_subprocess_exec(
-                    *cmd, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL
-                )
-                await proc.communicate()
-            except Exception as exc:
-                logger.warning("Subtitle track %s extraction failed: %s", idx, exc)
-        extracted = out_path.is_file()
-        item["extracted"] = extracted
-        if extracted:
-            item["url"] = f"/api/media/{video_id}/subtitles/{idx}"
-        enriched.append(item)
-
-    return enriched
+    _, sub_items = await extract_tracks_single_pass(video_path, output_dir, [], subtitle_tracks, video_id)
+    return sub_items

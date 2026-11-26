@@ -4,13 +4,14 @@ import asyncio
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
 from backend.app import create_app
 from backend.config import Settings
 from backend.database import SQLiteMediaRepository
-from backend.enrichment import parse_media_filename
+from backend.metadata import extract_tracks_single_pass
 from backend.providers.local import LocalFileSystemProvider
 from backend.providers.mock import MockStorageProvider
 
@@ -208,7 +209,7 @@ class EndToEndAppIntegrationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             asyncio.run(provider.list_items(folder_id="../storage_evil"))
 
-    def test_upload_folders_playlists_bulk_tmdb_sync_and_cache_clear(self):
+    def test_upload_folders_playlists_bulk_sync_and_cache_clear(self):
         # Nested subfolder for scan-local folder grouping
         sub_dir = self.videos_dir / "Movies" / "SciFi"
         sub_dir.mkdir(parents=True, exist_ok=True)
@@ -231,18 +232,6 @@ class EndToEndAppIntegrationTests(unittest.TestCase):
                 }
             )
         )
-
-        # Filename parsing check
-        parsed_movie = parse_media_filename("Inception.2010.1080p.BluRay.x264.mp4")
-        self.assertEqual(parsed_movie["clean_title"], "Inception")
-        self.assertEqual(parsed_movie["release_year"], 2010)
-        self.assertEqual(parsed_movie["media_type"], "movie")
-
-        parsed_tv = parse_media_filename("Severance.S02E05.1080p.WEB-DL.mkv")
-        self.assertEqual(parsed_tv["clean_title"], "Severance")
-        self.assertEqual(parsed_tv["media_type"], "tv")
-        self.assertEqual(parsed_tv["season"], 2)
-        self.assertEqual(parsed_tv["episode"], 5)
 
         app = create_app(
             settings=self.settings,
@@ -298,13 +287,9 @@ class EndToEndAppIntegrationTests(unittest.TestCase):
             self.assertEqual(len(pl2["video_ids"]), 2)
             self.assertEqual(client.delete(f"/api/playlists/{pl_id}").status_code, 200)
 
-            # 5. TMDB config + single enrich (offline filename parse fallback)
-            tmdb_save = client.post("/api/settings/tmdb", json={"api_key": "tmdb_test_123456"}).json()
-            self.assertTrue(tmdb_save["configured"])
-            self.assertNotIn("tmdb_test_123456", str(tmdb_save))
-            client.post("/api/settings/tmdb", json={"clear": True})
-            enriched = client.post(f"/api/media/{scanned_vid['video_id']}/enrich").json()
-            self.assertEqual(enriched["release_year"], 2010)
+            # 5. TMDB endpoints are removed
+            self.assertEqual(client.get("/api/settings/tmdb").status_code, 404)
+            self.assertEqual(client.post(f"/api/media/{scanned_vid['video_id']}/enrich").status_code, 404)
 
             # 6. Multi-folder Drive sync & schedule routes
             added_fld = client.post(
@@ -326,6 +311,51 @@ class EndToEndAppIntegrationTests(unittest.TestCase):
             refreshed = client.get("/api/media/drive-cached-1").json()
             self.assertEqual(refreshed["status"], "REMOTE_ONLY")
             self.assertEqual(refreshed["last_position_seconds"], 88.0)
+
+    def test_single_pass_track_extraction_copies_aac_and_extracts_vtt_once(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            video_file = tmp_path / "movie.mkv"
+            video_file.write_bytes(b"FAKEVIDEO")
+            out_dir = tmp_path / "meta"
+            calls = []
+
+            class _FakeProc:
+                returncode = 0
+
+                async def communicate(self):
+                    return b"", b""
+
+            async def _fake_exec(*cmd, **kwargs):
+                calls.append(list(cmd))
+                for arg in cmd:
+                    if str(arg).endswith(".m4a") or str(arg).endswith(".vtt"):
+                        Path(arg).write_bytes(b"OK")
+                return _FakeProc()
+
+            audio_tracks = [
+                {"index": 0, "codec": "aac", "language": "eng"},
+                {"index": 1, "codec": "ac3", "language": "jpn"},
+            ]
+            subtitle_tracks = [
+                {"index": 0, "codec": "subrip", "language": "eng"},
+                {"index": 1, "codec": "ass", "language": "jpn"},
+            ]
+
+            with patch("backend.metadata.shutil.which", return_value="ffmpeg"), patch(
+                "backend.metadata.asyncio.create_subprocess_exec", side_effect=_fake_exec
+            ):
+                res_audio, res_subs = asyncio.run(
+                    extract_tracks_single_pass(video_file, out_dir, audio_tracks, subtitle_tracks, "vid-1")
+                )
+
+            self.assertEqual(len(calls), 1)
+            cmd = calls[0]
+            self.assertIn("copy", cmd)
+            self.assertIn("webvtt", cmd)
+            self.assertTrue(all(a["extracted"] for a in res_audio))
+            self.assertTrue(all(s["extracted"] for s in res_subs))
+            self.assertEqual(res_subs[0]["url"], "/api/media/vid-1/subtitles/0")
 
 
 if __name__ == "__main__":
