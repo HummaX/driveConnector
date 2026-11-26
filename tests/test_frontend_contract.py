@@ -44,6 +44,10 @@ class FrontendContractTests(unittest.TestCase):
             'id="player-buffering-spinner"',
             'id="hud-buffer-badge"',
             "disablePictureInPicture",
+            'aria-label="Add direct video URL"',
+            'aria-label="Scan local storage"',
+            'id="playlist-modal"',
+            'id="empty-reset-btn"',
         ):
             self.assertIn(token, self.html)
         for token in (
@@ -53,9 +57,11 @@ class FrontendContractTests(unittest.TestCase):
             "function resolutionBadgeHtml(",
             "function activateCompanionAudio(",
             "function applyVolumeAndMute(",
+            "function formatDisplayTitle(",
             "addEventListener('progress'",
         ):
             self.assertIn(token, self.ui_js)
+        self.assertNotIn("prompt(", self.ui_js)
 
     def test_dom_references_present(self):
         ids = set(re.findall(r'''\bid=["']([^"']+)["']''', self.html))

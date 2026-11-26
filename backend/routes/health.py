@@ -158,4 +158,13 @@ async def get_storage_breakdown(request: Request) -> Dict[str, Any]:
     measured["cloud_cached_bytes"] = cloud_cached_bytes
     measured["cloud_cached_count"] = cloud_cached_count
     measured["storage_path"] = str(storage_dir)
+    repo_cls = type(repo).__name__.lower() if repo is not None else "none"
+    if "sqlite" in repo_cls:
+        measured["db_backend"] = "sqlite"
+    elif "mongo" in repo_cls:
+        measured["db_backend"] = "mongodb"
+    elif "memory" in repo_cls:
+        measured["db_backend"] = "memory"
+    else:
+        measured["db_backend"] = repo_cls
     return measured

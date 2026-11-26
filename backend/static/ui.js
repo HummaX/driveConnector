@@ -18,6 +18,7 @@ const state = {
   currentFolder: '',
   playlists: [],
   activePlaylistId: null,
+  pendingPlaylistVideoIds: [],
   bulkMode: false,
   selectedIds: new Set(),
   activeVideo: null,
@@ -46,6 +47,16 @@ function escapeHtml(str) {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
+}
+
+function formatDisplayTitle(rawTitle) {
+  const raw = String(rawTitle || '').trim();
+  if (!raw) return 'Untitled Media';
+  const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(raw);
+  const isLongToken = raw.length >= 36 && !/\s/.test(raw);
+  if (isUuid) return `Media · ${raw.slice(0, 8).toUpperCase()}`;
+  if (isLongToken) return `Media · ${raw.slice(0, 10)}…${raw.slice(-6)}`;
+  return raw;
 }
 
 function formatBytes(bytes) {
@@ -85,7 +96,7 @@ function showToast(message, type = 'info') {
     error: 'border-rose-400/30 bg-rose-950/90 text-rose-100',
   };
   const el = document.createElement('div');
-  el.className = `px-4 py-2.5 rounded-xl border text-xs font-medium shadow-xl backdrop-blur-md transition ${colors[type] || colors.info}`;
+  el.className = `pointer-events-auto px-4 py-2.5 rounded-xl border text-xs font-medium shadow-xl backdrop-blur-md transition ${colors[type] || colors.info}`;
   el.textContent = message;
   box.appendChild(el);
   setTimeout(() => el.remove(), 4000);
@@ -134,10 +145,13 @@ async function openStorageModal() {
     document.getElementById('storage-bar-videos').style.width = `${Math.min(100, (s.videos_bytes / total) * 100)}%`;
     document.getElementById('storage-bar-meta').style.width = `${Math.min(100, (s.metadata_bytes / total) * 100)}%`;
     document.getElementById('storage-bar-db').style.width = `${Math.min(100, (s.db_bytes / total) * 100)}%`;
+    const backend = String(s.db_backend || '').toLowerCase();
+    const dbLabel = backend === 'mongodb' ? 'Catalog DB (MongoDB)' : 'SQLite Catalog DB';
+    const dbValue = (backend === 'mongodb' && Number(s.db_bytes || 0) === 0) ? 'Atlas / External' : formatBytes(s.db_bytes);
     listEl.innerHTML = `
       <div class="flex justify-between"><span><span class="inline-block w-2 h-2 rounded-full bg-sky-500 mr-1.5"></span>Videos Folder:</span><span>${formatBytes(s.videos_bytes)}</span></div>
       <div class="flex justify-between"><span><span class="inline-block w-2 h-2 rounded-full bg-indigo-500 mr-1.5"></span>Posters &amp; Sprites:</span><span>${formatBytes(s.metadata_bytes)}</span></div>
-      <div class="flex justify-between"><span><span class="inline-block w-2 h-2 rounded-full bg-emerald-500 mr-1.5"></span>SQLite Catalog DB:</span><span>${formatBytes(s.db_bytes)}</span></div>
+      <div class="flex justify-between"><span><span class="inline-block w-2 h-2 rounded-full bg-emerald-500 mr-1.5"></span>${escapeHtml(dbLabel)}:</span><span>${escapeHtml(dbValue)}</span></div>
       <div class="flex justify-between text-amber-300"><span>Cached Drive Videos (${s.cloud_cached_count}):</span><span>${formatBytes(s.cloud_cached_bytes)}</span></div>
       <div class="flex justify-between pt-1 border-t border-white/10 text-white"><span>Free Disk Space:</span><span>${formatBytes(s.free_bytes)} / ${formatBytes(s.total_bytes)}</span></div>
     `;
@@ -286,10 +300,11 @@ function renderHeroSpotlight() {
     return;
   }
   hero.classList.remove('hidden');
-  const art = featured.poster_url || window.dcApi.getPosterUrl(featured.video_id);
-  document.getElementById('hero-backdrop').style.backgroundImage = `url('${art}')`;
+  document.getElementById('hero-backdrop').style.backgroundImage = featured.poster_url ? `url('${featured.poster_url}')` : 'none';
   const resTag = inferResolutionTag(featured);
-  document.getElementById('hero-title').textContent = featured.title || 'Featured';
+  const heroTitleEl = document.getElementById('hero-title');
+  heroTitleEl.textContent = formatDisplayTitle(featured.title);
+  heroTitleEl.title = featured.title || '';
   document.getElementById('hero-badge').textContent = `${featured.status || 'READY'} • ${formatBytes(featured.file_size_bytes)}${resTag ? ` • ${resTag}` : ''}`;
 
   document.getElementById('hero-overview').textContent =
@@ -315,16 +330,15 @@ function renderContinueWatching() {
     const dur = Number(v.duration_seconds || 0);
     const pos = Number(v.last_position_seconds || 0);
     const pct = dur > 0 ? Math.min(100, Math.round((pos / dur) * 100)) : 25;
-    const poster = v.poster_url || window.dcApi.getPosterUrl(v.video_id);
     return `
       <div onclick="openPlayer('${escapeHtml(v.video_id)}')" class="shrink-0 w-60 rounded-xl bg-white/5 border border-white/10 hover:border-sky-400/50 overflow-hidden cursor-pointer transition">
-        <div class="relative aspect-video bg-slate-900">
-          <img src="${escapeHtml(poster)}" alt="${escapeHtml(v.title)}" onerror="this.style.display='none'" class="w-full h-full object-cover" />
+        <div class="relative aspect-video bg-slate-900 flex items-center justify-center">
+          ${v.poster_url ? `<img src="${escapeHtml(v.poster_url)}" alt="${escapeHtml(v.title)}" onerror="this.style.display='none'" class="w-full h-full object-cover" />` : `<i data-lucide="film" class="w-7 h-7 text-slate-600"></i>`}
           <div class="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent"></div>
           <span class="absolute bottom-2 left-2 px-1.5 py-0.5 rounded bg-black/70 text-[10px] font-mono text-accent">Resume ${formatDuration(pos)}</span>
           <div class="absolute bottom-0 inset-x-0 h-1 bg-white/15"><div class="h-full bg-accent-fill" style="width:${pct}%"></div></div>
         </div>
-        <div class="p-2.5"><p class="text-xs font-medium text-white truncate">${escapeHtml(v.title)}</p></div>
+        <div class="p-2.5"><p title="${escapeHtml(v.title)}" class="text-xs font-medium text-white truncate">${escapeHtml(formatDisplayTitle(v.title))}</p></div>
       </div>
     `;
   }).join('');
@@ -351,7 +365,7 @@ function renderBreadcrumbs() {
 
 function selectFolder(folderPath) {
   state.currentFolder = folderPath;
-  if (folderPath && state.viewMode === 'folders') {
+  if (state.viewMode === 'folders') {
     state.viewMode = 'grid';
     updateViewButtons();
   }
@@ -400,7 +414,7 @@ function renderLibrary() {
         <button type="button" onclick="selectFolder('${escapeHtml(f.path)}')" class="text-left rounded-2xl bg-white/[0.03] hover:bg-white/[0.07] border border-white/10 hover:border-white/25 overflow-hidden transition group">
           <div class="aspect-video bg-slate-900 relative flex items-center justify-center">
             ${f.poster ? `<img src="${escapeHtml(f.poster)}" alt="" class="w-full h-full object-cover opacity-70 group-hover:opacity-90 transition" />` : `<i data-lucide="folder" class="w-10 h-10 text-accent"></i>`}
-            <span class="absolute bottom-2 right-2 px-2 py-0.5 rounded bg-black/75 text-[11px] font-mono text-white">${f.count} items</span>
+            <span class="absolute bottom-2 right-2 px-2 py-0.5 rounded bg-black/75 text-[11px] font-mono text-white">${f.count} ${f.count === 1 ? 'item' : 'items'}</span>
           </div>
           <div class="p-3 flex items-center gap-2">
             <i data-lucide="folder" class="w-4 h-4 text-accent shrink-0"></i>
@@ -419,6 +433,21 @@ function renderLibrary() {
 
   if (items.length === 0) {
     grid.innerHTML = '';
+    const isFiltered = Boolean(state.search || state.statusFilter !== 'all' || state.activePlaylistId || state.currentFolder);
+    const emptyTitleEl = document.getElementById('empty-state-title');
+    const emptyDescEl = document.getElementById('empty-state-desc');
+    const emptyResetBtn = document.getElementById('empty-reset-btn');
+    if (isFiltered) {
+      emptyTitleEl.textContent = state.search
+        ? `No results for "${state.search}"`
+        : 'No media matches the active filter';
+      emptyDescEl.textContent = 'Clear your search query or reset filters to view the full library.';
+      emptyResetBtn.classList.remove('hidden');
+    } else {
+      emptyTitleEl.textContent = 'No matching media found';
+      emptyDescEl.textContent = 'Connect Google Drive folders, drop video files anywhere to upload, ingest a direct URL, or scan local storage.';
+      emptyResetBtn.classList.add('hidden');
+    }
     empty.classList.remove('hidden');
     pagBar.classList.add('hidden');
     refreshIcons();
@@ -440,17 +469,21 @@ function renderLibrary() {
     grid.innerHTML = items.map((v) => {
       const badge = statusBadge(v.status);
       const dur = formatDuration(v.duration_seconds);
+      const pos = Number(v.last_position_seconds || 0);
+      const pct = Number(v.duration_seconds || 0) > 0 ? Math.min(100, Math.round((pos / v.duration_seconds) * 100)) : 0;
       const checked = state.selectedIds.has(v.video_id);
+      const displayTitle = formatDisplayTitle(v.title);
       return `
-        <div class="flex items-center justify-between gap-4 p-3 rounded-xl bg-white/[0.03] hover:bg-white/[0.06] border border-white/10 transition">
+        <div data-video-card="${escapeHtml(v.video_id)}" class="flex items-center justify-between gap-4 p-3 rounded-xl bg-white/[0.03] hover:bg-white/[0.06] border ${checked ? 'border-sky-400' : 'border-white/10'} transition">
           ${state.bulkMode ? `<input type="checkbox" ${checked ? 'checked' : ''} onchange="toggleSelectId('${escapeHtml(v.video_id)}')" class="w-4 h-4 accent-sky-400" />` : ''}
           <div onclick="openPlayer('${escapeHtml(v.video_id)}')" class="flex items-center gap-3 min-w-0 flex-1 cursor-pointer">
-            <div class="w-24 aspect-video rounded-lg bg-slate-900 overflow-hidden shrink-0 flex items-center justify-center border border-white/10">
-              <img src="${escapeHtml(v.poster_url || window.dcApi.getPosterUrl(v.video_id))}" alt="" onerror="this.style.display='none'" class="w-full h-full object-cover" />
+            <div class="relative w-24 aspect-video rounded-lg bg-slate-900 overflow-hidden shrink-0 flex items-center justify-center border border-white/10">
+              ${v.poster_url ? `<img src="${escapeHtml(v.poster_url)}" alt="" onerror="this.style.display='none'" class="w-full h-full object-cover" />` : `<i data-lucide="film" class="w-5 h-5 text-slate-600"></i>`}
+              ${pct > 0 ? `<div class="absolute bottom-0 inset-x-0 h-1 bg-white/15"><div class="h-full bg-accent-fill" style="width:${pct}%"></div></div>` : ''}
             </div>
             <div class="min-w-0">
-              <h3 class="text-sm font-semibold text-white truncate">${escapeHtml(v.title)}</h3>
-              <div class="flex items-center gap-2 text-[11px] text-slate-400 font-mono mt-0.5">
+              <h3 title="${escapeHtml(v.title)}" class="text-sm font-semibold text-white truncate">${escapeHtml(displayTitle)}</h3>
+              <div class="flex flex-wrap items-center gap-2 text-[11px] text-slate-400 font-mono mt-0.5">
                 <span class="px-1.5 py-0.5 rounded border text-[10px] ${badge.cls}">${badge.text}</span>
                 ${resolutionBadgeHtml(inferResolutionTag(v))}
                 <span>${formatBytes(v.file_size_bytes)}</span>
@@ -474,12 +507,12 @@ function renderLibrary() {
       const dur = formatDuration(v.duration_seconds);
       const pos = Number(v.last_position_seconds || 0);
       const pct = Number(v.duration_seconds || 0) > 0 ? Math.min(100, Math.round((pos / v.duration_seconds) * 100)) : 0;
-      const poster = v.poster_url || window.dcApi.getPosterUrl(v.video_id);
       const checked = state.selectedIds.has(v.video_id);
+      const displayTitle = formatDisplayTitle(v.title);
       return `
-        <article class="cinema-card group rounded-2xl bg-white/[0.03] border ${checked ? 'border-sky-400' : 'border-white/10'} hover:border-white/30 overflow-hidden flex flex-col transition shadow-lg">
-          <div onclick="${state.bulkMode ? `toggleSelectId('${escapeHtml(v.video_id)}')` : `openPlayer('${escapeHtml(v.video_id)}')`}" class="relative aspect-video bg-gradient-to-br from-slate-900 to-slate-950 overflow-hidden cursor-pointer">
-            <img src="${escapeHtml(poster)}" alt="${escapeHtml(v.title)}" onerror="this.style.display='none'" class="card-poster w-full h-full object-cover transition duration-300" />
+        <article data-video-card="${escapeHtml(v.video_id)}" class="cinema-card group rounded-2xl bg-white/[0.03] border ${checked ? 'border-sky-400' : 'border-white/10'} hover:border-white/30 overflow-hidden flex flex-col transition shadow-lg">
+          <div onclick="${state.bulkMode ? `toggleSelectId('${escapeHtml(v.video_id)}')` : `openPlayer('${escapeHtml(v.video_id)}')`}" class="relative aspect-video bg-gradient-to-br from-slate-900 to-slate-950 overflow-hidden cursor-pointer flex items-center justify-center">
+            ${v.poster_url ? `<img src="${escapeHtml(v.poster_url)}" alt="${escapeHtml(v.title)}" onerror="this.style.display='none'" class="card-poster w-full h-full object-cover transition duration-300" />` : `<i data-lucide="film" class="w-9 h-9 text-slate-700"></i>`}
             ${v.preview_url ? `<video src="${escapeHtml(v.preview_url)}" muted loop playsinline preload="none" onmouseenter="this.play().catch(()=>{})" onmouseleave="this.pause();this.currentTime=0" class="opacity-0 group-hover:opacity-100 absolute inset-0 w-full h-full object-cover transition duration-300"></video>` : ''}
             <div class="card-overlay opacity-0 transition duration-200 absolute inset-0 bg-black/40 flex items-center justify-center">
               <div class="btn-accent w-12 h-12 rounded-full flex items-center justify-center shadow-xl">
@@ -494,7 +527,7 @@ function renderLibrary() {
           </div>
           <div class="p-3.5 flex-1 flex flex-col justify-between gap-3">
             <div class="min-w-0">
-              <h3 onclick="openPlayer('${escapeHtml(v.video_id)}')" class="text-sm font-semibold text-white truncate cursor-pointer hover:text-accent transition">${escapeHtml(v.title)}</h3>
+              <h3 title="${escapeHtml(v.title)}" onclick="openPlayer('${escapeHtml(v.video_id)}')" class="text-sm font-semibold text-white truncate cursor-pointer hover:text-accent transition">${escapeHtml(displayTitle)}</h3>
               <p class="text-[11px] text-slate-400 font-mono mt-1 truncate">
                 ${formatBytes(v.file_size_bytes)}${v.folder_path ? ` • ${escapeHtml(v.folder_path)}` : ''}
               </p>
@@ -545,11 +578,29 @@ async function toggleFlag(videoId, field, value) {
   }
 }
 
+function updateBulkToggleStyle() {
+  const btn = document.getElementById('bulk-toggle-btn');
+  if (!btn) return;
+  btn.setAttribute('aria-pressed', state.bulkMode ? 'true' : 'false');
+  btn.className = state.bulkMode
+    ? 'px-2.5 py-1.5 rounded-xl text-xs font-semibold btn-accent border border-transparent transition'
+    : 'px-2.5 py-1.5 rounded-xl text-xs font-medium bg-white/5 hover:bg-white/10 text-slate-300 border border-white/10 transition';
+}
+
 function toggleSelectId(videoId) {
-  if (state.selectedIds.has(videoId)) state.selectedIds.delete(videoId);
-  else state.selectedIds.add(videoId);
+  const selected = !state.selectedIds.has(videoId);
+  if (selected) state.selectedIds.add(videoId);
+  else state.selectedIds.delete(videoId);
+  const card = document.querySelector(`[data-video-card="${CSS.escape(videoId)}"]`);
+  if (card) {
+    card.classList.toggle('border-sky-400', selected);
+    card.classList.toggle('border-white/10', !selected);
+    const cb = card.querySelector('input[type="checkbox"]');
+    if (cb) cb.checked = selected;
+  } else {
+    renderLibrary();
+  }
   updateBulkBar();
-  renderLibrary();
 }
 
 function updateBulkBar() {
@@ -739,7 +790,10 @@ function populateTrackSelectors(video) {
   let audioHtml = `<option value="-1" class="bg-slate-900">Audio: Default${aTracks[0] ? ` (${escapeHtml(aTracks[0].language || aTracks[0].codec || 'auto')})` : ''}</option>`;
   extractedAudio.forEach((t, i) => {
     const idx = t.track_index !== undefined ? t.track_index : i;
-    audioHtml += `<option value="${idx}" class="bg-slate-900">Audio ${idx + 1}: ${escapeHtml(t.title || t.language || 'Track')} (${escapeHtml(t.codec || 'aac')})</option>`;
+    const rawLabel = String(t.title || t.language || 'Track').replace(/\([^)]*\)/g, '').trim() || `Track ${idx + 1}`;
+    const shortLabel = rawLabel.length > 18 ? `${rawLabel.slice(0, 17)}…` : rawLabel;
+    const codec = String(t.codec || 'aac').toUpperCase();
+    audioHtml += `<option value="${idx}" class="bg-slate-900">Audio ${idx + 1} · ${escapeHtml(shortLabel)} (${escapeHtml(codec)})</option>`;
   });
   audioSelect.innerHTML = audioHtml;
 
@@ -926,7 +980,9 @@ async function openPlayer(videoId) {
 
   const baseMeta = `${formatBytes(video.file_size_bytes)} • ${video.status || 'READY'} • ${video.source || 'MEDIA'}`;
   const initTag = inferResolutionTag(video);
-  document.getElementById('player-title').textContent = video.title || 'Untitled';
+  const playerTitleEl = document.getElementById('player-title');
+  playerTitleEl.textContent = formatDisplayTitle(video.title);
+  playerTitleEl.title = video.title || '';
   document.getElementById('player-meta').textContent = `${baseMeta}${initTag ? ` • ${initTag}` : ''}`;
 
   const dlBtn = document.getElementById('player-download-btn');
@@ -1149,9 +1205,24 @@ async function pollTransfers() {
 function openTransfersDrawer() {
   state.transfersMinimized = false;
   document.getElementById('transfers-list').classList.remove('hidden');
+  document.getElementById('transfers-min-icon').setAttribute('data-lucide', 'minus');
   document.getElementById('transfers-drawer').classList.remove('hidden');
+  refreshIcons();
   pollTransfers();
   if (!state.transfersTimer) state.transfersTimer = setInterval(pollTransfers, 1500);
+}
+
+function openPlaylistModal(videoIds = []) {
+  state.pendingPlaylistVideoIds = Array.isArray(videoIds) ? videoIds : [];
+  const titleEl = document.getElementById('playlist-modal-title');
+  titleEl.textContent = state.pendingPlaylistVideoIds.length > 0
+    ? `Add ${state.pendingPlaylistVideoIds.length} Item(s) to Playlist`
+    : 'New Playlist';
+  const inputEl = document.getElementById('playlist-name-input');
+  inputEl.value = '';
+  document.getElementById('playlist-modal').classList.remove('hidden');
+  refreshIcons();
+  setTimeout(() => inputEl.focus(), 40);
 }
 
 // ==================== Multi-Folder Drive Sync Modal ====================
@@ -1351,9 +1422,9 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('view-folders-btn').addEventListener('click', () => { state.viewMode = 'folders'; state.currentFolder = ''; localStorage.setItem('dc_view_mode', 'folders'); updateViewButtons(); applyClientFiltersAndRender(); });
 
   // Bulk Mode
-  document.getElementById('bulk-toggle-btn').addEventListener('click', (e) => {
+  document.getElementById('bulk-toggle-btn').addEventListener('click', () => {
     state.bulkMode = !state.bulkMode;
-    e.currentTarget.setAttribute('aria-pressed', state.bulkMode ? 'true' : 'false');
+    updateBulkToggleStyle();
     if (!state.bulkMode) state.selectedIds.clear();
     updateBulkBar();
     renderLibrary();
@@ -1361,7 +1432,7 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('bulk-clear-btn').addEventListener('click', () => {
     state.bulkMode = false;
     state.selectedIds.clear();
-    document.getElementById('bulk-toggle-btn').setAttribute('aria-pressed', 'false');
+    updateBulkToggleStyle();
     updateBulkBar();
     renderLibrary();
   });
@@ -1382,26 +1453,30 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('bulk-wl-btn').addEventListener('click', () => runBulk('watch_later'));
   document.getElementById('bulk-dl-btn').addEventListener('click', () => runBulk('download'));
   document.getElementById('bulk-del-btn').addEventListener('click', () => runBulk('delete'));
-  document.getElementById('bulk-pl-btn').addEventListener('click', async () => {
+  document.getElementById('bulk-pl-btn').addEventListener('click', () => {
     const ids = Array.from(state.selectedIds);
     if (!ids.length) return;
-    const name = prompt('Playlist name (existing or new):');
-    if (!name) return;
-    const existing = state.playlists.find((p) => p.name.toLowerCase() === name.trim().toLowerCase());
-    try {
-      if (existing) await window.dcApi.updatePlaylistItems(existing.playlist_id, ids, 'add');
-      else await window.dcApi.createPlaylist(name.trim(), ids);
-      showToast(`Added ${ids.length} items to "${name}"`, 'success');
-      loadPlaylists();
-    } catch (err) { showToast(err.message, 'error'); }
+    openPlaylistModal(ids);
   });
-  document.getElementById('new-playlist-btn').addEventListener('click', async () => {
-    const name = prompt('Enter new playlist name:');
-    if (!name || !name.trim()) return;
+  document.getElementById('new-playlist-btn').addEventListener('click', () => openPlaylistModal([]));
+  document.getElementById('playlist-close-btn').addEventListener('click', () => document.getElementById('playlist-modal').classList.add('hidden'));
+  document.getElementById('playlist-cancel-btn').addEventListener('click', () => document.getElementById('playlist-modal').classList.add('hidden'));
+  document.getElementById('playlist-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const name = document.getElementById('playlist-name-input').value.trim();
+    if (!name) return;
+    const ids = state.pendingPlaylistVideoIds || [];
+    const existing = state.playlists.find((p) => p.name.toLowerCase() === name.toLowerCase());
     try {
-      await window.dcApi.createPlaylist(name.trim(), []);
+      if (existing && ids.length > 0) {
+        await window.dcApi.updatePlaylistItems(existing.playlist_id, ids, 'add');
+        showToast(`Added ${ids.length} items to "${existing.name}"`, 'success');
+      } else {
+        await window.dcApi.createPlaylist(name, ids);
+        showToast(ids.length > 0 ? `Created "${name}" with ${ids.length} items` : `Created playlist "${name}"`, 'success');
+      }
+      document.getElementById('playlist-modal').classList.add('hidden');
       loadPlaylists();
-      showToast(`Created playlist "${name.trim()}"`, 'success');
     } catch (err) { showToast(err.message, 'error'); }
   });
 
@@ -1410,6 +1485,22 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('next-page-btn').addEventListener('click', () => { if (state.page < state.totalPages) { state.page++; loadLibrary(); } });
   document.getElementById('open-sync-btn').addEventListener('click', openSyncModal);
   document.getElementById('empty-sync-btn').addEventListener('click', openSyncModal);
+  document.getElementById('empty-reset-btn').addEventListener('click', () => {
+    state.search = '';
+    searchInput.value = '';
+    clearBtn.classList.add('hidden');
+    state.statusFilter = 'all';
+    state.activePlaylistId = null;
+    state.currentFolder = '';
+    document.querySelectorAll('.filter-pill').forEach((b) => {
+      b.className = b.dataset.filter === 'all'
+        ? 'filter-pill px-2.5 py-1 rounded-lg text-xs font-semibold bg-white/10 text-white transition'
+        : 'filter-pill px-2.5 py-1 rounded-lg text-xs font-medium text-slate-400 hover:text-white transition';
+    });
+    renderPlaylistsBar();
+    state.page = 1;
+    loadLibrary();
+  });
   document.getElementById('scan-local-btn').addEventListener('click', runLocalScan);
   document.getElementById('empty-scan-btn').addEventListener('click', runLocalScan);
   document.getElementById('open-url-btn').addEventListener('click', () => document.getElementById('url-modal').classList.remove('hidden'));
@@ -1417,6 +1508,8 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('transfers-minimize-btn').addEventListener('click', () => {
     state.transfersMinimized = !state.transfersMinimized;
     document.getElementById('transfers-list').classList.toggle('hidden', state.transfersMinimized);
+    document.getElementById('transfers-min-icon').setAttribute('data-lucide', state.transfersMinimized ? 'plus' : 'minus');
+    refreshIcons();
   });
   document.getElementById('transfers-close-btn').addEventListener('click', () => document.getElementById('transfers-drawer').classList.add('hidden'));
 
@@ -1424,6 +1517,7 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('mob-library-btn').addEventListener('click', () => window.scrollTo({ top: 0, behavior: 'smooth' }));
   document.getElementById('mob-search-btn').addEventListener('click', openCommandPalette);
   document.getElementById('mob-upload-btn').addEventListener('click', () => document.getElementById('upload-file-input').click());
+  document.getElementById('mob-url-btn').addEventListener('click', () => document.getElementById('url-modal').classList.remove('hidden'));
   document.getElementById('mob-sync-btn').addEventListener('click', openSyncModal);
   document.getElementById('mob-transfers-btn').addEventListener('click', openTransfersDrawer);
 
@@ -1720,6 +1814,7 @@ document.addEventListener('DOMContentLoaded', () => {
       document.getElementById('cmd-palette-modal').classList.add('hidden');
       document.getElementById('sync-modal').classList.add('hidden');
       document.getElementById('url-modal').classList.add('hidden');
+      document.getElementById('playlist-modal').classList.add('hidden');
       document.getElementById('storage-modal').classList.add('hidden');
       document.getElementById('transfers-drawer').classList.add('hidden');
       if (state.activeVideo && !state.isMiniMode) closePlayer();
