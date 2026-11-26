@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import struct
 import subprocess
 from typing import Any, Dict, List, Optional, Tuple, Union
 
@@ -231,6 +232,7 @@ async def generate_poster(
         "-ss", str(max(0.1, offset_seconds)),
         *thread_args,
         "-i", str(video_path),
+        "-vf", "thumbnail=30",
         "-vframes", "1",
         "-q:v", "2",
         str(output_path),
@@ -409,6 +411,41 @@ def _is_text_subtitle(track: Dict[str, Any]) -> bool:
     )
 
 
+def is_corrupt_mp4_file(path: Path) -> bool:
+    """Return True if an MP4/M4A file is truncated (unfinalized box size 0 or missing moov)."""
+    try:
+        p = Path(path)
+        if not p.is_file():
+            return False
+        file_size = p.stat().st_size
+        if file_size < 12:
+            return False
+        with open(p, "rb") as f:
+            head = f.read(8)
+            if len(head) < 8 or head[4:8] != b"ftyp":
+                return False
+            pos = 0
+            while pos + 8 <= file_size:
+                f.seek(pos)
+                header = f.read(8)
+                if len(header) < 8:
+                    return True
+                box_size, box_type = struct.unpack(">I4s", header)
+                if box_size == 1:
+                    ext = f.read(8)
+                    if len(ext) < 8:
+                        return True
+                    box_size = struct.unpack(">Q", ext)[0]
+                if box_type == b"moov" and box_size >= 8:
+                    return False
+                if box_size == 0 or box_size < 8 or pos + box_size > file_size:
+                    return True
+                pos += box_size
+            return True
+    except OSError:
+        return False
+
+
 async def extract_single_audio_track(
     video_path: Path,
     output_dir: Path,
@@ -423,8 +460,13 @@ async def extract_single_audio_track(
     output_dir = Path(output_dir).resolve()
     output_dir.mkdir(parents=True, exist_ok=True)
     out_path = output_dir / f"audio_track_{track_index}.m4a"
-    if out_path.is_file() and out_path.stat().st_size > 0:
-        return out_path
+    if out_path.is_file():
+        if out_path.stat().st_size > 0 and not is_corrupt_mp4_file(out_path):
+            return out_path
+        try:
+            out_path.unlink()
+        except OSError:
+            pass
 
     tmp_path = output_dir / f"audio_track_{track_index}.tmp.m4a"
     thread_args, proc_kwargs = _ffmpeg_resource_args()
@@ -462,7 +504,12 @@ async def extract_single_audio_track(
                 logger.warning("On-demand audio track %s extraction timed out", track_index)
                 await _terminate_proc(proc)
                 continue
-            if proc.returncode == 0 and tmp_path.is_file() and tmp_path.stat().st_size > 0:
+            if (
+                proc.returncode == 0
+                and tmp_path.is_file()
+                and tmp_path.stat().st_size > 0
+                and not is_corrupt_mp4_file(tmp_path)
+            ):
                 os.replace(tmp_path, out_path)
                 return out_path
         except Exception as exc:
@@ -500,6 +547,7 @@ async def extract_tracks_single_pass(
         else []
     )
     has_outputs = False
+    pending_audio: List[Tuple[int, Path, Path]] = []
 
     has_non_browser_audio = any(
         str(t.get("codec") or "").lower() in NON_BROWSER_AUDIO_CODECS for t in audio_tracks
@@ -509,15 +557,28 @@ async def extract_tracks_single_pass(
         item = dict(track)
         item["track_index"] = idx
         out_path = output_dir / f"audio_track_{idx}.m4a"
-        needs_extract = not out_path.is_file() or out_path.stat().st_size == 0
+        corrupt = is_corrupt_mp4_file(out_path)
+        needs_extract = not out_path.is_file() or out_path.stat().st_size == 0 or corrupt
+        if needs_extract and out_path.is_file():
+            try:
+                out_path.unlink()
+            except OSError:
+                pass
         if extract_audio and ffmpeg_bin and needs_extract:
+            tmp_path = output_dir / f"audio_track_{idx}.tmp.m4a"
+            if tmp_path.exists():
+                try:
+                    tmp_path.unlink()
+                except OSError:
+                    pass
             codec = str(track.get("codec") or "").lower()
             cmd.extend(["-map", f"0:a:{idx}", "-vn", "-sn"])
             if codec in {"aac", "mp4a"}:
                 cmd.extend(["-c:a", "copy", "-movflags", "+faststart"])
             else:
                 cmd.extend(["-c:a", "aac", "-ac", "2", "-b:a", "192k", "-movflags", "+faststart"])
-            cmd.append(str(out_path))
+            cmd.append(str(tmp_path))
+            pending_audio.append((idx, tmp_path, out_path))
             has_outputs = True
         audio_items.append(item)
 
@@ -542,7 +603,7 @@ async def extract_tracks_single_pass(
                 *cmd, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE, **proc_kwargs
             )
             try:
-                _, stderr_data = await asyncio.wait_for(proc.communicate(), timeout=300)
+                _, stderr_data = await asyncio.wait_for(proc.communicate(), timeout=600)
                 if proc.returncode != 0 and stderr_data:
                     logger.warning(
                         "Single-pass track extraction finished with code %s: %s",
@@ -555,9 +616,21 @@ async def extract_tracks_single_pass(
         except Exception as exc:
             logger.warning("Single-pass track extraction failed: %s", exc)
 
+    for _, tmp_path, out_path in pending_audio:
+        if tmp_path.is_file() and tmp_path.stat().st_size > 0 and not is_corrupt_mp4_file(tmp_path):
+            try:
+                os.replace(tmp_path, out_path)
+            except OSError:
+                pass
+        elif tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
+
     for idx, item in enumerate(audio_items):
         out_path = output_dir / f"audio_track_{idx}.m4a"
-        ok = out_path.is_file() and out_path.stat().st_size > 0
+        ok = out_path.is_file() and out_path.stat().st_size > 0 and not is_corrupt_mp4_file(out_path)
         if out_path.is_file() and not ok:
             try:
                 out_path.unlink()

@@ -31,6 +31,7 @@ try:
         generate_hover_preview,
         generate_poster,
         generate_vtt_sprites,
+        is_corrupt_mp4_file,
         probe_video,
         resolve_metadata_asset,
         validate_storage_path,
@@ -60,6 +61,7 @@ except ImportError:
         generate_hover_preview,
         generate_poster,
         generate_vtt_sprites,
+        is_corrupt_mp4_file,
         probe_video,
         resolve_metadata_asset,
         validate_storage_path,
@@ -234,7 +236,12 @@ async def _extract_and_save_metadata(
         _set_stage("Extracting HD poster frame", 35.0)
         poster_path = meta_dir / "poster.jpg"
         if not poster_path.exists():
-            offset = min(5.0, max(1.0, duration * 0.1)) if duration > 2 else 0.5
+            if duration > 120:
+                offset = min(60.0, max(10.0, duration * 0.05))
+            elif duration > 2:
+                offset = min(5.0, max(1.0, duration * 0.1))
+            else:
+                offset = 0.5
             if await generate_poster(file_path, poster_path, offset_seconds=offset):
                 updates["poster_url"] = f"/metadata/{video_id}/poster.jpg"
         else:
@@ -1360,12 +1367,27 @@ async def stream_audio_track(
     audio_path = resolve_metadata_asset(
         clean_id, f"audio_track_{track_index}.m4a", storage_dir=app_settings.storage_dir
     )
-    if not audio_path.is_file() or audio_path.stat().st_size == 0:
-        # On-demand extraction fallback when a track was not extracted beforehand
+    needs_extract = (
+        not audio_path.is_file()
+        or audio_path.stat().st_size == 0
+        or is_corrupt_mp4_file(audio_path)
+    )
+    if needs_extract:
+        # On-demand extraction / self-healing fallback for missing or corrupt .m4a tracks
         lock_key = f"{clean_id}:{track_index}"
         lock = _AUDIO_EXTRACT_LOCKS.setdefault(lock_key, asyncio.Lock())
         async with lock:
-            if not audio_path.is_file() or audio_path.stat().st_size == 0:
+            still_bad = (
+                not audio_path.is_file()
+                or audio_path.stat().st_size == 0
+                or is_corrupt_mp4_file(audio_path)
+            )
+            if still_bad:
+                if audio_path.is_file() and is_corrupt_mp4_file(audio_path):
+                    try:
+                        audio_path.unlink()
+                    except OSError:
+                        pass
                 repo = getattr(request.app.state, "repository", None) or get_repository()
                 video = await repo.get_by_id(clean_id) if repo is not None else None
                 local_video: Optional[Path] = None
@@ -1391,7 +1413,7 @@ async def stream_audio_track(
                         local_video, audio_path.parent, track_index, codec=codec
                     )
 
-    if not audio_path.is_file() or audio_path.stat().st_size == 0:
+    if not audio_path.is_file() or audio_path.stat().st_size == 0 or is_corrupt_mp4_file(audio_path):
         raise HTTPException(
             status_code=404,
             detail=f"Audio track {track_index} for video '{clean_id}' not found.",

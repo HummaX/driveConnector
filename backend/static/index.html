@@ -420,7 +420,7 @@
       <div class="px-5 py-3 bg-[#090c14] border-t border-white/10 space-y-2.5 overflow-y-auto">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div class="flex flex-wrap items-center gap-2">
-            <select id="player-speed-select" aria-label="Playback speed" class="px-2.5 py-1 rounded-lg text-xs bg-white/5 border border-white/10 text-slate-200">
+            <select id="player-speed-select" aria-label="Playback speed" class="h-8 px-2.5 rounded-lg text-xs bg-white/5 border border-white/10 text-slate-200">
               <option value="0.5" class="bg-slate-900">0.5x</option>
               <option value="0.75" class="bg-slate-900">0.75x</option>
               <option value="1" selected class="bg-slate-900">1.0x</option>
@@ -428,23 +428,23 @@
               <option value="1.5" class="bg-slate-900">1.5x</option>
               <option value="2" class="bg-slate-900">2.0x</option>
             </select>
-            <select id="player-audio-select" aria-label="Audio track" class="px-2.5 py-1 rounded-lg text-xs bg-white/5 border border-white/10 text-slate-200 max-w-[165px]">
+            <select id="player-audio-select" aria-label="Audio track" class="h-8 px-2.5 rounded-lg text-xs bg-white/5 border border-white/10 text-slate-200 max-w-[210px] truncate">
               <option value="-1" class="bg-slate-900">Audio: Default</option>
             </select>
-            <select id="player-subtitle-select" aria-label="Subtitle track" class="px-2.5 py-1 rounded-lg text-xs bg-white/5 border border-white/10 text-slate-200 max-w-[165px]">
+            <select id="player-subtitle-select" aria-label="Subtitle track" class="h-8 px-2.5 rounded-lg text-xs bg-white/5 border border-white/10 text-slate-200 max-w-[175px] truncate">
               <option value="off" class="bg-slate-900">Subtitles: Off</option>
             </select>
-            <label title="Load local .vtt or .srt subtitle file" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs bg-white/5 hover:bg-white/10 text-slate-300 border border-white/10 cursor-pointer transition">
+            <label title="Load local .vtt or .srt subtitle file" class="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg text-xs bg-white/5 hover:bg-white/10 text-slate-300 border border-white/10 cursor-pointer transition">
               <i data-lucide="captions" class="w-3.5 h-3.5"></i>
               <span>+ Sub</span>
               <input id="player-sub-upload-input" type="file" accept=".vtt,.srt,text/vtt" class="hidden" />
             </label>
-            <button id="player-probe-btn" type="button" title="Scan &amp; extract audio/subtitle tracks" class="hidden inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs bg-white/5 hover:bg-white/10 text-slate-300 border border-white/10 transition">
+            <button id="player-probe-btn" type="button" title="Scan &amp; extract audio/subtitle tracks" class="hidden inline-flex items-center gap-1 h-8 px-2.5 rounded-lg text-xs bg-white/5 hover:bg-white/10 text-slate-300 border border-white/10 transition">
               <i data-lucide="scan-search" class="w-3.5 h-3.5"></i>
               <span>Scan Tracks</span>
             </button>
           </div>
-          <button id="player-add-bookmark-btn" type="button" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium bg-white/10 hover:bg-white/15 text-accent border border-white/10 transition">
+          <button id="player-add-bookmark-btn" type="button" class="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg text-xs font-medium bg-white/10 hover:bg-white/15 text-accent border border-white/10 transition">
             <i data-lucide="bookmark-plus" class="w-3.5 h-3.5"></i>
             <span>Bookmark</span>
           </button>

@@ -2,6 +2,7 @@
 
 import asyncio
 from pathlib import Path
+import struct
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -11,7 +12,7 @@ from fastapi.testclient import TestClient
 from backend.app import create_app
 from backend.config import Settings
 from backend.database import SQLiteMediaRepository
-from backend.metadata import extract_tracks_single_pass, format_resolution_tag
+from backend.metadata import extract_tracks_single_pass, format_resolution_tag, is_corrupt_mp4_file
 from backend.providers.local import LocalFileSystemProvider
 from backend.providers.mock import MockStorageProvider
 from backend.routes.media import recover_interrupted_jobs
@@ -450,6 +451,36 @@ class EndToEndAppIntegrationTests(unittest.TestCase):
         self.assertEqual(v2["status"], "REMOTE_ONLY")
         self.assertFalse(part_file.exists())
         self.assertEqual(v3["status"], "FAILED")
+
+    def test_is_corrupt_mp4_file_detects_truncated_mdat_zero_and_accepts_moov(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            # 1. Truncated M4A (ftyp + free + mdat size=0, no moov)
+            bad = t / "bad.m4a"
+            bad.write_bytes(
+                struct.pack(">I4s", 28, b"ftyp") + b"\x00" * 20
+                + struct.pack(">I4s", 8, b"free")
+                + struct.pack(">I4s", 0, b"mdat") + b"\xaa" * 32
+            )
+            self.assertTrue(is_corrupt_mp4_file(bad))
+
+            # 2. Valid faststart M4A (ftyp + moov + mdat)
+            good_fast = t / "fast.m4a"
+            good_fast.write_bytes(
+                struct.pack(">I4s", 28, b"ftyp") + b"\x00" * 20
+                + struct.pack(">I4s", 16, b"moov") + b"\x00" * 8
+                + struct.pack(">I4s", 16, b"mdat") + b"\x00" * 8
+            )
+            self.assertFalse(is_corrupt_mp4_file(good_fast))
+
+            # 3. Valid non-faststart M4A (ftyp + mdat + moov)
+            good_tail = t / "tail.m4a"
+            good_tail.write_bytes(
+                struct.pack(">I4s", 28, b"ftyp") + b"\x00" * 20
+                + struct.pack(">I4s", 16, b"mdat") + b"\x00" * 8
+                + struct.pack(">I4s", 16, b"moov") + b"\x00" * 8
+            )
+            self.assertFalse(is_corrupt_mp4_file(good_tail))
 
 
 if __name__ == "__main__":
