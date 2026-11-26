@@ -25,7 +25,7 @@ class LocalFileSystemProvider:
         # Sanitize path: eliminate traversal
         clean_name = Path(file_id).name
         target = (self.root_dir / clean_name).resolve()
-        if not str(target).startswith(str(self.root_dir)):
+        if not target.is_relative_to(self.root_dir):
             raise ValueError(f"Path traversal detected: {file_id}")
         return target
 
@@ -109,7 +109,7 @@ class LocalFileSystemProvider:
         target_dir = self.root_dir
         if folder_id:
             target_dir = (self.root_dir / folder_id).resolve()
-            if not str(target_dir).startswith(str(self.root_dir)):
+            if not target_dir.is_relative_to(self.root_dir):
                 raise ValueError("Path traversal detected")
 
         if not target_dir.exists():

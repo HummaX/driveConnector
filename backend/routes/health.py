@@ -1,18 +1,17 @@
 """Health check and system telemetry route."""
 
 from datetime import datetime
-from pathlib import Path
 import shutil
 import time
 from typing import Any, Dict
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Request
 
 try:
-    from backend.config import settings
+    from backend.config import settings as global_settings
     from backend.database import get_repository
 except ImportError:
-    from config import settings
+    from config import settings as global_settings
     from database import get_repository
 
 router = APIRouter(prefix="/api", tags=["health"])
@@ -22,15 +21,16 @@ APP_START_TIME = time.time()
 
 @router.api_route("/health", methods=["GET", "HEAD"])
 async def health_check(request: Request) -> Any:
-    """Liveness probe reporting service status, uptime, and storage capacity."""
+    """Liveness probe reporting service status, uptime, storage, and host telemetry."""
     if request.method == "HEAD":
         from fastapi.responses import Response as PlainResponse
         return PlainResponse(content=b"", status_code=200)
 
     uptime = time.time() - APP_START_TIME
+    app_settings = getattr(request.app.state, "settings", None) or global_settings
 
     # Check storage capacity
-    storage_dir = Path(settings.STORAGE_DIR).resolve()
+    storage_dir = app_settings.storage_dir
     storage_stats = {"total_bytes": 0, "used_bytes": 0, "free_bytes": 0, "percent_free": 100.0}
     try:
         if storage_dir.exists():
@@ -48,9 +48,38 @@ async def health_check(request: Request) -> Any:
     except Exception:
         pass
 
-    # Check repository status
+    # Check repository status and backend type
     repo = getattr(request.app.state, "repository", None) or get_repository()
     db_status = "connected" if repo is not None else "unavailable"
+    repo_cls = type(repo).__name__.lower() if repo is not None else "none"
+    if "sqlite" in repo_cls:
+        db_backend = "sqlite"
+    elif "mongo" in repo_cls:
+        db_backend = "mongodb"
+    elif "memory" in repo_cls:
+        db_backend = "memory"
+    else:
+        db_backend = repo_cls
+
+    media_count = 0
+    if repo is not None:
+        try:
+            _, media_count = await repo.list_videos(skip=0, limit=1)
+        except Exception:
+            pass
+
+    system_stats: Dict[str, Any] = {"cpu_percent": 0.0, "ram_percent": 0.0, "ram_used_gb": 0.0, "ram_total_gb": 0.0}
+    try:
+        import psutil
+        vm = psutil.virtual_memory()
+        system_stats = {
+            "cpu_percent": round(psutil.cpu_percent(interval=None), 1),
+            "ram_percent": round(vm.percent, 1),
+            "ram_used_gb": round(vm.used / (1024 ** 3), 2),
+            "ram_total_gb": round(vm.total / (1024 ** 3), 2),
+        }
+    except Exception:
+        pass
 
     return {
         "status": "healthy",
@@ -58,5 +87,9 @@ async def health_check(request: Request) -> Any:
         "timestamp": datetime.utcnow().isoformat(),
         "uptime_seconds": round(uptime, 2),
         "database": db_status,
+        "db_backend": db_backend,
+        "media_count": media_count,
+        "storage_path": str(storage_dir),
         "storage": storage_stats,
+        "system": system_stats,
     }

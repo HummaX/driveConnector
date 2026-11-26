@@ -19,13 +19,14 @@ WORKDIR /app
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Copy source
-COPY . ./
+# Copy source as backend package so `backend.*` imports resolve cleanly
+COPY . ./backend/
 
 # Permissions
-RUN mkdir -p /app/storage/videos /app/storage/metadata /app/storage/config && \
+RUN mkdir -p /app/storage/videos /app/storage/metadata /app/storage/config /app/storage/temp && \
     chown -R appuser:appuser /app
 
+ENV PYTHONPATH=/app
 USER appuser
 
 EXPOSE 8000
@@ -34,4 +35,4 @@ HEALTHCHECK --interval=15s --timeout=5s --start-period=5s --retries=3 \
     CMD curl -f http://localhost:8000/api/health || exit 1
 
 ENTRYPOINT ["/usr/bin/tini", "--"]
-CMD ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["uvicorn", "backend.app:app", "--host", "0.0.0.0", "--port", "8000"]

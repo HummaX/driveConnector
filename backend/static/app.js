@@ -1,6 +1,6 @@
 /**
- * driveConnector Modern Web UI Client
- * Handles authentication, catalog browsing, media streaming, and cloud synchronization.
+ * driveConnector Modern Web UI API Client
+ * Unified client aligned 1:1 with FastAPI routes in backend/routes/*.
  */
 
 class DriveConnectorAPI {
@@ -19,7 +19,7 @@ class DriveConnectorAPI {
   }
 
   getHeaders(extraHeaders = {}) {
-    const headers = { 'Accept': 'application/json', ...extraHeaders };
+    const headers = { Accept: 'application/json', ...extraHeaders };
     if (this.token) {
       headers['Authorization'] = `Bearer ${this.token}`;
     }
@@ -37,55 +37,92 @@ class DriveConnectorAPI {
     return resp;
   }
 
-  async getHealth() {
-    const res = await this.request('/api/health');
-    return res.json();
-  }
-
-  async login(username, password) {
-    const res = await fetch(`${this.baseUrl}/api/auth/token`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username, password })
-    });
-    if (!res.ok) {
-      const err = await res.json();
-      throw new Error(err.detail || 'Login failed');
+  async _jsonOrThrow(res, fallbackMsg) {
+    let data = null;
+    try {
+      data = await res.json();
+    } catch (_) {
+      data = null;
     }
-    const data = await res.json();
-    this.setToken(data.access_token);
+    if (!res.ok) {
+      throw new Error((data && (data.detail || data.message)) || fallbackMsg);
+    }
     return data;
   }
 
-  async getMe() {
-    const res = await this.request('/api/auth/me');
-    if (!res.ok) throw new Error('Not authenticated');
-    return res.json();
+  async getHealth() {
+    const res = await this.request('/api/health');
+    return this._jsonOrThrow(res, 'Health check failed');
   }
 
   async listMedia(params = {}) {
-    const qs = new URLSearchParams(params).toString();
-    const res = await this.request(`/api/media?${qs}`);
-    if (!res.ok) throw new Error('Failed to fetch media');
-    return res.json();
+    const clean = {};
+    Object.entries(params).forEach(([k, v]) => {
+      if (v !== undefined && v !== null && v !== '') clean[k] = v;
+    });
+    const qs = new URLSearchParams(clean).toString();
+    const res = await this.request(`/api/media${qs ? `?${qs}` : ''}`);
+    return this._jsonOrThrow(res, 'Failed to fetch media library');
   }
 
   async getMedia(videoId) {
     const res = await this.request(`/api/media/${encodeURIComponent(videoId)}`);
-    if (!res.ok) throw new Error('Failed to fetch video details');
-    return res.json();
+    return this._jsonOrThrow(res, 'Failed to fetch media details');
   }
 
   async deleteMedia(videoId) {
     const res = await this.request(`/api/media/${encodeURIComponent(videoId)}`, {
-      method: 'DELETE'
+      method: 'DELETE',
     });
-    if (!res.ok) throw new Error('Failed to delete media');
-    return res.json();
+    return this._jsonOrThrow(res, 'Failed to delete media');
+  }
+
+  async saveProgress(videoId, { positionSeconds, durationSeconds = null, watched = null }) {
+    const body = { position_seconds: positionSeconds };
+    if (durationSeconds !== null) body.duration_seconds = durationSeconds;
+    if (watched !== null) body.watched = watched;
+    const res = await this.request(`/api/media/${encodeURIComponent(videoId)}/progress`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    return this._jsonOrThrow(res, 'Failed to save watch progress');
+  }
+
+  async downloadToLocal(videoId) {
+    const res = await this.request(`/api/media/${encodeURIComponent(videoId)}/download`, {
+      method: 'POST',
+    });
+    return this._jsonOrThrow(res, 'Failed to start local download');
+  }
+
+  async scanLocal() {
+    const res = await this.request('/api/media/scan-local', { method: 'POST' });
+    return this._jsonOrThrow(res, 'Failed to scan local folder');
+  }
+
+  async ingestUrl(url, title = null) {
+    const payload = { url };
+    if (title) payload.title = title;
+    const res = await this.request('/api/media/ingest-url', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    return this._jsonOrThrow(res, 'Failed to queue URL download');
+  }
+
+  async getActiveTransfers() {
+    const res = await this.request('/api/media/transfers/active');
+    return this._jsonOrThrow(res, 'Failed to fetch transfers');
   }
 
   getStreamUrl(videoId) {
     return `${this.baseUrl}/api/media/${encodeURIComponent(videoId)}/stream`;
+  }
+
+  getAudioUrl(videoId, trackIndex) {
+    return `${this.baseUrl}/api/media/${encodeURIComponent(videoId)}/audio/${encodeURIComponent(trackIndex)}`;
   }
 
   getThumbnailsVttUrl(videoId) {
@@ -98,32 +135,40 @@ class DriveConnectorAPI {
 
   async getSyncConfig() {
     const res = await this.request('/api/sync/config');
-    return res.json();
+    return this._jsonOrThrow(res, 'Failed to fetch Drive config');
   }
 
   async updateSyncConfig(config) {
     const res = await this.request('/api/sync/config', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(config)
+      body: JSON.stringify(config),
     });
-    return res.json();
+    return this._jsonOrThrow(res, 'Failed to save Drive config');
+  }
+
+  async testSyncConnection(config = null) {
+    const res = await this.request('/api/sync/test', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(config || {}),
+    });
+    return this._jsonOrThrow(res, 'Connection test failed');
   }
 
   async triggerSync(folderId = null) {
     const res = await this.request('/api/sync/trigger', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ folder_id: folderId })
+      body: JSON.stringify({ folder_id: folderId }),
     });
-    return res.json();
+    return this._jsonOrThrow(res, 'Drive sync failed');
   }
 
   async getSyncStatus() {
     const res = await this.request('/api/sync/status');
-    return res.json();
+    return this._jsonOrThrow(res, 'Failed to fetch sync status');
   }
 }
 
-// Global API client instance
 window.dcApi = new DriveConnectorAPI();

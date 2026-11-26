@@ -24,6 +24,8 @@ from backend.database import (
     init_db,
     set_repository,
 )
+import backend.drive_catalog as drive_catalog
+from backend.metadata import resolve_metadata_asset
 from backend.providers.base import StorageProvider
 from backend.providers.local import LocalFileSystemProvider
 from backend.routes.auth import router as auth_router
@@ -74,8 +76,13 @@ def create_app(
                 await init_db()
                 app.state.repository = get_repository()
             except Exception as e:
-                logger.warning(f"Failed to connect to MongoDB: {e}. Falling back to in-memory.")
+                logger.warning(f"Failed to initialize DB: {e}.")
                 set_repository(app.state.repository)
+
+            try:
+                await drive_catalog.load_drive_config_from_db()
+            except Exception as e:
+                logger.info(f"Drive config restore notice: {e}")
 
         # Seed Admin User if not testing
         if not testing:
@@ -88,6 +95,13 @@ def create_app(
         yield
 
         # Shutdown cleanup
+        cloud_provider = getattr(app.state, "cloud_provider", None)
+        if cloud_provider is not None and hasattr(cloud_provider, "close"):
+            try:
+                await cloud_provider.close()
+            except Exception:
+                pass
+
         if not testing and db is None:
             try:
                 await close_db()
@@ -105,14 +119,17 @@ def create_app(
     app.state.settings = app_settings
     app.state.repository = repo
     app.state.storage_provider = provider
+    app.state.cloud_provider = None
+    app.state.transfers = {}
     if drive_client is not None:
         app.state.drive_client = drive_client
 
-    # CORS Middleware
+    # CORS Middleware (never combine wildcard origin with allow_credentials=True)
+    allow_creds = False if app_settings.CORS_ORIGINS == ["*"] else True
     app.add_middleware(
         CORSMiddleware,
         allow_origins=app_settings.CORS_ORIGINS,
-        allow_credentials=True,
+        allow_credentials=allow_creds,
         allow_methods=["*"],
         allow_headers=["*"],
     )
@@ -122,6 +139,14 @@ def create_app(
     app.include_router(auth_router)
     app.include_router(media_router)
     app.include_router(sync_router)
+
+    # Serve protected metadata assets (posters, hover previews, VTT, sprites)
+    @app.api_route("/metadata/{video_id}/{asset_path:path}", methods=["GET", "HEAD"], include_in_schema=False)
+    async def serve_metadata_asset(video_id: str, asset_path: str, request: Request):
+        target = resolve_metadata_asset(video_id, asset_path, storage_dir=app_settings.storage_dir)
+        if not target.is_file():
+            return JSONResponse({"detail": "Metadata asset not found"}, status_code=404)
+        return FileResponse(target)
 
     # Mount static assets and root index
     static_dir = Path(__file__).resolve().parent / "static"

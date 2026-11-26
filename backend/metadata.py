@@ -33,15 +33,16 @@ def validate_video_id(video_id: str) -> str:
     return clean_id
 
 
-def validate_storage_path(target_path: Union[str, Path]) -> Path:
+def validate_storage_path(target_path: Union[str, Path], storage_dir: Optional[Union[str, Path]] = None) -> Path:
     """Strict path traversal guard using os.path.realpath."""
     if not target_path:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Invalid empty path specified.",
         )
+    base_dir = storage_dir if storage_dir is not None else settings.storage_dir
     real_target = os.path.realpath(str(target_path))
-    real_storage = os.path.realpath(str(settings.STORAGE_DIR))
+    real_storage = os.path.realpath(str(base_dir))
     try:
         common = os.path.commonpath([real_target, real_storage])
         if common != real_storage:
@@ -57,10 +58,13 @@ def validate_storage_path(target_path: Union[str, Path]) -> Path:
     return Path(real_target)
 
 
-def resolve_metadata_asset(video_id: str, asset_path: str) -> Path:
+def resolve_metadata_asset(
+    video_id: str, asset_path: str, storage_dir: Optional[Union[str, Path]] = None
+) -> Path:
     """Resolve a media asset strictly inside the selected video's metadata tree."""
     valid_id = validate_video_id(video_id)
-    root = validate_storage_path(Path(settings.STORAGE_DIR) / "metadata")
+    base_dir = Path(storage_dir) if storage_dir is not None else settings.storage_dir
+    root = validate_storage_path(base_dir / "metadata", storage_dir=base_dir)
     video_root = (root / valid_id).resolve()
     target = (video_root / asset_path).resolve()
     try:
@@ -307,7 +311,7 @@ async def generate_vtt_sprites(
 
         cue = (
             f"{start_vtt} --> {end_vtt}\n"
-            f"/metadata/{video_id}/sprites.jpg#xywh={x},{y},{thumb_w},{thumb_h}\n"
+            f"sprites.jpg#xywh={x},{y},{thumb_w},{thumb_h}\n"
         )
         vtt_content.append(cue)
 

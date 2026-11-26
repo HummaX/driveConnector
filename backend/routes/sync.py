@@ -41,11 +41,31 @@ async def get_sync_configuration() -> Dict[str, Any]:
 @router.post("/config")
 async def update_sync_configuration(
     payload: SyncConfigRequest,
+    request: Request,
 ) -> Dict[str, Any]:
     """Update cloud storage credentials safely."""
     data = payload.model_dump(exclude_unset=True)
     updated = await drive_catalog.save_drive_config(data)
+
+    # Reset cached cloud_provider so subsequent streams pick up new credentials
+    old_provider = getattr(request.app.state, "cloud_provider", None)
+    request.app.state.cloud_provider = None
+    if old_provider is not None and hasattr(old_provider, "close"):
+        try:
+            await old_provider.close()
+        except Exception:
+            pass
+
     return drive_catalog.mask_drive_config(updated)
+
+
+@router.post("/test")
+async def test_sync_connection(
+    payload: Optional[SyncConfigRequest] = None,
+) -> Dict[str, Any]:
+    """Test Google Drive connectivity with optional provisional credentials."""
+    data = payload.model_dump(exclude_unset=True) if payload else None
+    return await drive_catalog.test_drive_connection(test_params=data)
 
 
 @router.post("/trigger")

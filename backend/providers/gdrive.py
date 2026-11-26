@@ -6,13 +6,18 @@ import json
 import logging
 from pathlib import Path
 import time
-from typing import Any, AsyncIterator, Callable, Dict, Optional
+from typing import Any, AsyncIterator, Callable, Dict, Optional, Union
 
+from google.auth.transport.requests import Request as GoogleAuthRequest
+from google.oauth2 import service_account
+from google.oauth2.credentials import Credentials as OAuthCredentials
 import httpx
 
 from backend.providers.base import ConnectionStatus, PageResult, RemoteFileMetadata
 
 logger = logging.getLogger(__name__)
+
+DRIVE_READONLY_SCOPES = ["https://www.googleapis.com/auth/drive.readonly"]
 
 
 class GoogleDriveProvider:
@@ -23,23 +28,99 @@ class GoogleDriveProvider:
     def __init__(
         self,
         api_key: Optional[str] = None,
-        credentials_json: Optional[Dict] = None,
+        credentials_json: Optional[Union[Dict[str, Any], str]] = None,
         credentials_file: Optional[Path] = None,
+        oauth_token: Optional[Union[Dict[str, Any], str]] = None,
         drive_service: Optional[Any] = None,
         httpx_client: Optional[httpx.AsyncClient] = None,
     ):
         self.api_key = api_key
         self.credentials_json = credentials_json
         self.credentials_file = credentials_file
+        self.oauth_token = oauth_token
         self._drive_service = drive_service
         self._http_client = httpx_client
         self._access_token: Optional[str] = None
         self._token_expiry: float = 0.0
+        self._creds_obj: Optional[Any] = None
 
     async def _get_client(self) -> httpx.AsyncClient:
         if self._http_client is None or self._http_client.is_closed:
-            self._http_client = httpx.AsyncClient(timeout=30.0)
+            self._http_client = httpx.AsyncClient(
+                timeout=httpx.Timeout(30.0, read=120.0),
+                follow_redirects=True,
+                limits=httpx.Limits(max_connections=100, max_keepalive_connections=20),
+            )
         return self._http_client
+
+    async def close(self) -> None:
+        if self._http_client is not None and not self._http_client.is_closed:
+            await self._http_client.aclose()
+
+    def _build_credentials(self) -> Optional[Any]:
+        if self._creds_obj is not None:
+            return self._creds_obj
+
+        if self.credentials_json:
+            try:
+                info = (
+                    json.loads(self.credentials_json)
+                    if isinstance(self.credentials_json, str)
+                    else self.credentials_json
+                )
+                if isinstance(info, dict) and info.get("type") == "service_account":
+                    self._creds_obj = service_account.Credentials.from_service_account_info(
+                        info, scopes=DRIVE_READONLY_SCOPES
+                    )
+                    return self._creds_obj
+            except Exception as exc:
+                logger.warning("Failed to parse service account JSON: %s", exc)
+
+        if self.credentials_file and Path(self.credentials_file).is_file():
+            try:
+                self._creds_obj = service_account.Credentials.from_service_account_file(
+                    str(self.credentials_file), scopes=DRIVE_READONLY_SCOPES
+                )
+                return self._creds_obj
+            except Exception as exc:
+                logger.warning("Failed to load credentials file: %s", exc)
+
+        if self.oauth_token:
+            try:
+                token_info = (
+                    json.loads(self.oauth_token)
+                    if isinstance(self.oauth_token, str)
+                    else self.oauth_token
+                )
+                if isinstance(token_info, dict):
+                    self._creds_obj = OAuthCredentials.from_authorized_user_info(
+                        token_info, scopes=DRIVE_READONLY_SCOPES
+                    )
+                    return self._creds_obj
+            except Exception as exc:
+                logger.warning("Failed to parse OAuth token JSON: %s", exc)
+
+        return None
+
+    async def _ensure_access_token(self) -> Optional[str]:
+        if self._access_token and time.time() < self._token_expiry - 60:
+            return self._access_token
+
+        creds = self._build_credentials()
+        if creds is None:
+            return None
+
+        def _refresh_sync() -> Optional[str]:
+            if not creds.valid or not creds.token:
+                creds.refresh(GoogleAuthRequest())
+            return creds.token
+
+        token = await asyncio.to_thread(_refresh_sync)
+        if token:
+            self._access_token = token
+            expiry = getattr(creds, "expiry", None)
+            self._token_expiry = expiry.timestamp() if expiry else (time.time() + 3300.0)
+        return self._access_token
 
     def _get_auth_headers(self) -> Dict[str, str]:
         headers = {}
@@ -81,6 +162,7 @@ class GoogleDriveProvider:
                 is_directory=data.get("mimeType") == "application/vnd.google-apps.folder",
             )
 
+        await self._ensure_access_token()
         client = await self._get_client()
         url = f"{self.DRIVE_API_BASE}/files/{file_id}"
         params = self._get_auth_params()
@@ -127,6 +209,8 @@ class GoogleDriveProvider:
                 yield sliced[i : i + chunk_size]
             return
 
+        await self._ensure_access_token()
+        await self._ensure_access_token()
         client = await self._get_client()
         url = f"{self.DRIVE_API_BASE}/files/{file_id}"
         params = self._get_auth_params()
@@ -198,6 +282,7 @@ class GoogleDriveProvider:
                 )
             return PageResult(items=items, next_page_token=data.get("nextPageToken"))
 
+        await self._ensure_access_token()
         client = await self._get_client()
         url = f"{self.DRIVE_API_BASE}/files"
         params = self._get_auth_params()
@@ -246,6 +331,7 @@ class GoogleDriveProvider:
                     storage_type="gdrive",
                 )
 
+            await self._ensure_access_token()
             client = await self._get_client()
             url = f"{self.DRIVE_API_BASE}/about"
             params = self._get_auth_params()

@@ -14,6 +14,13 @@ dist/
 .DS_Store
 Thumbs.db
 
+# Runtime storage & local databases
+storage/
+storage_test/
+*.db
+*.db-wal
+*.db-shm
+
 # Runtime credentials and OAuth state (never stage these files).
 backend/credentials.json
 backend/token.json

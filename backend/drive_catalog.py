@@ -306,14 +306,6 @@ def get_drive_service(custom_config: Optional[Dict[str, Any]] = None):
     if not creds or not creds.valid:
         if creds and creds.expired and creds.refresh_token:
             creds.refresh(Request())
-        elif os.path.exists(cred_file):
-            try:
-                flow = InstalledAppFlow.from_client_secrets_file(cred_file, SCOPES)
-                creds = flow.run_local_server(port=0)
-                with open(token_file, 'w') as token:
-                    token.write(creds.to_json())
-            except Exception:
-                pass
 
     if creds:
         return build('drive', 'v3', credentials=creds, cache_discovery=False)
