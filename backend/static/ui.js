@@ -48,6 +48,9 @@ const state = {
   upNextTarget: null,
   upNextCancelled: false,
   statsTimer: null,
+  exploreType: 'movie',
+  exploreSearch: '',
+  exploreItems: [],
   vpn: {
     connected: false,
     status: 'checking',
@@ -1603,11 +1606,112 @@ function openPlaylistModal(videoIds = []) {
   setTimeout(() => inputEl.focus(), 40);
 }
 
-function openStremioModal() {
-  document.getElementById('stremio-modal').classList.remove('hidden');
+function openVpnModal() {
+  document.getElementById('vpn-modal').classList.remove('hidden');
   refreshIcons();
   refreshVpnStatus(true);
   refreshWireguardInfo();
+}
+
+function openStremioModal(titleLabel = '') {
+  const titleEl = document.getElementById('stremio-modal-title');
+  if (titleEl) {
+    titleEl.textContent = titleLabel
+      ? `Stream · ${titleLabel}`
+      : 'Stremio VPN HLS Streamer (Zero Video Transcode)';
+  }
+  document.getElementById('stremio-modal').classList.remove('hidden');
+  refreshIcons();
+}
+
+function renderExploreGrid(items, errorMsg = null) {
+  const grid = document.getElementById('explore-grid');
+  const statusEl = document.getElementById('explore-status');
+  if (!grid || !statusEl) return;
+
+  if (errorMsg && (!items || items.length === 0)) {
+    statusEl.textContent = `Could not reach Stremio catalog (${errorMsg}). Use Direct InfoHash or try again.`;
+    grid.innerHTML = '';
+    return;
+  }
+  if (!items || items.length === 0) {
+    statusEl.textContent = state.exploreSearch
+      ? `No Stremio ${state.exploreType} titles matched "${state.exploreSearch}".`
+      : 'No Stremio catalog items returned.';
+    grid.innerHTML = '';
+    return;
+  }
+
+  statusEl.textContent = state.exploreSearch
+    ? `Showing ${items.length} Stremio ${state.exploreType} results for "${state.exploreSearch}"`
+    : `Showing top ${items.length} Stremio ${state.exploreType === 'series' ? 'series' : 'movies'} — click any title to find VPN streams`;
+
+  grid.innerHTML = items.map((item) => {
+    const safeId = escapeHtml(item.id);
+    const safeType = escapeHtml(item.type || state.exploreType);
+    const safeName = escapeHtml(item.name);
+    const posterHtml = item.poster
+      ? `<img src="${escapeHtml(item.poster)}" alt="${safeName}" loading="lazy" class="w-full h-full object-cover group-hover:scale-105 transition duration-300" onerror="this.style.display='none'" />`
+      : `<div class="w-full h-full flex items-center justify-center text-slate-600"><i data-lucide="film" class="w-8 h-8"></i></div>`;
+    const metaParts = [item.release_info, item.imdb_rating ? `★ ${item.imdb_rating}` : ''].filter(Boolean).map(escapeHtml).join(' · ');
+    return `
+      <button type="button" data-explore-id="${safeId}" data-explore-type="${safeType}" data-explore-name="${safeName}"
+        class="explore-card group text-left rounded-2xl bg-white/[0.03] hover:bg-white/[0.07] border border-white/10 hover:border-sky-400/50 overflow-hidden transition flex flex-col">
+        <div class="relative aspect-[2/3] w-full bg-slate-900 overflow-hidden">
+          ${posterHtml}
+          <span class="absolute top-2 left-2 px-1.5 py-0.5 rounded bg-black/75 text-[10px] font-mono uppercase text-slate-200 border border-white/10">${safeType}</span>
+        </div>
+        <div class="p-2.5 space-y-1 flex-1 flex flex-col justify-between">
+          <p class="text-xs font-semibold text-white line-clamp-2 leading-snug">${safeName}</p>
+          <p class="text-[10px] font-mono text-slate-400 truncate">${metaParts || safeId}</p>
+        </div>
+      </button>
+    `;
+  }).join('');
+  refreshIcons();
+
+  grid.querySelectorAll('.explore-card').forEach((card) => {
+    card.addEventListener('click', () => {
+      openExploreTitle(
+        card.dataset.exploreId || '',
+        card.dataset.exploreType || state.exploreType,
+        card.dataset.exploreName || ''
+      );
+    });
+  });
+}
+
+async function loadExploreCatalog() {
+  const statusEl = document.getElementById('explore-status');
+  if (statusEl) statusEl.textContent = 'Loading Stremio catalog...';
+  try {
+    const res = await window.dcApi.getStremioCatalog({
+      type: state.exploreType,
+      search: state.exploreSearch,
+      limit: 24,
+    });
+    state.exploreItems = res.items || [];
+    renderExploreGrid(state.exploreItems, res.error || null);
+  } catch (err) {
+    renderExploreGrid([], err?.message || 'Catalog failed');
+  }
+}
+
+async function openExploreTitle(id, type, name) {
+  const mediaType = type === 'series' ? 'series' : 'movie';
+  const queryId = mediaType === 'series' && !id.includes(':') ? `${id}:1:1` : id;
+  document.getElementById('stremio-type-select').value = mediaType;
+  document.getElementById('stremio-id-input').value = queryId;
+  document.getElementById('stremio-results').innerHTML = '<p class="text-slate-400">Querying configured Stremio addon...</p>';
+  openStremioModal(name || id);
+
+  try {
+    const addonUrl = document.getElementById('stremio-addon-input').value.trim();
+    const data = await window.dcApi.getStremioStreams({ type: mediaType, id: queryId, addonUrl });
+    renderStremioStreams(data);
+  } catch (err) {
+    document.getElementById('stremio-results').innerHTML = `<p class="text-rose-300">${escapeHtml(err.message)}</p>`;
+  }
 }
 
 function renderStremioStreams(data) {
@@ -1770,6 +1874,7 @@ document.addEventListener('DOMContentLoaded', () => {
   refreshVpnStatus();
   loadPlaylists();
   loadLibrary();
+  loadExploreCatalog();
   pollTransfers();
   setInterval(refreshHealth, 8000);
   setInterval(() => refreshVpnStatus(false), 10000);
@@ -1895,9 +2000,33 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('prev-page-btn').addEventListener('click', () => { if (state.page > 1) { state.page--; loadLibrary(); } });
   document.getElementById('next-page-btn').addEventListener('click', () => { if (state.page < state.totalPages) { state.page++; loadLibrary(); } });
   document.getElementById('open-sync-btn').addEventListener('click', openSyncModal);
-  document.getElementById('open-stremio-btn').addEventListener('click', openStremioModal);
-  document.getElementById('vpn-status-pill').addEventListener('click', openStremioModal);
+  document.getElementById('vpn-status-pill').addEventListener('click', openVpnModal);
+  document.getElementById('vpn-modal-close-btn').addEventListener('click', () => document.getElementById('vpn-modal').classList.add('hidden'));
   document.getElementById('vpn-refresh-btn').addEventListener('click', () => refreshVpnStatus(true));
+  document.getElementById('explore-direct-btn').addEventListener('click', () => openStremioModal());
+  document.querySelectorAll('.explore-type-pill').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.exploreType = btn.dataset.exploreType === 'series' ? 'series' : 'movie';
+      document.querySelectorAll('.explore-type-pill').forEach((b) => {
+        const active = b.dataset.exploreType === state.exploreType;
+        b.className = active
+          ? 'explore-type-pill px-2.5 py-1 rounded-lg text-xs font-semibold bg-white/10 text-white transition'
+          : 'explore-type-pill px-2.5 py-1 rounded-lg text-xs font-medium text-slate-400 hover:text-white transition';
+      });
+      loadExploreCatalog();
+    });
+  });
+  document.getElementById('explore-search-btn').addEventListener('click', () => {
+    state.exploreSearch = document.getElementById('explore-search-input').value.trim();
+    loadExploreCatalog();
+  });
+  document.getElementById('explore-search-input').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      state.exploreSearch = e.target.value.trim();
+      loadExploreCatalog();
+    }
+  });
   document.getElementById('vpn-wg-upload-btn').addEventListener('click', () => document.getElementById('vpn-wg-file-input').click());
   document.getElementById('vpn-wg-file-input').addEventListener('change', async (e) => {
     const file = e.target.files?.[0];
@@ -2332,6 +2461,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (e.key === 'Escape') {
       document.getElementById('cmd-palette-modal').classList.add('hidden');
       document.getElementById('sync-modal').classList.add('hidden');
+      document.getElementById('vpn-modal').classList.add('hidden');
       document.getElementById('stremio-modal').classList.add('hidden');
       document.getElementById('url-modal').classList.add('hidden');
       document.getElementById('playlist-modal').classList.add('hidden');

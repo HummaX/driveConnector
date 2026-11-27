@@ -317,6 +317,7 @@ class StremioHLSRouteTests(unittest.TestCase):
         with TestClient(app) as client:
             self.assertEqual(client.get("/api/vpn/status").status_code, 401)
             self.assertEqual(client.get("/api/vpn/wireguard").status_code, 401)
+            self.assertEqual(client.get("/api/stremio/catalog").status_code, 401)
             self.assertEqual(
                 client.post(
                     "/api/vpn/wireguard",
@@ -477,6 +478,86 @@ class StremioHLSRouteTests(unittest.TestCase):
                 self.assertTrue(info_json["configured"])
                 self.assertEqual(info_json["endpoint"], "198.51.100.10:51820")
                 self.assertNotIn("SECRET_TEST_PRIVATE_KEY", info.text)
+
+    def test_stremio_catalog_returns_titles_and_handles_upstream_errors(self):
+        requested_urls = []
+
+        class _FakeResp:
+            def __init__(self, status_code, data):
+                self.status_code = status_code
+                self._data = data
+
+            def json(self):
+                return self._data
+
+        class _FakeClient:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            async def get(self, url, headers=None):
+                requested_urls.append(url)
+                if "search=Inception" in url:
+                    return _FakeResp(
+                        200,
+                        {
+                            "metas": [
+                                {
+                                    "id": "tt1375666",
+                                    "type": "movie",
+                                    "name": "Inception",
+                                    "poster": "https://images.metahub.space/poster/medium/tt1375666/img",
+                                    "releaseInfo": "2010",
+                                    "imdbRating": "8.8",
+                                    "genres": ["Action", "Sci-Fi"],
+                                }
+                            ]
+                        },
+                    )
+                return _FakeResp(
+                    200,
+                    {
+                        "metas": [
+                            {
+                                "id": "tt0944947",
+                                "type": "series",
+                                "name": "Game of Thrones",
+                                "poster": "https://images.metahub.space/poster/medium/tt0944947/img",
+                                "releaseInfo": "2011-2019",
+                                "imdbRating": "9.2",
+                            }
+                        ]
+                    },
+                )
+
+        cat_settings = Settings(
+            _env_file=None,
+            STORAGE_DIR=str(Path(self.tmp.name) / "cat_storage"),
+            HLS_RAM_DIR=str(Path(self.tmp.name) / "cat_ram"),
+            SPRITES_DIR=str(Path(self.tmp.name) / "cat_sprites"),
+            STREMIO_CATALOG_URL="https://v3-cinemeta.example.test",
+            DISABLE_AUTH=True,
+        )
+        app = create_app(settings=cat_settings, db=self.repo, testing=True)
+        with patch("backend.routes.stremio.httpx.AsyncClient", _FakeClient):
+            with TestClient(app) as client:
+                res = client.get("/api/stremio/catalog?type=series&limit=10")
+                self.assertEqual(res.status_code, 200)
+                body = res.json()
+                self.assertEqual(body["count"], 1)
+                self.assertEqual(body["items"][0]["name"], "Game of Thrones")
+                self.assertEqual(body["items"][0]["id"], "tt0944947")
+                self.assertIn("/catalog/series/top.json", requested_urls[-1])
+
+                sres = client.get("/api/stremio/catalog?type=movie&search=Inception")
+                self.assertEqual(sres.status_code, 200)
+                self.assertEqual(sres.json()["items"][0]["id"], "tt1375666")
+                self.assertIn("/catalog/movie/top/search=Inception.json", requested_urls[-1])
 
     def test_extract_metadata_never_creates_mp4_hover_preview(self):
         vid_path = self.settings.videos_dir / "vid-no-preview.mp4"

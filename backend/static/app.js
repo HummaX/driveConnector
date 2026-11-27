@@ -302,6 +302,14 @@ class DriveConnectorAPI {
     return this._jsonOrThrow(res, 'Failed to load storage breakdown');
   }
 
+  async getStremioCatalog({ type = 'movie', search = '', limit = 24 } = {}) {
+    const clean = { type, limit: String(limit) };
+    if (search && String(search).trim()) clean.search = String(search).trim();
+    const qs = new URLSearchParams(clean).toString();
+    const res = await this.request(`/api/stremio/catalog?${qs}`);
+    return this._jsonOrThrow(res, 'Failed to fetch Stremio catalog');
+  }
+
   async getStremioStreams({ type = 'movie', id, addonUrl = '' }) {
     const clean = { type, id };
     if (addonUrl) clean.addon_url = addonUrl;

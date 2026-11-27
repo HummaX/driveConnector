@@ -78,6 +78,7 @@ class Settings(BaseSettings):
     # VPN-Isolated Stremio, RAM-Backed HLS & Animated WebP Sprites
     STREMIO_SERVER_URL: str = "http://127.0.0.1:11470"
     STREMIO_ADDON_URL: str = ""
+    STREMIO_CATALOG_URL: str = "https://v3-cinemeta.strem.io"
     GLUETUN_CONTROL_URL: str = "http://127.0.0.1:8001"
     GLUETUN_API_KEY: str = ""
     GLUETUN_WIREGUARD_DIR: str = ""

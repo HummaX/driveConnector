@@ -47,11 +47,16 @@ class FrontendContractTests(unittest.TestCase):
             'aria-label="Add direct video URL"',
             'aria-label="Scan local storage"',
             'id="playlist-modal"',
+            'id="vpn-modal"',
+            'id="vpn-status-pill"',
+            'id="explore-section"',
+            'id="explore-grid"',
             'id="stremio-modal"',
             'id="empty-reset-btn"',
             'hls.js',
         ):
             self.assertIn(token, self.html)
+        self.assertNotIn('id="open-stremio-btn"', self.html)
         for token in (
             "function deleteVideo(",
             "confirm(`Delete",

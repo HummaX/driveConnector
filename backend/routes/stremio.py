@@ -190,6 +190,77 @@ async def list_stremio_streams(
     return {"addon_configured": True, "count": len(normalized), "streams": normalized}
 
 
+_CATALOG_CACHE: Dict[str, tuple[float, List[Dict[str, Any]]]] = {}
+_CATALOG_CACHE_TTL = 300.0
+
+
+@router.get("/api/stremio/catalog")
+async def list_stremio_catalog(
+    request: Request,
+    type: str = Query("movie", pattern="^(movie|series)$"),
+    search: Optional[str] = Query(None, max_length=120),
+    limit: int = Query(24, ge=1, le=60),
+    _user: Dict[str, Any] = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Fetch Stremio Cinemeta popular or searched titles for the Explore More grid."""
+    app_settings = _get_settings(request)
+    raw_base = (getattr(app_settings, "STREMIO_CATALOG_URL", "") or "https://v3-cinemeta.strem.io").strip().rstrip("/")
+    parsed = urlparse(raw_base)
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        return {"type": type, "search": search or "", "count": 0, "items": [], "error": "Invalid STREMIO_CATALOG_URL"}
+
+    q = (search or "").strip()
+    cache_key = f"{raw_base}|{type}|{q.lower()}"
+    now = time.monotonic()
+    cached = _CATALOG_CACHE.get(cache_key)
+    if cached and (now - cached[0]) < _CATALOG_CACHE_TTL:
+        items = cached[1][:limit]
+        return {"type": type, "search": q, "count": len(items), "items": items, "error": None}
+
+    if q:
+        target_url = f"{raw_base}/catalog/{type}/top/search={quote(q, safe='')}.json"
+    else:
+        target_url = f"{raw_base}/catalog/{type}/top.json"
+
+    try:
+        async with httpx.AsyncClient(timeout=8.0, follow_redirects=True) as client:
+            resp = await client.get(target_url, headers={"Accept": "application/json"})
+            if resp.status_code != 200:
+                return {
+                    "type": type,
+                    "search": q,
+                    "count": 0,
+                    "items": [],
+                    "error": f"Catalog upstream returned HTTP {resp.status_code}",
+                }
+            data = resp.json()
+    except Exception as exc:
+        return {"type": type, "search": q, "count": 0, "items": [], "error": str(exc) or "Catalog unreachable"}
+
+    normalized: List[Dict[str, Any]] = []
+    for meta in data.get("metas") or []:
+        mid = str(meta.get("id") or "").strip()
+        name = str(meta.get("name") or "").strip()
+        if not mid or not name:
+            continue
+        normalized.append(
+            {
+                "id": mid,
+                "type": str(meta.get("type") or type),
+                "name": name,
+                "poster": meta.get("poster") or None,
+                "release_info": str(meta.get("releaseInfo") or meta.get("year") or "").strip(),
+                "imdb_rating": str(meta.get("imdbRating") or "").strip(),
+                "genres": list(meta.get("genres") or [])[:3],
+                "description": str(meta.get("description") or "").strip(),
+            }
+        )
+
+    _CATALOG_CACHE[cache_key] = (now, normalized)
+    items = normalized[:limit]
+    return {"type": type, "search": q, "count": len(items), "items": items, "error": None}
+
+
 @router.post("/api/hls/start")
 async def start_hls_stream(
     payload: HLSStartRequest,
