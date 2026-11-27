@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Mount a 12 GB tmpfs RAM disk at /mnt/hls-ram for live HLS segments (5-sec chunks).
+# Mount a 4 GB tmpfs RAM disk at /mnt/hls-ram for live HLS segments (5-sec chunks).
 set -euo pipefail
 
 RAMDISK_DIR="${HLS_RAM_DIR:-/mnt/hls-ram}"
-RAMDISK_SIZE="${HLS_RAM_SIZE:-12G}"
+RAMDISK_SIZE="${HLS_RAM_SIZE:-4G}"
 FSTAB_LINE="tmpfs ${RAMDISK_DIR} tmpfs defaults,noatime,size=${RAMDISK_SIZE},mode=0775,uid=10001,gid=10001 0 0"
 
 if [ "$(id -u)" -ne 0 ]; then

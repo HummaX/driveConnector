@@ -52,17 +52,24 @@ class DockerComposeVpnTests(unittest.TestCase):
             self.assertIn("stremio", services)
             gluetun = services["gluetun"]
             stremio = services["stremio"]
+            qbittorrent = services["qbittorrent"]
             self.assertEqual(gluetun["image"], "qmcgaw/gluetun:latest")
             self.assertIn("NET_ADMIN", gluetun["cap_add"])
             self.assertIn("127.0.0.1:11470:11470", gluetun["ports"])
+            self.assertIn("127.0.0.1:8080:8080", gluetun["ports"])
             self.assertIn("127.0.0.1:8001:8000", gluetun["ports"])
             gluetun_env = "\n".join(str(x) for x in gluetun["environment"])
-            self.assertIn("FIREWALL_INPUT_PORTS=${FIREWALL_INPUT_PORTS:-11470,8000}", gluetun_env)
+            self.assertIn("FIREWALL_INPUT_PORTS=${FIREWALL_INPUT_PORTS:-11470,8000,8080}", gluetun_env)
             for port_map in gluetun["ports"]:
                 self.assertTrue(str(port_map).startswith("127.0.0.1:"))
+            self.assertEqual(qbittorrent["image"], "lscr.io/linuxserver/qbittorrent:latest")
+            self.assertEqual(qbittorrent["network_mode"], "service:gluetun")
+            self.assertNotIn("ports", qbittorrent)
             self.assertEqual(stremio["image"], "stremio/server:latest")
             self.assertEqual(stremio["network_mode"], "service:gluetun")
             self.assertNotIn("ports", stremio)
+            self.assertEqual(services["jdownloader"].get("profiles"), ["optional"])
+            self.assertEqual(services["mongo-express"].get("profiles"), ["optional"])
             env_list = stremio["environment"]
             self.assertIn("NO_CORS=1", env_list)
             self.assertIn("CASTING_DISABLED=1", env_list)
@@ -70,6 +77,7 @@ class DockerComposeVpnTests(unittest.TestCase):
         except ImportError:
             self.assertIn("qmcgaw/gluetun:latest", compose_text)
             self.assertIn("127.0.0.1:11470:11470", compose_text)
+            self.assertIn("127.0.0.1:8080:8080", compose_text)
             self.assertIn('network_mode: "service:gluetun"', compose_text)
             self.assertIn("NO_CORS=1", compose_text)
             self.assertIn("CASTING_DISABLED=1", compose_text)
@@ -82,20 +90,24 @@ class DockerComposeVpnTests(unittest.TestCase):
         self.assertFalse((ROOT / "scripts" / "cleanup-cache.sh").exists())
         start_sh = (ROOT / "start.sh").read_text(encoding="utf-8")
         self.assertIn("docker compose up -d --build", start_sh)
-        self.assertIn("docker compose up -d --force-recreate stremio", start_sh)
+        self.assertIn("docker compose up -d --force-recreate stremio qbittorrent", start_sh)
+        self.assertIn("qBittorrent.conf", start_sh)
+        self.assertIn("AuthSubnetWhitelist", start_sh)
         self.assertIn("server-settings.json", start_sh)
         self.assertIn("btMaxConnections", start_sh)
         self.assertIn("setup-ramdisk.sh", start_sh)
         self.assertIn("JDOWNLOADER_PASSWORD", start_sh)
         self.assertIn("MONGO_INITDB_ROOT_USERNAME", start_sh)
         self.assertIn("for k, ex_v in example_vals.items():", start_sh)
+        self.assertIn("QBITTORRENT_URL", start_sh)
         self.assertIn("STREMIO_SERVER_URL", start_sh)
         self.assertIn("http://gluetun:11470", start_sh)
         self.assertIn("path_keys = {\"STORAGE_DIR\", \"HLS_RAM_DIR\", \"SPRITES_DIR\"}", start_sh)
         self.assertIn("chown -R 10001:10001", start_sh)
         env_ex = (ROOT / ".env.example").read_text(encoding="utf-8")
+        self.assertIn("QBITTORRENT_URL=http://gluetun:8080", env_ex)
         self.assertIn("STREMIO_SERVER_URL=http://gluetun:11470", env_ex)
-        self.assertIn("FIREWALL_INPUT_PORTS=11470,8000", env_ex)
+        self.assertIn("FIREWALL_INPUT_PORTS=11470,8000,8080", env_ex)
         self.assertIn("FIREWALL_OUTBOUND_SUBNETS=172.16.0.0/12,192.168.0.0/16,10.0.0.0/8", env_ex)
         compose_text = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
         self.assertIn("./backend:/app/backend:ro", compose_text)
@@ -103,6 +115,8 @@ class DockerComposeVpnTests(unittest.TestCase):
         nginx_text = (ROOT / "nginx" / "nginx.conf").read_text(encoding="utf-8")
         self.assertIn("resolver 127.0.0.11", nginx_text)
         self.assertIn("set $backend_upstream http://backend:8000;", nginx_text)
+        self.assertIn("X-Forwarded-For $remote_addr;", nginx_text)
+        self.assertNotIn("$proxy_add_x_forwarded_for", nginx_text)
         self.assertNotIn("upstream backend_nodes", nginx_text)
 
 
@@ -1483,6 +1497,154 @@ class StremioHLSRouteTests(unittest.TestCase):
         self.assertEqual(create_call["peerSearch"]["min"], 80)
         self.assertEqual(create_call["peerSearch"]["max"], 400)
         self.assertGreaterEqual(len(create_call["torrent"]["announce"]), 12)
+
+    def test_qbittorrent_helpers_download_lifecycle_and_transfer_controls(self):
+        from backend.qbittorrent import (
+            build_magnet_uri,
+            effective_qbit_url,
+            normalize_qbit_transfer,
+            resolve_downloaded_video_file,
+        )
+
+        # URL helper & magnet builder
+        compose_cfg = Settings(
+            _env_file=None,
+            QBITTORRENT_URL="http://127.0.0.1:8080",
+            GLUETUN_CONTROL_URL="http://gluetun:8000",
+        )
+        self.assertEqual(effective_qbit_url(compose_cfg), "http://gluetun:8080")
+        magnet = build_magnet_uri("A" * 40, "Test Movie", ["udp://tracker.opentrackr.org:1337/announce"])
+        self.assertIn(f"xt=urn:btih:{'a' * 40}", magnet)
+        self.assertIn("dn=Test%20Movie", magnet)
+        self.assertIn("tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337%2Fannounce", magnet)
+
+        norm_dl = normalize_qbit_transfer({
+            "completed": 500 * 1024 * 1024,
+            "size": 1000 * 1024 * 1024,
+            "dlspeed": 20 * 1024 * 1024,
+            "eta": 25,
+            "progress": 0.5,
+            "num_seeds": 12,
+            "num_leechs": 4,
+            "state": "downloading",
+        })
+        self.assertEqual(norm_dl["percentage"], 50.0)
+        self.assertEqual(norm_dl["speed_mbs"], 20.0)
+        self.assertEqual(norm_dl["peers"], 16)
+        self.assertFalse(norm_dl["is_complete"])
+
+        norm_done = normalize_qbit_transfer({
+            "completed": 1000,
+            "size": 1000,
+            "dlspeed": 0,
+            "eta": 8640000,
+            "progress": 1.0,
+            "state": "stalledUP",
+        })
+        self.assertTrue(norm_done["is_complete"])
+        self.assertEqual(norm_done["eta_seconds"], 0)
+
+        # Video resolver picks main video over sample
+        job_id = "stremio-0123456789abcdef-0"
+        job_dir = Path(self.tmp.name) / "qb_storage" / "videos" / job_id / "Release"
+        job_dir.mkdir(parents=True, exist_ok=True)
+        (job_dir / "sample.mkv").write_bytes(b"SMALL")
+        main_vid = job_dir / "Movie.2026.1080p.mkv"
+        main_vid.write_bytes(b"MAIN_MOVIE_BYTES_" * 50)
+        resolved = resolve_downloaded_video_file(Path(self.tmp.name) / "qb_storage" / "videos", job_id, [], 0)
+        self.assertEqual(resolved, main_vid.resolve())
+
+        # Full qBittorrent download + pause + resume + cancel + clear-finished route tests
+        q_settings = Settings(
+            _env_file=None,
+            STORAGE_DIR=str(Path(self.tmp.name) / "qb_route_storage"),
+            HLS_RAM_DIR=str(Path(self.tmp.name) / "qb_ram"),
+            SPRITES_DIR=str(Path(self.tmp.name) / "qb_sprites"),
+            QBITTORRENT_URL="http://gluetun:8080",
+            REQUIRE_VPN_FOR_STREMIO=False,
+            DISABLE_AUTH=True,
+        )
+        ih_complete = "f" * 40
+        vid_complete = f"stremio-{ih_complete[:16]}-0"
+        out_dir = q_settings.videos_dir / vid_complete
+        out_dir.mkdir(parents=True, exist_ok=True)
+        raw_movie = out_dir / "Movie.2026.mkv"
+        raw_movie.write_bytes(b"QB_VIDEO_DATA" * 64)
+
+        qbit_state = {"state": "downloading", "paused": False, "deleted": []}
+
+        async def _fake_get_torrents(url, hashes=None, category=None):
+            if qbit_state["paused"]:
+                return [{"hash": ih_complete, "completed": 400, "size": 800, "progress": 0.5, "state": "pausedDL", "eta": 8640000}]
+            return [{"hash": ih_complete, "completed": 832, "size": 832, "dlspeed": 0, "progress": 1.0, "num_seeds": 10, "num_leechs": 2, "state": qbit_state["state"]}]
+
+        async def _fake_pause(url, ih):
+            qbit_state["paused"] = True
+            return True
+
+        async def _fake_resume(url, ih):
+            qbit_state["paused"] = False
+            qbit_state["state"] = "downloading"
+            return True
+
+        async def _fake_delete(url, ih, delete_files=False):
+            qbit_state["deleted"].append((ih, delete_files))
+            return True
+
+        async def _fake_extract(repo, app_settings, video_id, dest_path, transfer_entry=None):
+            return {"duration": 95.0}
+
+        app = create_app(settings=q_settings, db=self.repo, testing=True)
+        with patch("backend.routes.stremio.is_qbit_available", return_value=True), patch(
+            "backend.routes.stremio.add_magnet", return_value=True
+        ), patch("backend.routes.stremio.get_torrents", side_effect=_fake_get_torrents), patch(
+            "backend.routes.stremio.get_torrent_files", return_value=[{"index": 0, "name": "Movie.2026.mkv"}]
+        ), patch("backend.routes.stremio.pause_torrent", side_effect=_fake_pause), patch(
+            "backend.routes.stremio.resume_torrent", side_effect=_fake_resume
+        ), patch("backend.routes.stremio.delete_torrent", side_effect=_fake_delete), patch(
+            "backend.routes.media._extract_and_save_metadata", side_effect=_fake_extract
+        ):
+            with TestClient(app) as client:
+                # 1. Start paused-mode download to test pause/resume/cancel
+                qbit_state["state"] = "downloading"
+                qbit_state["paused"] = True
+                res1 = client.post("/api/stremio/download", json={"infohash": ih_complete, "file_idx": 0, "title": "Test QBit"})
+                self.assertEqual(res1.status_code, 200)
+                self.assertEqual(res1.json()["engine"], "qbittorrent")
+
+                p_res = client.post(f"/api/media/transfers/{vid_complete}/pause")
+                self.assertEqual(p_res.status_code, 200)
+                self.assertTrue(p_res.json()["paused"])
+
+                r_res = client.post(f"/api/media/transfers/{vid_complete}/resume")
+                self.assertEqual(r_res.status_code, 200)
+                self.assertTrue(r_res.json()["resumed"])
+
+                # Wait for watcher to finalize LOCAL_READY (raw_movie moved to videos_dir/{vid}.mkv)
+                for _ in range(60):
+                    item = client.get(f"/api/media/{vid_complete}").json()
+                    if item.get("status") == "LOCAL_READY":
+                        break
+                    time.sleep(0.05)
+                final_doc = client.get(f"/api/media/{vid_complete}").json()
+                self.assertEqual(final_doc["status"], "LOCAL_READY")
+                self.assertTrue((q_settings.videos_dir / f"{vid_complete}.mkv").is_file())
+                self.assertIn((ih_complete, False), qbit_state["deleted"])
+
+                # Clear finished removes completed card from transfers
+                clr = client.post("/api/media/transfers/clear-finished")
+                self.assertEqual(clr.status_code, 200)
+                self.assertEqual(clr.json()["cleared"], 1)
+
+                # Cancel endpoint works on another failed/active transfer
+                ih2 = "1" * 40
+                vid2 = f"stremio-{ih2[:16]}-0"
+                qbit_state["paused"] = True
+                client.post("/api/stremio/download", json={"infohash": ih2, "file_idx": 0, "title": "Cancel Me"})
+                del_res = client.delete(f"/api/media/transfers/{vid2}")
+                self.assertEqual(del_res.status_code, 200)
+                self.assertTrue(del_res.json()["cancelled"])
+                self.assertIn((ih2, True), qbit_state["deleted"])
 
 
 if __name__ == "__main__":

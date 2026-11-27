@@ -131,6 +131,26 @@ class DriveConnectorAPI {
     return this._jsonOrThrow(res, 'Failed to fetch transfers');
   }
 
+  async pauseTransfer(videoId) {
+    const res = await this.request(`/api/media/transfers/${encodeURIComponent(videoId)}/pause`, { method: 'POST' });
+    return this._jsonOrThrow(res, 'Failed to pause transfer');
+  }
+
+  async resumeTransfer(videoId) {
+    const res = await this.request(`/api/media/transfers/${encodeURIComponent(videoId)}/resume`, { method: 'POST' });
+    return this._jsonOrThrow(res, 'Failed to resume transfer');
+  }
+
+  async cancelTransfer(videoId) {
+    const res = await this.request(`/api/media/transfers/${encodeURIComponent(videoId)}`, { method: 'DELETE' });
+    return this._jsonOrThrow(res, 'Failed to cancel transfer');
+  }
+
+  async clearFinishedTransfers() {
+    const res = await this.request('/api/media/transfers/clear-finished', { method: 'POST' });
+    return this._jsonOrThrow(res, 'Failed to clear finished transfers');
+  }
+
   getStreamUrl(videoId) {
     return `${this.baseUrl}/api/media/${encodeURIComponent(videoId)}/stream`;
   }

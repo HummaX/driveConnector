@@ -78,7 +78,9 @@ class Settings(BaseSettings):
     # Ingestion Mock Toggle
     ENABLE_DRIVE_MOCK: bool = False
 
-    # VPN-Isolated Stremio, RAM-Backed HLS & Animated WebP Sprites
+    # VPN-Isolated Stremio / qBittorrent, RAM-Backed HLS & Animated WebP Sprites
+    QBITTORRENT_URL: str = ""
+    QBITTORRENT_DOWNLOAD_DIR: str = "/downloads"
     STREMIO_SERVER_URL: str = "http://127.0.0.1:11470"
     STREMIO_ADDON_URL: str = "https://torrentio.strem.fun"
     STREMIO_CATALOG_URL: str = "https://v3-cinemeta.strem.io"

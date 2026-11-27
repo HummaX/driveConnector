@@ -707,7 +707,7 @@ async def ingest_external_url(
 
 @router.get("/transfers/active", dependencies=[Depends(get_current_user)])
 async def get_active_transfers(request: Request) -> Dict[str, Any]:
-    """Return active and recent media ingestion, URL, and Stremio torrent transfers."""
+    """Return active and recent media ingestion, URL, and Stremio/qBittorrent transfers."""
     try:
         from backend.routes.stremio import refresh_stremio_transfers
     except ImportError:
@@ -718,6 +718,50 @@ async def get_active_transfers(request: Request) -> Dict[str, Any]:
         pass
     transfers = _get_transfers(request)
     return {"transfers": list(transfers.values())}
+
+
+@router.post("/transfers/clear-finished", dependencies=[Depends(get_current_user)])
+async def clear_finished_transfers(request: Request) -> Dict[str, Any]:
+    """Remove finished, failed, or stopped transfer cards from the Active Transfers drawer."""
+    transfers = _get_transfers(request)
+    removable = [
+        vid
+        for vid, entry in list(transfers.items())
+        if entry.get("status") in {"LOCAL_READY", "FAILED", "STOPPED", "CANCELLED"}
+    ]
+    for vid in removable:
+        transfers.pop(vid, None)
+    return {"cleared": len(removable), "transfers": list(transfers.values())}
+
+
+@router.post("/transfers/{video_id}/pause", dependencies=[Depends(get_current_user)])
+async def pause_transfer_route(video_id: str, request: Request) -> Dict[str, Any]:
+    """Pause an active qBittorrent transfer."""
+    try:
+        from backend.routes.stremio import pause_torrent_transfer
+    except ImportError:
+        from routes.stremio import pause_torrent_transfer
+    return await pause_torrent_transfer(request, validate_video_id(video_id))
+
+
+@router.post("/transfers/{video_id}/resume", dependencies=[Depends(get_current_user)])
+async def resume_transfer_route(video_id: str, request: Request) -> Dict[str, Any]:
+    """Resume a paused qBittorrent transfer."""
+    try:
+        from backend.routes.stremio import resume_torrent_transfer
+    except ImportError:
+        from routes.stremio import resume_torrent_transfer
+    return await resume_torrent_transfer(request, validate_video_id(video_id))
+
+
+@router.delete("/transfers/{video_id}", dependencies=[Depends(get_current_user)])
+async def cancel_transfer_route(video_id: str, request: Request) -> Dict[str, Any]:
+    """Cancel an active transfer or dismiss a failed/stopped transfer and clean temp files."""
+    try:
+        from backend.routes.stremio import cancel_torrent_transfer
+    except ImportError:
+        from routes.stremio import cancel_torrent_transfer
+    return await cancel_torrent_transfer(request, validate_video_id(video_id))
 
 
 @router.post("/upload", dependencies=[Depends(get_current_user)])

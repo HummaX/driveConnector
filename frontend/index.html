@@ -942,6 +942,7 @@
               <p id="stremio-vpn-ip" class="font-mono text-neutral-300 truncate">--</p>
             </div>
           </div>
+          <p id="stremio-vpn-diag" class="pt-2 border-t border-white/10 text-[11px] font-mono text-neutral-300">Tunnel: Checking...</p>
         </div>
         <div id="vpn-wg-upload-box" class="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-black/30 border border-white/10">
           <div class="min-w-0">
@@ -1028,6 +1029,7 @@
         <h2 class="text-xs font-semibold text-white">Active Transfers</h2>
       </div>
       <div class="flex items-center gap-1">
+        <button id="transfers-clear-btn" type="button" title="Clear finished &amp; failed" class="px-1.5 py-0.5 rounded-md hover:bg-white/10 text-[10px] font-mono text-neutral-400 hover:text-white transition">Clear</button>
         <button id="transfers-minimize-btn" type="button" aria-label="Minimize transfers window" class="p-1 rounded-lg hover:bg-white/10 text-slate-400 hover:text-white"><i id="transfers-min-icon" data-lucide="minus" class="w-3.5 h-3.5"></i></button>
         <button id="transfers-close-btn" type="button" aria-label="Close transfers window" class="p-1 rounded-lg hover:bg-white/10 text-slate-400 hover:text-white"><i data-lucide="x" class="w-3.5 h-3.5"></i></button>
       </div>

@@ -42,7 +42,8 @@ secret_keys = {
     "JDOWNLOADER_PASSWORD",
 }
 cpu_count = os.cpu_count() or 1
-proc_cpus = str(round(max(1.0, cpu_count * 0.90), 2))
+proc_cpus = str(round(max(1.0, cpu_count * 0.60), 2))
+worker_cpus = str(round(max(1.0, cpu_count * 0.30), 2))
 total_ram_gb = 32.0
 try:
     with open("/proc/meminfo", encoding="utf-8") as mf:
@@ -53,7 +54,8 @@ try:
                 break
 except Exception:
     pass
-proc_mem_limit = f"{max(1, int(total_ram_gb * 0.90))}g"
+proc_mem_limit = f"{max(1, int(total_ram_gb * 0.45))}g"
+worker_mem_limit = f"{max(1, int(total_ram_gb * 0.25))}g"
 
 default_non_secrets = {
     "MONGO_INITDB_ROOT_USERNAME": "admin",
@@ -67,8 +69,13 @@ default_non_secrets = {
     "RESERVED_DISK_RATIO": "0.10",
     "PROCESSING_CPUS": proc_cpus,
     "PROCESSING_MEM_LIMIT": proc_mem_limit,
-    "FIREWALL_INPUT_PORTS": "11470,8000",
+    "WORKER_CPUS": worker_cpus,
+    "WORKER_MEM_LIMIT": worker_mem_limit,
+    "HLS_RAM_SIZE": "4G",
+    "FIREWALL_INPUT_PORTS": "11470,8000,8080",
     "FIREWALL_OUTBOUND_SUBNETS": "172.16.0.0/12,192.168.0.0/16,10.0.0.0/8",
+    "QBITTORRENT_URL": "http://gluetun:8080",
+    "QBITTORRENT_DOWNLOAD_DIR": "/downloads",
     "STREMIO_SERVER_URL": "http://gluetun:11470",
 }
 path_keys = {"STORAGE_DIR", "HLS_RAM_DIR", "SPRITES_DIR"}
@@ -98,8 +105,14 @@ for raw in existing_lines:
         seen.add(k)
         if k == "STREMIO_SERVER_URL" and v in {"http://127.0.0.1:11470", "http://localhost:11470"}:
             v = "http://gluetun:11470"
+        elif k == "FIREWALL_INPUT_PORTS" and v == "11470,8000":
+            v = "11470,8000,8080"
         elif k == "FIREWALL_OUTBOUND_SUBNETS" and v == "172.16.0.0/12":
             v = "172.16.0.0/12,192.168.0.0/16,10.0.0.0/8"
+        elif k == "PROCESSING_CPUS":
+            v = proc_cpus
+        elif k == "PROCESSING_MEM_LIMIT":
+            v = proc_mem_limit
         elif not v:
             if k in secret_keys:
                 v = secrets.token_hex(24)
@@ -141,12 +154,43 @@ PY
 # Read configured STORAGE_DIR / HLS_RAM_DIR safely
 STORAGE_DIR="$(grep -E '^STORAGE_DIR=' .env 2>/dev/null | tail -n1 | cut -d'=' -f2- | tr -d '\r' || true)"
 HLS_RAM_DIR="$(grep -E '^HLS_RAM_DIR=' .env 2>/dev/null | tail -n1 | cut -d'=' -f2- | tr -d '\r' || true)"
+HLS_RAM_SIZE="$(grep -E '^HLS_RAM_SIZE=' .env 2>/dev/null | tail -n1 | cut -d'=' -f2- | tr -d '\r' || true)"
 STORAGE_DIR="${STORAGE_DIR:-/mnt/storage}"
 HLS_RAM_DIR="${HLS_RAM_DIR:-/mnt/hls-ram}"
+HLS_RAM_SIZE="${HLS_RAM_SIZE:-4G}"
 
-# 3. Prepare runtime folders & mount 12 GB tmpfs RAM disk for HLS chunks
-echo "[3/5] Preparing storage, WireGuard, Stremio cache, and 12G tmpfs RAM disk..."
-mkdir -p "${REPO_ROOT}/gluetun/wireguard" "${REPO_ROOT}/stremio-cache"
+# 3. Prepare runtime folders & mount 4 GB tmpfs RAM disk for HLS chunks
+echo "[3/5] Preparing storage, WireGuard, qBittorrent, Stremio cache, and ${HLS_RAM_SIZE} tmpfs RAM disk..."
+mkdir -p "${REPO_ROOT}/gluetun/wireguard" "${REPO_ROOT}/stremio-cache" "${REPO_ROOT}/qbittorrent/qBittorrent"
+$SUDO python3 - "${REPO_ROOT}/qbittorrent/qBittorrent/qBittorrent.conf" <<'PY'
+import configparser, pathlib, sys
+conf_path = pathlib.Path(sys.argv[1])
+conf_path.parent.mkdir(parents=True, exist_ok=True)
+cfg = configparser.ConfigParser()
+cfg.optionxform = str
+if conf_path.is_file():
+    try:
+        cfg.read(conf_path, encoding="utf-8")
+    except Exception:
+        pass
+if not cfg.has_section("Preferences"):
+    cfg.add_section("Preferences")
+cfg.set("Preferences", r"WebUI\AuthSubnetWhitelistEnabled", "true")
+cfg.set("Preferences", r"WebUI\AuthSubnetWhitelist", "127.0.0.1/32, 172.16.0.0/12, 192.168.0.0/16, 10.0.0.0/8")
+cfg.set("Preferences", r"WebUI\LocalHostAuth", "false")
+cfg.set("Preferences", r"WebUI\CSRFProtection", "false")
+cfg.set("Preferences", r"Downloads\SavePath", "/downloads/")
+cfg.set("Preferences", r"Downloads\PreAllocation", "false")
+if not cfg.has_section("BitTorrent"):
+    cfg.add_section("BitTorrent")
+cfg.set("BitTorrent", r"Session\MaxConnections", "500")
+cfg.set("BitTorrent", r"Session\MaxConnectionsPerTorrent", "150")
+cfg.set("BitTorrent", r"Session\GlobalUPSpeedLimit", "512")
+cfg.set("BitTorrent", r"Session\GlobalDLSpeedLimit", "0")
+cfg.set("BitTorrent", r"Session\MaxActiveDownloads", "4")
+with conf_path.open("w", encoding="utf-8") as fh:
+    cfg.write(fh, space_around_delimiters=False)
+PY
 $SUDO python3 - "${REPO_ROOT}/stremio-cache/server-settings.json" <<'PY'
 import json, pathlib, sys
 cfg_path = pathlib.Path(sys.argv[1])
@@ -169,19 +213,19 @@ data.update({
 })
 cfg_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
 PY
-$SUDO mkdir -p "${STORAGE_DIR}"
-HLS_RAM_DIR="${HLS_RAM_DIR}" bash "${REPO_ROOT}/scripts/setup-ramdisk.sh"
-FSTAB_LINE="tmpfs ${HLS_RAM_DIR} tmpfs defaults,noatime,size=12G,mode=0775,uid=10001,gid=10001 0 0"
+$SUDO mkdir -p "${STORAGE_DIR}" "${STORAGE_DIR}/videos"
+HLS_RAM_DIR="${HLS_RAM_DIR}" HLS_RAM_SIZE="${HLS_RAM_SIZE}" bash "${REPO_ROOT}/scripts/setup-ramdisk.sh"
+FSTAB_LINE="tmpfs ${HLS_RAM_DIR} tmpfs defaults,noatime,size=${HLS_RAM_SIZE},mode=0775,uid=10001,gid=10001 0 0"
 if ! grep -Fq "${HLS_RAM_DIR} " /etc/fstab 2>/dev/null; then
   echo "${FSTAB_LINE}" | $SUDO tee -a /etc/fstab >/dev/null
 fi
-$SUDO chown -R 10001:10001 "${REPO_ROOT}/gluetun" "${STORAGE_DIR}" "${HLS_RAM_DIR}"
+$SUDO chown -R 10001:10001 "${REPO_ROOT}/gluetun" "${REPO_ROOT}/qbittorrent" "${STORAGE_DIR}" "${HLS_RAM_DIR}"
 
 # 4. Build & start the full Docker Compose stack
 echo "[4/5] Building and starting containers..."
 $SUDO docker compose up -d --build
-# Ensure stremio re-attaches to gluetun's network namespace whenever gluetun is updated
-$SUDO docker compose up -d --force-recreate stremio >/dev/null 2>&1 || true
+# Ensure stremio & qbittorrent re-attach to gluetun's network namespace whenever gluetun is updated
+$SUDO docker compose up -d --force-recreate stremio qbittorrent >/dev/null 2>&1 || true
 $SUDO docker compose restart nginx >/dev/null 2>&1 || true
 
 # 5. Print URL and quick instructions

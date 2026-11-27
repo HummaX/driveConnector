@@ -60,6 +60,8 @@ const state = {
   continueWatching: [],
   vpn: {
     connected: false,
+    tunnelVerified: false,
+    engines: { qbittorrent: false, stremio: false },
     status: 'checking',
     ip: null,
     vpnName: null,
@@ -430,6 +432,7 @@ function renderVpnUi() {
   const modalCity = document.getElementById('stremio-vpn-city');
   const modalIp = document.getElementById('stremio-vpn-ip');
   const modalTime = document.getElementById('stremio-vpn-time');
+  const modalDiag = document.getElementById('stremio-vpn-diag');
   if (!dotEl || !labelEl) return;
 
   if (state.vpn.status === 'checking') {
@@ -448,6 +451,7 @@ function renderVpnUi() {
     if (modalCity) modalCity.textContent = '--';
     if (modalIp) modalIp.textContent = '--';
     if (modalTime) modalTime.textContent = 'Time: --';
+    if (modalDiag) modalDiag.textContent = 'Tunnel: Checking...';
     return;
   }
 
@@ -463,6 +467,12 @@ function renderVpnUi() {
     const countryDisplay = countryName
       ? (state.vpn.countryCode ? `${countryName} (${state.vpn.countryCode})` : countryName)
       : '--';
+    const engines = state.vpn.engines || {};
+    const qbitTxt = engines.qbittorrent ? 'qBittorrent Ready' : 'qBittorrent Standby';
+    const stremioTxt = engines.stremio ? 'Stremio Ready' : 'Stremio Offline';
+    const diagText = state.vpn.tunnelVerified
+      ? `Tunnel Verified · ${qbitTxt} · ${stremioTxt}`
+      : 'Handshake Pending (no public IP yet) — restart gluetun/stremio/qbittorrent or re-upload .conf';
 
     dotEl.className = 'w-2 h-2 rounded-full bg-white shrink-0';
     if (flagWrap) {
@@ -507,6 +517,10 @@ function renderVpnUi() {
     if (modalCity) modalCity.textContent = cityName || '--';
     if (modalIp) modalIp.textContent = ipText;
     if (modalTime) modalTime.textContent = `Connected: ${dur}`;
+    if (modalDiag) {
+      modalDiag.textContent = diagText;
+      modalDiag.className = `pt-2 border-t border-white/10 text-[11px] font-mono ${state.vpn.tunnelVerified ? 'text-white' : 'text-neutral-300'}`;
+    }
     return;
   }
 
@@ -525,6 +539,10 @@ function renderVpnUi() {
   if (modalCity) modalCity.textContent = '--';
   if (modalIp) modalIp.textContent = state.vpn.error ? `Offline (${state.vpn.error})` : 'Not connected';
   if (modalTime) modalTime.textContent = 'Not connected';
+  if (modalDiag) {
+    modalDiag.textContent = state.vpn.error || 'Tunnel offline — upload WireGuard .conf or start Gluetun';
+    modalDiag.className = 'pt-2 border-t border-white/10 text-[11px] font-mono text-neutral-400';
+  }
 }
 
 async function refreshVpnStatus(force = false) {
@@ -532,6 +550,8 @@ async function refreshVpnStatus(force = false) {
     const v = await window.dcApi.getVpnStatus(force);
     state.vpn = {
       connected: Boolean(v.connected),
+      tunnelVerified: Boolean(v.tunnel_verified ?? v.ip),
+      engines: v.engines || { qbittorrent: false, stremio: Boolean(v.connected) },
       status: v.connected ? 'connected' : (v.status || 'disconnected'),
       ip: v.ip || null,
       vpnName: v.vpn_name || null,
@@ -548,6 +568,8 @@ async function refreshVpnStatus(force = false) {
   } catch (err) {
     state.vpn = {
       connected: false,
+      tunnelVerified: false,
+      engines: { qbittorrent: false, stremio: false },
       status: 'disconnected',
       ip: null,
       vpnName: null,
@@ -2053,9 +2075,69 @@ function formatReadyInEta(sec) {
   return `Will be ready in ${h}h ${String(m % 60).padStart(2, '0')}m`;
 }
 
+async function pauseTransferById(videoId) {
+  try {
+    await window.dcApi.pauseTransfer(videoId);
+    await pollTransfers();
+  } catch (err) {
+    showToast(err.message || 'Failed to pause transfer', 'error');
+  }
+}
+
+async function resumeTransferById(videoId) {
+  try {
+    await window.dcApi.resumeTransfer(videoId);
+    if (!state.transfersTimer) state.transfersTimer = setInterval(pollTransfers, 1500);
+    await pollTransfers();
+  } catch (err) {
+    showToast(err.message || 'Failed to resume transfer', 'error');
+  }
+}
+
+async function cancelTransferById(videoId) {
+  try {
+    await window.dcApi.cancelTransfer(videoId);
+    _activeTransferIds.delete(videoId);
+    await pollTransfers();
+    loadLibrary();
+  } catch (err) {
+    showToast(err.message || 'Failed to cancel transfer', 'error');
+  }
+}
+
+async function retryTransferById(videoId) {
+  const entry = (lastServerTransfers || []).find((t) => t.video_id === videoId);
+  if (!entry || !entry.infohash) return;
+  try {
+    await window.dcApi.downloadStremioStream({
+      infohash: entry.infohash,
+      file_idx: Number(entry.file_idx || 0),
+      title: entry.title || 'Stremio',
+      filename: entry.filename || undefined,
+      poster_url: entry.poster_url || undefined,
+      sources: Array.isArray(entry.sources) ? entry.sources : [],
+    });
+    if (!state.transfersTimer) state.transfersTimer = setInterval(pollTransfers, 1500);
+    await pollTransfers();
+    loadLibrary();
+  } catch (err) {
+    showToast(err.message || 'Retry failed', 'error');
+  }
+}
+
+async function clearFinishedTransfersList() {
+  try {
+    state.localTransfers = state.localTransfers.filter((t) => t.status === 'DOWNLOADING' || t.status === 'PROCESSING');
+    await window.dcApi.clearFinishedTransfers();
+    await pollTransfers();
+  } catch (err) {
+    showToast(err.message || 'Failed to clear transfers', 'error');
+  }
+}
+
 function renderTransfersCombined() {
   const list = [...state.localTransfers, ...lastServerTransfers];
-  const activeCount = list.filter((t) => t.status === 'DOWNLOADING' || t.status === 'PROCESSING').length;
+  const activeCount = list.filter((t) => t.status === 'DOWNLOADING' || t.status === 'PROCESSING' || t.status === 'PAUSED').length;
   const badge = document.getElementById('transfers-badge');
   if (activeCount > 0) {
     badge.textContent = String(activeCount);
@@ -2076,11 +2158,31 @@ function renderTransfersCombined() {
     const stageText = readyEta || t.stage || (t.status === 'PROCESSING' ? 'FFmpeg processing...' : t.status);
     const pillCls = t.status === 'LOCAL_READY' ? 'bg-white/20 text-white' : (t.status === 'FAILED' ? 'bg-white/5 text-neutral-300 border border-white/20' : 'bg-white/10 text-neutral-200');
     const canPlayNow = t.status === 'LOCAL_READY' && t.video_id && !String(t.video_id).startsWith('stremio:');
+    const engineBadge = t.engine ? `<span class="text-[9px] font-mono px-1 py-0.5 rounded bg-white/5 text-neutral-400 border border-white/10 shrink-0">${escapeHtml(t.engine === 'qbittorrent' ? 'qBit' : t.engine)}</span>` : '';
+    const isServerTorrent = t.source === 'STREMIO_VPN' && t.video_id && !String(t.video_id).startsWith('upload-');
+
+    const ctrlBtns = [];
+    if (isServerTorrent && t.engine === 'qbittorrent' && t.status === 'DOWNLOADING') {
+      ctrlBtns.push(`<button type="button" onclick="pauseTransferById('${escapeHtml(t.video_id)}')" class="flex-1 py-1 rounded-lg text-[10px] font-mono bg-white/10 hover:bg-white/15 text-neutral-200 border border-white/15 transition">Pause</button>`);
+    } else if (isServerTorrent && t.engine === 'qbittorrent' && t.status === 'PAUSED') {
+      ctrlBtns.push(`<button type="button" onclick="resumeTransferById('${escapeHtml(t.video_id)}')" class="flex-1 py-1 rounded-lg text-[10px] font-mono bg-white/15 hover:bg-white/25 text-white border border-white/25 transition">Resume</button>`);
+    }
+    if (isServerTorrent && t.status === 'FAILED' && t.infohash) {
+      ctrlBtns.push(`<button type="button" onclick="retryTransferById('${escapeHtml(t.video_id)}')" class="flex-1 py-1 rounded-lg text-[10px] font-mono bg-white/15 hover:bg-white/25 text-white border border-white/25 transition">Retry</button>`);
+    }
+    if (isServerTorrent && ['DOWNLOADING', 'PAUSED', 'FAILED', 'STOPPED'].includes(t.status)) {
+      const cancelLabel = (t.status === 'DOWNLOADING' || t.status === 'PAUSED') ? 'Cancel' : 'Dismiss';
+      ctrlBtns.push(`<button type="button" onclick="cancelTransferById('${escapeHtml(t.video_id)}')" class="flex-1 py-1 rounded-lg text-[10px] font-mono bg-white/5 hover:bg-white/15 text-neutral-300 border border-white/15 transition">${cancelLabel}</button>`);
+    }
+
     return `
       <div class="p-2.5 rounded-xl bg-white/5 border border-white/10 space-y-1.5">
         <div class="flex items-center justify-between gap-2">
           <span class="text-[11px] font-medium text-white truncate">${escapeHtml(t.title || t.video_id)}</span>
-          <span class="text-[9px] font-mono px-1.5 py-0.5 rounded shrink-0 ${pillCls}">${escapeHtml(t.status)}</span>
+          <div class="flex items-center gap-1 shrink-0">
+            ${engineBadge}
+            <span class="text-[9px] font-mono px-1.5 py-0.5 rounded shrink-0 ${pillCls}">${escapeHtml(t.status)}</span>
+          </div>
         </div>
         <p class="text-[10px] text-neutral-300 truncate">${escapeHtml(stageText)}</p>
         <div class="h-1 rounded-full bg-white/10 overflow-hidden"><div class="h-full bg-accent-fill transition-all" style="width:${Math.min(100, Number(t.percentage || 0))}%"></div></div>
@@ -2088,9 +2190,10 @@ function renderTransfersCombined() {
           <span class="truncate">${formatBytes(t.downloaded_bytes)} / ${formatBytes(t.total_bytes)}</span>
           <span class="shrink-0 text-accent">${speedText || `${Number(t.percentage || 0).toFixed(0)}%`}</span>
         </div>
-        ${(speedText || etaText) ? `<div class="flex items-center justify-between text-[9px] font-mono text-neutral-400"><span>${Number(t.percentage || 0).toFixed(1)}%</span><span>${escapeHtml(etaText)}</span></div>` : ''}
+        ${(speedText || etaText) ? `<div class="flex items-center justify-between text-[9px] font-mono text-neutral-400"><span>${Number(t.percentage || 0).toFixed(1)}%${Number(t.peers || 0) > 0 ? ` · ${Number(t.peers)}p` : ''}</span><span>${escapeHtml(etaText)}</span></div>` : ''}
         ${canPlayNow ? `<button type="button" onclick="openPlayer('${escapeHtml(t.video_id)}')" class="btn-accent w-full py-1.5 rounded-lg text-[11px] font-semibold">Play Now</button>` : ''}
-        ${t.error ? `<p class="text-[10px] text-neutral-300 truncate">${escapeHtml(t.error)}</p>` : ''}
+        ${ctrlBtns.length > 0 ? `<div class="flex items-center gap-1.5 pt-0.5">${ctrlBtns.join('')}</div>` : ''}
+        ${t.error ? `<p class="text-[10px] text-neutral-300 truncate" title="${escapeHtml(t.error)}">${escapeHtml(t.error)}</p>` : ''}
       </div>
     `;
   }).join('');
@@ -2102,7 +2205,7 @@ async function pollTransfers() {
     const serverList = data.transfers || [];
     let newlyReadyTitle = null;
     serverList.forEach((t) => {
-      if (t.status === 'DOWNLOADING' || t.status === 'PROCESSING') {
+      if (t.status === 'DOWNLOADING' || t.status === 'PROCESSING' || t.status === 'PAUSED') {
         _activeTransferIds.add(t.video_id);
       } else if (t.status === 'LOCAL_READY' && _activeTransferIds.has(t.video_id)) {
         _activeTransferIds.delete(t.video_id);
@@ -2116,7 +2219,7 @@ async function pollTransfers() {
       loadLibrary();
     }
     const activeCount = [...state.localTransfers, ...lastServerTransfers].filter(
-      (t) => t.status === 'DOWNLOADING' || t.status === 'PROCESSING'
+      (t) => t.status === 'DOWNLOADING' || t.status === 'PROCESSING' || t.status === 'PAUSED'
     ).length;
     if (activeCount === 0 && state.transfersTimer) {
       clearInterval(state.transfersTimer);
@@ -2836,6 +2939,7 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('empty-scan-btn').addEventListener('click', runLocalScan);
   document.getElementById('open-url-btn').addEventListener('click', () => document.getElementById('url-modal').classList.remove('hidden'));
   document.getElementById('open-transfers-btn').addEventListener('click', openTransfersDrawer);
+  document.getElementById('transfers-clear-btn').addEventListener('click', clearFinishedTransfersList);
   document.getElementById('transfers-minimize-btn').addEventListener('click', () => {
     state.transfersMinimized = !state.transfersMinimized;
     document.getElementById('transfers-list').classList.toggle('hidden', state.transfersMinimized);
