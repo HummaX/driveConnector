@@ -786,7 +786,9 @@ class VPNStatusTracker:
         api_key: str = "",
         force: bool = False,
         wg_meta: Optional[Dict[str, Any]] = None,
+        wg_configured: Optional[bool] = None,
     ) -> Dict[str, Any]:
+        is_configured = wg_configured if wg_configured is not None else bool(wg_meta)
         now = time.monotonic()
         if (
             not force
@@ -860,7 +862,26 @@ class VPNStatusTracker:
                         except Exception:
                             ip_data = {}
             except Exception as exc:
-                err_msg = str(exc) or "Gluetun control server unreachable"
+                raw_err = str(exc) or "Gluetun control server unreachable"
+                lower_err = raw_err.lower()
+                if any(
+                    tok in lower_err
+                    for tok in (
+                        "name resolution",
+                        "name or service not known",
+                        "nodename nor servname",
+                        "gaierror",
+                        "errno -3",
+                        "errno -2",
+                    )
+                ):
+                    err_msg = (
+                        "Gluetun container is stopped/restarting — run: docker compose restart gluetun stremio"
+                        if is_configured
+                        else "Upload a WireGuard .conf file, then run: docker compose restart gluetun stremio"
+                    )
+                else:
+                    err_msg = raw_err
 
             ip_addr = str(ip_data.get("public_ip") or ip_data.get("ip") or "").strip() or None
 
@@ -930,8 +951,15 @@ async def get_vpn_status(
     control_url = getattr(app_settings, "GLUETUN_CONTROL_URL", "http://127.0.0.1:8001")
     api_key = getattr(app_settings, "GLUETUN_API_KEY", "") or ""
     wg_meta = await asyncio.to_thread(_load_wg_meta, app_settings.wireguard_dir)
+    wg_configured = await asyncio.to_thread(lambda: (app_settings.wireguard_dir / "wg0.conf").is_file())
     tracker = _get_vpn_tracker(request)
-    return await tracker.get_status(control_url, api_key=api_key, force=force, wg_meta=wg_meta)
+    return await tracker.get_status(
+        control_url,
+        api_key=api_key,
+        force=force,
+        wg_meta=wg_meta,
+        wg_configured=wg_configured,
+    )
 
 
 _WG_SAFE_INTERFACE_KEYS = {"PrivateKey": "PrivateKey", "Address": "Address", "DNS": "DNS", "MTU": "MTU"}
@@ -997,9 +1025,27 @@ def _resolve_endpoint_for_gluetun(endpoint: str) -> tuple[str, bool]:
         return endpoint, False
 
 
+def _normalize_wg_addresses(raw_addr: str) -> str:
+    """Ensure every WireGuard [Interface] Address includes a CIDR prefix for Gluetun's netip parser."""
+    parts: List[str] = []
+    for token in (raw_addr or "").split(","):
+        addr = token.strip()
+        if not addr:
+            continue
+        if "/" not in addr:
+            try:
+                ip_obj = ipaddress.ip_address(addr)
+                addr = f"{addr}/128" if ip_obj.version == 6 else f"{addr}/32"
+            except ValueError:
+                pass
+        parts.append(addr)
+    return ", ".join(parts)
+
+
 def _render_sanitized_wg_conf(iface: Dict[str, str], peer: Dict[str, str]) -> str:
+    # Omit DNS from wg0.conf so Gluetun's internal DNS/DoT manager does not conflict on startup
     lines = ["[Interface]"]
-    for key in ("PrivateKey", "Address", "DNS", "MTU"):
+    for key in ("PrivateKey", "Address", "MTU"):
         if key in iface:
             lines.append(f"{key} = {iface[key]}")
     lines.append("")
@@ -1018,6 +1064,7 @@ def parse_and_sanitize_wireguard_conf(raw_text: str, resolve_hostname: bool = Fa
         raise HTTPException(status_code=400, detail="WireGuard config is missing [Interface] PrivateKey.")
     if not iface.get("Address"):
         raise HTTPException(status_code=400, detail="WireGuard config is missing [Interface] Address.")
+    iface["Address"] = _normalize_wg_addresses(iface["Address"])
     if not peer.get("PublicKey"):
         raise HTTPException(status_code=400, detail="WireGuard config is missing [Peer] PublicKey.")
     original_endpoint = peer.get("Endpoint", "")

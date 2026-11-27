@@ -612,6 +612,7 @@ class StremioHLSRouteTests(unittest.TestCase):
                 saved_wg = (wg_dir / "wg0.conf").read_text(encoding="utf-8")
                 self.assertIn("Endpoint = 198.51.100.88:51820", saved_wg)
                 self.assertNotIn("amsterdam.nl.wg.nordhold.net", saved_wg)
+                self.assertNotIn("DNS =", saved_wg)
                 meta_text = (wg_dir / "wg0.meta.json").read_text(encoding="utf-8")
                 self.assertNotIn("SYNTHETIC_DUMMY_PRIVATE_KEY_BASE64=", meta_text)
                 self.assertNotIn("SYNTHETIC_DUMMY_PUBLIC_KEY_BASE64=", meta_text)
@@ -626,6 +627,43 @@ class StremioHLSRouteTests(unittest.TestCase):
                 self.assertEqual(status_json["country_flag"], "🇳🇱")
                 self.assertEqual(status_json["city"], "Amsterdam")
                 self.assertEqual(status_json["ip"], "198.51.100.88")
+
+    def test_vpn_status_translates_gluetun_dns_failure_to_restart_hint(self):
+        wg_dir = Path(self.tmp.name) / "gluetun_err" / "wireguard"
+        wg_dir.mkdir(parents=True, exist_ok=True)
+        (wg_dir / "wg0.conf").write_text("[Interface]\nPrivateKey = x\n", encoding="utf-8")
+        err_settings = Settings(
+            _env_file=None,
+            STORAGE_DIR=str(Path(self.tmp.name) / "err_storage"),
+            HLS_RAM_DIR=str(Path(self.tmp.name) / "err_ram"),
+            SPRITES_DIR=str(Path(self.tmp.name) / "err_sprites"),
+            GLUETUN_WIREGUARD_DIR=str(wg_dir),
+            GLUETUN_CONTROL_URL="http://gluetun:8000",
+            DISABLE_AUTH=True,
+        )
+
+        class _DnsFailClient:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            async def get(self, url, headers=None):
+                raise OSError("[Errno -3] Temporary failure in name resolution")
+
+        app = create_app(settings=err_settings, db=self.repo, testing=True)
+        with patch("backend.routes.stremio.httpx.AsyncClient", _DnsFailClient):
+            with TestClient(app) as client:
+                res = client.get("/api/vpn/status?force=true")
+                self.assertEqual(res.status_code, 200)
+                body = res.json()
+                self.assertFalse(body["connected"])
+                self.assertIn("docker compose restart gluetun stremio", body["error"])
+                self.assertNotIn("[Errno -3]", body["error"])
 
     def test_stremio_catalog_returns_titles_and_handles_upstream_errors(self):
         requested_urls = []
