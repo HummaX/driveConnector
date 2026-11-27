@@ -143,9 +143,14 @@ def _normalize_addon_base(raw_url: str) -> str:
     return clean
 
 
+DEFAULT_STREMIO_ADDON_FALLBACKS = (
+    "https://torrentsdb.com",
+    "https://peerflix.mov",
+)
+
 _TORRENTIO_SEEDS_RE = re.compile(r"(?:👤|👥|\bseeds?\s*[:=]?|\bs\s*:)\s*(\d+)", re.IGNORECASE)
 _TORRENTIO_SIZE_RE = re.compile(r"(?:💾\s*)?(\d+(?:\.\d+)?\s*(?:TB|GB|MB))", re.IGNORECASE)
-_TORRENTIO_PROVIDER_RE = re.compile(r"⚙️\s*([^\n\r]+)")
+_TORRENTIO_PROVIDER_RE = re.compile(r"(?:⚙️|🌐)\s*([^\n\r]+)")
 _TORRENTIO_QUALITY_RE = re.compile(r"(2160p|4K|1080p|720p|480p|REMUX|HDR10\+?|DV|BluRay|WEB-DL|WEBRip)", re.IGNORECASE)
 
 
@@ -177,7 +182,13 @@ def parse_torrentio_stream(item: Dict[str, Any]) -> Optional[Dict[str, Any]]:
 
     first_line = next((ln.strip() for ln in raw_title.splitlines() if ln.strip()), raw_name)
     seeds_match = _TORRENTIO_SEEDS_RE.search(combined)
-    seeds = int(seeds_match.group(1)) if seeds_match else 0
+    if seeds_match:
+        seeds = int(seeds_match.group(1))
+    else:
+        try:
+            seeds = max(0, int(item.get("seed") if item.get("seed") is not None else (item.get("seeds") or 0)))
+        except (TypeError, ValueError):
+            seeds = 0
     size_match = _TORRENTIO_SIZE_RE.search(combined)
     size = size_match.group(1).upper() if size_match else ""
     prov_match = _TORRENTIO_PROVIDER_RE.search(combined)
@@ -215,43 +226,81 @@ async def list_stremio_streams(
     addon_url: Optional[str] = Query(None),
     _user: Dict[str, Any] = Depends(get_current_user),
 ) -> Dict[str, Any]:
-    """Fetch torrent stream candidates (infohash, seeds, size, quality) from Torrentio/addon."""
+    """Fetch torrent stream candidates (infohash, seeds, size, quality) with automatic public addon failover."""
     await _require_vpn_connected(request)
     app_settings = _get_settings(request)
-    raw_addon = (addon_url or getattr(app_settings, "STREMIO_ADDON_URL", "") or "https://torrentio.strem.fun").strip()
-    if not raw_addon:
-        raw_addon = "https://torrentio.strem.fun"
+    stream_path = f"/stream/{type}/{quote(id.strip(), safe=':')}.json"
 
-    addon_base = _normalize_addon_base(raw_addon)
+    candidates: List[str] = []
     if addon_url and addon_url.strip():
+        addon_base = _normalize_addon_base(addon_url)
         try:
             await asyncio.to_thread(validate_external_url, addon_base)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=f"Blocked unsafe addon URL: {exc}") from exc
-    target_url = f"{addon_base}/stream/{type}/{quote(id.strip(), safe=':')}.json"
+        candidates.append(addon_base)
+    else:
+        raw_configured = (getattr(app_settings, "STREMIO_ADDON_URL", "") or "https://torrentio.strem.fun").strip()
+        raw_parts = [p.strip() for p in raw_configured.split(",") if p.strip()] or ["https://torrentio.strem.fun"]
+        for raw_entry in [*raw_parts, *DEFAULT_STREMIO_ADDON_FALLBACKS]:
+            base = _normalize_addon_base(raw_entry)
+            if base not in candidates:
+                candidates.append(base)
 
-    try:
-        async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
-            resp = await client.get(target_url, headers={"Accept": "application/json"})
+    any_ok = False
+    last_error = "No Stremio addon sources available"
+
+    async with httpx.AsyncClient(
+        timeout=12.0,
+        follow_redirects=True,
+        headers={
+            "Accept": "application/json",
+            "User-Agent": "driveConnector/2.0 (Stremio-Addon-Client)",
+        },
+    ) as client:
+        for candidate_base in candidates:
+            target_url = f"{candidate_base}{stream_path}"
+            try:
+                resp = await client.get(target_url)
+            except Exception as exc:
+                last_error = f"Failed to query {candidate_base}: {exc}"
+                continue
+
             if resp.status_code != 200:
-                raise HTTPException(
-                    status_code=502,
-                    detail=f"Stremio addon returned HTTP {resp.status_code}",
-                )
-            data = resp.json()
-    except HTTPException:
-        raise
-    except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"Failed to query Stremio addon: {exc}") from exc
+                last_error = f"Stremio addon ({candidate_base}) returned HTTP {resp.status_code}"
+                continue
 
-    normalized: List[Dict[str, Any]] = []
-    for item in data.get("streams") or []:
-        parsed = parse_torrentio_stream(item)
-        if parsed is not None:
-            normalized.append(parsed)
-    normalized.sort(key=lambda s: s.get("seeds", 0), reverse=True)
+            try:
+                data = resp.json() or {}
+            except Exception as exc:
+                last_error = f"Invalid JSON from {candidate_base}: {exc}"
+                continue
 
-    return {"addon_configured": True, "count": len(normalized), "streams": normalized}
+            any_ok = True
+            seen_keys: set[tuple[str, int]] = set()
+            normalized: List[Dict[str, Any]] = []
+            for item in data.get("streams") or []:
+                parsed = parse_torrentio_stream(item)
+                if parsed is None:
+                    continue
+                dedup_key = (parsed["infohash"], parsed["file_idx"])
+                if dedup_key in seen_keys:
+                    continue
+                seen_keys.add(dedup_key)
+                normalized.append(parsed)
+
+            if normalized:
+                normalized.sort(key=lambda s: s.get("seeds", 0), reverse=True)
+                return {
+                    "addon_configured": True,
+                    "addon_source": candidate_base,
+                    "count": len(normalized),
+                    "streams": normalized,
+                }
+
+    if any_ok:
+        return {"addon_configured": True, "addon_source": candidates[0], "count": 0, "streams": []}
+    raise HTTPException(status_code=502, detail=last_error)
 
 
 _CATALOG_CACHE: Dict[str, tuple[float, List[Dict[str, Any]]]] = {}

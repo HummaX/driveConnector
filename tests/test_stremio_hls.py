@@ -857,6 +857,71 @@ class StremioHLSRouteTests(unittest.TestCase):
                 self.assertEqual(meta_body["seasons"], [1, 2])
                 self.assertEqual(meta_body["episodes"][0]["id"], "tt0903747:1:1")
 
+    def test_stremio_addon_failover_on_403_uses_torrentsdb(self):
+        root = Path(self.tmp.name)
+        cfg = Settings(
+            _env_file=None,
+            STORAGE_DIR=str(root / "fail_storage"),
+            HLS_RAM_DIR=str(root / "fail_ram"),
+            SPRITES_DIR=str(root / "fail_sprites"),
+            STREMIO_ADDON_URL="https://torrentio.strem.fun",
+            REQUIRE_VPN_FOR_STREMIO=False,
+            DISABLE_AUTH=True,
+        )
+        requested = []
+
+        class _FakeResp:
+            def __init__(self, status_code, data):
+                self.status_code = status_code
+                self._data = data
+
+            def json(self):
+                return self._data
+
+        class _FakeClient:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            async def get(self, url, headers=None):
+                requested.append(url)
+                if "torrentio.strem.fun" in url:
+                    return _FakeResp(403, {})
+                if "torrentsdb.com" in url:
+                    return _FakeResp(
+                        200,
+                        {
+                            "streams": [
+                                {
+                                    "name": "TorrentsDB\n1080p",
+                                    "title": "Movie.2026.1080p.WEB-DL\n👤 88 💾 2.40 GB ⚙️ 1337x",
+                                    "infoHash": "c" * 40,
+                                    "fileIdx": 0,
+                                }
+                            ]
+                        },
+                    )
+                return _FakeResp(404, {})
+
+        app = create_app(settings=cfg, db=self.repo, testing=True)
+        with patch("backend.routes.stremio.httpx.AsyncClient", _FakeClient):
+            with TestClient(app) as client:
+                res = client.get("/api/stremio/streams?type=movie&id=tt1375666")
+                self.assertEqual(res.status_code, 200)
+                body = res.json()
+                self.assertEqual(body["addon_source"], "https://torrentsdb.com")
+                self.assertEqual(body["count"], 1)
+                self.assertEqual(body["streams"][0]["seeds"], 88)
+                self.assertEqual(body["streams"][0]["size"], "2.40 GB")
+                self.assertEqual(body["streams"][0]["provider"], "1337x")
+                self.assertIn("https://torrentio.strem.fun/stream/movie/tt1375666.json", requested[0])
+                self.assertIn("https://torrentsdb.com/stream/movie/tt1375666.json", requested[1])
+
     def test_ninety_ten_resource_allocation_and_ssd_reserve_guard(self):
         cfg = Settings(
             _env_file=None,
