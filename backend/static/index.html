@@ -164,10 +164,13 @@
             <span id="health-storage-text" class="truncate max-w-[140px] sm:max-w-none">Storage: --</span>
           </button>
           <button id="vpn-status-pill" type="button" title="Gluetun VPN Connection Status" class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-white/5 hover:bg-white/10 border border-white/10 text-neutral-300 hover:text-white transition">
-            <span id="vpn-status-dot" class="w-2 h-2 rounded-full border border-neutral-400"></span>
+            <span id="vpn-status-dot" class="w-2 h-2 rounded-full border border-neutral-400 shrink-0"></span>
+            <span id="vpn-flag-wrap" class="hidden inline-flex items-center shrink-0"></span>
             <span id="vpn-status-label">VPN: Checking...</span>
-            <span class="text-neutral-600 hidden sm:inline">•</span>
-            <span id="vpn-ip-text" class="hidden sm:inline text-neutral-200">--</span>
+            <span id="vpn-location-sep" class="hidden text-neutral-600">•</span>
+            <span id="vpn-location-text" class="hidden text-neutral-200 truncate max-w-[180px]"></span>
+            <span class="text-neutral-600 hidden lg:inline">•</span>
+            <span id="vpn-ip-text" class="hidden lg:inline text-neutral-300">--</span>
             <span class="text-neutral-600 hidden md:inline">•</span>
             <span id="vpn-time-text" class="hidden md:inline text-neutral-400">--</span>
           </button>
@@ -706,17 +709,35 @@
         <button id="vpn-modal-close-btn" type="button" aria-label="Close VPN modal" class="p-1.5 rounded-lg hover:bg-white/10 text-slate-400 hover:text-white"><i data-lucide="x" class="w-4 h-4"></i></button>
       </div>
       <div class="p-5 space-y-3 text-xs">
-        <div id="stremio-vpn-banner" class="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-white/[0.04] border border-white/10">
-          <div class="flex items-center gap-2 min-w-0">
-            <span id="stremio-vpn-dot" class="w-2.5 h-2.5 rounded-full border border-neutral-400 shrink-0"></span>
-            <div class="min-w-0">
-              <p id="stremio-vpn-state" class="font-semibold text-white">VPN: Checking...</p>
-              <p id="stremio-vpn-ip" class="text-[11px] font-mono text-slate-400 truncate">IP: --</p>
+        <div id="stremio-vpn-banner" class="p-3.5 rounded-xl bg-white/[0.04] border border-white/10 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-2 min-w-0">
+              <span id="stremio-vpn-dot" class="w-2.5 h-2.5 rounded-full border border-neutral-400 shrink-0"></span>
+              <span id="stremio-vpn-flag" class="hidden inline-flex items-center shrink-0"></span>
+              <p id="stremio-vpn-state" class="font-semibold text-white truncate">VPN: Checking...</p>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+              <span id="stremio-vpn-time" class="font-mono text-[11px] text-slate-300">Time: --</span>
+              <button id="vpn-refresh-btn" type="button" class="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/15 text-[11px] text-white transition">Refresh</button>
             </div>
           </div>
-          <div class="flex items-center gap-2 shrink-0">
-            <span id="stremio-vpn-time" class="font-mono text-[11px] text-slate-300">Time: --</span>
-            <button id="vpn-refresh-btn" type="button" class="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/15 text-[11px] text-white transition">Refresh</button>
+          <div class="grid grid-cols-2 gap-2 pt-2.5 border-t border-white/10 text-[11px]">
+            <div class="min-w-0">
+              <p class="text-[10px] uppercase tracking-wider text-neutral-500">VPN Name</p>
+              <p id="stremio-vpn-provider" class="font-mono text-white truncate">--</p>
+            </div>
+            <div class="min-w-0">
+              <p class="text-[10px] uppercase tracking-wider text-neutral-500">Country</p>
+              <p id="stremio-vpn-country" class="font-mono text-white truncate">--</p>
+            </div>
+            <div class="min-w-0">
+              <p class="text-[10px] uppercase tracking-wider text-neutral-500">City</p>
+              <p id="stremio-vpn-city" class="font-mono text-white truncate">--</p>
+            </div>
+            <div class="min-w-0">
+              <p class="text-[10px] uppercase tracking-wider text-neutral-500">Public IP</p>
+              <p id="stremio-vpn-ip" class="font-mono text-neutral-300 truncate">--</p>
+            </div>
           </div>
         </div>
         <div id="vpn-wg-upload-box" class="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-black/30 border border-white/10">

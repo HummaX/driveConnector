@@ -2,9 +2,12 @@
 
 import asyncio
 from datetime import datetime, timezone
+import ipaddress
+import json
 import os
 from pathlib import Path
 import re
+import socket
 import time
 from typing import Any, Dict, List, Optional
 from urllib.parse import quote, urlparse
@@ -563,8 +566,184 @@ async def get_animated_sprite_sheet(
     )
 
 
+_ISO2_TO_COUNTRY: Dict[str, str] = {
+    "AD": "Andorra", "AE": "United Arab Emirates", "AF": "Afghanistan", "AG": "Antigua and Barbuda",
+    "AL": "Albania", "AM": "Armenia", "AO": "Angola", "AR": "Argentina", "AT": "Austria",
+    "AU": "Australia", "AZ": "Azerbaijan", "BA": "Bosnia and Herzegovina", "BB": "Barbados",
+    "BD": "Bangladesh", "BE": "Belgium", "BF": "Burkina Faso", "BG": "Bulgaria", "BH": "Bahrain",
+    "BI": "Burundi", "BJ": "Benin", "BN": "Brunei", "BO": "Bolivia", "BR": "Brazil",
+    "BS": "Bahamas", "BT": "Bhutan", "BW": "Botswana", "BY": "Belarus", "BZ": "Belize",
+    "CA": "Canada", "CD": "DR Congo", "CF": "Central African Republic", "CG": "Republic of the Congo",
+    "CH": "Switzerland", "CI": "Ivory Coast", "CL": "Chile", "CM": "Cameroon", "CN": "China",
+    "CO": "Colombia", "CR": "Costa Rica", "CU": "Cuba", "CV": "Cape Verde", "CY": "Cyprus",
+    "CZ": "Czechia", "DE": "Germany", "DJ": "Djibouti", "DK": "Denmark", "DM": "Dominica",
+    "DO": "Dominican Republic", "DZ": "Algeria", "EC": "Ecuador", "EE": "Estonia", "EG": "Egypt",
+    "ER": "Eritrea", "ES": "Spain", "ET": "Ethiopia", "FI": "Finland", "FJ": "Fiji",
+    "FR": "France", "GA": "Gabon", "GB": "United Kingdom", "GD": "Grenada", "GE": "Georgia",
+    "GH": "Ghana", "GM": "Gambia", "GN": "Guinea", "GQ": "Equatorial Guinea", "GR": "Greece",
+    "GT": "Guatemala", "GW": "Guinea-Bissau", "GY": "Guyana", "HK": "Hong Kong", "HN": "Honduras",
+    "HR": "Croatia", "HT": "Haiti", "HU": "Hungary", "ID": "Indonesia", "IE": "Ireland",
+    "IL": "Israel", "IN": "India", "IQ": "Iraq", "IR": "Iran", "IS": "Iceland",
+    "IT": "Italy", "JM": "Jamaica", "JO": "Jordan", "JP": "Japan", "KE": "Kenya",
+    "KG": "Kyrgyzstan", "KH": "Cambodia", "KI": "Kiribati", "KM": "Comoros", "KN": "Saint Kitts and Nevis",
+    "KP": "North Korea", "KR": "South Korea", "KW": "Kuwait", "KZ": "Kazakhstan", "LA": "Laos",
+    "LB": "Lebanon", "LC": "Saint Lucia", "LI": "Liechtenstein", "LK": "Sri Lanka", "LR": "Liberia",
+    "LS": "Lesotho", "LT": "Lithuania", "LU": "Luxembourg", "LV": "Latvia", "LY": "Libya",
+    "MA": "Morocco", "MC": "Monaco", "MD": "Moldova", "ME": "Montenegro", "MG": "Madagascar",
+    "MH": "Marshall Islands", "MK": "North Macedonia", "ML": "Mali", "MM": "Myanmar", "MN": "Mongolia",
+    "MO": "Macau", "MR": "Mauritania", "MT": "Malta", "MU": "Mauritius", "MV": "Maldives",
+    "MW": "Malawi", "MX": "Mexico", "MY": "Malaysia", "MZ": "Mozambique", "NA": "Namibia",
+    "NE": "Niger", "NG": "Nigeria", "NI": "Nicaragua", "NL": "Netherlands", "NO": "Norway",
+    "NP": "Nepal", "NR": "Nauru", "NZ": "New Zealand", "OM": "Oman", "PA": "Panama",
+    "PE": "Peru", "PG": "Papua New Guinea", "PH": "Philippines", "PK": "Pakistan", "PL": "Poland",
+    "PR": "Puerto Rico", "PS": "Palestine", "PT": "Portugal", "PW": "Palau", "PY": "Paraguay",
+    "QA": "Qatar", "RO": "Romania", "RS": "Serbia", "RU": "Russia", "RW": "Rwanda",
+    "SA": "Saudi Arabia", "SB": "Solomon Islands", "SC": "Seychelles", "SD": "Sudan", "SE": "Sweden",
+    "SG": "Singapore", "SI": "Slovenia", "SK": "Slovakia", "SL": "Sierra Leone", "SM": "San Marino",
+    "SN": "Senegal", "SO": "Somalia", "SR": "Suriname", "SS": "South Sudan", "ST": "Sao Tome and Principe",
+    "SV": "El Salvador", "SY": "Syria", "SZ": "Eswatini", "TD": "Chad", "TG": "Togo",
+    "TH": "Thailand", "TJ": "Tajikistan", "TL": "Timor-Leste", "TM": "Turkmenistan", "TN": "Tunisia",
+    "TO": "Tonga", "TR": "Turkey", "TT": "Trinidad and Tobago", "TV": "Tuvalu", "TW": "Taiwan",
+    "TZ": "Tanzania", "UA": "Ukraine", "UG": "Uganda", "US": "United States", "UY": "Uruguay",
+    "UZ": "Uzbekistan", "VA": "Vatican City", "VC": "Saint Vincent and the Grenadines", "VE": "Venezuela",
+    "VN": "Vietnam", "VU": "Vanuatu", "WS": "Samoa", "YE": "Yemen", "ZA": "South Africa",
+    "ZM": "Zambia", "ZW": "Zimbabwe",
+}
+
+_COUNTRY_NAME_TO_ISO2: Dict[str, str] = {
+    **{name.lower(): code for code, name in _ISO2_TO_COUNTRY.items()},
+    "the netherlands": "NL",
+    "holland": "NL",
+    "usa": "US",
+    "u.s.": "US",
+    "u.s.a.": "US",
+    "united states of america": "US",
+    "uk": "GB",
+    "u.k.": "GB",
+    "great britain": "GB",
+    "england": "GB",
+    "scotland": "GB",
+    "wales": "GB",
+    "czech republic": "CZ",
+    "korea, republic of": "KR",
+    "republic of korea": "KR",
+    "türkiye": "TR",
+    "turkiye": "TR",
+    "uae": "AE",
+    "russian federation": "RU",
+    "viet nam": "VN",
+    "moldova, republic of": "MD",
+    "taiwan, province of china": "TW",
+    "hong kong sar": "HK",
+    "iran, islamic republic of": "IR",
+    "syrian arab republic": "SY",
+    "venezuela, bolivarian republic of": "VE",
+    "bolivia, plurinational state of": "BO",
+    "tanzania, united republic of": "TZ",
+    "democratic republic of the congo": "CD",
+    "cote d'ivoire": "CI",
+    "côte d'ivoire": "CI",
+}
+
+_KNOWN_VPN_PROVIDERS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"nordvpn|nordhold|nordsec", re.IGNORECASE), "NordVPN"),
+    (re.compile(r"proton\s*vpn|proton\s*ag|\bproton\b", re.IGNORECASE), "ProtonVPN"),
+    (re.compile(r"mullvad", re.IGNORECASE), "Mullvad"),
+    (re.compile(r"surfshark", re.IGNORECASE), "Surfshark"),
+    (re.compile(r"windscribe", re.IGNORECASE), "Windscribe"),
+    (re.compile(r"cyberghost", re.IGNORECASE), "CyberGhost"),
+    (re.compile(r"private\s*internet\s*access|(?:^|[-_.])pia(?:[-_.\d]|$)", re.IGNORECASE), "Private Internet Access"),
+    (re.compile(r"expressvpn", re.IGNORECASE), "ExpressVPN"),
+    (re.compile(r"\bivpn\b", re.IGNORECASE), "IVPN"),
+    (re.compile(r"airvpn", re.IGNORECASE), "AirVPN"),
+    (re.compile(r"azirevpn", re.IGNORECASE), "AzireVPN"),
+    (re.compile(r"mozilla", re.IGNORECASE), "Mozilla VPN"),
+    (re.compile(r"vyprvpn", re.IGNORECASE), "VyprVPN"),
+    (re.compile(r"torguard", re.IGNORECASE), "TorGuard"),
+    (re.compile(r"tailscale", re.IGNORECASE), "Tailscale"),
+    (re.compile(r"cloudflare|\bwarp\b", re.IGNORECASE), "Cloudflare WARP"),
+)
+
+
+def iso2_to_flag_emoji(code: Optional[str]) -> Optional[str]:
+    clean = (code or "").strip().upper()
+    if len(clean) != 2 or not ("AA" <= clean <= "ZZ" and clean.isascii() and clean.isalpha()):
+        return None
+    base = 0x1F1E6 - ord("A")
+    return chr(base + ord(clean[0])) + chr(base + ord(clean[1]))
+
+
+def resolve_country_info(
+    raw_country: Optional[str],
+    raw_code: Optional[str] = None,
+) -> tuple[Optional[str], Optional[str], Optional[str]]:
+    """Resolve full country name, uppercase ISO-2 code, and flag emoji from Gluetun geo data."""
+    country_str = (raw_country or "").strip()
+    code_str = (raw_code or "").strip().upper()
+    if len(code_str) != 2 or not (code_str.isascii() and code_str.isalpha()):
+        code_str = ""
+
+    if not code_str and country_str:
+        if len(country_str) == 2 and country_str.isascii() and country_str.isalpha():
+            code_str = country_str.upper()
+            country_str = _ISO2_TO_COUNTRY.get(code_str, country_str.upper())
+        else:
+            code_str = _COUNTRY_NAME_TO_ISO2.get(country_str.lower(), "")
+
+    if not country_str and code_str:
+        country_str = _ISO2_TO_COUNTRY.get(code_str, code_str)
+
+    if not country_str:
+        return None, None, None
+    return country_str, (code_str or None), iso2_to_flag_emoji(code_str)
+
+
+def _clean_org_name(organization: Optional[str]) -> Optional[str]:
+    raw = (organization or "").strip()
+    if not raw:
+        return None
+    cleaned = re.sub(r"^AS\d+\s+", "", raw, flags=re.IGNORECASE).strip()
+    return cleaned or raw
+
+
+def infer_vpn_name(
+    filename: Optional[str] = None,
+    endpoint: Optional[str] = None,
+    organization: Optional[str] = None,
+    fallback: Optional[str] = None,
+) -> Optional[str]:
+    """Infer user-facing VPN provider name (preferring profile filename/endpoint over datacenter ASN)."""
+    for candidate in (filename, endpoint, organization):
+        text = (candidate or "").strip()
+        if not text:
+            continue
+        for pat, brand in _KNOWN_VPN_PROVIDERS:
+            if pat.search(text):
+                return brand
+
+    if fallback and fallback.strip() and fallback.strip().lower() not in ("custom", "wireguard"):
+        return fallback.strip()
+
+    cleaned_org = _clean_org_name(organization)
+    if cleaned_org:
+        return cleaned_org
+
+    return fallback.strip() if fallback and fallback.strip() else None
+
+
+def _load_wg_meta(wg_dir: Path) -> Dict[str, Any]:
+    meta_path = wg_dir / "wg0.meta.json"
+    if not meta_path.is_file():
+        return {}
+    try:
+        data = json.loads(meta_path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
 class VPNStatusTracker:
-    """Poll Gluetun HTTP control server and track live VPN uptime & egress IP."""
+    """Poll Gluetun HTTP control server and track live VPN uptime, location, and egress IP."""
 
     def __init__(self, cache_ttl_seconds: float = 3.0):
         self.cache_ttl_seconds = cache_ttl_seconds
@@ -580,8 +759,19 @@ class VPNStatusTracker:
         self._connected_since_iso = None
         self._last_ip = None
 
-    def _build_snapshot(self, base: Dict[str, Any]) -> Dict[str, Any]:
+    def _build_snapshot(self, base: Dict[str, Any], wg_meta: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         payload = dict(base)
+        if wg_meta:
+            provider_env = (os.getenv("VPN_SERVICE_PROVIDER") or "").strip()
+            env_fallback = provider_env if provider_env and provider_env.lower() != "custom" else None
+            resolved_vpn_name = infer_vpn_name(
+                filename=wg_meta.get("source_filename") or wg_meta.get("vpn_name"),
+                endpoint=wg_meta.get("original_endpoint") or wg_meta.get("resolved_endpoint"),
+                organization=payload.get("organization"),
+                fallback=wg_meta.get("vpn_name") or env_fallback or ("WireGuard" if payload.get("connected") else None),
+            )
+            if payload.get("connected") or wg_meta.get("vpn_name"):
+                payload["vpn_name"] = resolved_vpn_name
         if payload.get("connected") and self._connected_since_mono is not None:
             payload["connected_seconds"] = int(max(0.0, time.monotonic() - self._connected_since_mono))
             payload["connected_since"] = self._connected_since_iso
@@ -595,6 +785,7 @@ class VPNStatusTracker:
         control_url: str,
         api_key: str = "",
         force: bool = False,
+        wg_meta: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         now = time.monotonic()
         if (
@@ -602,7 +793,7 @@ class VPNStatusTracker:
             and self._last_payload is not None
             and (now - self._last_checked_mono) < self.cache_ttl_seconds
         ):
-            return self._build_snapshot(self._last_payload)
+            return self._build_snapshot(self._last_payload, wg_meta=wg_meta)
 
         async with self._lock:
             now = time.monotonic()
@@ -611,7 +802,10 @@ class VPNStatusTracker:
                 and self._last_payload is not None
                 and (now - self._last_checked_mono) < self.cache_ttl_seconds
             ):
-                return self._build_snapshot(self._last_payload)
+                return self._build_snapshot(self._last_payload, wg_meta=wg_meta)
+
+            provider_env = (os.getenv("VPN_SERVICE_PROVIDER") or "").strip()
+            env_fallback = provider_env if provider_env and provider_env.lower() != "custom" else None
 
             base_url = (control_url or "").strip().rstrip("/")
             if not base_url:
@@ -620,14 +814,21 @@ class VPNStatusTracker:
                     "connected": False,
                     "status": "disconnected",
                     "ip": None,
+                    "vpn_name": infer_vpn_name(
+                        filename=(wg_meta or {}).get("source_filename"),
+                        endpoint=(wg_meta or {}).get("original_endpoint"),
+                        fallback=(wg_meta or {}).get("vpn_name") or env_fallback,
+                    ),
                     "country": None,
+                    "country_code": None,
+                    "country_flag": None,
                     "city": None,
                     "region": None,
                     "organization": None,
                     "error": "GLUETUN_CONTROL_URL not configured",
                 }
                 self._last_checked_mono = time.monotonic()
-                return self._build_snapshot(self._last_payload)
+                return self._build_snapshot(self._last_payload, wg_meta=wg_meta)
 
             headers: Dict[str, str] = {"Accept": "application/json"}
             if api_key:
@@ -675,18 +876,39 @@ class VPNStatusTracker:
                 display_status = "disconnected" if status_str in ("", "stopped") else status_str
                 ip_addr = None
 
+            country_name, country_code, country_flag = (
+                resolve_country_info(
+                    ip_data.get("country"),
+                    ip_data.get("country_code") or ip_data.get("countryCode"),
+                )
+                if connected
+                else (None, None, None)
+            )
+            city_name = (str(ip_data.get("city") or "").strip() or None) if connected else None
+            region_name = (str(ip_data.get("region") or "").strip() or None) if connected else None
+            org_name = (str(ip_data.get("organization") or "").strip() or None) if connected else None
+            vpn_name = infer_vpn_name(
+                filename=(wg_meta or {}).get("source_filename"),
+                endpoint=(wg_meta or {}).get("original_endpoint") or (wg_meta or {}).get("resolved_endpoint"),
+                organization=org_name,
+                fallback=(wg_meta or {}).get("vpn_name") or env_fallback or ("WireGuard" if connected else None),
+            )
+
             self._last_payload = {
                 "connected": connected,
                 "status": display_status,
                 "ip": ip_addr,
-                "country": ip_data.get("country") if connected else None,
-                "city": ip_data.get("city") if connected else None,
-                "region": ip_data.get("region") if connected else None,
-                "organization": ip_data.get("organization") if connected else None,
+                "vpn_name": vpn_name,
+                "country": country_name,
+                "country_code": country_code,
+                "country_flag": country_flag,
+                "city": city_name,
+                "region": region_name,
+                "organization": org_name,
                 "error": None if connected else err_msg,
             }
             self._last_checked_mono = time.monotonic()
-            return self._build_snapshot(self._last_payload)
+            return self._build_snapshot(self._last_payload, wg_meta=wg_meta)
 
 
 def _get_vpn_tracker(request: Request) -> VPNStatusTracker:
@@ -703,12 +925,13 @@ async def get_vpn_status(
     force: bool = Query(False),
     _user: Dict[str, Any] = Depends(get_current_user),
 ) -> Dict[str, Any]:
-    """Return Gluetun VPN connection status, live connection duration, and egress IP."""
+    """Return Gluetun VPN connection status, provider name, country flag, city, and egress IP."""
     app_settings = _get_settings(request)
     control_url = getattr(app_settings, "GLUETUN_CONTROL_URL", "http://127.0.0.1:8001")
     api_key = getattr(app_settings, "GLUETUN_API_KEY", "") or ""
+    wg_meta = await asyncio.to_thread(_load_wg_meta, app_settings.wireguard_dir)
     tracker = _get_vpn_tracker(request)
-    return await tracker.get_status(control_url, api_key=api_key, force=force)
+    return await tracker.get_status(control_url, api_key=api_key, force=force, wg_meta=wg_meta)
 
 
 _WG_SAFE_INTERFACE_KEYS = {"PrivateKey": "PrivateKey", "Address": "Address", "DNS": "DNS", "MTU": "MTU"}
@@ -729,7 +952,8 @@ def _extract_wg_fields(raw_text: str) -> tuple[Dict[str, str], Dict[str, str]]:
     iface_lookup = {k.lower(): v for k, v in _WG_SAFE_INTERFACE_KEYS.items()}
     peer_lookup = {k.lower(): v for k, v in _WG_SAFE_PEER_KEYS.items()}
 
-    for raw_line in (raw_text or "").splitlines():
+    clean_text = (raw_text or "").lstrip("\ufeff")
+    for raw_line in clean_text.splitlines():
         line = raw_line.strip()
         if not line or line.startswith("#") or line.startswith(";"):
             continue
@@ -740,7 +964,7 @@ def _extract_wg_fields(raw_text: str) -> tuple[Dict[str, str], Dict[str, str]]:
             continue
         key, val = line.split("=", 1)
         clean_key = key.strip().lower()
-        clean_val = val.strip()
+        clean_val = re.split(r"\s+[#;]", val.strip(), maxsplit=1)[0].strip()
         if section == "interface" and clean_key in iface_lookup and clean_val:
             iface[iface_lookup[clean_key]] = clean_val
         elif section == "peer" and clean_key in peer_lookup and clean_val:
@@ -748,20 +972,32 @@ def _extract_wg_fields(raw_text: str) -> tuple[Dict[str, str], Dict[str, str]]:
     return iface, peer
 
 
-def parse_and_sanitize_wireguard_conf(raw_text: str) -> Dict[str, Any]:
-    """Validate and normalize a WireGuard .conf into safe Gluetun wg0.conf text."""
-    iface, peer = _extract_wg_fields(raw_text)
-    if not iface.get("PrivateKey"):
-        raise HTTPException(status_code=400, detail="WireGuard config is missing [Interface] PrivateKey.")
-    if not iface.get("Address"):
-        raise HTTPException(status_code=400, detail="WireGuard config is missing [Interface] Address.")
-    if not peer.get("PublicKey"):
-        raise HTTPException(status_code=400, detail="WireGuard config is missing [Peer] PublicKey.")
-    endpoint = peer.get("Endpoint", "")
-    if not endpoint or not _WG_ENDPOINT_RE.match(endpoint):
-        raise HTTPException(status_code=400, detail="WireGuard config has missing or invalid [Peer] Endpoint (host:port).")
+def _resolve_endpoint_for_gluetun(endpoint: str) -> tuple[str, bool]:
+    """Resolve hostname WireGuard endpoints to an IP literal because Gluetun rejects hostnames."""
+    if endpoint.startswith("[") and "]:" in endpoint:
+        host, port = endpoint[1:].split("]:", 1)
+    else:
+        host, port = endpoint.rsplit(":", 1)
 
-    peer.setdefault("AllowedIPs", "0.0.0.0/0, ::/0")
+    try:
+        ipaddress.ip_address(host)
+        return endpoint, False
+    except ValueError:
+        pass
+
+    try:
+        infos = socket.getaddrinfo(host, int(port), socket.AF_INET, socket.SOCK_DGRAM)
+        if not infos:
+            infos = socket.getaddrinfo(host, int(port), socket.AF_UNSPEC, socket.SOCK_DGRAM)
+        resolved_ip = infos[0][4][0]
+        if ":" in resolved_ip:
+            return f"[{resolved_ip}]:{port}", True
+        return f"{resolved_ip}:{port}", True
+    except OSError:
+        return endpoint, False
+
+
+def _render_sanitized_wg_conf(iface: Dict[str, str], peer: Dict[str, str]) -> str:
     lines = ["[Interface]"]
     for key in ("PrivateKey", "Address", "DNS", "MTU"):
         if key in iface:
@@ -772,10 +1008,35 @@ def parse_and_sanitize_wireguard_conf(raw_text: str) -> Dict[str, Any]:
         if key in peer:
             lines.append(f"{key} = {peer[key]}")
     lines.append("")
+    return "\n".join(lines)
+
+
+def parse_and_sanitize_wireguard_conf(raw_text: str, resolve_hostname: bool = False) -> Dict[str, Any]:
+    """Validate and normalize a WireGuard .conf into safe Gluetun wg0.conf text."""
+    iface, peer = _extract_wg_fields(raw_text)
+    if not iface.get("PrivateKey"):
+        raise HTTPException(status_code=400, detail="WireGuard config is missing [Interface] PrivateKey.")
+    if not iface.get("Address"):
+        raise HTTPException(status_code=400, detail="WireGuard config is missing [Interface] Address.")
+    if not peer.get("PublicKey"):
+        raise HTTPException(status_code=400, detail="WireGuard config is missing [Peer] PublicKey.")
+    original_endpoint = peer.get("Endpoint", "")
+    if not original_endpoint or not _WG_ENDPOINT_RE.match(original_endpoint):
+        raise HTTPException(status_code=400, detail="WireGuard config has missing or invalid [Peer] Endpoint (host:port).")
+
+    effective_endpoint = original_endpoint
+    endpoint_resolved = False
+    if resolve_hostname:
+        effective_endpoint, endpoint_resolved = _resolve_endpoint_for_gluetun(original_endpoint)
+        peer["Endpoint"] = effective_endpoint
+
+    peer.setdefault("AllowedIPs", "0.0.0.0/0, ::/0")
 
     return {
-        "sanitized_conf": "\n".join(lines),
-        "endpoint": endpoint,
+        "sanitized_conf": _render_sanitized_wg_conf(iface, peer),
+        "endpoint": effective_endpoint,
+        "original_endpoint": original_endpoint,
+        "endpoint_resolved": endpoint_resolved,
         "address": iface["Address"],
         "dns": iface.get("DNS"),
     }
@@ -804,21 +1065,48 @@ async def get_wireguard_config_status(
 ) -> Dict[str, Any]:
     """Return non-secret WireGuard wg0.conf configuration summary."""
     app_settings = _get_settings(request)
-    wg_path = app_settings.wireguard_dir / "wg0.conf"
+    wg_dir = app_settings.wireguard_dir
+    wg_path = wg_dir / "wg0.conf"
     if not wg_path.is_file():
-        return {"configured": False, "endpoint": None, "address": None, "updated_at": None}
+        return {
+            "configured": False,
+            "vpn_name": None,
+            "source_filename": None,
+            "endpoint": None,
+            "original_endpoint": None,
+            "address": None,
+            "updated_at": None,
+        }
     try:
         raw = await asyncio.to_thread(wg_path.read_text, encoding="utf-8")
+        meta = await asyncio.to_thread(_load_wg_meta, wg_dir)
         iface, peer = _extract_wg_fields(raw)
         mtime = datetime.fromtimestamp(wg_path.stat().st_mtime, tz=timezone.utc).isoformat()
+        original_endpoint = meta.get("original_endpoint") or peer.get("Endpoint")
+        vpn_name = infer_vpn_name(
+            filename=meta.get("source_filename") or meta.get("vpn_name"),
+            endpoint=original_endpoint or peer.get("Endpoint"),
+            fallback=meta.get("vpn_name") or "WireGuard",
+        )
         return {
             "configured": bool(iface.get("PrivateKey") and peer.get("PublicKey")),
+            "vpn_name": vpn_name,
+            "source_filename": meta.get("source_filename"),
             "endpoint": peer.get("Endpoint"),
+            "original_endpoint": original_endpoint,
             "address": iface.get("Address"),
-            "updated_at": mtime,
+            "updated_at": meta.get("updated_at") or mtime,
         }
     except Exception:
-        return {"configured": False, "endpoint": None, "address": None, "updated_at": None}
+        return {
+            "configured": False,
+            "vpn_name": None,
+            "source_filename": None,
+            "endpoint": None,
+            "original_endpoint": None,
+            "address": None,
+            "updated_at": None,
+        }
 
 
 @router.post("/api/vpn/wireguard")
@@ -827,7 +1115,7 @@ async def upload_wireguard_config(
     file: UploadFile = File(...),
     _user: Dict[str, Any] = Depends(get_current_user),
 ) -> Dict[str, Any]:
-    """Upload, sanitize, save wg0.conf for Gluetun, and trigger VPN reload."""
+    """Upload, sanitize, resolve hostname endpoints, save wg0.conf for Gluetun, and reload VPN."""
     raw_bytes = await file.read(65 * 1024)
     if len(raw_bytes) > 64 * 1024:
         raise HTTPException(status_code=413, detail="WireGuard config file exceeds 64 KB limit.")
@@ -836,17 +1124,41 @@ async def upload_wireguard_config(
     except UnicodeDecodeError as exc:
         raise HTTPException(status_code=400, detail="WireGuard config must be valid UTF-8 text.") from exc
 
-    parsed = parse_and_sanitize_wireguard_conf(raw_text)
+    parsed = await asyncio.to_thread(parse_and_sanitize_wireguard_conf, raw_text, True)
+    source_filename = Path(file.filename or "wg0.conf").name or "wg0.conf"
+    vpn_name = infer_vpn_name(
+        filename=source_filename,
+        endpoint=parsed["original_endpoint"],
+        fallback="WireGuard",
+    )
+    updated_at = datetime.now(timezone.utc).isoformat()
+
     app_settings = _get_settings(request)
     wg_dir = app_settings.wireguard_dir
     wg_path = wg_dir / "wg0.conf"
     tmp_path = wg_dir / "wg0.conf.tmp"
+    meta_path = wg_dir / "wg0.meta.json"
+    meta_tmp_path = wg_dir / "wg0.meta.json.tmp"
+    meta_payload = {
+        "vpn_name": vpn_name,
+        "source_filename": source_filename,
+        "original_endpoint": parsed["original_endpoint"],
+        "resolved_endpoint": parsed["endpoint"],
+        "endpoint_resolved": bool(parsed["endpoint_resolved"]),
+        "address": parsed["address"],
+        "updated_at": updated_at,
+    }
 
     def _write_conf() -> None:
+        wg_dir.mkdir(parents=True, exist_ok=True)
         tmp_path.write_text(parsed["sanitized_conf"], encoding="utf-8")
         if os.name == "posix":
             os.chmod(tmp_path, 0o600)
         tmp_path.replace(wg_path)
+        meta_tmp_path.write_text(json.dumps(meta_payload, indent=2), encoding="utf-8")
+        if os.name == "posix":
+            os.chmod(meta_tmp_path, 0o600)
+        meta_tmp_path.replace(meta_path)
 
     await asyncio.to_thread(_write_conf)
 
@@ -863,11 +1175,15 @@ async def upload_wireguard_config(
         "saved": True,
         "reloaded": reloaded,
         "filename": "wg0.conf",
+        "source_filename": source_filename,
+        "vpn_name": vpn_name,
         "endpoint": parsed["endpoint"],
+        "original_endpoint": parsed["original_endpoint"],
+        "endpoint_resolved": bool(parsed["endpoint_resolved"]),
         "address": parsed["address"],
         "message": (
-            "WireGuard config saved and Gluetun reload requested."
+            f"{vpn_name} config saved and Gluetun reload requested."
             if reloaded
-            else "WireGuard config saved to wg0.conf (start/restart Gluetun to apply)."
+            else f"{vpn_name} config saved to wg0.conf (start/restart Gluetun to apply)."
         ),
     }

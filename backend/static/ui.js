@@ -56,8 +56,12 @@ const state = {
     connected: false,
     status: 'checking',
     ip: null,
+    vpnName: null,
     country: null,
+    countryCode: null,
+    countryFlag: null,
     city: null,
+    region: null,
     organization: null,
     baseConnectedSeconds: 0,
     syncedAtMs: 0,
@@ -184,25 +188,53 @@ function getLiveVpnSeconds() {
   return Math.max(0, Number(state.vpn.baseConnectedSeconds || 0) + elapsed);
 }
 
+function buildFlagHtml(countryCode, countryFlag, countryName) {
+  const cc = String(countryCode || '').trim().toLowerCase();
+  const emoji = String(countryFlag || '').trim();
+  const label = escapeHtml(countryName || cc.toUpperCase() || 'VPN');
+  if (/^[a-z]{2}$/.test(cc)) {
+    const fallback = escapeHtml(emoji || cc.toUpperCase());
+    return `<img src="https://flagcdn.com/w40/${cc}.png" srcset="https://flagcdn.com/w80/${cc}.png 2x" alt="${label} flag" class="w-4 h-3 rounded-[2px] object-cover border border-white/20 shrink-0" onerror="this.style.display='none';if(this.nextElementSibling)this.nextElementSibling.classList.remove('hidden');" /><span class="hidden text-xs leading-none">${fallback}</span>`;
+  }
+  if (emoji) {
+    return `<span class="text-xs leading-none" aria-label="${label} flag">${escapeHtml(emoji)}</span>`;
+  }
+  return '';
+}
+
 function renderVpnUi() {
   const dotEl = document.getElementById('vpn-status-dot');
+  const flagWrap = document.getElementById('vpn-flag-wrap');
   const labelEl = document.getElementById('vpn-status-label');
+  const locSep = document.getElementById('vpn-location-sep');
+  const locEl = document.getElementById('vpn-location-text');
   const ipEl = document.getElementById('vpn-ip-text');
   const timeEl = document.getElementById('vpn-time-text');
   const modalDot = document.getElementById('stremio-vpn-dot');
+  const modalFlag = document.getElementById('stremio-vpn-flag');
   const modalState = document.getElementById('stremio-vpn-state');
+  const modalProvider = document.getElementById('stremio-vpn-provider');
+  const modalCountry = document.getElementById('stremio-vpn-country');
+  const modalCity = document.getElementById('stremio-vpn-city');
   const modalIp = document.getElementById('stremio-vpn-ip');
   const modalTime = document.getElementById('stremio-vpn-time');
   if (!dotEl || !labelEl) return;
 
   if (state.vpn.status === 'checking') {
-    dotEl.className = 'w-2 h-2 rounded-full border border-neutral-400 animate-pulse';
+    dotEl.className = 'w-2 h-2 rounded-full border border-neutral-400 animate-pulse shrink-0';
+    if (flagWrap) { flagWrap.classList.add('hidden'); flagWrap.innerHTML = ''; }
     labelEl.textContent = 'VPN: Checking...';
+    if (locSep) locSep.classList.add('hidden');
+    if (locEl) { locEl.classList.add('hidden'); locEl.textContent = ''; }
     if (ipEl) ipEl.textContent = '--';
     if (timeEl) timeEl.textContent = '--';
     if (modalDot) modalDot.className = 'w-2.5 h-2.5 rounded-full border border-neutral-400 animate-pulse shrink-0';
+    if (modalFlag) { modalFlag.classList.add('hidden'); modalFlag.innerHTML = ''; }
     if (modalState) modalState.textContent = 'VPN: Checking...';
-    if (modalIp) modalIp.textContent = 'IP: --';
+    if (modalProvider) modalProvider.textContent = '--';
+    if (modalCountry) modalCountry.textContent = '--';
+    if (modalCity) modalCity.textContent = '--';
+    if (modalIp) modalIp.textContent = '--';
     if (modalTime) modalTime.textContent = 'Time: --';
     return;
   }
@@ -210,25 +242,76 @@ function renderVpnUi() {
   if (state.vpn.connected) {
     const dur = formatVpnDuration(getLiveVpnSeconds());
     const ipText = state.vpn.ip || 'IP Hidden';
-    const geo = [state.vpn.city, state.vpn.country, state.vpn.organization].filter(Boolean).join(', ');
-    dotEl.className = 'w-2 h-2 rounded-full bg-white';
-    labelEl.textContent = 'VPN: Connected';
+    const provider = state.vpn.vpnName || 'WireGuard';
+    const countryName = state.vpn.country || '';
+    const cityName = state.vpn.city || '';
+    const locationParts = [cityName, countryName].filter(Boolean);
+    const locationText = locationParts.join(', ');
+    const flagHtml = buildFlagHtml(state.vpn.countryCode, state.vpn.countryFlag, countryName);
+    const countryDisplay = countryName
+      ? (state.vpn.countryCode ? `${countryName} (${state.vpn.countryCode})` : countryName)
+      : '--';
+
+    dotEl.className = 'w-2 h-2 rounded-full bg-white shrink-0';
+    if (flagWrap) {
+      if (flagHtml) {
+        if (flagWrap.dataset.flagKey !== `${state.vpn.countryCode || ''}:${state.vpn.countryFlag || ''}`) {
+          flagWrap.innerHTML = flagHtml;
+          flagWrap.dataset.flagKey = `${state.vpn.countryCode || ''}:${state.vpn.countryFlag || ''}`;
+        }
+        flagWrap.classList.remove('hidden');
+      } else {
+        flagWrap.classList.add('hidden');
+        flagWrap.innerHTML = '';
+        flagWrap.dataset.flagKey = '';
+      }
+    }
+    labelEl.textContent = provider;
+    if (locSep) locSep.classList.toggle('hidden', !locationText);
+    if (locEl) {
+      locEl.textContent = locationText;
+      locEl.classList.toggle('hidden', !locationText);
+    }
     if (ipEl) ipEl.textContent = ipText;
     if (timeEl) timeEl.textContent = dur;
+
     if (modalDot) modalDot.className = 'w-2.5 h-2.5 rounded-full bg-white shrink-0';
-    if (modalState) modalState.textContent = 'VPN: Connected';
-    if (modalIp) modalIp.textContent = geo ? `IP: ${ipText} (${geo})` : `IP: ${ipText}`;
+    if (modalFlag) {
+      if (flagHtml) {
+        if (modalFlag.dataset.flagKey !== `${state.vpn.countryCode || ''}:${state.vpn.countryFlag || ''}`) {
+          modalFlag.innerHTML = flagHtml;
+          modalFlag.dataset.flagKey = `${state.vpn.countryCode || ''}:${state.vpn.countryFlag || ''}`;
+        }
+        modalFlag.classList.remove('hidden');
+      } else {
+        modalFlag.classList.add('hidden');
+        modalFlag.innerHTML = '';
+        modalFlag.dataset.flagKey = '';
+      }
+    }
+    if (modalState) modalState.textContent = `Connected · ${provider}`;
+    if (modalProvider) modalProvider.textContent = provider;
+    if (modalCountry) modalCountry.textContent = countryDisplay;
+    if (modalCity) modalCity.textContent = cityName || '--';
+    if (modalIp) modalIp.textContent = ipText;
     if (modalTime) modalTime.textContent = `Connected: ${dur}`;
     return;
   }
 
-  dotEl.className = 'w-2 h-2 rounded-full border border-neutral-500';
+  dotEl.className = 'w-2 h-2 rounded-full border border-neutral-500 shrink-0';
+  if (flagWrap) { flagWrap.classList.add('hidden'); flagWrap.innerHTML = ''; flagWrap.dataset.flagKey = ''; }
   labelEl.textContent = 'VPN: Disconnected';
+  if (locSep) locSep.classList.add('hidden');
+  if (locEl) { locEl.classList.add('hidden'); locEl.textContent = ''; }
   if (ipEl) ipEl.textContent = 'No IP';
   if (timeEl) timeEl.textContent = '--';
   if (modalDot) modalDot.className = 'w-2.5 h-2.5 rounded-full border border-neutral-500 shrink-0';
+  if (modalFlag) { modalFlag.classList.add('hidden'); modalFlag.innerHTML = ''; modalFlag.dataset.flagKey = ''; }
   if (modalState) modalState.textContent = 'VPN: Disconnected';
-  if (modalIp) modalIp.textContent = state.vpn.error ? `Offline (${state.vpn.error})` : 'IP: Not connected';
+  if (modalProvider) modalProvider.textContent = state.vpn.vpnName || 'Not connected';
+  if (modalCountry) modalCountry.textContent = '--';
+  if (modalCity) modalCity.textContent = '--';
+  if (modalIp) modalIp.textContent = state.vpn.error ? `Offline (${state.vpn.error})` : 'Not connected';
   if (modalTime) modalTime.textContent = 'Not connected';
 }
 
@@ -239,8 +322,12 @@ async function refreshVpnStatus(force = false) {
       connected: Boolean(v.connected),
       status: v.connected ? 'connected' : (v.status || 'disconnected'),
       ip: v.ip || null,
+      vpnName: v.vpn_name || null,
       country: v.country || null,
+      countryCode: v.country_code || null,
+      countryFlag: v.country_flag || null,
       city: v.city || null,
+      region: v.region || null,
       organization: v.organization || null,
       baseConnectedSeconds: Number(v.connected_seconds || 0),
       syncedAtMs: Date.now(),
@@ -251,8 +338,12 @@ async function refreshVpnStatus(force = false) {
       connected: false,
       status: 'disconnected',
       ip: null,
+      vpnName: null,
       country: null,
+      countryCode: null,
+      countryFlag: null,
       city: null,
+      region: null,
       organization: null,
       baseConnectedSeconds: 0,
       syncedAtMs: 0,
@@ -268,7 +359,10 @@ async function refreshWireguardInfo() {
   try {
     const info = await window.dcApi.getWireguardConfig();
     if (info && info.configured) {
-      statusEl.textContent = `Loaded: wg0.conf · ${info.endpoint || 'configured'}`;
+      const label = info.vpn_name
+        ? `${info.vpn_name}${info.source_filename ? ` (${info.source_filename})` : ''}`
+        : (info.source_filename || 'wg0.conf');
+      statusEl.textContent = `Loaded: ${label} · ${info.endpoint || 'configured'}`;
       statusEl.className = 'text-[11px] font-mono text-white truncate';
     } else {
       statusEl.textContent = 'WireGuard: Not uploaded yet';
