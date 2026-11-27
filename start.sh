@@ -24,13 +24,16 @@ if ! docker compose version >/dev/null 2>&1; then
   exit 1
 fi
 
-# 2. Generate .env with fresh random secrets if missing
+# 2. Ensure .env exists and backfill any missing/blank Docker Compose required secrets
+echo "[2/5] Reconciling .env configuration and missing secrets..."
 if [ ! -f ".env" ]; then
-  echo "[2/5] Creating .env from .env.example..."
   cp .env.example .env
-  python3 - <<'PY'
+fi
+python3 - <<'PY'
 import pathlib, secrets
-p = pathlib.Path(".env")
+
+env_path = pathlib.Path(".env")
+example_path = pathlib.Path(".env.example")
 secret_keys = {
     "MONGO_INITDB_ROOT_PASSWORD",
     "MONGO_EXPRESS_PASS",
@@ -38,22 +41,73 @@ secret_keys = {
     "ADMIN_DEFAULT_PASSWORD",
     "JDOWNLOADER_PASSWORD",
 }
-out = []
-for line in p.read_text(encoding="utf-8").splitlines():
-    if "=" in line and not line.lstrip().startswith("#"):
-        k, v = line.split("=", 1)
-        if k.strip() in secret_keys and not v.strip():
-            line = f"{k.strip()}={secrets.token_hex(24)}"
-    out.append(line)
-p.write_text("\n".join(out) + "\n", encoding="utf-8")
+default_non_secrets = {
+    "MONGO_INITDB_ROOT_USERNAME": "admin",
+    "MONGO_INITDB_DATABASE": "media_db",
+    "MONGO_EXPRESS_USER": "admin",
+    "ADMIN_USERNAME": "admin",
+}
+
+def parse_kv(lines):
+    vals = {}
+    for raw in lines:
+        s = raw.strip()
+        if "=" in s and not s.startswith("#"):
+            k, v = s.split("=", 1)
+            vals[k.strip()] = v.strip()
+    return vals
+
+example_lines = example_path.read_text(encoding="utf-8").splitlines() if example_path.is_file() else []
+example_vals = parse_kv(example_lines)
+existing_lines = env_path.read_text(encoding="utf-8").splitlines()
+existing_vals = parse_kv(existing_lines)
+
+out_lines = []
+seen = set()
+for raw in existing_lines:
+    s = raw.strip()
+    if "=" in s and not s.startswith("#"):
+        k, v = s.split("=", 1)
+        k = k.strip()
+        v = v.strip()
+        seen.add(k)
+        if not v:
+            if k in secret_keys:
+                v = secrets.token_hex(24)
+            elif k in default_non_secrets:
+                v = default_non_secrets[k]
+            elif k in example_vals and example_vals[k]:
+                v = example_vals[k]
+        out_lines.append(f"{k}={v}")
+    else:
+        out_lines.append(raw.rstrip("\r"))
+
+for k, ex_v in example_vals.items():
+    if k not in seen:
+        if k in secret_keys and not ex_v:
+            ex_v = secrets.token_hex(24)
+        elif not ex_v and k in default_non_secrets:
+            ex_v = default_non_secrets[k]
+        out_lines.append(f"{k}={ex_v}")
+        seen.add(k)
+
+for k in secret_keys:
+    if k not in seen:
+        out_lines.append(f"{k}={secrets.token_hex(24)}")
+        seen.add(k)
+
+for k, dv in default_non_secrets.items():
+    if k not in seen:
+        out_lines.append(f"{k}={dv}")
+        seen.add(k)
+
+with env_path.open("w", encoding="utf-8", newline="\n") as fh:
+    fh.write("\n".join(out_lines) + "\n")
 PY
-else
-  echo "[2/5] Existing .env found — keeping your configuration."
-fi
 
 # Read configured STORAGE_DIR / HLS_RAM_DIR safely
-STORAGE_DIR="$(grep -E '^STORAGE_DIR=' .env | tail -n1 | cut -d'=' -f2- || echo '/mnt/storage')"
-HLS_RAM_DIR="$(grep -E '^HLS_RAM_DIR=' .env | tail -n1 | cut -d'=' -f2- || echo '/mnt/hls-ram')"
+STORAGE_DIR="$(grep -E '^STORAGE_DIR=' .env 2>/dev/null | tail -n1 | cut -d'=' -f2- | tr -d '\r' || true)"
+HLS_RAM_DIR="$(grep -E '^HLS_RAM_DIR=' .env 2>/dev/null | tail -n1 | cut -d'=' -f2- | tr -d '\r' || true)"
 STORAGE_DIR="${STORAGE_DIR:-/mnt/storage}"
 HLS_RAM_DIR="${HLS_RAM_DIR:-/mnt/hls-ram}"
 
