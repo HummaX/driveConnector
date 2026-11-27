@@ -1,6 +1,8 @@
 """Async qBittorrent Web API client for VPN-isolated high-speed torrent downloads."""
 
+import json
 from pathlib import Path
+import time
 from typing import Any, Dict, List, Optional
 from urllib.parse import quote, urlparse
 
@@ -9,6 +11,25 @@ import httpx
 MEDIA_EXTENSIONS = (".mp4", ".mkv", ".webm", ".mov", ".m4v", ".avi")
 
 _LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
+
+QBIT_SPEED_PREFERENCES: Dict[str, Any] = {
+    "bittorrent_protocol": 1,  # 1 = TCP only (avoids uTP-over-WireGuard UDP throttling)
+    "announce_to_all_trackers": True,
+    "announce_to_all_tiers": True,
+    "max_connec": 1000,
+    "max_connec_per_torrent": 300,
+    "max_uploads": 50,
+    "max_uploads_per_torrent": 15,
+    "up_limit": 4 * 1024 * 1024,  # 4 MiB/s for healthy tit-for-tat unchoking
+    "dl_limit": 0,
+    "async_io_threads": 8,
+    "hashing_threads": 4,
+    "file_pool_size": 500,
+    "max_concurrent_http_announces": 100,
+    "resolve_peer_countries": False,
+    "coalesce_reads_and_writes": True,
+}
+_QBIT_TUNED_AT: Dict[str, float] = {}
 
 
 def effective_qbit_url(app_settings: Any) -> str:
@@ -61,6 +82,100 @@ async def is_qbit_available(base_url: str, timeout: float = 2.0) -> bool:
             return resp.status_code == 200 and bool(getattr(resp, "text", "").strip())
     except Exception:
         return False
+
+
+async def apply_qbit_speed_preferences(base_url: str, force: bool = False) -> bool:
+    """Apply high-throughput TCP-over-VPN libtorrent preferences via qBittorrent Web API."""
+    clean = (base_url or "").strip().rstrip("/")
+    if not clean:
+        return False
+    now = time.monotonic()
+    last = _QBIT_TUNED_AT.get(clean, 0.0)
+    if not force and last and (now - last) < 300.0:
+        return True
+    try:
+        async with httpx.AsyncClient(timeout=3.0, follow_redirects=True) as client:
+            resp = await client.post(
+                f"{clean}/api/v2/app/setPreferences",
+                data={"json": json.dumps(QBIT_SPEED_PREFERENCES)},
+            )
+            if resp.status_code == 200:
+                _QBIT_TUNED_AT[clean] = now
+                return True
+    except Exception:
+        pass
+    return False
+
+
+def select_target_file_index(files: List[Dict[str, Any]], file_idx: int = 0) -> Optional[int]:
+    """Select the target video file index in a multi-file torrent, falling back to largest non-sample."""
+    if not files:
+        return None
+
+    normalized: List[tuple[int, str, int]] = []
+    for pos, fobj in enumerate(files):
+        idx = int(fobj.get("index") if fobj.get("index") is not None else pos)
+        name = str(fobj.get("name") or "")
+        size = int(fobj.get("size") or 0)
+        normalized.append((idx, name, size))
+
+    for idx, name, _size in normalized:
+        if idx == file_idx and Path(name).suffix.lower() in MEDIA_EXTENSIONS:
+            return idx
+
+    video_entries = [entry for entry in normalized if Path(entry[1]).suffix.lower() in MEDIA_EXTENSIONS]
+    if not video_entries:
+        return None
+    non_samples = [entry for entry in video_entries if "sample" not in Path(entry[1]).name.lower()]
+    pool = non_samples or video_entries
+    pool.sort(key=lambda item: item[2], reverse=True)
+    return pool[0][0]
+
+
+async def set_torrent_file_priority(
+    base_url: str,
+    infohash: str,
+    file_ids: List[int],
+    priority: int,
+) -> bool:
+    """Set qBittorrent file priority (0=skip, 7=maximum) for one or more file indices."""
+    clean = (base_url or "").strip().rstrip("/")
+    if not clean or not file_ids:
+        return True
+    try:
+        async with httpx.AsyncClient(timeout=5.0, follow_redirects=True) as client:
+            resp = await client.post(
+                f"{clean}/api/v2/torrents/filePrio",
+                data={
+                    "hash": infohash.strip().lower(),
+                    "id": "|".join(str(i) for i in file_ids),
+                    "priority": str(int(priority)),
+                },
+            )
+            return resp.status_code == 200
+    except Exception:
+        return False
+
+
+async def prioritize_single_video_file(base_url: str, infohash: str, file_idx: int = 0) -> bool:
+    """Skip non-target files in multi-file torrents so only the selected video downloads."""
+    files = await get_torrent_files(base_url, infohash)
+    if not files:
+        return False
+    if len(files) <= 1:
+        return True
+    target = select_target_file_index(files, file_idx)
+    if target is None:
+        return True
+    all_ids = [
+        int(f.get("index") if f.get("index") is not None else pos)
+        for pos, f in enumerate(files)
+    ]
+    skip_ids = [idx for idx in all_ids if idx != target]
+    if skip_ids:
+        await set_torrent_file_priority(base_url, infohash, skip_ids, 0)
+    await set_torrent_file_priority(base_url, infohash, [target], 7)
+    return True
 
 
 async def add_magnet(

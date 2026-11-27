@@ -34,6 +34,7 @@ try:
     from backend.metadata import validate_storage_path, validate_video_id
     from backend.qbittorrent import (
         add_magnet,
+        apply_qbit_speed_preferences,
         build_magnet_uri,
         delete_torrent,
         effective_qbit_url,
@@ -42,6 +43,7 @@ try:
         is_qbit_available,
         normalize_qbit_transfer,
         pause_torrent,
+        prioritize_single_video_file,
         resolve_downloaded_video_file,
         resume_torrent,
     )
@@ -61,6 +63,7 @@ except ImportError:
     from metadata import validate_storage_path, validate_video_id
     from qbittorrent import (
         add_magnet,
+        apply_qbit_speed_preferences,
         build_magnet_uri,
         delete_torrent,
         effective_qbit_url,
@@ -69,6 +72,7 @@ except ImportError:
         is_qbit_available,
         normalize_qbit_transfer,
         pause_torrent,
+        prioritize_single_video_file,
         resolve_downloaded_video_file,
         resume_torrent,
     )
@@ -816,8 +820,22 @@ DEFAULT_PUBLIC_TRACKERS = (
     "udp://explodie.org:6969/announce",
     "udp://p4p.arenabg.com:1337/announce",
     "udp://tracker.bittor.pw:1337/announce",
+    "udp://tracker.therarbg.to:6969/announce",
+    "udp://tracker-udp.gbitt.info:80/announce",
+    "udp://opentracker.io:6969/announce",
+    "udp://tracker.dump.cl:6969/announce",
+    "udp://tracker.fnix.net:6969/announce",
+    "udp://tracker.qu.ax:6969/announce",
+    "udp://tracker.0x7c0.com:6969/announce",
+    "udp://bt.ktrackers.com:6666/announce",
+    "udp://isk.richardsw.club:6969/announce",
+    "udp://retracker01-msk-virt.corbina.net:80/announce",
+    "udp://www.torrent.eu.org:451/announce",
     "http://tracker.opentrackr.org:1337/announce",
     "http://tracker.gbitt.info:80/announce",
+    "http://tracker.dler.org:6969/announce",
+    "https://tracker.tamersunion.org:443/announce",
+    "https://tracker.gbitt.info:443/announce",
 )
 
 STREMIO_ULTRA_FAST_SETTINGS: Dict[str, Any] = {
@@ -982,6 +1000,7 @@ def _spawn_qbit_watcher(
         job_dir = app_settings.videos_dir / video_id
         try:
             stalled_missing = 0
+            prio_applied = False
             while True:
                 if transfers.get(video_id, {}).get("status") == "CANCELLED":
                     return
@@ -994,6 +1013,8 @@ def _spawn_qbit_watcher(
                     continue
                 stalled_missing = 0
                 norm = normalize_qbit_transfer(infos[0])
+                if not prio_applied and not norm["is_complete"] and not norm["is_error"]:
+                    prio_applied = await prioritize_single_video_file(qbit_url, infohash, file_idx)
                 transfers[video_id].update({
                     "downloaded_bytes": norm["downloaded_bytes"],
                     "total_bytes": norm["total_bytes"] or int(transfers[video_id].get("total_bytes") or 0),
@@ -1299,6 +1320,7 @@ async def download_stremio_stream(
         save_root = (getattr(app_settings, "QBITTORRENT_DOWNLOAD_DIR", "") or "/downloads").rstrip("/")
         qbit_save_path = f"{save_root}/{video_id}"
         (app_settings.videos_dir / video_id).mkdir(parents=True, exist_ok=True)
+        await apply_qbit_speed_preferences(qbit_url)
         added = await add_magnet(
             qbit_url,
             source_url,

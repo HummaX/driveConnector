@@ -1693,6 +1693,87 @@ class StremioHLSRouteTests(unittest.TestCase):
                 # Cancel cleanly so background task exits before tmp cleanup
                 client.delete(f"/api/media/transfers/{vid_rec}")
 
+    def test_qbittorrent_speed_preferences_file_priority_and_trackers(self):
+        import json
+
+        from backend.qbittorrent import (
+            QBIT_SPEED_PREFERENCES,
+            _QBIT_TUNED_AT,
+            apply_qbit_speed_preferences,
+            prioritize_single_video_file,
+            select_target_file_index,
+        )
+        from backend.routes.stremio import DEFAULT_PUBLIC_TRACKERS
+
+        _QBIT_TUNED_AT.clear()
+        self.assertGreaterEqual(len(DEFAULT_PUBLIC_TRACKERS), 24)
+
+        start_sh = (Path(__file__).resolve().parents[1] / "start.sh").read_text(encoding="utf-8")
+        self.assertIn(r'Session\BTProtocol", "TCP"', start_sh)
+        self.assertIn(r'Session\AnnounceToAllTrackers", "true"', start_sh)
+        self.assertIn(r'Session\AnnounceToAllTiers", "true"', start_sh)
+
+        # Multi-file season pack selection + fallback to largest non-sample video
+        pack_files = [
+            {"index": 0, "name": "Show.S01/sample.mkv", "size": 50_000_000},
+            {"index": 1, "name": "Show.S01/Show.S01E01.1080p.mkv", "size": 1_500_000_000},
+            {"index": 2, "name": "Show.S01/Show.S01E02.1080p.mkv", "size": 1_600_000_000},
+            {"index": 3, "name": "Show.S01/readme.nfo", "size": 1200},
+        ]
+        self.assertEqual(select_target_file_index(pack_files, file_idx=2), 2)
+        self.assertEqual(select_target_file_index(pack_files, file_idx=3), 2)
+
+        post_calls = []
+
+        class _Resp:
+            def __init__(self, code=200, data=None):
+                self.status_code = code
+                self._data = data
+
+            def json(self):
+                return self._data
+
+        class _Client:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            async def post(self, url, data=None):
+                post_calls.append((url, data))
+                return _Resp(200)
+
+            async def get(self, url, params=None):
+                return _Resp(200, pack_files)
+
+        async def _run():
+            ok_pref = await apply_qbit_speed_preferences("http://gluetun:8080", force=True)
+            ok_prio = await prioritize_single_video_file("http://gluetun:8080", "a" * 40, file_idx=2)
+            return ok_pref, ok_prio
+
+        with patch("backend.qbittorrent.httpx.AsyncClient", _Client):
+            ok_pref, ok_prio = asyncio.run(_run())
+
+        self.assertTrue(ok_pref)
+        self.assertTrue(ok_prio)
+        pref_call = next((d for u, d in post_calls if u.endswith("/api/v2/app/setPreferences")), None)
+        self.assertIsNotNone(pref_call)
+        parsed_pref = json.loads(pref_call["json"])
+        self.assertEqual(parsed_pref["bittorrent_protocol"], 1)
+        self.assertTrue(parsed_pref["announce_to_all_trackers"])
+        self.assertTrue(parsed_pref["announce_to_all_tiers"])
+        self.assertEqual(parsed_pref["max_connec"], QBIT_SPEED_PREFERENCES["max_connec"])
+        self.assertEqual(parsed_pref["up_limit"], 4 * 1024 * 1024)
+
+        prio_calls = [d for u, d in post_calls if u.endswith("/api/v2/torrents/filePrio")]
+        self.assertEqual(len(prio_calls), 2)
+        self.assertEqual(prio_calls[0], {"hash": "a" * 40, "id": "0|1|3", "priority": "0"})
+        self.assertEqual(prio_calls[1], {"hash": "a" * 40, "id": "2", "priority": "7"})
+
 
 if __name__ == "__main__":
     unittest.main()
