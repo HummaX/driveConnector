@@ -47,6 +47,7 @@ default_non_secrets = {
     "MONGO_EXPRESS_USER": "admin",
     "ADMIN_USERNAME": "admin",
 }
+path_keys = {"STORAGE_DIR", "HLS_RAM_DIR", "SPRITES_DIR"}
 
 def parse_kv(lines):
     vals = {}
@@ -78,6 +79,8 @@ for raw in existing_lines:
                 v = default_non_secrets[k]
             elif k in example_vals and example_vals[k]:
                 v = example_vals[k]
+        if k in path_keys and v and not v.startswith("/"):
+            v = str((pathlib.Path.cwd() / v).resolve())
         out_lines.append(f"{k}={v}")
     else:
         out_lines.append(raw.rstrip("\r"))
@@ -88,6 +91,8 @@ for k, ex_v in example_vals.items():
             ex_v = secrets.token_hex(24)
         elif not ex_v and k in default_non_secrets:
             ex_v = default_non_secrets[k]
+        if k in path_keys and ex_v and not ex_v.startswith("/"):
+            ex_v = str((pathlib.Path.cwd() / ex_v).resolve())
         out_lines.append(f"{k}={ex_v}")
         seen.add(k)
 

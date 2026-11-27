@@ -84,6 +84,7 @@ class DockerComposeVpnTests(unittest.TestCase):
         self.assertIn("JDOWNLOADER_PASSWORD", start_sh)
         self.assertIn("MONGO_INITDB_ROOT_USERNAME", start_sh)
         self.assertIn("for k, ex_v in example_vals.items():", start_sh)
+        self.assertIn("path_keys = {\"STORAGE_DIR\", \"HLS_RAM_DIR\", \"SPRITES_DIR\"}", start_sh)
         self.assertIn("chown -R 10001:10001", start_sh)
         compose_text = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
         self.assertIn("./backend:/app/backend:ro", compose_text)
