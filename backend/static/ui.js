@@ -601,7 +601,7 @@ function buildSpotlightSlides(catalogMovies = [], catalogSeries = []) {
       title: formatDisplayTitle(v.title),
       posterUrl: v.poster_url || null,
       genres: resTag ? [resTag] : [],
-      metaText: `${v.status || 'READY'} • ${formatBytes(v.file_size_bytes)}${resTag ? ` • ${resTag}` : ''}`,
+      metaText: `${statusBadge(v.status).text} • ${formatBytes(v.file_size_bytes)}${resTag ? ` • ${resTag}` : ''}`,
       overview: v.folder_path ? `Folder: ${v.folder_path}` : 'Instant progressive range streaming from your media library.',
     });
   });
@@ -806,14 +806,14 @@ function selectFolder(folderPath) {
 
 function statusBadge(status) {
   const map = {
-    LOCAL_READY: { text: 'LOCAL', cls: 'bg-white/15 text-white border-white/30' },
-    READY: { text: 'LOCAL', cls: 'bg-white/15 text-white border-white/30' },
-    REMOTE_ONLY: { text: 'CLOUD', cls: 'bg-white/5 text-neutral-200 border-white/20' },
-    DOWNLOADING: { text: 'DOWNLOADING', cls: 'bg-white/10 text-neutral-200 border-white/25' },
-    PROCESSING: { text: 'PROCESSING', cls: 'bg-white/10 text-neutral-200 border-white/25' },
-    FAILED: { text: 'FAILED', cls: 'bg-white/5 text-neutral-400 border-white/25' },
+    LOCAL_READY: { text: 'LOCAL', cls: 'bg-black/80 text-white border-white/25' },
+    READY: { text: 'LOCAL', cls: 'bg-black/80 text-white border-white/25' },
+    REMOTE_ONLY: { text: 'CLOUD', cls: 'bg-black/75 text-neutral-100 border-white/20' },
+    DOWNLOADING: { text: 'DOWNLOADING', cls: 'bg-black/75 text-neutral-200 border-white/25' },
+    PROCESSING: { text: 'PROCESSING', cls: 'bg-black/75 text-neutral-200 border-white/25' },
+    FAILED: { text: 'FAILED', cls: 'bg-black/85 text-neutral-300 border-white/25' },
   };
-  return map[status] || { text: status || 'MEDIA', cls: 'bg-white/10 text-neutral-300 border-white/15' };
+  return map[status] || { text: status || 'MEDIA', cls: 'bg-black/75 text-neutral-200 border-white/20' };
 }
 
 function renderLibrary() {
@@ -2926,6 +2926,7 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('mob-library-btn').addEventListener('click', () => window.scrollTo({ top: 0, behavior: 'smooth' }));
   document.getElementById('mob-upload-btn').addEventListener('click', () => document.getElementById('upload-file-input').click());
   document.getElementById('mob-url-btn').addEventListener('click', () => document.getElementById('url-modal').classList.remove('hidden'));
+  document.getElementById('mob-scan-btn').addEventListener('click', runLocalScan);
   document.getElementById('mob-sync-btn').addEventListener('click', openSyncModal);
   document.getElementById('mob-transfers-btn').addEventListener('click', openTransfersDrawer);
 

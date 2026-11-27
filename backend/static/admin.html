@@ -176,10 +176,10 @@
 
   <!-- Sticky Admin Navbar -->
   <header class="sticky top-0 z-40 border-b border-white/10 bg-[#09090b]/90 backdrop-blur-xl">
-    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3 flex flex-wrap items-center justify-between gap-3">
-      <div class="flex items-center gap-3">
-        <a href="/" class="group flex items-center gap-3 focus:outline-none">
-          <div class="w-9 h-9 rounded-xl bg-white/5 border border-white/15 flex items-center justify-center shadow-lg transition-transform duration-300 group-hover:scale-105">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3 flex flex-nowrap items-center justify-between gap-2">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <a href="/" class="group flex items-center gap-2.5 focus:outline-none min-w-0">
+          <div class="w-9 h-9 rounded-xl bg-white/5 border border-white/15 flex items-center justify-center shadow-lg transition-transform duration-300 group-hover:scale-105 shrink-0">
             <svg viewBox="0 0 64 64" class="w-6 h-6 text-white" fill="none" aria-hidden="true">
               <circle cx="32" cy="32" r="22" stroke="currentColor" stroke-opacity="0.22" stroke-width="2.5" />
               <path d="M16.5 18.5A22 22 0 0 1 46.5 16" stroke="currentColor" stroke-opacity="0.7" stroke-width="2.75" stroke-linecap="round" />
@@ -187,26 +187,26 @@
               <circle cx="19.5" cy="32" r="2.6" fill="currentColor" />
             </svg>
           </div>
-          <div>
-            <div class="flex items-center gap-2">
-              <span class="text-base font-bold tracking-tight text-white">driveConnector</span>
-              <span class="text-[10px] font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded-md bg-white/10 text-accent border border-white/15 font-mono">Admin</span>
+          <div class="min-w-0">
+            <div class="flex items-center gap-1.5">
+              <span class="text-sm sm:text-base font-bold tracking-tight text-white truncate">driveConnector</span>
+              <span class="text-[10px] font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded-md bg-white/10 text-accent border border-white/15 font-mono shrink-0">Admin</span>
             </div>
             <p class="text-[11px] text-neutral-400 hidden sm:block">Server Telemetry, VPN &amp; Operations</p>
           </div>
         </a>
       </div>
 
-      <div class="flex items-center gap-2">
-        <a id="admin-back-cinema-link" href="/" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-white/5 hover:bg-white/10 text-neutral-200 border border-white/10 transition">
+      <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
+        <a id="admin-back-cinema-link" href="/" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-xl text-xs font-semibold bg-white/5 hover:bg-white/10 text-neutral-200 border border-white/10 transition">
           <i data-lucide="arrow-left" class="w-3.5 h-3.5"></i>
           <span>Cinema</span>
         </a>
-        <button id="admin-refresh-all-btn" type="button" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium bg-white/5 hover:bg-white/10 text-neutral-200 border border-white/10 transition">
+        <button id="admin-refresh-all-btn" type="button" aria-label="Refresh telemetry" title="Refresh telemetry" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-xl text-xs font-medium bg-white/5 hover:bg-white/10 text-neutral-200 border border-white/10 transition">
           <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
           <span class="hidden sm:inline">Refresh</span>
         </button>
-        <button id="theme-toggle-btn" type="button" aria-label="Toggle dark or light mode" class="inline-flex items-center gap-1.5 bg-white/5 hover:bg-white/10 border border-white/10 rounded-xl px-3 py-2 text-xs text-neutral-200 transition">
+        <button id="theme-toggle-btn" type="button" aria-label="Toggle dark or light mode" class="inline-flex items-center gap-1.5 bg-white/5 hover:bg-white/10 border border-white/10 rounded-xl px-2.5 py-1.5 sm:px-3 sm:py-2 text-xs text-neutral-200 transition">
           <i id="theme-toggle-icon" data-lucide="sun" class="w-3.5 h-3.5"></i>
           <span id="theme-toggle-label">Light</span>
         </button>
@@ -230,7 +230,7 @@
           <span id="admin-uptime-text">Uptime: --</span>
           <span id="admin-media-count">0 items</span>
         </div>
-        <p id="admin-version-text" class="text-[10px] font-mono text-neutral-500 truncate">v2.1.0</p>
+        <p id="admin-version-text" class="text-[10px] font-mono text-neutral-500 leading-relaxed break-words">v2.1.0</p>
       </section>
 
       <section class="rounded-2xl bg-white/[0.03] border border-white/10 p-4 space-y-2.5">
@@ -315,7 +315,7 @@
         <div class="flex flex-wrap items-center justify-between gap-3 p-3 rounded-xl bg-black/30 border border-white/10">
           <div class="min-w-0 flex-1">
             <p class="text-xs font-medium text-neutral-200">WireGuard Config (<span class="font-mono">wg0.conf</span>)</p>
-            <p id="admin-wg-config-status" class="text-[11px] font-mono text-neutral-400 truncate">WireGuard: Checking...</p>
+            <p id="admin-wg-config-status" class="text-[11px] font-mono text-neutral-400 leading-relaxed break-all">WireGuard: Checking...</p>
           </div>
           <div class="shrink-0">
             <input id="admin-wg-file-input" type="file" accept=".conf,.wireguard,.txt" class="hidden" />

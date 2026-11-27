@@ -221,8 +221,14 @@ async function refreshAdminHealth() {
       document.getElementById('admin-ram-value').textContent = `${h.system.ram_used_gb || 0} / ${h.system.ram_total_gb || 0} GB`;
       document.getElementById('admin-ram-bar').style.width = `${Math.min(100, Math.max(0, ramPct))}%`;
       const b = h.system.budget || {};
-      document.getElementById('admin-cpu-budget').textContent = `Worker threads: ${b.processing_cpu_threads || '--'} (${Math.round((b.processing_ratio || 0.9) * 100)}% processing)`;
-      document.getElementById('admin-ram-budget').textContent = `RAM cap: ${b.processing_ram_limit_gb || '--'} GB processing · ${b.ui_ram_limit_gb || '--'} GB UI`;
+      const cpuThreads = b.cpu_threads ?? b.processing_cpu_threads ?? '--';
+      const procPct = Math.round((b.processing_ratio ?? 0.9) * 100);
+      document.getElementById('admin-cpu-budget').textContent = `Worker threads: ${cpuThreads} (${procPct}% processing)`;
+      const ramCap = b.ram_limit_gb ?? b.processing_ram_limit_gb;
+      const ramReserve = (ramCap !== undefined && h.system.ram_total_gb)
+        ? Math.max(0, Number(h.system.ram_total_gb) - Number(ramCap)).toFixed(1)
+        : (b.ui_ram_limit_gb ?? '--');
+      document.getElementById('admin-ram-budget').textContent = `Cap: ${ramCap ?? '--'} GB processing · ${ramReserve} GB reserve`;
     }
 
     if (h.storage && h.storage.total_bytes > 0) {
@@ -250,7 +256,7 @@ async function refreshAdminStorage() {
     const dbLabel = backend === 'mongodb' ? 'Catalog DB (MongoDB)' : 'SQLite Catalog DB';
     const dbValue = (backend === 'mongodb' && Number(s.db_bytes || 0) === 0) ? 'Atlas / External' : formatBytes(s.db_bytes);
     listEl.innerHTML = `
-      <div class="flex justify-between"><span><span class="inline-block w-2 h-2 rounded-full bg-white mr-1.5"></span>Videos Folder:</span><span>${formatBytes(s.videos_bytes)}</span></div>
+      <div class="flex justify-between"><span><span class="inline-block w-2 h-2 rounded-full bg-accent-fill mr-1.5"></span>Videos Folder:</span><span>${formatBytes(s.videos_bytes)}</span></div>
       <div class="flex justify-between"><span><span class="inline-block w-2 h-2 rounded-full bg-neutral-400 mr-1.5"></span>Posters &amp; Sprites:</span><span>${formatBytes(s.metadata_bytes)}</span></div>
       <div class="flex justify-between"><span><span class="inline-block w-2 h-2 rounded-full bg-neutral-600 mr-1.5"></span>${escapeHtml(dbLabel)}:</span><span>${escapeHtml(dbValue)}</span></div>
       <div class="flex justify-between text-neutral-300"><span>Cached Drive Videos (${Number(s.cloud_cached_count || 0)}):</span><span>${formatBytes(s.cloud_cached_bytes)}</span></div>

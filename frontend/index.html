@@ -329,9 +329,9 @@
   <header class="sticky top-0 z-40 border-b border-white/10 bg-[#09090b]/85 backdrop-blur-xl">
     <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
       <!-- Main Navbar -->
-      <div class="py-3 flex flex-wrap items-center justify-between gap-3">
-        <a href="/" class="group flex items-center gap-3 focus:outline-none">
-          <div class="w-9 h-9 rounded-xl bg-white/5 border border-white/15 flex items-center justify-center shadow-lg transition-transform duration-300 group-hover:scale-105">
+      <div class="py-3 flex flex-nowrap items-center justify-between gap-2">
+        <a href="/" class="group flex items-center gap-2.5 focus:outline-none min-w-0">
+          <div class="w-9 h-9 rounded-xl bg-white/5 border border-white/15 flex items-center justify-center shadow-lg transition-transform duration-300 group-hover:scale-105 shrink-0">
             <svg viewBox="0 0 64 64" class="w-6 h-6 text-white transition-transform duration-300 group-hover:scale-105" fill="none" aria-hidden="true">
               <circle cx="32" cy="32" r="22" stroke="currentColor" stroke-opacity="0.22" stroke-width="2.5" />
               <path d="M16.5 18.5A22 22 0 0 1 46.5 16" stroke="currentColor" stroke-opacity="0.7" stroke-width="2.75" stroke-linecap="round" />
@@ -339,17 +339,17 @@
               <circle cx="19.5" cy="32" r="2.6" fill="currentColor" />
             </svg>
           </div>
-          <div>
-            <div class="flex items-center gap-2">
-              <span class="text-base font-bold tracking-tight text-white">driveConnector</span>
-              <span class="text-[10px] font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded-md bg-white/10 text-accent border border-white/10">Cinema</span>
+          <div class="min-w-0">
+            <div class="flex items-center gap-1.5">
+              <span class="text-sm sm:text-base font-bold tracking-tight text-white truncate">driveConnector</span>
+              <span class="text-[10px] font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded-md bg-white/10 text-accent border border-white/10 shrink-0">Cinema</span>
             </div>
             <p class="text-[11px] text-neutral-400 hidden sm:block">Cloud &amp; Local Range Streamer</p>
           </div>
         </a>
 
         <!-- Quick Actions -->
-        <div class="flex items-center gap-1.5">
+        <div class="flex items-center gap-1.5 shrink-0">
           <button id="open-sync-btn" type="button" class="hidden sm:inline-flex btn-accent items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold transition shadow-lg">
             <i data-lucide="cloud" class="w-3.5 h-3.5"></i>
             <span>Drive Sync</span>
@@ -360,23 +360,23 @@
           </button>
           <button id="open-url-btn" type="button" aria-label="Add video or torrent URL" title="Add Video URL or Magnet / Torrent" class="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl text-xs font-medium bg-white/5 hover:bg-white/10 text-slate-200 border border-white/10 transition">
             <i data-lucide="link" class="w-3.5 h-3.5"></i>
-            <span class="hidden lg:inline">Add URL</span>
+            <span class="hidden md:inline">Add URL</span>
           </button>
           <button id="scan-local-btn" type="button" aria-label="Scan local storage" title="Scan Local Folder" class="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl text-xs font-medium bg-white/5 hover:bg-white/10 text-slate-200 border border-white/10 transition">
             <i data-lucide="folder-search" class="w-3.5 h-3.5"></i>
-            <span class="hidden lg:inline">Scan</span>
+            <span class="hidden md:inline">Scan</span>
           </button>
           <button id="open-transfers-btn" type="button" aria-label="Open active transfers" title="Active Transfers" class="hidden sm:inline-flex relative items-center gap-1.5 px-2.5 py-2 rounded-xl text-xs font-medium bg-white/5 hover:bg-white/10 text-slate-200 border border-white/10 transition">
             <i data-lucide="activity" class="w-3.5 h-3.5"></i>
             <span id="transfers-badge" class="hidden px-1.5 py-0.5 text-[10px] font-bold rounded-full bg-white text-black">0</span>
           </button>
-          <button id="theme-toggle-btn" type="button" aria-label="Toggle dark or light mode" class="inline-flex items-center gap-1.5 bg-white/5 hover:bg-white/10 border border-white/10 rounded-xl px-2.5 py-2 text-xs text-neutral-200 transition">
+          <button id="theme-toggle-btn" type="button" aria-label="Toggle dark or light mode" class="inline-flex items-center gap-1.5 bg-white/5 hover:bg-white/10 border border-white/10 rounded-xl px-2 py-1.5 sm:px-2.5 sm:py-2 text-xs text-neutral-200 transition">
             <i id="theme-toggle-icon" data-lucide="sun" class="w-3.5 h-3.5"></i>
             <span id="theme-toggle-label">Light</span>
           </button>
-          <a id="admin-nav-link" href="/admin" title="Server Stats &amp; Admin" class="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl text-xs font-medium bg-white/5 hover:bg-white/10 text-neutral-200 border border-white/10 transition">
+          <a id="admin-nav-link" href="/admin" title="Server Stats &amp; Admin" class="inline-flex items-center gap-1.5 px-2 py-1.5 sm:px-2.5 sm:py-2 rounded-xl text-xs font-medium bg-white/5 hover:bg-white/10 text-neutral-200 border border-white/10 transition">
             <i data-lucide="sliders-horizontal" class="w-3.5 h-3.5"></i>
-            <span class="hidden md:inline">Admin</span>
+            <span class="hidden sm:inline">Admin</span>
           </a>
         </div>
       </div>
@@ -417,7 +417,7 @@
         </div>
         <div class="flex md:flex-col items-end justify-between gap-4 shrink-0">
           <div id="hero-poster-wrap" class="hidden md:block w-28 aspect-[2/3] rounded-xl overflow-hidden border border-white/20 shadow-2xl bg-neutral-900">
-            <img id="hero-poster-img" src="" alt="" class="w-full h-full object-cover" />
+            <img id="hero-poster-img" alt="" class="w-full h-full object-cover" />
           </div>
           <div class="flex items-center gap-2">
             <span id="hero-slide-counter" class="text-[11px] font-mono text-neutral-300 mr-1">1 / 1</span>
@@ -618,7 +618,7 @@
       </div>
       <div class="p-5 space-y-4">
         <div class="flex gap-4">
-          <img id="detail-dialog-poster" src="" alt="" class="w-24 aspect-[2/3] rounded-xl object-cover border border-white/15 bg-neutral-900 shrink-0" />
+          <img id="detail-dialog-poster" alt="" class="w-24 aspect-[2/3] rounded-xl object-cover border border-white/15 bg-neutral-900 shrink-0" />
           <div class="space-y-2 min-w-0">
             <span id="detail-dialog-type" class="inline-block px-2 py-0.5 rounded bg-white/10 border border-white/15 text-[10px] font-mono uppercase text-white">MOVIE</span>
             <p id="detail-dialog-meta" class="text-xs font-mono text-neutral-300"></p>
@@ -1078,10 +1078,11 @@
   </aside>
 
   <!-- Mobile Bottom Bar -->
-  <nav id="mobile-bottom-nav" class="sm:hidden fixed bottom-0 inset-x-0 z-40 bg-[#07090f]/95 backdrop-blur-xl border-t border-white/10 px-2 py-2 grid grid-cols-5 gap-1 text-[10px] text-slate-300">
+  <nav id="mobile-bottom-nav" class="sm:hidden fixed bottom-0 inset-x-0 z-40 bg-[#07090f]/95 backdrop-blur-xl border-t border-white/10 px-2 py-2 grid grid-cols-6 gap-1 text-[10px] text-slate-300">
     <button id="mob-library-btn" type="button" class="flex flex-col items-center gap-0.5"><i data-lucide="film" class="w-4 h-4"></i><span>Library</span></button>
     <button id="mob-upload-btn" type="button" class="flex flex-col items-center gap-0.5"><i data-lucide="upload" class="w-4 h-4"></i><span>Upload</span></button>
     <button id="mob-url-btn" type="button" class="flex flex-col items-center gap-0.5"><i data-lucide="link" class="w-4 h-4"></i><span>URL</span></button>
+    <button id="mob-scan-btn" type="button" class="flex flex-col items-center gap-0.5"><i data-lucide="folder-search" class="w-4 h-4"></i><span>Scan</span></button>
     <button id="mob-sync-btn" type="button" class="flex flex-col items-center gap-0.5"><i data-lucide="cloud" class="w-4 h-4"></i><span>Drive</span></button>
     <button id="mob-transfers-btn" type="button" class="flex flex-col items-center gap-0.5"><i data-lucide="activity" class="w-4 h-4"></i><span>Transfers</span></button>
   </nav>
