@@ -1600,12 +1600,21 @@ async function openHlsPlayer({ infohash, fileIdx = 0, videoId = null, title = nu
   await resetActiveStreamState(true);
 
   const label = title || (infohash ? `Stremio · ${infohash.slice(0, 10)}` : 'HLS Stream');
+  const activeTr = !infohash && videoId
+    ? [...state.localTransfers, ...lastServerTransfers].find((t) => t.video_id === videoId)
+    : null;
+  const isLiveDownloading = Boolean(activeTr && activeTr.status === 'DOWNLOADING');
+
+  document.getElementById('torrent-launch-modal')?.classList.add('hidden');
+  state.focusedTransferId = null;
+
   state.activeVideo = {
     video_id: videoId || `${infohash || 'hls'}_${fileIdx}`,
     title: label,
-    source: infohash ? 'STREMIO_VPN' : 'LOCAL_HLS',
-    status: 'HLS_RAM',
-    file_size_bytes: 0,
+    source: (infohash || isLiveDownloading) ? 'STREMIO_VPN' : 'LOCAL_HLS',
+    status: isLiveDownloading ? 'DOWNLOADING' : 'HLS_RAM',
+    file_size_bytes: Number((activeTr && activeTr.total_bytes) || 0),
+    poster_url: (activeTr && activeTr.poster_url) || null,
     audio_tracks: [],
     subtitle_tracks: [],
   };
@@ -1616,7 +1625,9 @@ async function openHlsPlayer({ infohash, fileIdx = 0, videoId = null, title = nu
   document.getElementById('player-probe-btn').classList.add('hidden');
   document.getElementById('player-title').textContent = formatDisplayTitle(label);
   document.getElementById('player-title').title = label;
-  document.getElementById('player-meta').textContent = 'VPN RAM HLS (5s fMP4 • -c:v copy)';
+  document.getElementById('player-meta').textContent = isLiveDownloading
+    ? 'Live Torrent Stream (Downloading · RAM HLS)'
+    : 'VPN RAM HLS (5s fMP4 • -c:v copy)';
 
   const vid = document.getElementById('cinema-video');
   activateCompanionAudio(-1);
@@ -1653,7 +1664,9 @@ async function openHlsPlayer({ infohash, fileIdx = 0, videoId = null, title = nu
       vid.play().catch(() => {});
     };
     attachHlsSource(vid, res.playlist_url);
-    startSpritePolling(res.media_key);
+    if (!isLiveDownloading && res.media_key) {
+      startSpritePolling(res.media_key);
+    }
     clearInterval(state.statsTimer);
     state.statsTimer = setInterval(updateStatsNerds, 1000);
   } catch (err) {
@@ -1974,8 +1987,13 @@ function renderFocusedTorrentModal() {
   const btns = [];
   const safeId = escapeHtml(t.video_id);
   const canPlay = t.status === 'LOCAL_READY' && t.video_id && !String(t.video_id).startsWith('stremio:');
+  const canWatchLive = t.status === 'DOWNLOADING' && t.engine === 'qbittorrent' && Boolean(t.stream_ready);
   if (canPlay) {
     btns.push(`<button type="button" onclick="closeTorrentLaunchModal();openPlayer('${safeId}')" class="btn-accent flex-1 py-2 rounded-xl text-xs font-bold">Play Now</button>`);
+  } else if (canWatchLive) {
+    btns.push(`<button type="button" onclick="watchLiveTorrentTransfer('${safeId}')" class="btn-accent flex-1 py-2 rounded-xl text-xs font-bold">Watch Now (Live)</button>`);
+  } else if (t.status === 'DOWNLOADING' && t.engine === 'qbittorrent') {
+    btns.push(`<span class="px-2.5 py-2 rounded-xl text-[10px] font-mono bg-white/5 text-neutral-400 border border-white/10">Buffering header for live play...</span>`);
   }
   if (t.engine === 'qbittorrent' && t.status === 'DOWNLOADING') {
     btns.push(`<button type="button" onclick="pauseTransferById('${safeId}')" class="flex-1 py-2 rounded-xl text-xs font-mono bg-white/10 hover:bg-white/15 text-neutral-200 border border-white/15">Pause</button>`);
@@ -2020,6 +2038,7 @@ function renderTransfersCombined() {
     const stageText = readyEta || t.stage || (t.status === 'PROCESSING' ? 'FFmpeg processing...' : t.status);
     const pillCls = t.status === 'LOCAL_READY' ? 'bg-white/20 text-white' : (t.status === 'FAILED' ? 'bg-white/5 text-neutral-300 border border-white/20' : 'bg-white/10 text-neutral-200');
     const canPlayNow = t.status === 'LOCAL_READY' && t.video_id && !String(t.video_id).startsWith('stremio:');
+    const canWatchLive = t.status === 'DOWNLOADING' && t.engine === 'qbittorrent' && Boolean(t.stream_ready);
     const engineBadge = t.engine ? `<span class="text-[9px] font-mono px-1 py-0.5 rounded bg-white/5 text-neutral-400 border border-white/10 shrink-0">${escapeHtml(t.engine === 'qbittorrent' ? 'qBit' : t.engine)}</span>` : '';
     const isServerTorrent = t.source === 'STREMIO_VPN' && t.video_id && !String(t.video_id).startsWith('upload-');
 
@@ -2054,6 +2073,7 @@ function renderTransfersCombined() {
         </div>
         ${(speedText || etaText) ? `<div class="flex items-center justify-between text-[9px] font-mono text-neutral-400"><span>${Number(t.percentage || 0).toFixed(1)}%${Number(t.peers || 0) > 0 ? ` · ${Number(t.peers)}p` : ''}</span><span>${escapeHtml(etaText)}</span></div>` : ''}
         ${canPlayNow ? `<button type="button" onclick="openPlayer('${escapeHtml(t.video_id)}')" class="btn-accent w-full py-1.5 rounded-lg text-[11px] font-semibold">Play Now</button>` : ''}
+        ${!canPlayNow && canWatchLive ? `<button type="button" onclick="watchLiveTorrentTransfer('${escapeHtml(t.video_id)}')" class="btn-accent w-full py-1.5 rounded-lg text-[11px] font-semibold">Watch Now (Live)</button>` : ''}
         ${ctrlBtns.length > 0 ? `<div class="flex items-center gap-1.5 pt-0.5">${ctrlBtns.join('')}</div>` : ''}
         ${t.error ? `<p class="text-[10px] text-neutral-300 truncate" title="${escapeHtml(t.error)}">${escapeHtml(t.error)}</p>` : ''}
       </div>
@@ -2186,6 +2206,16 @@ function closeTorrentLaunchModal() {
 function minimizeTorrentLaunchModal() {
   closeTorrentLaunchModal();
   openTransfersDrawer();
+}
+
+async function watchLiveTorrentTransfer(videoId) {
+  const list = [...state.localTransfers, ...lastServerTransfers];
+  const tr = list.find((item) => item.video_id === videoId);
+  closeTorrentLaunchModal();
+  await openHlsPlayer({
+    videoId,
+    title: (tr && tr.title) || videoId,
+  });
 }
 
 async function launchTorrentDownloadWithAnimation({

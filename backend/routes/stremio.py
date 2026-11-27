@@ -2,6 +2,8 @@
 
 import asyncio
 from datetime import datetime, timezone
+import hashlib
+import hmac
 import ipaddress
 import json
 import logging
@@ -11,12 +13,12 @@ import re
 import shutil
 import socket
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, AsyncIterator, Dict, List, Optional
 from urllib.parse import quote, urlparse
 import uuid
 
 from fastapi import APIRouter, Body, Depends, File, HTTPException, Query, Request, Response, UploadFile, status
-from fastapi.responses import FileResponse, Response as PlainResponse
+from fastapi.responses import FileResponse, Response as PlainResponse, StreamingResponse
 import httpx
 from pydantic import BaseModel
 
@@ -36,9 +38,12 @@ try:
         add_magnet,
         apply_qbit_speed_preferences,
         build_magnet_uri,
+        compute_live_stream_readiness,
         delete_torrent,
         effective_qbit_url,
         get_torrent_files,
+        get_torrent_piece_states,
+        get_torrent_properties,
         get_torrents,
         is_qbit_available,
         normalize_qbit_transfer,
@@ -48,6 +53,7 @@ try:
         resume_torrent,
     )
     from backend.sprite_worker import AnimatedSpriteQueue, validate_media_key
+    from backend.streaming import MIME_MAP, UnsatisfiableRange, select_byte_range
     from backend.torrent_parser import parse_torrent_filename
 except ImportError:
     from auth import get_current_user, get_current_user_flexible
@@ -65,9 +71,12 @@ except ImportError:
         add_magnet,
         apply_qbit_speed_preferences,
         build_magnet_uri,
+        compute_live_stream_readiness,
         delete_torrent,
         effective_qbit_url,
         get_torrent_files,
+        get_torrent_piece_states,
+        get_torrent_properties,
         get_torrents,
         is_qbit_available,
         normalize_qbit_transfer,
@@ -77,6 +86,7 @@ except ImportError:
         resume_torrent,
     )
     from sprite_worker import AnimatedSpriteQueue, validate_media_key
+    from streaming import MIME_MAP, UnsatisfiableRange, select_byte_range
     from torrent_parser import parse_torrent_filename
 
 router = APIRouter(tags=["stremio", "hls", "sprites"])
@@ -155,6 +165,18 @@ def _get_sprite_queue(request: Request) -> AnimatedSpriteQueue:
     return queue
 
 
+def _sign_live_file_token(app_settings: Any, video_id: str) -> str:
+    secret = str(getattr(app_settings, "JWT_SECRET_KEY", "") or "driveconnector-live").encode("utf-8")
+    return hmac.new(secret, f"live:{video_id}".encode("utf-8"), hashlib.sha256).hexdigest()[:32]
+
+
+def _verify_live_file_token(app_settings: Any, video_id: str, token: Optional[str]) -> bool:
+    if not token:
+        return False
+    expected = _sign_live_file_token(app_settings, video_id)
+    return hmac.compare_digest(expected, str(token).strip())
+
+
 async def _resolve_media_source(
     request: Request,
     infohash: Optional[str],
@@ -189,9 +211,22 @@ async def _resolve_media_source(
                 if cand.is_file():
                     local_path = cand
                     break
-        if local_path is None:
-            raise HTTPException(status_code=400, detail="Local media file not ready for HLS playback.")
-        return str(local_path), clean_id, float(video.get("duration_seconds") or 0.0)
+        if local_path is not None:
+            return str(local_path), clean_id, float(video.get("duration_seconds") or 0.0)
+
+        transfers = _get_transfers(request)
+        active_tr = transfers.get(clean_id)
+        if (
+            active_tr
+            and active_tr.get("engine") == "qbittorrent"
+            and active_tr.get("infohash")
+            and active_tr.get("status") in {"DOWNLOADING", "PROCESSING"}
+        ):
+            sig = _sign_live_file_token(app_settings, clean_id)
+            live_url = f"http://127.0.0.1:8000/api/stremio/live-file/{clean_id}?internal_sig={sig}"
+            return live_url, clean_id, float(video.get("duration_seconds") or 0.0)
+
+        raise HTTPException(status_code=400, detail="Local media file not ready for HLS playback.")
 
     raise HTTPException(status_code=400, detail="Provide either infohash or video_id.")
 
@@ -631,6 +666,8 @@ async def _sync_qbit_transfers_state(
                 "eta_seconds": 0,
                 "percentage": 0.0,
                 "peers": 0,
+                "stream_ready": False,
+                "buffered_bytes": 0,
                 "error": None,
                 "updated_at": datetime.now(timezone.utc).isoformat(),
             }
@@ -1001,6 +1038,8 @@ def _spawn_qbit_watcher(
         try:
             stalled_missing = 0
             prio_applied = False
+            cached_files: List[Dict[str, Any]] = []
+            cached_piece_size = 0
             while True:
                 if transfers.get(video_id, {}).get("status") == "CANCELLED":
                     return
@@ -1015,6 +1054,20 @@ def _spawn_qbit_watcher(
                 norm = normalize_qbit_transfer(infos[0])
                 if not prio_applied and not norm["is_complete"] and not norm["is_error"]:
                     prio_applied = await prioritize_single_video_file(qbit_url, infohash, file_idx)
+                if not norm["is_complete"] and not norm["is_error"] and not norm["is_paused"]:
+                    if not cached_files:
+                        cached_files = await get_torrent_files(qbit_url, infohash)
+                    if cached_piece_size <= 0:
+                        props = await get_torrent_properties(qbit_url, infohash)
+                        cached_piece_size = max(0, int(props.get("piece_size") or 0))
+                    if cached_files and cached_piece_size > 0:
+                        pstates = await get_torrent_piece_states(qbit_url, infohash)
+                        if pstates:
+                            readiness = compute_live_stream_readiness(
+                                pstates, cached_files, file_idx, cached_piece_size
+                            )
+                            transfers[video_id]["stream_ready"] = readiness["stream_ready"]
+                            transfers[video_id]["buffered_bytes"] = readiness["contiguous_bytes"]
                 transfers[video_id].update({
                     "downloaded_bytes": norm["downloaded_bytes"],
                     "total_bytes": norm["total_bytes"] or int(transfers[video_id].get("total_bytes") or 0),
@@ -1312,6 +1365,8 @@ async def download_stremio_stream(
         "eta_seconds": 0,
         "percentage": 0.0,
         "peers": 0,
+        "stream_ready": False,
+        "buffered_bytes": 0,
         "error": None,
         "updated_at": datetime.now(timezone.utc).isoformat(),
     }
@@ -1568,7 +1623,8 @@ async def start_hls_stream(
         except Exception:
             pass
 
-    sprite_queue.enqueue(media_key, source_url)
+    if "/api/stremio/live-file/" not in source_url:
+        sprite_queue.enqueue(media_key, source_url)
 
     return {
         "session_id": session.session_id,
@@ -1580,6 +1636,176 @@ async def start_hls_stream(
         "duration_seconds": session.duration_seconds,
         "sprite_status_url": f"/api/sprites/{session.media_key}/status",
     }
+
+
+def _find_finished_video_path(app_settings: Any, clean_id: str) -> Optional[Path]:
+    for ext in MEDIA_EXTENSIONS:
+        cand = app_settings.videos_dir / f"{clean_id}{ext}"
+        if cand.is_file() and cand.stat().st_size > 0:
+            return cand
+    return None
+
+
+@router.api_route("/api/stremio/live-file/{video_id}", methods=["GET", "HEAD"])
+async def stream_live_qbit_file(
+    video_id: str,
+    request: Request,
+    internal_sig: Optional[str] = Query(None),
+) -> Response:
+    """Piece-aware HTTP Range proxy for an actively downloading qBittorrent video file."""
+    app_settings = _get_settings(request)
+    clean_id = validate_video_id(video_id)
+    if not _verify_live_file_token(app_settings, clean_id, internal_sig):
+        auth_hdr = request.headers.get("authorization") or ""
+        creds = None
+        if auth_hdr.lower().startswith("bearer "):
+            from fastapi.security import HTTPAuthorizationCredentials
+            creds = HTTPAuthorizationCredentials(scheme="Bearer", credentials=auth_hdr[7:].strip())
+        await get_current_user_flexible(
+            request,
+            credentials=creds,
+            token=request.query_params.get("token"),
+        )
+
+    finished_path = _find_finished_video_path(app_settings, clean_id)
+    transfers = _get_transfers(request)
+    entry = transfers.get(clean_id)
+
+    infohash = str((entry or {}).get("infohash") or "").strip().lower()
+    file_idx = int((entry or {}).get("file_idx") or 0)
+    qbit_url = effective_qbit_url(app_settings)
+
+    file_offset = 0
+    piece_size = 0
+    file_size = 0
+    active_path: Optional[Path] = finished_path
+
+    if active_path is not None:
+        file_size = active_path.stat().st_size
+    else:
+        if not entry or entry.get("engine") != "qbittorrent" or not infohash or not qbit_url:
+            raise HTTPException(status_code=404, detail="Live torrent transfer not found.")
+        files = await get_torrent_files(qbit_url, infohash)
+        props = await get_torrent_properties(qbit_url, infohash)
+        piece_size = max(0, int(props.get("piece_size") or 0))
+        readiness = compute_live_stream_readiness([], files, file_idx, piece_size)
+        file_size = int(readiness.get("file_size") or 0)
+        file_offset = int(readiness.get("file_offset") or 0)
+        active_path = await asyncio.to_thread(
+            resolve_downloaded_video_file,
+            app_settings.videos_dir,
+            clean_id,
+            files,
+            file_idx,
+        )
+        if active_path is None or file_size <= 0:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Torrent file is still initializing on disk.",
+            )
+
+    range_header = request.headers.get("range")
+    try:
+        byte_range = select_byte_range(range_header, file_size, max(file_size, 1))
+    except UnsatisfiableRange as exc:
+        raise HTTPException(
+            status_code=status.HTTP_416_REQUESTED_RANGE_NOT_SATISFIABLE,
+            detail=str(exc),
+            headers={"Content-Range": f"bytes */{file_size}"},
+        ) from exc
+
+    if byte_range is None:
+        start_byte, end_byte = 0, file_size - 1
+        status_code = status.HTTP_200_OK
+    else:
+        start_byte, end_byte = byte_range
+        status_code = status.HTTP_206_PARTIAL_CONTENT
+
+    content_length = end_byte - start_byte + 1
+    ext_name = active_path.name.lower()
+    if ext_name.endswith(".!qb"):
+        ext_name = ext_name[:-4]
+    media_type = MIME_MAP.get(Path(ext_name).suffix.lower(), "video/x-matroska")
+
+    headers = {
+        "Accept-Ranges": "bytes",
+        "Content-Length": str(content_length),
+        "Cache-Control": "no-store",
+    }
+    if status_code == status.HTTP_206_PARTIAL_CONTENT:
+        headers["Content-Range"] = f"bytes {start_byte}-{end_byte}/{file_size}"
+
+    if request.method == "HEAD":
+        return PlainResponse(content=b"", status_code=status_code, headers=headers, media_type=media_type)
+
+    async def _piece_aware_stream() -> AsyncIterator[bytes]:
+        pos = start_byte
+        chunk_size = 256 * 1024
+        cached_states: List[int] = []
+        last_poll = 0.0
+
+        while pos <= end_byte:
+            if await request.is_disconnected():
+                break
+
+            take = min(chunk_size, end_byte - pos + 1)
+            done_path = _find_finished_video_path(app_settings, clean_id)
+            read_target = done_path or active_path
+
+            if done_path is None and piece_size > 0 and infohash and qbit_url:
+                p_start = (file_offset + pos) // piece_size
+                p_end = (file_offset + pos + take - 1) // piece_size
+                deadline = time.monotonic() + 60.0
+
+                while True:
+                    if await request.is_disconnected():
+                        return
+                    done_now = _find_finished_video_path(app_settings, clean_id)
+                    if done_now is not None:
+                        read_target = done_now
+                        break
+                    cur_tr = transfers.get(clean_id)
+                    if cur_tr and cur_tr.get("status") in {"CANCELLED", "FAILED"}:
+                        return
+                    need_refresh = (
+                        not cached_states
+                        or p_end >= len(cached_states)
+                        or any(cached_states[p] != 2 for p in range(p_start, p_end + 1))
+                        or (time.monotonic() - last_poll) > 2.0
+                    )
+                    if need_refresh:
+                        cached_states = await get_torrent_piece_states(qbit_url, infohash)
+                        last_poll = time.monotonic()
+                    if (
+                        cached_states
+                        and p_end < len(cached_states)
+                        and all(cached_states[p] == 2 for p in range(p_start, p_end + 1))
+                    ):
+                        break
+                    if time.monotonic() >= deadline:
+                        return
+                    await asyncio.sleep(0.3)
+
+            def _read_slice() -> bytes:
+                target = _find_finished_video_path(app_settings, clean_id) or read_target
+                if target is None or not target.is_file():
+                    return b""
+                with open(target, "rb") as fh:
+                    fh.seek(pos)
+                    return fh.read(take)
+
+            data = await asyncio.to_thread(_read_slice)
+            if not data:
+                break
+            pos += len(data)
+            yield data
+
+    return StreamingResponse(
+        _piece_aware_stream(),
+        status_code=status_code,
+        headers=headers,
+        media_type=media_type,
+    )
 
 
 @router.post("/api/hls/{session_id}/seek")

@@ -55,11 +55,14 @@ def build_hls_ffmpeg_command(
     session_dir: Path,
     start_sec: float = 0.0,
     ffmpeg_bin: Optional[str] = None,
+    video_codec: Optional[str] = None,
 ) -> List[str]:
     """Build FFmpeg command producing 5-second fMP4 HLS chunks in RAM with -c:v copy."""
     bin_path = ffmpeg_bin or shutil.which("ffmpeg") or "ffmpeg"
     offset = max(0.0, float(start_sec or 0.0))
-    return [
+    codec_norm = (video_codec or "").strip().lower()
+    use_hvc1 = (video_codec is None) or (codec_norm in {"hevc", "h265"})
+    cmd = [
         bin_path,
         "-y",
         "-ss", f"{offset:.3f}",
@@ -67,7 +70,10 @@ def build_hls_ffmpeg_command(
         "-map", "0:v:0",
         "-map", "0:a:0",
         "-c:v", "copy",
-        "-tag:v", "hvc1",
+    ]
+    if use_hvc1:
+        cmd.extend(["-tag:v", "hvc1"])
+    cmd.extend([
         "-c:a", "aac",
         "-b:a", "192k",
         "-ac", "2",
@@ -79,7 +85,8 @@ def build_hls_ffmpeg_command(
         "-hls_fmp4_init_filename", "init.mp4",
         "-hls_segment_filename", str(Path(session_dir) / "seg_%04d.m4s"),
         str(Path(session_dir) / "playlist.m3u8"),
-    ]
+    ])
+    return cmd
 
 
 async def probe_source_duration(source_url: str) -> float:
@@ -107,6 +114,34 @@ async def probe_source_duration(source_url: str) -> float:
         return max(0.0, float((payload.get("format") or {}).get("duration") or 0.0))
     except Exception:
         return 0.0
+
+
+async def probe_source_video_codec(source_url: str) -> Optional[str]:
+    """Probe the primary video stream codec name (e.g. h264, hevc) via ffprobe."""
+    ffprobe_bin = shutil.which("ffprobe")
+    if not ffprobe_bin:
+        return None
+    cmd = [
+        ffprobe_bin,
+        "-v", "quiet",
+        "-select_streams", "v:0",
+        "-show_entries", "stream=codec_name",
+        "-of", "default=nw=1:nk=1",
+        str(source_url),
+    ]
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *cmd,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+        stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=15)
+        if proc.returncode != 0 or not stdout:
+            return None
+        codec = stdout.decode("utf-8", errors="ignore").strip().splitlines()[0].strip().lower()
+        return codec or None
+    except Exception:
+        return None
 
 
 async def _stop_process(proc: Optional[Any]) -> None:
@@ -148,6 +183,7 @@ class HLSSession:
     session_dir: Path
     stream_offset_sec: float = 0.0
     duration_seconds: float = 0.0
+    video_codec: Optional[str] = None
     process: Optional[Any] = None
     last_activity: float = field(default_factory=time.monotonic)
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
@@ -175,7 +211,12 @@ class HLSSessionManager:
         start_sec: float,
         wait_timeout: float = 12.0,
     ) -> None:
-        cmd = build_hls_ffmpeg_command(session.source_url, session.session_dir, start_sec=start_sec)
+        cmd = build_hls_ffmpeg_command(
+            session.source_url,
+            session.session_dir,
+            start_sec=start_sec,
+            video_codec=session.video_codec,
+        )
         try:
             proc = await asyncio.create_subprocess_exec(
                 *cmd,
@@ -218,6 +259,9 @@ class HLSSessionManager:
         duration = float(known_duration or 0.0)
         if duration <= 0.0:
             duration = await probe_source_duration(source_url)
+        video_codec = None
+        if "/api/stremio/live-file/" in str(source_url) or Path(str(source_url)).is_file():
+            video_codec = await probe_source_video_codec(source_url)
 
         session = HLSSession(
             session_id=session_id,
@@ -226,6 +270,7 @@ class HLSSessionManager:
             session_dir=session_dir,
             stream_offset_sec=max(0.0, float(start_sec or 0.0)),
             duration_seconds=duration,
+            video_codec=video_codec,
         )
         self.sessions[session_id] = session
         await self._spawn_ffmpeg(session, session.stream_offset_sec, wait_timeout=wait_timeout)

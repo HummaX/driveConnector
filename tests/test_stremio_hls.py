@@ -1774,6 +1774,120 @@ class StremioHLSRouteTests(unittest.TestCase):
         self.assertEqual(prio_calls[0], {"hash": "a" * 40, "id": "0|1|3", "priority": "0"})
         self.assertEqual(prio_calls[1], {"hash": "a" * 40, "id": "2", "priority": "7"})
 
+    def test_qbittorrent_live_streaming_readiness_hls_and_byte_range(self):
+        from backend.qbittorrent import add_magnet, compute_live_stream_readiness
+
+        # 1. add_magnet enables sequentialDownload + firstLastPiecePrio
+        magnet_calls = []
+
+        class _AddResp:
+            status_code = 200
+
+        class _AddClient:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            async def post(self, url, data=None):
+                magnet_calls.append((url, data))
+                return _AddResp()
+
+        with patch("backend.qbittorrent.httpx.AsyncClient", _AddClient):
+            added = asyncio.run(add_magnet("http://gluetun:8080", "magnet:?xt=urn:btih:" + "b" * 40, "/downloads/x", "tag1"))
+        self.assertTrue(added)
+        self.assertEqual(magnet_calls[0][1]["sequentialDownload"], "true")
+        self.assertEqual(magnet_calls[0][1]["firstLastPiecePrio"], "true")
+
+        # 2. compute_live_stream_readiness checks first + last + contiguous head buffer
+        files = [
+            {"index": 0, "name": "extra.nfo", "size": 1024},
+            {"index": 1, "name": "Movie.2026.mkv", "size": 10 * 1024 * 1024},
+        ]
+        piece_size = 2 * 1024 * 1024
+        # Piece 0 holds extra.nfo + first ~2MB of Movie; pieces 0..5 cover 10MB+1KB
+        states_missing_tail = [2, 2, 2, 2, 2, 0]
+        r_no_tail = compute_live_stream_readiness(states_missing_tail, files, 1, piece_size, min_buffer_bytes=4 * 1024 * 1024)
+        self.assertFalse(r_no_tail["stream_ready"])
+
+        states_ready = [2, 2, 2, 0, 0, 2]
+        r_ok = compute_live_stream_readiness(states_ready, files, 1, piece_size, min_buffer_bytes=4 * 1024 * 1024)
+        self.assertTrue(r_ok["stream_ready"])
+        self.assertEqual(r_ok["file_offset"], 1024)
+        self.assertEqual(r_ok["first_piece"], 0)
+        self.assertEqual(r_ok["last_piece"], 5)
+
+        # 3. Codec-aware HLS command omits -tag:v hvc1 for h264, keeps for hevc/None
+        h264_cmd = build_hls_ffmpeg_command("http://127.0.0.1:8000/api/stremio/live-file/v1", Path("/tmp/s1"), video_codec="h264")
+        hevc_cmd = build_hls_ffmpeg_command("http://127.0.0.1:8000/api/stremio/live-file/v1", Path("/tmp/s2"), video_codec="hevc")
+        self.assertNotIn("hvc1", h264_cmd)
+        self.assertIn("hvc1", hevc_cmd)
+
+        # 4. Live-file Range endpoint waits for piece state=2 and streams exact bytes + /api/hls/start resolves live-file
+        live_settings = Settings(
+            _env_file=None,
+            STORAGE_DIR=str(Path(self.tmp.name) / "live_storage"),
+            HLS_RAM_DIR=str(Path(self.tmp.name) / "live_ram"),
+            SPRITES_DIR=str(Path(self.tmp.name) / "live_sprites"),
+            QBITTORRENT_URL="http://gluetun:8080",
+            REQUIRE_VPN_FOR_STREMIO=False,
+            DISABLE_AUTH=True,
+        )
+        ih_live = "c" * 40
+        vid_live = f"stremio-{ih_live[:16]}-0"
+        job_dir = live_settings.videos_dir / vid_live
+        job_dir.mkdir(parents=True, exist_ok=True)
+        payload_bytes = b"A" * 1024 + b"B" * 1024 + b"C" * 1024 + b"D" * 1024
+        (job_dir / "Live.Movie.mkv").write_bytes(payload_bytes)
+
+        piece_polls = {"n": 0}
+
+        async def _fake_piece_states(url, ih):
+            piece_polls["n"] += 1
+            if piece_polls["n"] == 1:
+                return [2, 1, 0, 2]
+            return [2, 2, 2, 2]
+
+        app = create_app(settings=live_settings, db=self.repo, testing=True)
+        with patch("backend.routes.stremio.is_qbit_available", return_value=True), patch(
+            "backend.routes.stremio.add_magnet", return_value=True
+        ), patch("backend.routes.stremio.apply_qbit_speed_preferences", return_value=True), patch(
+            "backend.routes.stremio.get_torrents",
+            return_value=[{"hash": ih_live, "completed": 2048, "size": 4096, "progress": 0.5, "state": "downloading"}],
+        ), patch(
+            "backend.routes.stremio.get_torrent_files",
+            return_value=[{"index": 0, "name": "Live.Movie.mkv", "size": 4096}],
+        ), patch(
+            "backend.routes.stremio.get_torrent_properties",
+            return_value={"piece_size": 1024, "total_size": 4096},
+        ), patch("backend.routes.stremio.get_torrent_piece_states", side_effect=_fake_piece_states), patch(
+            "backend.hls_manager.probe_source_duration", return_value=120.0
+        ), patch("backend.hls_manager.probe_source_video_codec", return_value="h264"), patch(
+            "backend.hls_manager.HLSSessionManager._spawn_ffmpeg", return_value=None
+        ):
+            with TestClient(app) as client:
+                q_res = client.post("/api/stremio/download", json={"infohash": ih_live, "file_idx": 0, "title": "Live Movie"})
+                self.assertEqual(q_res.status_code, 200)
+
+                r_resp = client.get(f"/api/stremio/live-file/{vid_live}", headers={"Range": "bytes=1024-2047"})
+                self.assertEqual(r_resp.status_code, 206)
+                self.assertEqual(r_resp.headers.get("content-range"), "bytes 1024-2047/4096")
+                self.assertEqual(r_resp.content, b"B" * 1024)
+                self.assertGreaterEqual(piece_polls["n"], 2)
+
+                hls_res = client.post("/api/hls/start", json={"video_id": vid_live, "title": "Live Movie"})
+                self.assertEqual(hls_res.status_code, 200)
+                hls_body = hls_res.json()
+                self.assertIn("/playlist.m3u8", hls_body["playlist_url"])
+                sess = app.state.hls_manager.get_session(hls_body["session_id"])
+                self.assertIsNotNone(sess)
+                self.assertIn(f"/api/stremio/live-file/{vid_live}?internal_sig=", sess.source_url)
+                client.delete(f"/api/media/transfers/{vid_live}")
+
 
 if __name__ == "__main__":
     unittest.main()
