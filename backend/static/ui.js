@@ -468,11 +468,10 @@ function renderVpnUi() {
       ? (state.vpn.countryCode ? `${countryName} (${state.vpn.countryCode})` : countryName)
       : '--';
     const engines = state.vpn.engines || {};
-    const qbitTxt = engines.qbittorrent ? 'qBittorrent Ready' : 'qBittorrent Standby';
-    const stremioTxt = engines.stremio ? 'Stremio Ready' : 'Stremio Offline';
+    const qbitTxt = engines.qbittorrent ? 'qBittorrent Ready' : 'qBittorrent Starting...';
     const diagText = state.vpn.tunnelVerified
-      ? `Tunnel Verified · ${qbitTxt} · ${stremioTxt}`
-      : 'Handshake Pending (no public IP yet) — restart gluetun/stremio/qbittorrent or re-upload .conf';
+      ? `Tunnel Verified · ${qbitTxt}`
+      : 'Handshake Pending (no public IP yet) — run: docker compose restart gluetun && docker compose up -d --force-recreate qbittorrent';
 
     dotEl.className = 'w-2 h-2 rounded-full bg-white shrink-0';
     if (flagWrap) {
@@ -2263,8 +2262,8 @@ function openStremioModal(titleLabel = '') {
   const titleEl = document.getElementById('stremio-modal-title');
   if (titleEl) {
     titleEl.textContent = titleLabel
-      ? `Stream · ${titleLabel}`
-      : 'Stremio VPN HLS Streamer (Zero Video Transcode)';
+      ? `Sources · ${titleLabel}`
+      : 'VPN Cinema Sources';
   }
   document.getElementById('stremio-modal').classList.remove('hidden');
   refreshIcons();
@@ -2282,15 +2281,15 @@ function renderExploreGrid(items, errorMsg = null) {
   }
   if (!items || items.length === 0) {
     statusEl.textContent = state.exploreSearch
-      ? `No Stremio ${state.exploreType} titles matched "${state.exploreSearch}".`
-      : 'No Stremio catalog items returned.';
+      ? `No ${state.exploreType} titles matched "${state.exploreSearch}".`
+      : 'No catalog items returned.';
     grid.innerHTML = '';
     return;
   }
 
   statusEl.textContent = state.exploreSearch
-    ? `Showing ${items.length} Stremio ${state.exploreType} results for "${state.exploreSearch}"`
-    : `Showing top ${items.length} Stremio ${state.exploreType === 'series' ? 'series' : 'movies'} — click any title to find VPN streams`;
+    ? `Showing ${items.length} ${state.exploreType} results for "${state.exploreSearch}"`
+    : `Showing top ${items.length} ${state.exploreType === 'series' ? 'series' : 'movies'} — click any title to find VPN downloads`;
 
   grid.innerHTML = items.map((item) => {
     const safeId = escapeHtml(item.id);

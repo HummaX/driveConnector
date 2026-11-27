@@ -61,7 +61,7 @@ def _get_build_metadata() -> Dict[str, str]:
             last_updated = datetime.now(timezone.utc).isoformat()
 
     _BUILD_META_CACHE = {
-        "version": "2.0.0",
+        "version": "2.1.0",
         "git_commit": git_commit,
         "last_updated": last_updated,
         "repo_name": "HummaX/driveConnector",
@@ -141,7 +141,7 @@ async def health_check(request: Request) -> Any:
 
     return {
         "status": "healthy",
-        "version": "2.0.0",
+        "version": "2.1.0",
         "timestamp": datetime.utcnow().isoformat(),
         "uptime_seconds": round(uptime, 2),
         "database": db_status,

@@ -1,63 +1,69 @@
-# driveConnector
+# driveConnector v2.1.0
 
-Self-hosted media cinema and streaming server for **Google Drive**, **local files**, and **VPN-isolated Stremio HLS playback** — engineered for fast zero-video-transcode 4K playback and animated WebP previews.
-
----
-
-## Features
-
-- **Custom Cinema Player**: `hls.js` fMP4 playback with live **RAM-backed (`tmpfs`) 5-second HLS** seeking (`-c:v copy`), zero 4K video transcoding, multi-audio switching, and `.vtt`/`.srt` subtitles.
-- **Animated Hover Previews**: Background worker queue (max 2 concurrent jobs) builds lightweight `10x10` 1 fps WebP sprite sheets with 5-frame hover scrubbing on the timeline.
-- **VPN-Isolated Stremio**: Runs Stremio inside `gluetun` (`127.0.0.1:11470` loopback only — never exposed publicly).
-- **Live VPN Monitor & Browser Upload**: Top bar displays live **VPN Connected/Disconnected status**, **public VPN IP**, and **connection timer** — plus one-click `.conf` / `.wireguard` upload right inside the UI.
+Self-hosted cinema streaming & media server combining **Google Drive sync**, **local library range streaming**, and **WireGuard-isolated qBittorrent downloads** behind a sleek monochrome Dark/Light web UI.
 
 ---
 
-## 1-Line Quick Start (Fresh Linux Server)
-
-```bash
-git clone https://github.com/HummaX/driveConnector.git && cd driveConnector && sudo bash start.sh
-```
-
-Already cloned? Update and run everything with:
-
-```bash
-sudo bash start.sh
-```
-
-`start.sh` installs Docker (if needed), generates `.env` secrets automatically, mounts a 12 GB RAM disk (`/mnt/hls-ram`), and starts MongoDB, Gluetun VPN, Stremio, Nginx, Worker, and FastAPI.
-
----
-
-## Connect Your WireGuard VPN in the Browser
-
-1. Open the dashboard (`http://<SERVER_IP>` or `http://<SERVER_IP>:8000`).
-2. Click the **VPN Status pill** in the top telemetry bar (or click **Stremio**).
-3. Click **Upload .conf**, select your WireGuard `.conf` / `.wireguard` file, and wait a few seconds for the live IP and timer to turn green.
-
-> Optional: Set `STREMIO_ADDON_URL` (e.g., Torrentio manifest URL) in `.env` or paste an addon URL directly in the Stremio modal.
-
----
-
-## Ports & Security
+## Core Architecture (6 Containers)
 
 | Service | Exposure | Purpose |
 |---|---|---|
-| **Nginx** | Public `:80` | HTTP reverse proxy (`proxy_buffering off` for range & HLS) |
-| **FastAPI Backend** | `127.0.0.1:8000` | Media catalog, `/api/hls/*`, `/api/sprites/*`, `/api/vpn/*` |
-| **Stremio** | `127.0.0.1:11470` (via `gluetun`) | Torrent HTTP stream source routed strictly through VPN |
-| **Gluetun Control** | `127.0.0.1:8001` | Local-only VPN status, public IP, and live reload API |
-| **MongoDB** | `127.0.0.1:27017` | Catalog & job database |
+| **Nginx** (`nginx:alpine`) | Public `:80` | Reverse proxy with dynamic Docker DNS (`resolver 127.0.0.11`) and zero buffering for Range/HLS/uploads |
+| **Backend** (`FastAPI`) | `127.0.0.1:8000` | Media catalog CRUD, Cinemeta/TorrentsDB/Peerflix search, regex release parser, qBittorrent & VPN control, Range streaming |
+| **Media Worker** (`Python/FFmpeg`) | Internal | Poster generation, audio/subtitle demuxing, WebP sprite sheets |
+| **MongoDB** (`mongo:7.0`) | `127.0.0.1:27017` | Persistent catalog, playlists, progress & browser session history |
+| **Gluetun** (`qmcgaw/gluetun`) | `127.0.0.1:8001`, `127.0.0.1:8080` | WireGuard kill-switch firewall + HTTP control & IP verification |
+| **qBittorrent** (`linuxserver/qbittorrent`) | Via `service:gluetun` | Multi-peer rarest-first torrent engine writing directly to `${STORAGE_DIR}/videos` |
 
-Verify your VPN IP inside Stremio anytime:
+*(Optional containers `stremio`, `jdownloader`, and `mongo-express` are disabled by default under `profiles: ["optional"]` — run `docker compose --profile optional up -d` if ever needed.)*
+
+---
+
+## Key Features
+
+- **VPN-Isolated Torrent Engine (`Gluetun + qBittorrent`)**: Searches public addon JSON APIs (`TorrentsDB`, `Peerflix`, `Torrentio`) directly from FastAPI, cleans release names and codec/audio badges with regex, downloads directly through WireGuard into `/mnt/storage/videos`, and resumes in-flight jobs automatically across container restarts.
+- **Full Transfer Controls**: Live Active Transfers drawer with **Pause**, **Resume**, **Cancel / Dismiss**, **Retry**, and **Clear Finished**.
+- **In-UI WireGuard Manager & Diagnostics**: Upload a `.conf` / `.wireguard` profile right from the top VPN pill (with automatic NordVPN server-specific IP resolution), view country flag, city, live connection timer, tunnel verification, and qBittorrent readiness.
+- **Monochrome Cinema Player & Spotlight**: Dark/Light theme, multi-audio track switching, `.vtt`/`.srt` subtitles, WebP timeline scrubbing previews, and Hero Spotlight slideshow.
+- **Per-Browser Sessions & Continue Watching**: Tracks per-browser IP change logs and keeps Continue Watching isolated per browser.
+
+---
+
+## 1-Line Quick Start & Update (Linux Server)
+
+Fresh install:
 
 ```bash
-docker exec media_stremio wget -qO- https://api.ipify.org; echo
+git clone https://github.com/HummaX/driveConnector.git && cd driveConnector && bash start.sh
+```
+
+Update to latest release:
+
+```bash
+cd ~/driveConnector
+git pull
+bash start.sh
+```
+
+`start.sh` generates `.env` secrets, balances CPU/RAM limits, configures qBittorrent + a `4 GB` `/mnt/hls-ram` tmpfs RAM disk, removes legacy optional `stremio` containers, and brings up all 6 core services.
+
+---
+
+## Connect Your WireGuard VPN
+
+1. Open `http://<SERVER_IP>/` in your browser.
+2. Click the **VPN** pill in the top telemetry bar.
+3. Click **Upload .conf**, select your WireGuard config (for example `nl1289-nordvpn.conf`), then click **Refresh** after a few seconds to verify **Tunnel Verified · qBittorrent Ready**.
+
+Verify the VPN tunnel from CLI anytime:
+
+```bash
+docker exec media_gluetun wget -qO- https://ipinfo.io/ip; echo
 ```
 
 ---
 
-## Run Tests Locally
+## Run Tests
 
 ```bash
 python run_tests.py

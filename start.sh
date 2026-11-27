@@ -221,11 +221,15 @@ if ! grep -Fq "${HLS_RAM_DIR} " /etc/fstab 2>/dev/null; then
 fi
 $SUDO chown -R 10001:10001 "${REPO_ROOT}/gluetun" "${REPO_ROOT}/qbittorrent" "${STORAGE_DIR}" "${HLS_RAM_DIR}"
 
-# 4. Build & start the full Docker Compose stack
+# 4. Export git build metadata, build & start the lean Docker Compose stack
 echo "[4/5] Building and starting containers..."
-$SUDO docker compose up -d --build
-# Ensure stremio & qbittorrent re-attach to gluetun's network namespace whenever gluetun is updated
-$SUDO docker compose up -d --force-recreate stremio qbittorrent >/dev/null 2>&1 || true
+export APP_GIT_COMMIT="${APP_GIT_COMMIT:-$(git rev-parse --short HEAD 2>/dev/null || echo 'main')}"
+export APP_LAST_UPDATED="${APP_LAST_UPDATED:-$(git log -1 --format=%cI 2>/dev/null || date -u +%Y-%m-%dT%H:%M:%SZ)}"
+$SUDO -E docker compose up -d --build
+# Remove legacy standalone stremio container unless optional profile is explicitly active
+$SUDO docker compose rm -sf stremio >/dev/null 2>&1 || true
+# Ensure qbittorrent re-attaches to gluetun's network namespace whenever gluetun is updated
+$SUDO docker compose up -d --force-recreate qbittorrent >/dev/null 2>&1 || true
 $SUDO docker compose restart nginx >/dev/null 2>&1 || true
 
 # 5. Print URL and quick instructions

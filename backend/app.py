@@ -37,7 +37,7 @@ from backend.routes.client_sessions import router as client_sessions_router
 from backend.routes.health import router as health_router
 from backend.routes.media import recover_interrupted_jobs, router as media_router
 from backend.routes.playlists import router as playlists_router
-from backend.routes.stremio import router as stremio_router
+from backend.routes.stremio import recover_qbit_transfers_on_startup, router as stremio_router
 from backend.routes.sync import router as sync_router
 from backend.sprite_worker import AnimatedSpriteQueue
 
@@ -101,6 +101,13 @@ def create_app(
                     logger.info("Startup recovery summary: %s", recovery)
             except Exception as e:
                 logger.warning(f"Startup recovery notice: {e}")
+
+            try:
+                recovered_qb = await recover_qbit_transfers_on_startup(app)
+                if recovered_qb:
+                    logger.info("Re-attached %d in-flight qBittorrent downloads", recovered_qb)
+            except Exception as e:
+                logger.info(f"qBittorrent startup recovery notice: {e}")
 
         # Seed Admin User if not testing
         if not testing:
@@ -187,7 +194,7 @@ def create_app(
     app = FastAPI(
         title="driveConnector Media Server",
         description="Modern hybrid media streaming connector for cloud and local media.",
-        version="2.0.0",
+        version="2.1.0",
         lifespan=lifespan,
     )
 

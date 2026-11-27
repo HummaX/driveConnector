@@ -67,6 +67,7 @@ class DockerComposeVpnTests(unittest.TestCase):
             self.assertNotIn("ports", qbittorrent)
             self.assertEqual(stremio["image"], "stremio/server:latest")
             self.assertEqual(stremio["network_mode"], "service:gluetun")
+            self.assertEqual(stremio.get("profiles"), ["optional"])
             self.assertNotIn("ports", stremio)
             self.assertEqual(services["jdownloader"].get("profiles"), ["optional"])
             self.assertEqual(services["mongo-express"].get("profiles"), ["optional"])
@@ -90,7 +91,10 @@ class DockerComposeVpnTests(unittest.TestCase):
         self.assertFalse((ROOT / "scripts" / "cleanup-cache.sh").exists())
         start_sh = (ROOT / "start.sh").read_text(encoding="utf-8")
         self.assertIn("docker compose up -d --build", start_sh)
-        self.assertIn("docker compose up -d --force-recreate stremio qbittorrent", start_sh)
+        self.assertIn("docker compose rm -sf stremio", start_sh)
+        self.assertIn("docker compose up -d --force-recreate qbittorrent", start_sh)
+        self.assertIn("APP_GIT_COMMIT", start_sh)
+        self.assertIn("APP_LAST_UPDATED", start_sh)
         self.assertIn("qBittorrent.conf", start_sh)
         self.assertIn("AuthSubnetWhitelist", start_sh)
         self.assertIn("server-settings.json", start_sh)
@@ -1645,6 +1649,49 @@ class StremioHLSRouteTests(unittest.TestCase):
                 self.assertEqual(del_res.status_code, 200)
                 self.assertTrue(del_res.json()["cancelled"])
                 self.assertIn((ih2, True), qbit_state["deleted"])
+
+    def test_qbittorrent_restart_recovery_reattaches_orphaned_download(self):
+        cfg = Settings(
+            _env_file=None,
+            STORAGE_DIR=str(Path(self.tmp.name) / "rec_storage"),
+            HLS_RAM_DIR=str(Path(self.tmp.name) / "rec_ram"),
+            SPRITES_DIR=str(Path(self.tmp.name) / "rec_sprites"),
+            QBITTORRENT_URL="http://gluetun:8080",
+            REQUIRE_VPN_FOR_STREMIO=False,
+            DISABLE_AUTH=True,
+        )
+        ih_rec = "9" * 40
+        vid_rec = f"stremio-{ih_rec[:16]}-0"
+        orphan_list = [
+            {
+                "hash": ih_rec,
+                "name": "Recovered.Movie.2026.1080p.WEB-DL.mkv",
+                "tags": vid_rec,
+                "completed": 250 * 1024 * 1024,
+                "size": 1000 * 1024 * 1024,
+                "dlspeed": 12 * 1024 * 1024,
+                "eta": 62,
+                "progress": 0.25,
+                "num_seeds": 18,
+                "num_leechs": 3,
+                "state": "downloading",
+            }
+        ]
+        app = create_app(settings=cfg, db=self.repo, testing=True)
+        with patch("backend.routes.stremio.get_torrents", return_value=orphan_list), patch(
+            "backend.routes.stremio.delete_torrent", return_value=True
+        ):
+            with TestClient(app) as client:
+                # Simulate empty transfers dict after restart -> GET /transfers/active recovers orphan
+                tr = client.get("/api/media/transfers/active").json()["transfers"]
+                recovered = next((x for x in tr if x["video_id"] == vid_rec), None)
+                self.assertIsNotNone(recovered)
+                self.assertEqual(recovered["engine"], "qbittorrent")
+                self.assertEqual(recovered["percentage"], 25.0)
+                self.assertEqual(recovered["peers"], 21)
+                self.assertEqual(recovered["speed_mbs"], 12.0)
+                # Cancel cleanly so background task exits before tmp cleanup
+                client.delete(f"/api/media/transfers/{vid_rec}")
 
 
 if __name__ == "__main__":

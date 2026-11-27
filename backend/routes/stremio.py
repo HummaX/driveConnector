@@ -574,54 +574,140 @@ def parse_stremio_stats(stats: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+async def _sync_qbit_transfers_state(
+    app_settings: Any,
+    repo: Any,
+    transfers: Dict[str, Dict[str, Any]],
+    tasks: Dict[str, asyncio.Task],
+    *,
+    spawn_missing_watchers: bool = False,
+) -> int:
+    """Sync active qBittorrent torrents into transfers and recover orphaned jobs after restarts."""
+    qbit_url = effective_qbit_url(app_settings)
+    if not qbit_url:
+        return 0
+    qbit_items = await get_torrents(qbit_url, category="driveconnector")
+    if not qbit_items and not any(t.get("engine") == "qbittorrent" for t in transfers.values()):
+        return 0
+
+    recovered_count = 0
+    by_hash = {str(it.get("hash") or "").strip().lower(): it for it in qbit_items if it.get("hash")}
+
+    for ih, raw_info in by_hash.items():
+        norm = normalize_qbit_transfer(raw_info)
+        tags = [t.strip() for t in str(raw_info.get("tags") or "").split(",") if t.strip()]
+        tagged_vid = next((t for t in tags if t.startswith("stremio-")), "")
+        existing_entry = next(
+            (e for e in transfers.values() if e.get("engine") == "qbittorrent" and str(e.get("infohash") or "").lower() == ih),
+            None,
+        )
+        video_id = (existing_entry or {}).get("video_id") or tagged_vid or f"stremio-{ih[:16]}-0"
+        if existing_entry is None:
+            doc = await repo.get_by_id(video_id)
+            if doc and doc.get("status") == "LOCAL_READY":
+                continue
+            title = (doc or {}).get("title") or str(raw_info.get("name") or f"Torrent · {ih[:10]}").strip()
+            transfers[video_id] = {
+                "video_id": video_id,
+                "title": title,
+                "source": "STREMIO_VPN",
+                "engine": "qbittorrent",
+                "download_mode": "direct_download",
+                "infohash": ih,
+                "file_idx": 0,
+                "filename": raw_info.get("name"),
+                "poster_url": (doc or {}).get("poster_url"),
+                "sources": [],
+                "status": "PAUSED" if norm["is_paused"] else "DOWNLOADING",
+                "stage": "Recovered qBittorrent transfer",
+                "downloaded_bytes": 0,
+                "total_bytes": 0,
+                "speed_bytes_sec": 0,
+                "speed_mbs": 0.0,
+                "eta_seconds": 0,
+                "percentage": 0.0,
+                "peers": 0,
+                "error": None,
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            }
+            existing_entry = transfers[video_id]
+            recovered_count += 1
+
+        if existing_entry.get("status") not in {"DOWNLOADING", "PAUSED"}:
+            continue
+
+        existing_entry.update({
+            "downloaded_bytes": norm["downloaded_bytes"],
+            "total_bytes": norm["total_bytes"] or int(existing_entry.get("total_bytes") or 0),
+            "speed_bytes_sec": norm["speed_bytes_sec"],
+            "speed_mbs": norm["speed_mbs"],
+            "eta_seconds": norm["eta_seconds"],
+            "percentage": norm["percentage"],
+            "peers": norm["peers"],
+            "seeds": norm["seeds"],
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        })
+        if norm["is_paused"]:
+            existing_entry["status"] = "PAUSED"
+            existing_entry["stage"] = "Paused (qBittorrent)"
+        elif norm["is_complete"]:
+            existing_entry["stage"] = "Finalizing downloaded file..."
+        elif norm["speed_bytes_sec"] > 0:
+            existing_entry["status"] = "DOWNLOADING"
+            existing_entry["stage"] = (
+                f"Will be ready in {_format_eta_words(norm['eta_seconds'])} ({norm['peers']} peers · qBittorrent)"
+                if norm["eta_seconds"] > 0
+                else f"Downloading via qBittorrent ({norm['peers']} peers)"
+            )
+        elif norm["peers"] > 0:
+            existing_entry["status"] = "DOWNLOADING"
+            existing_entry["stage"] = f"Connected to {norm['peers']} VPN peers · qBittorrent"
+
+        if spawn_missing_watchers:
+            cur_task = tasks.get(video_id)
+            if cur_task is None or cur_task.done():
+                _spawn_qbit_watcher(
+                    tasks,
+                    repo,
+                    app_settings,
+                    transfers,
+                    qbit_url,
+                    video_id,
+                    ih,
+                    int(existing_entry.get("file_idx") or 0),
+                    poster_url=existing_entry.get("poster_url"),
+                )
+
+    return recovered_count
+
+
+async def recover_qbit_transfers_on_startup(app: Any) -> int:
+    """Re-attach any active qBittorrent downloads from before a container restart."""
+    app_settings = getattr(app.state, "settings", None) or global_settings
+    repo = getattr(app.state, "repository", None) or get_repository()
+    transfers = getattr(app.state, "transfers", None)
+    if transfers is None:
+        transfers = {}
+        app.state.transfers = transfers
+    tasks = getattr(app.state, "download_tasks", None)
+    if tasks is None:
+        tasks = {}
+        app.state.download_tasks = tasks
+    return await _sync_qbit_transfers_state(
+        app_settings, repo, transfers, tasks, spawn_missing_watchers=True
+    )
+
+
 async def refresh_stremio_transfers(request: Request) -> None:
     """Poll qBittorrent / stremio/server for active STREMIO_VPN transfers."""
     transfers = _get_transfers(request)
     app_settings = _get_settings(request)
+    repo = getattr(request.app.state, "repository", None) or get_repository()
+    tasks = _get_download_tasks(request)
 
-    qbit_url = effective_qbit_url(app_settings)
-    qbit_active = [
-        (key, entry)
-        for key, entry in list(transfers.items())
-        if entry.get("engine") == "qbittorrent"
-        and entry.get("status") in {"DOWNLOADING", "PAUSED"}
-        and entry.get("infohash")
-    ]
-    if qbit_url and qbit_active:
-        qbit_items = await get_torrents(qbit_url, category="driveconnector")
-        by_hash = {str(it.get("hash") or "").strip().lower(): it for it in qbit_items}
-        for _, entry in qbit_active:
-            ih = str(entry.get("infohash") or "").strip().lower()
-            raw_info = by_hash.get(ih)
-            if not raw_info:
-                continue
-            norm = normalize_qbit_transfer(raw_info)
-            entry.update({
-                "downloaded_bytes": norm["downloaded_bytes"],
-                "total_bytes": norm["total_bytes"] or int(entry.get("total_bytes") or 0),
-                "speed_bytes_sec": norm["speed_bytes_sec"],
-                "speed_mbs": norm["speed_mbs"],
-                "eta_seconds": norm["eta_seconds"],
-                "percentage": norm["percentage"],
-                "peers": norm["peers"],
-                "seeds": norm["seeds"],
-                "updated_at": datetime.now(timezone.utc).isoformat(),
-            })
-            if norm["is_paused"]:
-                entry["status"] = "PAUSED"
-                entry["stage"] = "Paused (qBittorrent)"
-            elif norm["is_complete"]:
-                entry["stage"] = "Finalizing downloaded file..."
-            elif norm["speed_bytes_sec"] > 0:
-                entry["status"] = "DOWNLOADING"
-                entry["stage"] = (
-                    f"Will be ready in {_format_eta_words(norm['eta_seconds'])} ({norm['peers']} peers · qBittorrent)"
-                    if norm["eta_seconds"] > 0
-                    else f"Downloading via qBittorrent ({norm['peers']} peers)"
-                )
-            elif norm["peers"] > 0:
-                entry["status"] = "DOWNLOADING"
-                entry["stage"] = f"Connected to {norm['peers']} VPN peers · qBittorrent"
+    await _sync_qbit_transfers_state(
+        app_settings, repo, transfers, tasks, spawn_missing_watchers=True
+    )
 
     active = [
         (key, entry)
@@ -880,7 +966,7 @@ async def _finalize_downloaded_video(
 
 
 def _spawn_qbit_watcher(
-    request: Request,
+    tasks_or_request: Any,
     repo: Any,
     app_settings: Any,
     transfers: Dict[str, Dict[str, Any]],
@@ -890,7 +976,7 @@ def _spawn_qbit_watcher(
     file_idx: int,
     poster_url: Optional[str] = None,
 ) -> asyncio.Task:
-    tasks = _get_download_tasks(request)
+    tasks = tasks_or_request if isinstance(tasks_or_request, dict) else _get_download_tasks(tasks_or_request)
 
     async def _watch_qbit_download() -> None:
         job_dir = app_settings.videos_dir / video_id
@@ -1353,6 +1439,9 @@ async def download_stremio_stream(
                     part_path.unlink()
                 except Exception:
                     pass
+            err_msg = str(exc)
+            if qbit_url and "Cannot reach Stremio engine" in err_msg:
+                err_msg = f"qBittorrent engine is starting or unreachable at {qbit_url} — wait a few seconds and retry."
             await repo.update_video(video_id, {"status": "FAILED"})
             if video_id in transfers and transfers[video_id].get("status") != "CANCELLED":
                 transfers[video_id].update({
@@ -1361,7 +1450,7 @@ async def download_stremio_stream(
                     "speed_bytes_sec": 0,
                     "speed_mbs": 0.0,
                     "eta_seconds": 0,
-                    "error": str(exc),
+                    "error": err_msg,
                     "updated_at": datetime.now(timezone.utc).isoformat(),
                 })
         finally:
@@ -2111,7 +2200,7 @@ async def get_vpn_status(
     )
     qbit_url = effective_qbit_url(app_settings)
     qbit_ready = bool(qbit_url and snapshot.get("connected") and await is_qbit_available(qbit_url, timeout=0.6))
-    snapshot["engines"] = {"qbittorrent": qbit_ready, "stremio": bool(snapshot.get("connected"))}
+    snapshot["engines"] = {"qbittorrent": qbit_ready}
     return snapshot
 
 

@@ -18,7 +18,7 @@ class ApiHealthTests(unittest.TestCase):
 
         data = response.json()
         self.assertEqual(data.get("status"), "healthy")
-        self.assertEqual(data.get("version"), "2.0.0")
+        self.assertEqual(data.get("version"), "2.1.0")
         self.assertIn("uptime_seconds", data)
         self.assertGreaterEqual(data["uptime_seconds"], 0.0)
         self.assertEqual(data.get("database"), "connected")
