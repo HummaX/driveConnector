@@ -147,7 +147,7 @@ HLS_RAM_DIR="${HLS_RAM_DIR:-/mnt/hls-ram}"
 # 3. Prepare runtime folders & mount 12 GB tmpfs RAM disk for HLS chunks
 echo "[3/5] Preparing storage, WireGuard, Stremio cache, and 12G tmpfs RAM disk..."
 mkdir -p "${REPO_ROOT}/gluetun/wireguard" "${REPO_ROOT}/stremio-cache"
-python3 - "${REPO_ROOT}/stremio-cache/server-settings.json" <<'PY'
+$SUDO python3 - "${REPO_ROOT}/stremio-cache/server-settings.json" <<'PY'
 import json, pathlib, sys
 cfg_path = pathlib.Path(sys.argv[1])
 data = {}
