@@ -4,6 +4,7 @@ import asyncio
 from datetime import datetime, timezone
 import ipaddress
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -46,6 +47,7 @@ except ImportError:
     from sprite_worker import AnimatedSpriteQueue, validate_media_key
 
 router = APIRouter(tags=["stremio", "hls", "sprites"])
+logger = logging.getLogger(__name__)
 
 MEDIA_EXTENSIONS = (".mp4", ".mkv", ".webm", ".mov", ".m4v", ".avi")
 
@@ -84,6 +86,21 @@ def _get_settings(request: Request) -> Any:
     return getattr(request.app.state, "settings", None) or global_settings
 
 
+def _effective_stremio_base_url(app_settings: Any) -> str:
+    """Route loopback STREMIO_SERVER_URL to the Gluetun service host when running in Docker Compose."""
+    raw = (getattr(app_settings, "STREMIO_SERVER_URL", "") or "http://127.0.0.1:11470").strip().rstrip("/")
+    parsed = urlparse(raw)
+    ctrl_raw = (getattr(app_settings, "GLUETUN_CONTROL_URL", "") or "").strip()
+    ctrl_host = (urlparse(ctrl_raw).hostname or "").strip() if ctrl_raw else ""
+    loopbacks = {"127.0.0.1", "localhost", "::1"}
+    if (parsed.hostname or "").lower() in loopbacks and ctrl_host and ctrl_host.lower() not in loopbacks:
+        scheme = parsed.scheme or "http"
+        port = parsed.port or 11470
+        host_part = f"[{ctrl_host}]" if ":" in ctrl_host else ctrl_host
+        return f"{scheme}://{host_part}:{port}"
+    return raw
+
+
 def _get_hls_manager(request: Request) -> HLSSessionManager:
     mgr = getattr(request.app.state, "hls_manager", None)
     if mgr is None:
@@ -116,7 +133,7 @@ async def _resolve_media_source(
         clean_hash = validate_infohash(infohash)
         if file_idx < 0:
             raise HTTPException(status_code=400, detail="file_idx must be non-negative.")
-        base = app_settings.STREMIO_SERVER_URL.rstrip("/")
+        base = _effective_stremio_base_url(app_settings)
         return f"{base}/{clean_hash}/{file_idx}", f"{clean_hash}_{file_idx}", 0.0
 
     if video_id:
@@ -525,7 +542,7 @@ async def refresh_stremio_transfers(request: Request) -> None:
         return
 
     app_settings = _get_settings(request)
-    base = app_settings.STREMIO_SERVER_URL.rstrip("/")
+    base = _effective_stremio_base_url(app_settings)
     async with httpx.AsyncClient(timeout=1.5, follow_redirects=True) as client:
         for _, entry in active:
             ih = entry["infohash"]
@@ -721,7 +738,8 @@ async def download_stremio_stream(
         }
 
     title = (payload.title or f"Stremio · {clean_hash[:10]}").strip()
-    source_url = f"{app_settings.STREMIO_SERVER_URL.rstrip('/')}/{clean_hash}/{file_idx}"
+    stremio_base = _effective_stremio_base_url(app_settings)
+    source_url = f"{stremio_base}/{clean_hash}/{file_idx}"
 
     if existing:
         created = await repo.update_video(
@@ -772,7 +790,7 @@ async def download_stremio_stream(
     async def _run_stremio_download() -> None:
         part_path = app_settings.videos_dir / f"{video_id}.{uuid.uuid4().hex}.part"
         dest_path: Optional[Path] = None
-        stremio_base = app_settings.STREMIO_SERVER_URL.rstrip("/")
+        stremio_base = _effective_stremio_base_url(app_settings)
         try:
             async with httpx.AsyncClient(
                 timeout=httpx.Timeout(30.0, read=180.0),
@@ -923,6 +941,7 @@ async def start_hls_stream(
     _user: Dict[str, Any] = Depends(get_current_user),
 ) -> Dict[str, Any]:
     """Start a RAM-backed 5-second fMP4 HLS playback session and enqueue WebP sprites."""
+    app_settings = _get_settings(request)
     if payload.infohash:
         await _require_vpn_connected(request)
     source_url, media_key, known_duration = await _resolve_media_source(
@@ -939,7 +958,7 @@ async def start_hls_stream(
             async with httpx.AsyncClient(timeout=4.0, follow_redirects=True) as boot_client:
                 await _bootstrap_stremio_engine(
                     boot_client,
-                    app_settings.STREMIO_SERVER_URL,
+                    _effective_stremio_base_url(app_settings),
                     clean_hash,
                     extra_sources=payload.sources,
                 )
@@ -1326,6 +1345,84 @@ def _load_wg_meta(wg_dir: Path) -> Dict[str, Any]:
         return {}
 
 
+_ENDPOINT_GEO_CACHE: Dict[str, tuple[float, Dict[str, Any]]] = {}
+_ENDPOINT_GEO_CACHE_TTL = 3600.0
+
+
+def _extract_endpoint_host(endpoint: Optional[str]) -> Optional[str]:
+    ep = (endpoint or "").strip()
+    if not ep:
+        return None
+    if ep.startswith("[") and "]:" in ep:
+        return ep[1:].split("]:", 1)[0].strip()
+    if ep.count(":") == 1:
+        return ep.rsplit(":", 1)[0].strip()
+    return ep
+
+
+def _infer_country_code_from_profile(
+    filename: Optional[str] = None,
+    endpoint: Optional[str] = None,
+) -> Optional[str]:
+    """Infer ISO-2 country code from WireGuard profile filename or endpoint hostname."""
+    if filename:
+        stem = Path(filename).stem.strip()
+        m = re.match(r"^([a-z]{2})\d+(?:[-_.]|$)", stem, re.IGNORECASE)
+        if m:
+            code = m.group(1).upper()
+            if code in _ISO2_TO_COUNTRY:
+                return code
+    if endpoint:
+        m = re.search(r"(?:^|\.)([a-z]{2})\.(?:wg|nordhold|nordvpn|vpn)\b", endpoint.strip(), re.IGNORECASE)
+        if m:
+            code = m.group(1).upper()
+            if code in _ISO2_TO_COUNTRY:
+                return code
+    return None
+
+
+async def _lookup_endpoint_geo(client: httpx.AsyncClient, endpoint: Optional[str]) -> Dict[str, Any]:
+    """Look up public WireGuard endpoint geolocation when Gluetun's /v1/publicip/ip returns empty geo."""
+    host = _extract_endpoint_host(endpoint)
+    if not host:
+        return {}
+    try:
+        ip_obj = ipaddress.ip_address(host)
+    except ValueError:
+        return {}
+    if not ip_obj.is_global:
+        return {}
+
+    now = time.monotonic()
+    cached = _ENDPOINT_GEO_CACHE.get(host)
+    if cached and (now - cached[0]) < _ENDPOINT_GEO_CACHE_TTL:
+        return dict(cached[1])
+
+    try:
+        resp = await client.get(
+            f"http://ip-api.com/json/{host}?fields=status,country,countryCode,city,regionName,org",
+            headers={"Accept": "application/json"},
+        )
+        if getattr(resp, "status_code", 0) != 200:
+            return {}
+        data = resp.json() or {}
+        if str(data.get("status") or "").lower() != "success":
+            return {}
+        geo = {
+            "country": (data.get("country") or "").strip() or None,
+            "country_code": (data.get("countryCode") or "").strip().upper() or None,
+            "city": (data.get("city") or "").strip() or None,
+            "region": (data.get("regionName") or "").strip() or None,
+            "organization": (data.get("org") or "").strip() or None,
+        }
+        if len(_ENDPOINT_GEO_CACHE) >= 64:
+            _ENDPOINT_GEO_CACHE.clear()
+        _ENDPOINT_GEO_CACHE[host] = (now, geo)
+        return dict(geo)
+    except Exception:
+        return {}
+
+
 class VPNStatusTracker:
     """Poll Gluetun HTTP control server and track live VPN uptime, location, and egress IP."""
 
@@ -1445,6 +1542,19 @@ class VPNStatusTracker:
                                 ip_data = ip_resp.json() or {}
                         except Exception:
                             ip_data = {}
+
+                        if not (
+                            ip_data.get("country")
+                            or ip_data.get("country_code")
+                            or ip_data.get("countryCode")
+                        ) and wg_meta:
+                            ep_geo = await _lookup_endpoint_geo(
+                                client,
+                                wg_meta.get("resolved_endpoint") or wg_meta.get("original_endpoint"),
+                            )
+                            for geo_key in ("country", "country_code", "city", "region", "organization"):
+                                if not ip_data.get(geo_key) and ep_geo.get(geo_key):
+                                    ip_data[geo_key] = ep_geo[geo_key]
             except Exception as exc:
                 raw_err = str(exc) or "Gluetun control server unreachable"
                 lower_err = raw_err.lower()
@@ -1489,6 +1599,13 @@ class VPNStatusTracker:
                 if connected
                 else (None, None, None)
             )
+            if connected and not country_name and wg_meta:
+                inferred_cc = _infer_country_code_from_profile(
+                    wg_meta.get("source_filename"),
+                    wg_meta.get("original_endpoint"),
+                )
+                if inferred_cc:
+                    country_name, country_code, country_flag = resolve_country_info(None, inferred_cc)
             city_name = (str(ip_data.get("city") or "").strip() or None) if connected else None
             region_name = (str(ip_data.get("region") or "").strip() or None) if connected else None
             org_name = (str(ip_data.get("organization") or "").strip() or None) if connected else None

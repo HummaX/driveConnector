@@ -82,12 +82,19 @@ class DockerComposeVpnTests(unittest.TestCase):
         self.assertFalse((ROOT / "scripts" / "cleanup-cache.sh").exists())
         start_sh = (ROOT / "start.sh").read_text(encoding="utf-8")
         self.assertIn("docker compose up -d --build", start_sh)
+        self.assertIn("docker compose up -d --force-recreate stremio", start_sh)
         self.assertIn("setup-ramdisk.sh", start_sh)
         self.assertIn("JDOWNLOADER_PASSWORD", start_sh)
         self.assertIn("MONGO_INITDB_ROOT_USERNAME", start_sh)
         self.assertIn("for k, ex_v in example_vals.items():", start_sh)
+        self.assertIn("STREMIO_SERVER_URL", start_sh)
+        self.assertIn("http://gluetun:11470", start_sh)
         self.assertIn("path_keys = {\"STORAGE_DIR\", \"HLS_RAM_DIR\", \"SPRITES_DIR\"}", start_sh)
         self.assertIn("chown -R 10001:10001", start_sh)
+        env_ex = (ROOT / ".env.example").read_text(encoding="utf-8")
+        self.assertIn("STREMIO_SERVER_URL=http://gluetun:11470", env_ex)
+        self.assertIn("FIREWALL_INPUT_PORTS=11470,8000", env_ex)
+        self.assertIn("FIREWALL_OUTBOUND_SUBNETS=172.16.0.0/12,192.168.0.0/16,10.0.0.0/8", env_ex)
         compose_text = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
         self.assertIn("./backend:/app/backend:ro", compose_text)
         self.assertNotIn("./backend:/app:ro", compose_text)
@@ -1193,6 +1200,145 @@ class StremioHLSRouteTests(unittest.TestCase):
         updates = asyncio.run(_run())
         self.assertNotIn("preview_url", updates)
         self.assertFalse((self.settings.metadata_dir / "vid-no-preview" / "preview.mp4").exists())
+
+    def test_effective_stremio_base_url_rewrites_loopback_inside_compose(self):
+        from backend.routes.stremio import _effective_stremio_base_url
+
+        compose_cfg = Settings(
+            _env_file=None,
+            STREMIO_SERVER_URL="http://127.0.0.1:11470",
+            GLUETUN_CONTROL_URL="http://gluetun:8000",
+        )
+        self.assertEqual(_effective_stremio_base_url(compose_cfg), "http://gluetun:11470")
+
+        local_cfg = Settings(
+            _env_file=None,
+            STREMIO_SERVER_URL="http://127.0.0.1:11470",
+            GLUETUN_CONTROL_URL="http://127.0.0.1:8001",
+        )
+        self.assertEqual(_effective_stremio_base_url(local_cfg), "http://127.0.0.1:11470")
+
+        custom_cfg = Settings(
+            _env_file=None,
+            STREMIO_SERVER_URL="http://custom-stremio:11470",
+            GLUETUN_CONTROL_URL="http://gluetun:8000",
+        )
+        self.assertEqual(_effective_stremio_base_url(custom_cfg), "http://custom-stremio:11470")
+
+    def test_vpn_status_geo_fallbacks_when_gluetun_publicip_is_empty(self):
+        import json as _json
+        from backend.routes.stremio import _ENDPOINT_GEO_CACHE
+
+        _ENDPOINT_GEO_CACHE.clear()
+        wg_dir = Path(self.tmp.name) / "gluetun_fallback" / "wireguard"
+        wg_dir.mkdir(parents=True, exist_ok=True)
+        (wg_dir / "wg0.conf").write_text("[Interface]\nPrivateKey = x\n", encoding="utf-8")
+        (wg_dir / "wg0.meta.json").write_text(
+            _json.dumps({
+                "vpn_name": "NordVPN",
+                "source_filename": "nl1289-nordvpn.conf",
+                "original_endpoint": "198.51.100.88:51820",
+                "resolved_endpoint": "198.51.100.88:51820",
+            }),
+            encoding="utf-8",
+        )
+        fb_settings = Settings(
+            _env_file=None,
+            STORAGE_DIR=str(Path(self.tmp.name) / "fb_storage"),
+            HLS_RAM_DIR=str(Path(self.tmp.name) / "fb_ram"),
+            SPRITES_DIR=str(Path(self.tmp.name) / "fb_sprites"),
+            GLUETUN_WIREGUARD_DIR=str(wg_dir),
+            GLUETUN_CONTROL_URL="http://gluetun:8000",
+            DISABLE_AUTH=True,
+        )
+
+        class _Resp:
+            def __init__(self, code, data):
+                self.status_code = code
+                self._data = data
+
+            def json(self):
+                return self._data
+
+        class _EmptyGeoClient:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            async def get(self, url, headers=None):
+                if url.endswith("/v1/vpn/status"):
+                    return _Resp(200, {"status": "running"})
+                if url.endswith("/v1/publicip/ip"):
+                    return _Resp(200, {})
+                return _Resp(404, {})
+
+        app = create_app(settings=fb_settings, db=self.repo, testing=True)
+        with patch("backend.routes.stremio.httpx.AsyncClient", _EmptyGeoClient):
+            with TestClient(app) as client:
+                res = client.get("/api/vpn/status?force=true")
+                self.assertEqual(res.status_code, 200)
+                body = res.json()
+                self.assertTrue(body["connected"])
+                self.assertEqual(body["vpn_name"], "NordVPN")
+                self.assertEqual(body["country"], "Netherlands")
+                self.assertEqual(body["country_code"], "NL")
+                self.assertEqual(body["country_flag"], "🇳🇱")
+
+        # Global IP endpoint lookup populates city as well
+        (wg_dir / "wg0.meta.json").write_text(
+            _json.dumps({
+                "vpn_name": "NordVPN",
+                "source_filename": "custom-wg.conf",
+                "original_endpoint": "178.239.173.227:51820",
+                "resolved_endpoint": "178.239.173.227:51820",
+            }),
+            encoding="utf-8",
+        )
+
+        class _IpApiClient:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            async def get(self, url, headers=None):
+                if url.endswith("/v1/vpn/status"):
+                    return _Resp(200, {"status": "running"})
+                if url.endswith("/v1/publicip/ip"):
+                    return _Resp(200, {})
+                if "ip-api.com/json/178.239.173.227" in url:
+                    return _Resp(
+                        200,
+                        {
+                            "status": "success",
+                            "country": "Netherlands",
+                            "countryCode": "NL",
+                            "city": "Amsterdam",
+                            "regionName": "North Holland",
+                            "org": "NordVPN",
+                        },
+                    )
+                return _Resp(404, {})
+
+        app2 = create_app(settings=fb_settings, db=self.repo, testing=True)
+        with patch("backend.routes.stremio.httpx.AsyncClient", _IpApiClient):
+            with TestClient(app2) as client2:
+                res2 = client2.get("/api/vpn/status?force=true")
+                self.assertEqual(res2.status_code, 200)
+                b2 = res2.json()
+                self.assertEqual(b2["country"], "Netherlands")
+                self.assertEqual(b2["country_code"], "NL")
+                self.assertEqual(b2["country_flag"], "🇳🇱")
+                self.assertEqual(b2["city"], "Amsterdam")
 
 
 if __name__ == "__main__":

@@ -67,6 +67,9 @@ default_non_secrets = {
     "RESERVED_DISK_RATIO": "0.10",
     "PROCESSING_CPUS": proc_cpus,
     "PROCESSING_MEM_LIMIT": proc_mem_limit,
+    "FIREWALL_INPUT_PORTS": "11470,8000",
+    "FIREWALL_OUTBOUND_SUBNETS": "172.16.0.0/12,192.168.0.0/16,10.0.0.0/8",
+    "STREMIO_SERVER_URL": "http://gluetun:11470",
 }
 path_keys = {"STORAGE_DIR", "HLS_RAM_DIR", "SPRITES_DIR"}
 
@@ -93,7 +96,11 @@ for raw in existing_lines:
         k = k.strip()
         v = v.strip()
         seen.add(k)
-        if not v:
+        if k == "STREMIO_SERVER_URL" and v in {"http://127.0.0.1:11470", "http://localhost:11470"}:
+            v = "http://gluetun:11470"
+        elif k == "FIREWALL_OUTBOUND_SUBNETS" and v == "172.16.0.0/12":
+            v = "172.16.0.0/12,192.168.0.0/16,10.0.0.0/8"
+        elif not v:
             if k in secret_keys:
                 v = secrets.token_hex(24)
             elif k in default_non_secrets:
@@ -151,6 +158,8 @@ $SUDO chown -R 10001:10001 "${REPO_ROOT}/gluetun" "${STORAGE_DIR}" "${HLS_RAM_DI
 # 4. Build & start the full Docker Compose stack
 echo "[4/5] Building and starting containers..."
 $SUDO docker compose up -d --build
+# Ensure stremio re-attaches to gluetun's network namespace whenever gluetun is updated
+$SUDO docker compose up -d --force-recreate stremio >/dev/null 2>&1 || true
 $SUDO docker compose restart nginx >/dev/null 2>&1 || true
 
 # 5. Print URL and quick instructions
