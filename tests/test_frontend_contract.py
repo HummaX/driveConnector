@@ -124,7 +124,6 @@ class FrontendContractTests(unittest.TestCase):
             "function initClientSession(",
             "function parseMagnetOrTorrentUrl(",
             "function launchTorrentDownloadWithAnimation(",
-            "function watchLiveTorrentTransfer(",
             "function computeBufferedMetrics(",
             "function resolutionBadgeHtml(",
             "function activateCompanionAudio(",

@@ -194,8 +194,7 @@ async def add_magnet(
         "savepath": save_path,
         "category": category,
         "tags": tag,
-        "sequentialDownload": "true",
-        "firstLastPiecePrio": "true",
+        "sequentialDownload": "false",
         "autoTMM": "false",
     }
     try:
@@ -248,136 +247,6 @@ async def get_torrent_files(base_url: str, infohash: str) -> List[Dict[str, Any]
     except Exception:
         pass
     return []
-
-
-async def get_torrent_piece_states(base_url: str, infohash: str) -> List[int]:
-    """Fetch per-piece download states (0=missing, 1=downloading, 2=done) from qBittorrent."""
-    clean = (base_url or "").strip().rstrip("/")
-    if not clean:
-        return []
-    try:
-        async with httpx.AsyncClient(timeout=3.0, follow_redirects=True) as client:
-            resp = await client.get(
-                f"{clean}/api/v2/torrents/pieceStates",
-                params={"hash": infohash.strip().lower()},
-            )
-            if resp.status_code == 200:
-                data = resp.json()
-                if isinstance(data, list):
-                    return [int(x) for x in data]
-    except Exception:
-        pass
-    return []
-
-
-async def get_torrent_properties(base_url: str, infohash: str) -> Dict[str, Any]:
-    """Fetch torrent properties (including piece_size and total_size) from qBittorrent."""
-    clean = (base_url or "").strip().rstrip("/")
-    if not clean:
-        return {}
-    try:
-        async with httpx.AsyncClient(timeout=3.0, follow_redirects=True) as client:
-            resp = await client.get(
-                f"{clean}/api/v2/torrents/properties",
-                params={"hash": infohash.strip().lower()},
-            )
-            if resp.status_code == 200:
-                data = resp.json()
-                return data if isinstance(data, dict) else {}
-    except Exception:
-        pass
-    return {}
-
-
-def compute_live_stream_readiness(
-    piece_states: List[int],
-    files: List[Dict[str, Any]],
-    file_idx: int,
-    piece_size: int,
-    min_buffer_bytes: int = 8 * 1024 * 1024,
-) -> Dict[str, Any]:
-    """Compute whether the target video has first/last pieces plus enough contiguous head buffer."""
-    empty = {
-        "stream_ready": False,
-        "contiguous_bytes": 0,
-        "file_size": 0,
-        "file_offset": 0,
-        "piece_size": max(0, int(piece_size or 0)),
-        "first_piece": 0,
-        "last_piece": 0,
-        "target_index": None,
-        "file_name": "",
-    }
-    if not files:
-        return empty
-
-    target_idx = select_target_file_index(files, file_idx)
-    if target_idx is None:
-        return empty
-
-    file_offset = 0
-    target_file: Optional[Dict[str, Any]] = None
-    for pos, fobj in enumerate(files):
-        idx = int(fobj.get("index") if fobj.get("index") is not None else pos)
-        if idx == target_idx:
-            target_file = fobj
-            break
-        file_offset += max(0, int(fobj.get("size") or 0))
-
-    if target_file is None:
-        return empty
-
-    file_size = max(0, int(target_file.get("size") or 0))
-    psize = max(0, int(piece_size or 0))
-    file_name = str(target_file.get("name") or "")
-    piece_range = target_file.get("piece_range")
-    if isinstance(piece_range, (list, tuple)) and len(piece_range) == 2:
-        first_piece = max(0, int(piece_range[0]))
-        last_piece = max(first_piece, int(piece_range[1]))
-    elif psize > 0 and file_size > 0:
-        first_piece = file_offset // psize
-        last_piece = (file_offset + file_size - 1) // psize
-    else:
-        first_piece = 0
-        last_piece = 0
-
-    result = {
-        "stream_ready": False,
-        "contiguous_bytes": 0,
-        "file_size": file_size,
-        "file_offset": file_offset,
-        "piece_size": psize,
-        "first_piece": first_piece,
-        "last_piece": last_piece,
-        "target_index": target_idx,
-        "file_name": file_name,
-    }
-    if file_size <= 0 or psize <= 0 or not piece_states or last_piece >= len(piece_states):
-        return result
-
-    first_ready = piece_states[first_piece] == 2
-    last_ready = piece_states[last_piece] == 2
-    contiguous_pieces = 0
-    for p in range(first_piece, last_piece + 1):
-        if piece_states[p] == 2:
-            contiguous_pieces += 1
-        else:
-            break
-
-    if first_ready and (first_piece + contiguous_pieces - 1) >= last_piece:
-        contiguous_bytes = file_size
-    else:
-        contiguous_bytes = min(file_size, contiguous_pieces * psize)
-
-    min_head = min(file_size, max(1, int(min_buffer_bytes)))
-    stream_ready = bool(
-        first_ready
-        and last_ready
-        and (contiguous_bytes >= min_head or contiguous_pieces >= 2 or first_piece == last_piece)
-    )
-    result["contiguous_bytes"] = contiguous_bytes
-    result["stream_ready"] = stream_ready
-    return result
 
 
 async def _post_qbit_hashes(base_url: str, endpoints: tuple[str, ...], infohash: str, extra: Optional[Dict[str, str]] = None) -> bool:
@@ -481,25 +350,18 @@ def resolve_downloaded_video_file(
     except ValueError:
         return None
 
-    def _is_media_file(path_obj: Path) -> bool:
-        name_low = path_obj.name.lower()
-        if name_low.endswith(".!qb"):
-            name_low = name_low[:-4]
-        return Path(name_low).suffix.lower() in MEDIA_EXTENSIONS
-
     def _safe_candidate(rel_name: str) -> Optional[Path]:
         clean_rel = (rel_name or "").lstrip("/\\")
         if not clean_rel:
             return None
         for base in (job_dir, root):
-            for suffix in ("", ".!qB"):
-                cand = (base / f"{clean_rel}{suffix}").resolve()
-                try:
-                    cand.relative_to(root)
-                except ValueError:
-                    continue
-                if cand.is_file() and _is_media_file(cand):
-                    return cand
+            cand = (base / clean_rel).resolve()
+            try:
+                cand.relative_to(root)
+            except ValueError:
+                continue
+            if cand.is_file() and cand.suffix.lower() in MEDIA_EXTENSIONS:
+                return cand
         return None
 
     if files:
@@ -515,7 +377,7 @@ def resolve_downloaded_video_file(
     candidates: List[Path] = []
     if job_dir.is_dir():
         for entry in job_dir.rglob("*"):
-            if entry.is_file() and _is_media_file(entry):
+            if entry.is_file() and entry.suffix.lower() in MEDIA_EXTENSIONS:
                 candidates.append(entry.resolve())
     elif files:
         for fobj in files:
