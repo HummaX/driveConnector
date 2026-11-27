@@ -80,6 +80,7 @@ class Settings(BaseSettings):
     STREMIO_ADDON_URL: str = ""
     GLUETUN_CONTROL_URL: str = "http://127.0.0.1:8001"
     GLUETUN_API_KEY: str = ""
+    GLUETUN_WIREGUARD_DIR: str = ""
     HLS_RAM_DIR: str = "/mnt/hls-ram"
     HLS_SESSION_IDLE_SECONDS: int = 120
     SPRITES_DIR: str = ""
@@ -276,6 +277,26 @@ class Settings(BaseSettings):
             fallback = (Path(__file__).resolve().parent.parent / "storage" / "sprites").resolve()
             fallback.mkdir(parents=True, exist_ok=True)
             return fallback
+
+    @property
+    def wireguard_dir(self) -> Path:
+        target = self.GLUETUN_WIREGUARD_DIR.strip() if self.GLUETUN_WIREGUARD_DIR else ""
+        candidates = []
+        if target:
+            candidates.append(Path(target))
+        elif Path("/gluetun").is_dir():
+            candidates.append(Path("/gluetun/wireguard"))
+        candidates.append(self.storage_dir / "gluetun" / "wireguard")
+        for cand in candidates:
+            try:
+                p = cand.resolve()
+                p.mkdir(parents=True, exist_ok=True)
+                return p
+            except (PermissionError, OSError):
+                continue
+        fallback = (Path(__file__).resolve().parent.parent / "gluetun" / "wireguard").resolve()
+        fallback.mkdir(parents=True, exist_ok=True)
+        return fallback
 
 
 settings = Settings()

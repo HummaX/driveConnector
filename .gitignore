@@ -16,6 +16,8 @@ Thumbs.db
 # Runtime storage & local databases
 storage/
 storage_test/
+gluetun/
+stremio-cache/
 *.db
 *.db-wal
 *.db-shm

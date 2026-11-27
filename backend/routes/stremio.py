@@ -2,12 +2,14 @@
 
 import asyncio
 from datetime import datetime, timezone
+import os
 from pathlib import Path
+import re
 import time
 from typing import Any, Dict, List, Optional
 from urllib.parse import quote, urlparse
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, Response, status
+from fastapi import APIRouter, Body, Depends, File, HTTPException, Query, Request, Response, UploadFile, status
 from fastapi.responses import FileResponse, Response as PlainResponse
 import httpx
 from pydantic import BaseModel
@@ -499,3 +501,165 @@ async def get_vpn_status(
     api_key = getattr(app_settings, "GLUETUN_API_KEY", "") or ""
     tracker = _get_vpn_tracker(request)
     return await tracker.get_status(control_url, api_key=api_key, force=force)
+
+
+_WG_SAFE_INTERFACE_KEYS = {"PrivateKey": "PrivateKey", "Address": "Address", "DNS": "DNS", "MTU": "MTU"}
+_WG_SAFE_PEER_KEYS = {
+    "PublicKey": "PublicKey",
+    "PresharedKey": "PresharedKey",
+    "Endpoint": "Endpoint",
+    "AllowedIPs": "AllowedIPs",
+    "PersistentKeepalive": "PersistentKeepalive",
+}
+_WG_ENDPOINT_RE = re.compile(r"^(?:\[[^\]]+\]|[^:\s]+):\d{1,5}$")
+
+
+def _extract_wg_fields(raw_text: str) -> tuple[Dict[str, str], Dict[str, str]]:
+    section = ""
+    iface: Dict[str, str] = {}
+    peer: Dict[str, str] = {}
+    iface_lookup = {k.lower(): v for k, v in _WG_SAFE_INTERFACE_KEYS.items()}
+    peer_lookup = {k.lower(): v for k, v in _WG_SAFE_PEER_KEYS.items()}
+
+    for raw_line in (raw_text or "").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or line.startswith(";"):
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            section = line[1:-1].strip().lower()
+            continue
+        if "=" not in line:
+            continue
+        key, val = line.split("=", 1)
+        clean_key = key.strip().lower()
+        clean_val = val.strip()
+        if section == "interface" and clean_key in iface_lookup and clean_val:
+            iface[iface_lookup[clean_key]] = clean_val
+        elif section == "peer" and clean_key in peer_lookup and clean_val:
+            peer[peer_lookup[clean_key]] = clean_val
+    return iface, peer
+
+
+def parse_and_sanitize_wireguard_conf(raw_text: str) -> Dict[str, Any]:
+    """Validate and normalize a WireGuard .conf into safe Gluetun wg0.conf text."""
+    iface, peer = _extract_wg_fields(raw_text)
+    if not iface.get("PrivateKey"):
+        raise HTTPException(status_code=400, detail="WireGuard config is missing [Interface] PrivateKey.")
+    if not iface.get("Address"):
+        raise HTTPException(status_code=400, detail="WireGuard config is missing [Interface] Address.")
+    if not peer.get("PublicKey"):
+        raise HTTPException(status_code=400, detail="WireGuard config is missing [Peer] PublicKey.")
+    endpoint = peer.get("Endpoint", "")
+    if not endpoint or not _WG_ENDPOINT_RE.match(endpoint):
+        raise HTTPException(status_code=400, detail="WireGuard config has missing or invalid [Peer] Endpoint (host:port).")
+
+    peer.setdefault("AllowedIPs", "0.0.0.0/0, ::/0")
+    lines = ["[Interface]"]
+    for key in ("PrivateKey", "Address", "DNS", "MTU"):
+        if key in iface:
+            lines.append(f"{key} = {iface[key]}")
+    lines.append("")
+    lines.append("[Peer]")
+    for key in ("PublicKey", "PresharedKey", "Endpoint", "AllowedIPs", "PersistentKeepalive"):
+        if key in peer:
+            lines.append(f"{key} = {peer[key]}")
+    lines.append("")
+
+    return {
+        "sanitized_conf": "\n".join(lines),
+        "endpoint": endpoint,
+        "address": iface["Address"],
+        "dns": iface.get("DNS"),
+    }
+
+
+async def _reload_gluetun_vpn(control_url: str, api_key: str = "") -> bool:
+    base_url = (control_url or "").strip().rstrip("/")
+    if not base_url:
+        return False
+    headers: Dict[str, str] = {"Content-Type": "application/json", "Accept": "application/json"}
+    if api_key:
+        headers["X-API-Key"] = api_key
+    try:
+        async with httpx.AsyncClient(timeout=4.0, follow_redirects=True) as client:
+            await client.put(f"{base_url}/v1/vpn/status", headers=headers, json={"status": "stopped"})
+            resp = await client.put(f"{base_url}/v1/vpn/status", headers=headers, json={"status": "running"})
+            return resp.status_code == 200
+    except Exception:
+        return False
+
+
+@router.get("/api/vpn/wireguard")
+async def get_wireguard_config_status(
+    request: Request,
+    _user: Dict[str, Any] = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Return non-secret WireGuard wg0.conf configuration summary."""
+    app_settings = _get_settings(request)
+    wg_path = app_settings.wireguard_dir / "wg0.conf"
+    if not wg_path.is_file():
+        return {"configured": False, "endpoint": None, "address": None, "updated_at": None}
+    try:
+        raw = await asyncio.to_thread(wg_path.read_text, encoding="utf-8")
+        iface, peer = _extract_wg_fields(raw)
+        mtime = datetime.fromtimestamp(wg_path.stat().st_mtime, tz=timezone.utc).isoformat()
+        return {
+            "configured": bool(iface.get("PrivateKey") and peer.get("PublicKey")),
+            "endpoint": peer.get("Endpoint"),
+            "address": iface.get("Address"),
+            "updated_at": mtime,
+        }
+    except Exception:
+        return {"configured": False, "endpoint": None, "address": None, "updated_at": None}
+
+
+@router.post("/api/vpn/wireguard")
+async def upload_wireguard_config(
+    request: Request,
+    file: UploadFile = File(...),
+    _user: Dict[str, Any] = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Upload, sanitize, save wg0.conf for Gluetun, and trigger VPN reload."""
+    raw_bytes = await file.read(65 * 1024)
+    if len(raw_bytes) > 64 * 1024:
+        raise HTTPException(status_code=413, detail="WireGuard config file exceeds 64 KB limit.")
+    try:
+        raw_text = raw_bytes.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise HTTPException(status_code=400, detail="WireGuard config must be valid UTF-8 text.") from exc
+
+    parsed = parse_and_sanitize_wireguard_conf(raw_text)
+    app_settings = _get_settings(request)
+    wg_dir = app_settings.wireguard_dir
+    wg_path = wg_dir / "wg0.conf"
+    tmp_path = wg_dir / "wg0.conf.tmp"
+
+    def _write_conf() -> None:
+        tmp_path.write_text(parsed["sanitized_conf"], encoding="utf-8")
+        if os.name == "posix":
+            os.chmod(tmp_path, 0o600)
+        tmp_path.replace(wg_path)
+
+    await asyncio.to_thread(_write_conf)
+
+    tracker = _get_vpn_tracker(request)
+    tracker._reset_uptime()
+    tracker._last_checked_mono = 0.0
+    tracker._last_payload = None
+
+    control_url = getattr(app_settings, "GLUETUN_CONTROL_URL", "http://127.0.0.1:8001")
+    api_key = getattr(app_settings, "GLUETUN_API_KEY", "") or ""
+    reloaded = await _reload_gluetun_vpn(control_url, api_key=api_key)
+
+    return {
+        "saved": True,
+        "reloaded": reloaded,
+        "filename": "wg0.conf",
+        "endpoint": parsed["endpoint"],
+        "address": parsed["address"],
+        "message": (
+            "WireGuard config saved and Gluetun reload requested."
+            if reloaded
+            else "WireGuard config saved to wg0.conf (start/restart Gluetun to apply)."
+        ),
+    }

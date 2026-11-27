@@ -79,10 +79,12 @@ services:
       - STREMIO_ADDON_URL=${STREMIO_ADDON_URL:-}
       - GLUETUN_CONTROL_URL=${GLUETUN_CONTROL_URL:-http://gluetun:8000}
       - GLUETUN_API_KEY=${GLUETUN_API_KEY:-}
+      - GLUETUN_WIREGUARD_DIR=${GLUETUN_WIREGUARD_DIR:-/gluetun/wireguard}
     volumes:
       # Mount 1TB block storage for media, metadata, and database
       - ${STORAGE_DIR:-/mnt/storage}:${STORAGE_DIR:-/mnt/storage}
       - ${HLS_RAM_DIR:-/mnt/hls-ram}:${HLS_RAM_DIR:-/mnt/hls-ram}
+      - ./gluetun:/gluetun
       - ./backend:/app:ro
       - ./frontend:/frontend:ro
     depends_on:
@@ -114,6 +116,8 @@ services:
       - FIREWALL_OUTBOUND_SUBNETS=${FIREWALL_OUTBOUND_SUBNETS:-172.16.0.0/12}
       - HTTP_CONTROL_SERVER_ADDRESS=:8000
       - HTTP_CONTROL_SERVER_AUTH_DEFAULT_ROLE={"auth":"none"}
+    volumes:
+      - ./gluetun:/gluetun
     networks:
       - media_net
 

@@ -647,6 +647,19 @@
             <button id="vpn-refresh-btn" type="button" class="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/15 text-[11px] text-white transition">Refresh</button>
           </div>
         </div>
+        <div id="vpn-wg-upload-box" class="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-black/30 border border-white/10">
+          <div class="min-w-0">
+            <p class="text-[11px] font-medium text-slate-300">WireGuard Config (<span class="font-mono">wg0.conf</span>)</p>
+            <p id="vpn-wg-config-status" class="text-[11px] font-mono text-slate-400 truncate">WireGuard: Checking...</p>
+          </div>
+          <div class="shrink-0">
+            <input id="vpn-wg-file-input" type="file" accept=".conf,.wireguard,.txt" class="hidden" />
+            <button id="vpn-wg-upload-btn" type="button" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-[11px] font-semibold text-white transition">
+              <i data-lucide="shield" class="w-3.5 h-3.5 text-accent"></i>
+              <span>Upload .conf</span>
+            </button>
+          </div>
+        </div>
         <form id="stremio-form" class="space-y-3">
           <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
             <select id="stremio-type-select" aria-label="Media type" class="px-3 py-2 rounded-xl bg-black/40 border border-white/10 text-white">

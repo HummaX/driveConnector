@@ -251,6 +251,24 @@ async function refreshVpnStatus(force = false) {
   renderVpnUi();
 }
 
+async function refreshWireguardInfo() {
+  const statusEl = document.getElementById('vpn-wg-config-status');
+  if (!statusEl) return;
+  try {
+    const info = await window.dcApi.getWireguardConfig();
+    if (info && info.configured) {
+      statusEl.textContent = `Loaded: wg0.conf · ${info.endpoint || 'configured'}`;
+      statusEl.className = 'text-[11px] font-mono text-emerald-300 truncate';
+    } else {
+      statusEl.textContent = 'WireGuard: Not uploaded yet';
+      statusEl.className = 'text-[11px] font-mono text-slate-400 truncate';
+    }
+  } catch (_) {
+    statusEl.textContent = 'WireGuard: Unavailable';
+    statusEl.className = 'text-[11px] font-mono text-slate-400 truncate';
+  }
+}
+
 async function openStorageModal() {
   document.getElementById('storage-modal').classList.remove('hidden');
   const listEl = document.getElementById('storage-breakdown-list');
@@ -1589,6 +1607,7 @@ function openStremioModal() {
   document.getElementById('stremio-modal').classList.remove('hidden');
   refreshIcons();
   refreshVpnStatus(true);
+  refreshWireguardInfo();
 }
 
 function renderStremioStreams(data) {
@@ -1879,6 +1898,24 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('open-stremio-btn').addEventListener('click', openStremioModal);
   document.getElementById('vpn-status-pill').addEventListener('click', openStremioModal);
   document.getElementById('vpn-refresh-btn').addEventListener('click', () => refreshVpnStatus(true));
+  document.getElementById('vpn-wg-upload-btn').addEventListener('click', () => document.getElementById('vpn-wg-file-input').click());
+  document.getElementById('vpn-wg-file-input').addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const btn = document.getElementById('vpn-wg-upload-btn');
+    btn.disabled = true;
+    try {
+      const res = await window.dcApi.uploadWireguardConfig(file);
+      showToast(res.message || 'WireGuard config uploaded', 'success');
+      await refreshWireguardInfo();
+      await refreshVpnStatus(true);
+    } catch (err) {
+      showToast(err.message || 'WireGuard upload failed', 'error');
+    } finally {
+      btn.disabled = false;
+      e.target.value = '';
+    }
+  });
   document.getElementById('stremio-close-btn').addEventListener('click', () => document.getElementById('stremio-modal').classList.add('hidden'));
   document.getElementById('stremio-form').addEventListener('submit', async (e) => {
     e.preventDefault();

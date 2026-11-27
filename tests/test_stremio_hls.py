@@ -72,13 +72,14 @@ class DockerComposeVpnTests(unittest.TestCase):
             self.assertIn("NO_CORS=1", compose_text)
             self.assertIn("CASTING_DISABLED=1", compose_text)
 
-    def test_ramdisk_and_cache_cleanup_scripts_exist(self):
+    def test_ramdisk_and_start_scripts_exist(self):
         ram_sh = (ROOT / "scripts" / "setup-ramdisk.sh").read_text(encoding="utf-8")
         self.assertIn("size=${RAMDISK_SIZE}", ram_sh)
         self.assertIn("/mnt/hls-ram", ram_sh)
-        cache_sh = (ROOT / "scripts" / "cleanup-cache.sh").read_text(encoding="utf-8")
-        self.assertIn("360", cache_sh)
-        self.assertIn("200 * 1024 * 1024 * 1024", cache_sh)
+        self.assertFalse((ROOT / "scripts" / "cleanup-cache.sh").exists())
+        start_sh = (ROOT / "start.sh").read_text(encoding="utf-8")
+        self.assertIn("docker compose up -d --build", start_sh)
+        self.assertIn("setup-ramdisk.sh", start_sh)
 
 
 class HLSAndSpriteUnitTests(unittest.TestCase):
@@ -315,6 +316,14 @@ class StremioHLSRouteTests(unittest.TestCase):
         app = create_app(settings=strict_settings, db=self.repo, testing=True)
         with TestClient(app) as client:
             self.assertEqual(client.get("/api/vpn/status").status_code, 401)
+            self.assertEqual(client.get("/api/vpn/wireguard").status_code, 401)
+            self.assertEqual(
+                client.post(
+                    "/api/vpn/wireguard",
+                    files={"file": ("wg0.conf", b"[Interface]\nPrivateKey=abc\n", "text/plain")},
+                ).status_code,
+                401,
+            )
             self.assertEqual(client.get("/api/stremio/streams?type=movie&id=tt0848228").status_code, 401)
             self.assertEqual(client.post("/api/hls/start", json={"infohash": "a" * 40}).status_code, 401)
             self.assertEqual(client.get("/api/hls/session123/playlist.m3u8").status_code, 401)
@@ -387,6 +396,87 @@ class StremioHLSRouteTests(unittest.TestCase):
                 self.assertEqual(d3["status"], "disconnected")
                 self.assertIsNone(d3["ip"])
                 self.assertEqual(d3["connected_seconds"], 0)
+
+    def test_wireguard_upload_sanitizes_saves_reloads_and_validates(self):
+        wg_dir = Path(self.tmp.name) / "gluetun" / "wireguard"
+        wg_settings = Settings(
+            _env_file=None,
+            STORAGE_DIR=str(Path(self.tmp.name) / "storage"),
+            HLS_RAM_DIR=str(Path(self.tmp.name) / "ram"),
+            SPRITES_DIR=str(Path(self.tmp.name) / "sprites"),
+            GLUETUN_WIREGUARD_DIR=str(wg_dir),
+            GLUETUN_CONTROL_URL="http://127.0.0.1:8001",
+            DISABLE_AUTH=True,
+        )
+        put_calls = []
+
+        class _FakeResp:
+            status_code = 200
+
+            def json(self):
+                return {"status": "running"}
+
+        class _FakeClient:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            async def put(self, url, headers=None, json=None):
+                put_calls.append((url, json))
+                return _FakeResp()
+
+        raw_conf = (
+            "[Interface]\n"
+            "PrivateKey = SECRET_TEST_PRIVATE_KEY\n"
+            "Address = 10.2.0.2/32\n"
+            "DNS = 10.2.0.1\n"
+            "PostUp = rm -rf /tmp/evil\n"
+            "\n"
+            "[Peer]\n"
+            "PublicKey = TEST_PEER_PUBKEY\n"
+            "Endpoint = 198.51.100.10:51820\n"
+            "AllowedIPs = 0.0.0.0/0, ::/0\n"
+        )
+        app = create_app(settings=wg_settings, db=self.repo, testing=True)
+        with patch("backend.routes.stremio.httpx.AsyncClient", _FakeClient):
+            with TestClient(app) as client:
+                bad = client.post(
+                    "/api/vpn/wireguard",
+                    files={"file": ("bad.conf", b"[Interface]\nDNS = 1.1.1.1\n", "text/plain")},
+                )
+                self.assertEqual(bad.status_code, 400)
+
+                up = client.post(
+                    "/api/vpn/wireguard",
+                    files={"file": ("proton.conf", raw_conf.encode("utf-8"), "text/plain")},
+                )
+                self.assertEqual(up.status_code, 200)
+                body = up.json()
+                self.assertTrue(body["saved"])
+                self.assertTrue(body["reloaded"])
+                self.assertEqual(body["endpoint"], "198.51.100.10:51820")
+                self.assertEqual(body["address"], "10.2.0.2/32")
+                self.assertNotIn("SECRET_TEST_PRIVATE_KEY", up.text)
+
+                saved_text = (wg_dir / "wg0.conf").read_text(encoding="utf-8")
+                self.assertIn("PrivateKey = SECRET_TEST_PRIVATE_KEY", saved_text)
+                self.assertIn("PublicKey = TEST_PEER_PUBKEY", saved_text)
+                self.assertNotIn("PostUp", saved_text)
+                self.assertEqual(len(put_calls), 2)
+                self.assertEqual(put_calls[0][1], {"status": "stopped"})
+                self.assertEqual(put_calls[1][1], {"status": "running"})
+
+                info = client.get("/api/vpn/wireguard")
+                self.assertEqual(info.status_code, 200)
+                info_json = info.json()
+                self.assertTrue(info_json["configured"])
+                self.assertEqual(info_json["endpoint"], "198.51.100.10:51820")
+                self.assertNotIn("SECRET_TEST_PRIVATE_KEY", info.text)
 
     def test_extract_metadata_never_creates_mp4_hover_preview(self):
         vid_path = self.settings.videos_dir / "vid-no-preview.mp4"

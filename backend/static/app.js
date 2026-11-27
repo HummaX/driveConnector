@@ -355,6 +355,21 @@ class DriveConnectorAPI {
     const res = await this.request(url);
     return this._jsonOrThrow(res, 'Failed to fetch VPN status');
   }
+
+  async getWireguardConfig() {
+    const res = await this.request('/api/vpn/wireguard');
+    return this._jsonOrThrow(res, 'Failed to load WireGuard config status');
+  }
+
+  async uploadWireguardConfig(file) {
+    const fd = new FormData();
+    fd.append('file', file);
+    const res = await this.request('/api/vpn/wireguard', {
+      method: 'POST',
+      body: fd,
+    });
+    return this._jsonOrThrow(res, 'Failed to upload WireGuard config');
+  }
 }
 
 window.dcApi = new DriveConnectorAPI();
