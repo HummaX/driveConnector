@@ -570,6 +570,8 @@ async def refresh_stremio_transfers(request: Request) -> None:
                 entry["peers"] = parsed["peers"]
                 if not entry.get("total_bytes") and parsed["total_bytes"] > 0:
                     entry["total_bytes"] = parsed["total_bytes"]
+                if int(entry.get("downloaded_bytes") or 0) == 0 and parsed["peers"] > 0:
+                    entry["stage"] = f"Connected to {parsed['peers']} VPN peers · buffering..."
                 entry["updated_at"] = datetime.now(timezone.utc).isoformat()
                 continue
 
@@ -793,7 +795,7 @@ async def download_stremio_stream(
         stremio_base = _effective_stremio_base_url(app_settings)
         try:
             async with httpx.AsyncClient(
-                timeout=httpx.Timeout(30.0, read=180.0),
+                timeout=httpx.Timeout(15.0, read=180.0),
                 follow_redirects=True,
             ) as client:
                 transfers[video_id]["stage"] = "Bootstrapping torrent peers via VPN..."
@@ -803,6 +805,8 @@ async def download_stremio_stream(
                     clean_hash,
                     extra_sources=payload.sources,
                 )
+                transfers[video_id]["stage"] = "Waiting for VPN torrent peers..."
+                transfers[video_id]["updated_at"] = datetime.now(timezone.utc).isoformat()
                 async with client.stream("GET", source_url) as resp:
                     if resp.status_code not in (200, 206):
                         raise RuntimeError(f"Stremio server returned HTTP {resp.status_code}")
@@ -1618,6 +1622,7 @@ class VPNStatusTracker:
 
             self._last_payload = {
                 "connected": connected,
+                "tunnel_verified": bool(ip_addr),
                 "status": display_status,
                 "ip": ip_addr,
                 "vpn_name": vpn_name,
@@ -1701,8 +1706,11 @@ def _extract_wg_fields(raw_text: str) -> tuple[Dict[str, str], Dict[str, str]]:
     return iface, peer
 
 
-def _resolve_endpoint_for_gluetun(endpoint: str) -> tuple[str, bool]:
-    """Resolve hostname WireGuard endpoints to an IP literal because Gluetun rejects hostnames."""
+def _resolve_endpoint_for_gluetun(
+    endpoint: str,
+    source_filename: Optional[str] = None,
+) -> tuple[str, bool]:
+    """Resolve hostname WireGuard endpoints to an IP literal matching the specific NordVPN server when known."""
     if endpoint.startswith("[") and "]:" in endpoint:
         host, port = endpoint[1:].split("]:", 1)
     else:
@@ -1714,16 +1722,30 @@ def _resolve_endpoint_for_gluetun(endpoint: str) -> tuple[str, bool]:
     except ValueError:
         pass
 
-    try:
-        infos = socket.getaddrinfo(host, int(port), socket.AF_INET, socket.SOCK_DGRAM)
-        if not infos:
-            infos = socket.getaddrinfo(host, int(port), socket.AF_UNSPEC, socket.SOCK_DGRAM)
-        resolved_ip = infos[0][4][0]
-        if ":" in resolved_ip:
-            return f"[{resolved_ip}]:{port}", True
-        return f"{resolved_ip}:{port}", True
-    except OSError:
-        return endpoint, False
+    lookup_hosts: List[str] = []
+    if source_filename and host.lower().endswith((".nordhold.net", ".nordvpn.com")):
+        stem = Path(source_filename).stem.strip()
+        m = re.match(r"^([a-z]{2}\d+)(?:[-_.]|$)", stem, re.IGNORECASE)
+        if m:
+            specific_host = f"{m.group(1).lower()}.nordvpn.com"
+            if specific_host.lower() != host.lower():
+                lookup_hosts.append(specific_host)
+    lookup_hosts.append(host)
+
+    for cand_host in lookup_hosts:
+        try:
+            infos = socket.getaddrinfo(cand_host, int(port), socket.AF_INET, socket.SOCK_DGRAM)
+            if not infos:
+                infos = socket.getaddrinfo(cand_host, int(port), socket.AF_UNSPEC, socket.SOCK_DGRAM)
+            if not infos:
+                continue
+            resolved_ip = infos[0][4][0]
+            if ":" in resolved_ip:
+                return f"[{resolved_ip}]:{port}", True
+            return f"{resolved_ip}:{port}", True
+        except OSError:
+            continue
+    return endpoint, False
 
 
 def _normalize_wg_addresses(raw_addr: str) -> str:
@@ -1758,7 +1780,11 @@ def _render_sanitized_wg_conf(iface: Dict[str, str], peer: Dict[str, str]) -> st
     return "\n".join(lines)
 
 
-def parse_and_sanitize_wireguard_conf(raw_text: str, resolve_hostname: bool = False) -> Dict[str, Any]:
+def parse_and_sanitize_wireguard_conf(
+    raw_text: str,
+    resolve_hostname: bool = False,
+    source_filename: Optional[str] = None,
+) -> Dict[str, Any]:
     """Validate and normalize a WireGuard .conf into safe Gluetun wg0.conf text."""
     iface, peer = _extract_wg_fields(raw_text)
     if not iface.get("PrivateKey"):
@@ -1775,7 +1801,10 @@ def parse_and_sanitize_wireguard_conf(raw_text: str, resolve_hostname: bool = Fa
     effective_endpoint = original_endpoint
     endpoint_resolved = False
     if resolve_hostname:
-        effective_endpoint, endpoint_resolved = _resolve_endpoint_for_gluetun(original_endpoint)
+        effective_endpoint, endpoint_resolved = _resolve_endpoint_for_gluetun(
+            original_endpoint,
+            source_filename=source_filename,
+        )
         peer["Endpoint"] = effective_endpoint
 
     peer.setdefault("AllowedIPs", "0.0.0.0/0, ::/0")
@@ -1872,8 +1901,8 @@ async def upload_wireguard_config(
     except UnicodeDecodeError as exc:
         raise HTTPException(status_code=400, detail="WireGuard config must be valid UTF-8 text.") from exc
 
-    parsed = await asyncio.to_thread(parse_and_sanitize_wireguard_conf, raw_text, True)
     source_filename = Path(file.filename or "wg0.conf").name or "wg0.conf"
+    parsed = await asyncio.to_thread(parse_and_sanitize_wireguard_conf, raw_text, True, source_filename)
     vpn_name = infer_vpn_name(
         filename=source_filename,
         endpoint=parsed["original_endpoint"],

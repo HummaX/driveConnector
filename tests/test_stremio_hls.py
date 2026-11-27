@@ -1340,6 +1340,71 @@ class StremioHLSRouteTests(unittest.TestCase):
                 self.assertEqual(b2["country_flag"], "🇳🇱")
                 self.assertEqual(b2["city"], "Amsterdam")
 
+    def test_nordvpn_filename_server_overrides_round_robin_pool_endpoint(self):
+        wg_dir = Path(self.tmp.name) / "gluetun_specific" / "wireguard"
+        nord_settings = Settings(
+            _env_file=None,
+            STORAGE_DIR=str(Path(self.tmp.name) / "spec_storage"),
+            HLS_RAM_DIR=str(Path(self.tmp.name) / "spec_ram"),
+            SPRITES_DIR=str(Path(self.tmp.name) / "spec_sprites"),
+            GLUETUN_WIREGUARD_DIR=str(wg_dir),
+            GLUETUN_CONTROL_URL="http://127.0.0.1:8001",
+            DISABLE_AUTH=True,
+        )
+
+        class _FakeResp:
+            status_code = 200
+
+            def json(self):
+                return {"status": "running"}
+
+        class _FakeClient:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            async def put(self, url, headers=None, json=None):
+                return _FakeResp()
+
+        seen_hosts = []
+
+        def _fake_getaddrinfo(host, port, *args, **kwargs):
+            seen_hosts.append(host)
+            if host == "nl1289.nordvpn.com":
+                return [(2, 2, 17, "", ("198.51.100.128", 51820))]
+            return [(2, 2, 17, "", ("198.51.100.227", 51820))]
+
+        nord_conf = (
+            "[Interface]\n"
+            "PrivateKey = SYNTHETIC_DUMMY_PRIVATE_KEY_BASE64=\n"
+            "Address = 10.5.0.2/16\n"
+            "[Peer]\n"
+            "PublicKey = SYNTHETIC_DUMMY_PUBLIC_KEY_BASE64=\n"
+            "AllowedIPs = 0.0.0.0/0\n"
+            "Endpoint = amsterdam.nl.wg.nordhold.net:51820\n"
+            "PersistentKeepalive = 25\n"
+        )
+        app = create_app(settings=nord_settings, db=self.repo, testing=True)
+        with patch("backend.routes.stremio.socket.getaddrinfo", side_effect=_fake_getaddrinfo), patch(
+            "backend.routes.stremio.httpx.AsyncClient", _FakeClient
+        ):
+            with TestClient(app) as client:
+                up = client.post(
+                    "/api/vpn/wireguard",
+                    files={"file": ("nl1289-nordvpn.conf", nord_conf.encode("utf-8"), "text/plain")},
+                )
+                self.assertEqual(up.status_code, 200)
+                body = up.json()
+                self.assertEqual(body["endpoint"], "198.51.100.128:51820")
+                self.assertIn("nl1289.nordvpn.com", seen_hosts)
+                saved_wg = (wg_dir / "wg0.conf").read_text(encoding="utf-8")
+                self.assertIn("Endpoint = 198.51.100.128:51820", saved_wg)
+
 
 if __name__ == "__main__":
     unittest.main()
