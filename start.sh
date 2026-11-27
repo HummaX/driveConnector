@@ -147,6 +147,28 @@ HLS_RAM_DIR="${HLS_RAM_DIR:-/mnt/hls-ram}"
 # 3. Prepare runtime folders & mount 12 GB tmpfs RAM disk for HLS chunks
 echo "[3/5] Preparing storage, WireGuard, Stremio cache, and 12G tmpfs RAM disk..."
 mkdir -p "${REPO_ROOT}/gluetun/wireguard" "${REPO_ROOT}/stremio-cache"
+python3 - "${REPO_ROOT}/stremio-cache/server-settings.json" <<'PY'
+import json, pathlib, sys
+cfg_path = pathlib.Path(sys.argv[1])
+data = {}
+if cfg_path.is_file():
+    try:
+        loaded = json.loads(cfg_path.read_text(encoding="utf-8"))
+        if isinstance(loaded, dict):
+            data = loaded
+    except Exception:
+        pass
+data.update({
+    "cacheSize": 10 * 1024 * 1024 * 1024,
+    "btMaxConnections": 400,
+    "btHandshakeTimeout": 20000,
+    "btRequestTimeout": 4000,
+    "btDownloadSpeedSoftLimit": 50 * 1024 * 1024,
+    "btDownloadSpeedHardLimit": 200 * 1024 * 1024,
+    "btMinPeersForStable": 25,
+})
+cfg_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+PY
 $SUDO mkdir -p "${STORAGE_DIR}"
 HLS_RAM_DIR="${HLS_RAM_DIR}" bash "${REPO_ROOT}/scripts/setup-ramdisk.sh"
 FSTAB_LINE="tmpfs ${HLS_RAM_DIR} tmpfs defaults,noatime,size=12G,mode=0775,uid=10001,gid=10001 0 0"

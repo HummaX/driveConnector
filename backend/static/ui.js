@@ -2374,8 +2374,9 @@ async function queueStremioDownload({ infohash, fileIdx = 0, title = '', filenam
 function queueStremioDownloadByIndex(idx) {
   const s = (state.stremioStreams || [])[Number(idx)];
   if (!s || !s.infohash) return;
-  const baseLabel = state.exploreActiveTitle?.name || 'Stremio';
-  const playLabel = `${baseLabel} (${s.quality || s.name || 'Torrentio'})`;
+  const baseLabel = state.exploreActiveTitle?.name || s.clean_name || 'Stremio';
+  const metaTag = [s.quality, s.audio].filter(Boolean).join(' · ') || s.name || 'Torrentio';
+  const playLabel = `${baseLabel} (${metaTag})`;
   const rawFile = (s.behavior_hints && s.behavior_hints.filename) || s.release_title || '';
   queueStremioDownload({
     infohash: s.infohash,
@@ -2398,6 +2399,13 @@ function renderStremioStreams(data) {
     const qualityBadge = s.quality
       ? `<span class="px-1.5 py-0.5 rounded bg-white/15 text-white border border-white/30 font-semibold">${escapeHtml(s.quality)}</span>`
       : '';
+    const codecText = [s.video_codec, s.hdr].filter(Boolean).join(' · ');
+    const codecBadge = codecText
+      ? `<span class="px-1.5 py-0.5 rounded bg-white/10 text-neutral-200 border border-white/15">${escapeHtml(codecText)}</span>`
+      : '';
+    const audioBadge = s.audio
+      ? `<span class="px-1.5 py-0.5 rounded bg-white/10 text-neutral-200 border border-white/15">${escapeHtml(s.audio)}</span>`
+      : '';
     const seedsColor = Number(s.seeds || 0) >= 20
       ? 'bg-white/10 text-white border-white/30'
       : 'bg-white/5 text-neutral-300 border-white/15';
@@ -2408,7 +2416,7 @@ function renderStremioStreams(data) {
     const providerBadge = s.provider
       ? `<span class="text-slate-400 truncate">${escapeHtml(s.provider)}</span>`
       : '';
-    const streamTitle = escapeHtml(s.release_title || s.title || s.name);
+    const streamTitle = escapeHtml(s.clean_name || s.release_title || s.title || s.name);
     const fIdx = Number(s.file_idx || 0);
     const deterministicId = `stremio-${String(s.infohash || '').toLowerCase().slice(0, 16)}-${fIdx}`;
     const readyItem = (state.allItems || []).find((v) => v.video_id === deterministicId && v.status === 'LOCAL_READY');
@@ -2430,6 +2438,8 @@ function renderStremioStreams(data) {
           <p class="font-semibold text-white truncate" title="${escapeHtml(s.title)}">${streamTitle}</p>
           <div class="flex flex-wrap items-center gap-1.5 text-[10px] font-mono">
             ${qualityBadge}
+            ${codecBadge}
+            ${audioBadge}
             ${seedsBadge}
             ${sizeBadge}
             ${providerBadge}

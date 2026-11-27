@@ -83,6 +83,8 @@ class DockerComposeVpnTests(unittest.TestCase):
         start_sh = (ROOT / "start.sh").read_text(encoding="utf-8")
         self.assertIn("docker compose up -d --build", start_sh)
         self.assertIn("docker compose up -d --force-recreate stremio", start_sh)
+        self.assertIn("server-settings.json", start_sh)
+        self.assertIn("btMaxConnections", start_sh)
         self.assertIn("setup-ramdisk.sh", start_sh)
         self.assertIn("JDOWNLOADER_PASSWORD", start_sh)
         self.assertIn("MONGO_INITDB_ROOT_USERNAME", start_sh)
@@ -1404,6 +1406,83 @@ class StremioHLSRouteTests(unittest.TestCase):
                 self.assertIn("nl1289.nordvpn.com", seen_hosts)
                 saved_wg = (wg_dir / "wg0.conf").read_text(encoding="utf-8")
                 self.assertIn("Endpoint = 198.51.100.128:51820", saved_wg)
+
+    def test_parse_torrent_filename_extracts_clean_name_format_codec_audio_and_group(self):
+        from backend.routes.stremio import parse_torrent_filename, parse_torrentio_stream
+
+        p1 = parse_torrent_filename("Guarding.Stars.2026.1080p.WEBRip.10Bit.DDP5.1.x265-NeoNoir.mkv")
+        self.assertEqual(p1["clean_name"], "Guarding Stars (2026)")
+        self.assertEqual(p1["year"], "2026")
+        self.assertEqual(p1["resolution"], "1080p")
+        self.assertEqual(p1["format"], "WEBRip")
+        self.assertEqual(p1["video_codec"], "x265")
+        self.assertEqual(p1["hdr"], "10bit")
+        self.assertEqual(p1["audio"], "DDP 5.1")
+        self.assertEqual(p1["group"], "NeoNoir")
+        self.assertEqual(p1["container"], "MKV")
+
+        p2 = parse_torrent_filename(
+            "The.Matrix.1999.2160p.UHD.BluRay.REMUX.DV.HDR10Plus.TrueHD.7.1.Atmos.HEVC-FraMeSToR.mkv"
+        )
+        self.assertEqual(p2["clean_name"], "The Matrix (1999)")
+        self.assertEqual(p2["resolution"], "4K")
+        self.assertEqual(p2["format"], "BluRay REMUX")
+        self.assertEqual(p2["video_codec"], "x265")
+        self.assertEqual(p2["audio"], "TrueHD 7.1 Atmos")
+        self.assertEqual(p2["group"], "FraMeSToR")
+        self.assertIn("DV", p2["hdr"])
+        self.assertIn("HDR10+", p2["hdr"])
+
+        p3 = parse_torrent_filename("Breaking.Bad.S01E01.720p.WEB-DL.AAC2.0.H.264-NTb[rartv].mp4")
+        self.assertEqual(p3["clean_name"], "Breaking Bad S01E01")
+        self.assertEqual(p3["season_episode"], "S01E01")
+        self.assertEqual(p3["resolution"], "720p")
+        self.assertEqual(p3["format"], "WEB-DL")
+        self.assertEqual(p3["video_codec"], "x264")
+        self.assertEqual(p3["audio"], "AAC 2.0")
+        self.assertEqual(p3["group"], "NTb")
+        self.assertEqual(p3["container"], "MP4")
+
+        stream = parse_torrentio_stream({
+            "name": "TorrentsDB\n1080p",
+            "title": "Guarding.Stars.2026.1080p.WEBRip.10Bit.DDP5.1.x265-NeoNoir.mkv\n👤 665 💾 1.91 GB ⚙️ 1337x",
+            "infoHash": "f" * 40,
+            "fileIdx": 0,
+        })
+        self.assertEqual(stream["clean_name"], "Guarding Stars (2026)")
+        self.assertEqual(stream["audio"], "DDP 5.1")
+        self.assertEqual(stream["video_codec"], "x265")
+        self.assertEqual(stream["format"], "WEBRip")
+
+    def test_stremio_speed_profile_applies_ultra_fast_settings_and_peer_limits(self):
+        from backend.routes.stremio import _STREMIO_TUNED_AT, _bootstrap_stremio_engine
+
+        _STREMIO_TUNED_AT.clear()
+        calls = []
+
+        class _FakeResp:
+            status_code = 200
+
+        class _Client:
+            async def post(self, url, json=None, headers=None):
+                calls.append((url, json))
+                return _FakeResp()
+
+        async def _run():
+            await _bootstrap_stremio_engine(_Client(), "http://gluetun:11470", "a" * 40)
+
+        asyncio.run(_run())
+        settings_call = next((b for u, b in calls if u.endswith("/settings")), None)
+        create_call = next((b for u, b in calls if u.endswith("/create")), None)
+        self.assertIsNotNone(settings_call)
+        self.assertEqual(settings_call["btMaxConnections"], 400)
+        self.assertEqual(settings_call["btMinPeersForStable"], 25)
+        self.assertGreater(settings_call["btDownloadSpeedSoftLimit"], 10 * 1024 * 1024)
+        self.assertGreater(settings_call["btDownloadSpeedHardLimit"], 50 * 1024 * 1024)
+        self.assertIsNotNone(create_call)
+        self.assertEqual(create_call["peerSearch"]["min"], 80)
+        self.assertEqual(create_call["peerSearch"]["max"], 400)
+        self.assertGreaterEqual(len(create_call["torrent"]["announce"]), 12)
 
 
 if __name__ == "__main__":
