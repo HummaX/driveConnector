@@ -40,6 +40,7 @@ const state = {
   customSubtitles: [],
   localTransfers: [],
   transfersMinimized: false,
+  focusedTransferId: null,
   syncAuthMode: 'api_key',
   transfersTimer: null,
   progressTimer: null,
@@ -341,23 +342,10 @@ function applyTheme(theme, options = {}) {
   }, 1000);
 }
 
-// ==================== Health & Storage Analytics ====================
-async function refreshHealth() {
+// ==================== Build Metadata & Browser Session ====================
+async function refreshFooterBuildMeta() {
   try {
     const h = await window.dcApi.getHealth();
-    document.getElementById('health-status-text').textContent = 'Online';
-    document.getElementById('health-dot').className = 'w-2 h-2 rounded-full bg-white';
-    document.getElementById('health-db-badge').textContent = `DB: ${(h.db_backend || 'ready').toUpperCase()}`;
-    if (h.storage && h.storage.total_bytes > 0) {
-      document.getElementById('health-storage-text').textContent =
-        `Free: ${formatBytes(h.storage.free_bytes)} / ${formatBytes(h.storage.total_bytes)}`;
-    }
-    if (h.system) {
-      document.getElementById('health-cpu-text').textContent = `CPU: ${h.system.cpu_percent || 0}%`;
-      document.getElementById('health-ram-text').textContent =
-        `RAM: ${h.system.ram_used_gb || 0}/${h.system.ram_total_gb || 0} GB`;
-    }
-    document.getElementById('health-uptime-text').textContent = `Uptime: ${Math.floor(h.uptime_seconds || 0)}s`;
     if (h.build) {
       const ghLink = document.getElementById('footer-github-link');
       const verBadge = document.getElementById('footer-version-badge');
@@ -365,19 +353,16 @@ async function refreshHealth() {
       if (ghLink && h.build.repo_url) ghLink.href = h.build.repo_url;
       if (verBadge) {
         const commit = h.build.git_commit ? ` · ${h.build.git_commit}` : '';
-        verBadge.textContent = `v${h.build.version || h.version || '2.0.0'}${commit}`;
+        verBadge.textContent = `v${h.build.version || h.version || '2.1.0'}${commit}`;
       }
       if (updText) {
         updText.textContent = `Last updated: ${formatShortTimestamp(h.build.last_updated)}`;
       }
     }
-  } catch (_) {
-    document.getElementById('health-status-text').textContent = 'Offline';
-    document.getElementById('health-dot').className = 'w-2 h-2 rounded-full border border-neutral-400';
-  }
+  } catch (_) {}
 }
 
-// ==================== Browser Session, IP History & Per-Browser Continue Watching ====================
+// ==================== Per-Browser Continue Watching Session ====================
 async function initClientSession() {
   try {
     const meta = {
@@ -389,10 +374,6 @@ async function initClientSession() {
     const res = await window.dcApi.registerClientSession(meta);
     state.clientSession = res;
     state.continueWatching = Array.isArray(res.continue_watching) ? res.continue_watching : [];
-    const sessTextEl = document.getElementById('footer-session-text');
-    if (sessTextEl) {
-      sessTextEl.textContent = `${res.browser_name || 'Browser'} (${res.os_name || ''}) · ${res.current_ip || '--'}`;
-    }
     const cwBadge = document.getElementById('continue-browser-badge');
     if (cwBadge) {
       cwBadge.textContent = `${res.browser_name || 'Browser'} · This Browser`;
@@ -402,220 +383,6 @@ async function initClientSession() {
     }
     renderContinueWatching();
   } catch (_) {}
-}
-
-async function openSessionsModal() {
-  const modal = document.getElementById('sessions-modal');
-  const listEl = document.getElementById('sessions-list');
-  if (!modal || !listEl) return;
-  modal.classList.remove('hidden');
-  refreshIcons();
-  listEl.innerHTML = '<p class="text-neutral-300 font-mono">Loading browser profiles &amp; IP log...</p>';
-  try {
-    const data = await window.dcApi.getClientSessions();
-    const sessions = data.sessions || [];
-    if (sessions.length === 0) {
-      listEl.innerHTML = '<p class="text-neutral-300">No browser sessions recorded yet.</p>';
-      return;
-    }
-    const myId = window.dcApi.clientId;
-    listEl.innerHTML = sessions.map((s) => {
-      const isCurrent = s.client_id === myId;
-      const ips = [...(s.ip_history || [])].reverse();
-      const changes = [...(s.ip_change_log || [])].reverse().slice(0, 6);
-      return `
-        <div class="p-3.5 rounded-xl bg-white/[0.04] border ${isCurrent ? 'border-white/40' : 'border-white/10'} space-y-2.5">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <div class="flex items-center gap-2">
-              <span class="font-bold text-white">${escapeHtml(s.browser_name)} · ${escapeHtml(s.os_name)}</span>
-              ${isCurrent ? '<span class="px-1.5 py-0.5 rounded bg-white text-black text-[10px] font-bold">This Browser</span>' : ''}
-            </div>
-            <span class="font-mono text-[11px] text-neutral-300">Visits: ${Number(s.visit_count || 1)} · CW: ${Number(s.continue_watching_count || 0)}</span>
-          </div>
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5 font-mono text-[11px] text-neutral-300">
-            <div>Current IP: <span class="text-white">${escapeHtml(s.current_ip || '--')}</span></div>
-            <div>Last Seen: <span class="text-white">${escapeHtml(formatShortTimestamp(s.last_seen))}</span></div>
-            <div>Language / TZ: <span class="text-neutral-200">${escapeHtml(s.language || '--')} · ${escapeHtml(s.timezone || '--')}</span></div>
-            <div>Screen: <span class="text-neutral-200">${escapeHtml(s.screen || '--')}</span></div>
-          </div>
-          <div class="pt-2 border-t border-white/10 space-y-1">
-            <p class="text-[10px] uppercase tracking-wider text-neutral-400 font-semibold">Logged IPs (${ips.length})</p>
-            <div class="flex flex-wrap gap-1.5">
-              ${ips.map((e) => `<span class="px-2 py-0.5 rounded bg-white/5 border border-white/10 font-mono text-[10px] text-neutral-200">${escapeHtml(e.ip)} (${Number(e.seen_count || 1)}x · ${escapeHtml(formatShortTimestamp(e.last_seen))})</span>`).join('')}
-            </div>
-          </div>
-          ${changes.length > 0 ? `
-            <div class="pt-1.5 space-y-1">
-              <p class="text-[10px] uppercase tracking-wider text-neutral-400 font-semibold">Recent IP Events</p>
-              <div class="space-y-0.5 font-mono text-[10px] text-neutral-300">
-                ${changes.map((c) => `<div>${escapeHtml(formatShortTimestamp(c.changed_at))} — ${c.event === 'ip_changed' ? `${escapeHtml(c.previous_ip || '?')} -> ${escapeHtml(c.ip)}` : `Initial ${escapeHtml(c.ip)}`}</div>`).join('')}
-              </div>
-            </div>
-          ` : ''}
-        </div>
-      `;
-    }).join('');
-  } catch (err) {
-    listEl.innerHTML = `<p class="text-neutral-200">${escapeHtml(err.message || 'Failed to load sessions')}</p>`;
-  }
-}
-
-function formatVpnDuration(totalSeconds) {
-  const sec = Math.max(0, Math.floor(Number(totalSeconds || 0)));
-  const days = Math.floor(sec / 86400);
-  const hrs = Math.floor((sec % 86400) / 3600);
-  const mins = Math.floor((sec % 3600) / 60);
-  const rem = sec % 60;
-  const hhmmss = `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
-  return days > 0 ? `${days}d ${hhmmss}` : hhmmss;
-}
-
-function getLiveVpnSeconds() {
-  if (!state.vpn.connected || !state.vpn.syncedAtMs) return 0;
-  const elapsed = Math.max(0, Math.floor((Date.now() - state.vpn.syncedAtMs) / 1000));
-  return Math.max(0, Number(state.vpn.baseConnectedSeconds || 0) + elapsed);
-}
-
-function buildFlagHtml(countryCode, countryFlag, countryName) {
-  const cc = String(countryCode || '').trim().toLowerCase();
-  const emoji = String(countryFlag || '').trim();
-  const label = escapeHtml(countryName || cc.toUpperCase() || 'VPN');
-  if (/^[a-z]{2}$/.test(cc)) {
-    const fallback = escapeHtml(emoji || cc.toUpperCase());
-    return `<img src="https://flagcdn.com/w40/${cc}.png" srcset="https://flagcdn.com/w80/${cc}.png 2x" alt="${label} flag" class="w-4 h-3 rounded-[2px] object-cover border border-white/20 shrink-0" onerror="this.style.display='none';if(this.nextElementSibling)this.nextElementSibling.classList.remove('hidden');" /><span class="hidden text-xs leading-none">${fallback}</span>`;
-  }
-  if (emoji) {
-    return `<span class="text-xs leading-none" aria-label="${label} flag">${escapeHtml(emoji)}</span>`;
-  }
-  return '';
-}
-
-function renderVpnUi() {
-  const dotEl = document.getElementById('vpn-status-dot');
-  const flagWrap = document.getElementById('vpn-flag-wrap');
-  const labelEl = document.getElementById('vpn-status-label');
-  const locSep = document.getElementById('vpn-location-sep');
-  const locEl = document.getElementById('vpn-location-text');
-  const ipEl = document.getElementById('vpn-ip-text');
-  const timeEl = document.getElementById('vpn-time-text');
-  const modalDot = document.getElementById('stremio-vpn-dot');
-  const modalFlag = document.getElementById('stremio-vpn-flag');
-  const modalState = document.getElementById('stremio-vpn-state');
-  const modalProvider = document.getElementById('stremio-vpn-provider');
-  const modalCountry = document.getElementById('stremio-vpn-country');
-  const modalCity = document.getElementById('stremio-vpn-city');
-  const modalIp = document.getElementById('stremio-vpn-ip');
-  const modalTime = document.getElementById('stremio-vpn-time');
-  const modalDiag = document.getElementById('stremio-vpn-diag');
-  if (!dotEl || !labelEl) return;
-
-  if (state.vpn.status === 'checking') {
-    dotEl.className = 'w-2 h-2 rounded-full border border-neutral-400 animate-pulse shrink-0';
-    if (flagWrap) { flagWrap.classList.add('hidden'); flagWrap.innerHTML = ''; }
-    labelEl.textContent = 'VPN: Checking...';
-    if (locSep) locSep.classList.add('hidden');
-    if (locEl) { locEl.classList.add('hidden'); locEl.textContent = ''; }
-    if (ipEl) ipEl.textContent = '--';
-    if (timeEl) timeEl.textContent = '--';
-    if (modalDot) modalDot.className = 'w-2.5 h-2.5 rounded-full border border-neutral-400 animate-pulse shrink-0';
-    if (modalFlag) { modalFlag.classList.add('hidden'); modalFlag.innerHTML = ''; }
-    if (modalState) modalState.textContent = 'VPN: Checking...';
-    if (modalProvider) modalProvider.textContent = '--';
-    if (modalCountry) modalCountry.textContent = '--';
-    if (modalCity) modalCity.textContent = '--';
-    if (modalIp) modalIp.textContent = '--';
-    if (modalTime) modalTime.textContent = 'Time: --';
-    if (modalDiag) modalDiag.textContent = 'Tunnel: Checking...';
-    return;
-  }
-
-  if (state.vpn.connected) {
-    const dur = formatVpnDuration(getLiveVpnSeconds());
-    const ipText = state.vpn.ip || 'IP Hidden';
-    const provider = state.vpn.vpnName || 'WireGuard';
-    const countryName = state.vpn.country || '';
-    const cityName = state.vpn.city || '';
-    const locationParts = [cityName, countryName].filter(Boolean);
-    const locationText = locationParts.join(', ');
-    const flagHtml = buildFlagHtml(state.vpn.countryCode, state.vpn.countryFlag, countryName);
-    const countryDisplay = countryName
-      ? (state.vpn.countryCode ? `${countryName} (${state.vpn.countryCode})` : countryName)
-      : '--';
-    const engines = state.vpn.engines || {};
-    const qbitTxt = engines.qbittorrent ? 'qBittorrent Ready' : 'qBittorrent Starting...';
-    const diagText = state.vpn.tunnelVerified
-      ? `Tunnel Verified · ${qbitTxt}`
-      : 'Handshake Pending (no public IP yet) — run: docker compose restart gluetun && docker compose up -d --force-recreate qbittorrent';
-
-    dotEl.className = 'w-2 h-2 rounded-full bg-white shrink-0';
-    if (flagWrap) {
-      if (flagHtml) {
-        if (flagWrap.dataset.flagKey !== `${state.vpn.countryCode || ''}:${state.vpn.countryFlag || ''}`) {
-          flagWrap.innerHTML = flagHtml;
-          flagWrap.dataset.flagKey = `${state.vpn.countryCode || ''}:${state.vpn.countryFlag || ''}`;
-        }
-        flagWrap.classList.remove('hidden');
-      } else {
-        flagWrap.classList.add('hidden');
-        flagWrap.innerHTML = '';
-        flagWrap.dataset.flagKey = '';
-      }
-    }
-    labelEl.textContent = provider;
-    if (locSep) locSep.classList.toggle('hidden', !locationText);
-    if (locEl) {
-      locEl.textContent = locationText;
-      locEl.classList.toggle('hidden', !locationText);
-    }
-    if (ipEl) ipEl.textContent = ipText;
-    if (timeEl) timeEl.textContent = dur;
-
-    if (modalDot) modalDot.className = 'w-2.5 h-2.5 rounded-full bg-white shrink-0';
-    if (modalFlag) {
-      if (flagHtml) {
-        if (modalFlag.dataset.flagKey !== `${state.vpn.countryCode || ''}:${state.vpn.countryFlag || ''}`) {
-          modalFlag.innerHTML = flagHtml;
-          modalFlag.dataset.flagKey = `${state.vpn.countryCode || ''}:${state.vpn.countryFlag || ''}`;
-        }
-        modalFlag.classList.remove('hidden');
-      } else {
-        modalFlag.classList.add('hidden');
-        modalFlag.innerHTML = '';
-        modalFlag.dataset.flagKey = '';
-      }
-    }
-    if (modalState) modalState.textContent = `Connected · ${provider}`;
-    if (modalProvider) modalProvider.textContent = provider;
-    if (modalCountry) modalCountry.textContent = countryDisplay;
-    if (modalCity) modalCity.textContent = cityName || '--';
-    if (modalIp) modalIp.textContent = ipText;
-    if (modalTime) modalTime.textContent = `Connected: ${dur}`;
-    if (modalDiag) {
-      modalDiag.textContent = diagText;
-      modalDiag.className = `pt-2 border-t border-white/10 text-[11px] font-mono ${state.vpn.tunnelVerified ? 'text-white' : 'text-neutral-300'}`;
-    }
-    return;
-  }
-
-  dotEl.className = 'w-2 h-2 rounded-full border border-neutral-500 shrink-0';
-  if (flagWrap) { flagWrap.classList.add('hidden'); flagWrap.innerHTML = ''; flagWrap.dataset.flagKey = ''; }
-  labelEl.textContent = 'VPN: Disconnected';
-  if (locSep) locSep.classList.add('hidden');
-  if (locEl) { locEl.classList.add('hidden'); locEl.textContent = ''; }
-  if (ipEl) ipEl.textContent = 'No IP';
-  if (timeEl) timeEl.textContent = '--';
-  if (modalDot) modalDot.className = 'w-2.5 h-2.5 rounded-full border border-neutral-500 shrink-0';
-  if (modalFlag) { modalFlag.classList.add('hidden'); modalFlag.innerHTML = ''; modalFlag.dataset.flagKey = ''; }
-  if (modalState) modalState.textContent = 'VPN: Disconnected';
-  if (modalProvider) modalProvider.textContent = state.vpn.vpnName || 'Not connected';
-  if (modalCountry) modalCountry.textContent = '--';
-  if (modalCity) modalCity.textContent = '--';
-  if (modalIp) modalIp.textContent = state.vpn.error ? `Offline (${state.vpn.error})` : 'Not connected';
-  if (modalTime) modalTime.textContent = 'Not connected';
-  if (modalDiag) {
-    modalDiag.textContent = state.vpn.error || 'Tunnel offline — upload WireGuard .conf or start Gluetun';
-    modalDiag.className = 'pt-2 border-t border-white/10 text-[11px] font-mono text-neutral-400';
-  }
 }
 
 async function refreshVpnStatus(force = false) {
@@ -656,53 +423,6 @@ async function refreshVpnStatus(force = false) {
       syncedAtMs: 0,
       error: err?.message || 'Status error',
     };
-  }
-  renderVpnUi();
-}
-
-async function refreshWireguardInfo() {
-  const statusEl = document.getElementById('vpn-wg-config-status');
-  if (!statusEl) return;
-  try {
-    const info = await window.dcApi.getWireguardConfig();
-    if (info && info.configured) {
-      const label = info.vpn_name
-        ? `${info.vpn_name}${info.source_filename ? ` (${info.source_filename})` : ''}`
-        : (info.source_filename || 'wg0.conf');
-      statusEl.textContent = `Loaded: ${label} · ${info.endpoint || 'configured'}`;
-      statusEl.className = 'text-[11px] font-mono text-white truncate';
-    } else {
-      statusEl.textContent = 'WireGuard: Not uploaded yet';
-      statusEl.className = 'text-[11px] font-mono text-neutral-400 truncate';
-    }
-  } catch (_) {
-    statusEl.textContent = 'WireGuard: Unavailable';
-    statusEl.className = 'text-[11px] font-mono text-slate-400 truncate';
-  }
-}
-
-async function openStorageModal() {
-  document.getElementById('storage-modal').classList.remove('hidden');
-  const listEl = document.getElementById('storage-breakdown-list');
-  listEl.textContent = 'Measuring storage...';
-  try {
-    const s = await window.dcApi.getStorageBreakdown();
-    const total = Math.max(1, s.total_bytes || 1);
-    document.getElementById('storage-bar-videos').style.width = `${Math.min(100, (s.videos_bytes / total) * 100)}%`;
-    document.getElementById('storage-bar-meta').style.width = `${Math.min(100, (s.metadata_bytes / total) * 100)}%`;
-    document.getElementById('storage-bar-db').style.width = `${Math.min(100, (s.db_bytes / total) * 100)}%`;
-    const backend = String(s.db_backend || '').toLowerCase();
-    const dbLabel = backend === 'mongodb' ? 'Catalog DB (MongoDB)' : 'SQLite Catalog DB';
-    const dbValue = (backend === 'mongodb' && Number(s.db_bytes || 0) === 0) ? 'Atlas / External' : formatBytes(s.db_bytes);
-    listEl.innerHTML = `
-      <div class="flex justify-between"><span><span class="inline-block w-2 h-2 rounded-full bg-white mr-1.5"></span>Videos Folder:</span><span>${formatBytes(s.videos_bytes)}</span></div>
-      <div class="flex justify-between"><span><span class="inline-block w-2 h-2 rounded-full bg-neutral-400 mr-1.5"></span>Posters &amp; Sprites:</span><span>${formatBytes(s.metadata_bytes)}</span></div>
-      <div class="flex justify-between"><span><span class="inline-block w-2 h-2 rounded-full bg-neutral-600 mr-1.5"></span>${escapeHtml(dbLabel)}:</span><span>${escapeHtml(dbValue)}</span></div>
-      <div class="flex justify-between text-neutral-300"><span>Cached Drive Videos (${s.cloud_cached_count}):</span><span>${formatBytes(s.cloud_cached_bytes)}</span></div>
-      <div class="flex justify-between pt-1 border-t border-white/10 text-white"><span>Free Disk Space:</span><span>${formatBytes(s.free_bytes)} / ${formatBytes(s.total_bytes)}</span></div>
-    `;
-  } catch (err) {
-    listEl.textContent = err.message;
   }
 }
 
@@ -1871,8 +1591,8 @@ async function openHlsPlayer({ infohash, fileIdx = 0, videoId = null, title = nu
   if (infohash) {
     if (!state.vpn.connected) await refreshVpnStatus(true);
     if (!state.vpn.connected) {
-      showToast('Turn on your WireGuard VPN before playing Stremio torrents.', 'error');
-      openVpnModal();
+      showToast('Turn on your WireGuard VPN in Admin before playing torrents.', 'error');
+      window.location.href = '/admin#vpn';
       return;
     }
   }
@@ -2208,20 +1928,89 @@ async function clearFinishedTransfersList() {
   }
 }
 
+function renderFocusedTorrentModal() {
+  if (!state.focusedTransferId) return;
+  const viewEl = document.getElementById('torrent-download-view');
+  if (!viewEl || viewEl.classList.contains('hidden')) return;
+
+  const list = [...state.localTransfers, ...lastServerTransfers];
+  const t = list.find((item) => item.video_id === state.focusedTransferId);
+  if (!t) return;
+
+  document.getElementById('torrent-dl-title').textContent = t.title || t.video_id;
+  const eng = t.engine === 'qbittorrent' ? 'qBittorrent · VPN' : (t.engine || 'Torrent · VPN');
+  document.getElementById('torrent-dl-engine-badge').textContent = `${eng} · ${t.status || 'DOWNLOADING'}`;
+
+  const pct = Math.min(100, Math.max(0, Number(t.percentage || 0)));
+  const etaText = t.status === 'DOWNLOADING'
+    ? (formatReadyInEta(t.eta_seconds) || formatEta(t.eta_seconds) || 'Calculating...')
+    : (t.status || '--');
+  const stageText = t.stage || (t.status === 'PROCESSING' ? 'FFmpeg processing...' : t.status);
+
+  document.getElementById('torrent-dl-stage').textContent = stageText;
+  document.getElementById('torrent-dl-percent').textContent = `${pct.toFixed(1)}%`;
+
+  const barEl = document.getElementById('torrent-dl-bar');
+  barEl.style.width = `${pct}%`;
+  barEl.classList.toggle('dc-progress-active', t.status === 'DOWNLOADING' || t.status === 'PROCESSING');
+
+  document.getElementById('torrent-dl-speed').textContent = Number(t.speed_mbs || 0) > 0
+    ? `${Number(t.speed_mbs).toFixed(2)} MB/s`
+    : '0.00 MB/s';
+  document.getElementById('torrent-dl-peers').textContent = String(Number(t.peers || 0));
+  document.getElementById('torrent-dl-eta').textContent = etaText;
+  document.getElementById('torrent-dl-bytes').textContent =
+    `${formatBytes(t.downloaded_bytes)} / ${formatBytes(t.total_bytes)}`;
+
+  const errEl = document.getElementById('torrent-dl-error');
+  if (t.error) {
+    errEl.textContent = t.error;
+    errEl.classList.remove('hidden');
+  } else {
+    errEl.classList.add('hidden');
+  }
+
+  const actionsEl = document.getElementById('torrent-dl-actions');
+  const btns = [];
+  const safeId = escapeHtml(t.video_id);
+  const canPlay = t.status === 'LOCAL_READY' && t.video_id && !String(t.video_id).startsWith('stremio:');
+  if (canPlay) {
+    btns.push(`<button type="button" onclick="closeTorrentLaunchModal();openPlayer('${safeId}')" class="btn-accent flex-1 py-2 rounded-xl text-xs font-bold">Play Now</button>`);
+  }
+  if (t.engine === 'qbittorrent' && t.status === 'DOWNLOADING') {
+    btns.push(`<button type="button" onclick="pauseTransferById('${safeId}')" class="flex-1 py-2 rounded-xl text-xs font-mono bg-white/10 hover:bg-white/15 text-neutral-200 border border-white/15">Pause</button>`);
+  } else if (t.engine === 'qbittorrent' && t.status === 'PAUSED') {
+    btns.push(`<button type="button" onclick="resumeTransferById('${safeId}')" class="flex-1 py-2 rounded-xl text-xs font-mono bg-white/15 hover:bg-white/25 text-white border border-white/25">Resume</button>`);
+  }
+  if (t.status === 'FAILED' && t.infohash) {
+    btns.push(`<button type="button" onclick="retryTransferById('${safeId}')" class="flex-1 py-2 rounded-xl text-xs font-mono bg-white/15 hover:bg-white/25 text-white border border-white/25">Retry</button>`);
+  }
+  if (['DOWNLOADING', 'PAUSED', 'FAILED', 'STOPPED'].includes(t.status)) {
+    const cancelLbl = ['DOWNLOADING', 'PAUSED'].includes(t.status) ? 'Cancel Download' : 'Dismiss';
+    btns.push(`<button type="button" onclick="cancelTransferById('${safeId}');closeTorrentLaunchModal()" class="flex-1 py-2 rounded-xl text-xs font-mono bg-white/5 hover:bg-white/15 text-neutral-300 border border-white/15">${cancelLbl}</button>`);
+  }
+  btns.push(`<button type="button" onclick="minimizeTorrentLaunchModal()" class="px-3.5 py-2 rounded-xl text-xs font-medium bg-white/5 hover:bg-white/10 text-neutral-300 border border-white/10">Background</button>`);
+  actionsEl.innerHTML = btns.join('');
+}
+
 function renderTransfersCombined() {
   const list = [...state.localTransfers, ...lastServerTransfers];
   const activeCount = list.filter((t) => t.status === 'DOWNLOADING' || t.status === 'PROCESSING' || t.status === 'PAUSED').length;
   const badge = document.getElementById('transfers-badge');
-  if (activeCount > 0) {
-    badge.textContent = String(activeCount);
-    badge.classList.remove('hidden');
-  } else {
-    badge.classList.add('hidden');
+  if (badge) {
+    if (activeCount > 0) {
+      badge.textContent = String(activeCount);
+      badge.classList.remove('hidden');
+    } else {
+      badge.classList.add('hidden');
+    }
   }
 
   const container = document.getElementById('transfers-list');
+  if (!container) return;
   if (list.length === 0) {
     container.innerHTML = '<p class="text-[11px] text-slate-500 text-center py-4">No active transfers.</p>';
+    renderFocusedTorrentModal();
     return;
   }
   container.innerHTML = list.map((t) => {
@@ -2270,6 +2059,7 @@ function renderTransfersCombined() {
       </div>
     `;
   }).join('');
+  renderFocusedTorrentModal();
 }
 
 async function pollTransfers() {
@@ -2325,11 +2115,203 @@ function openPlaylistModal(videoIds = []) {
   setTimeout(() => inputEl.focus(), 40);
 }
 
-function openVpnModal() {
-  document.getElementById('vpn-modal').classList.remove('hidden');
+function parseMagnetOrTorrentUrl(rawInput) {
+  const raw = String(rawInput || '').trim();
+  if (!raw) return { isTorrent: false };
+
+  const base32ToHex = (b32) => {
+    const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+    let bits = 0;
+    let value = 0;
+    let out = '';
+    const clean = String(b32 || '').toUpperCase().replace(/=+$/, '');
+    for (let i = 0; i < clean.length; i++) {
+      const idx = alphabet.indexOf(clean[i]);
+      if (idx === -1) return null;
+      value = (value << 5) | idx;
+      bits += 5;
+      if (bits >= 8) {
+        bits -= 8;
+        out += ((value >>> bits) & 0xff).toString(16).padStart(2, '0');
+      }
+    }
+    return /^[0-9a-f]{40}$/.test(out) ? out : null;
+  };
+
+  if (/^magnet:\?/i.test(raw)) {
+    const qs = raw.slice(raw.indexOf('?') + 1);
+    const params = new URLSearchParams(qs);
+    let xtMatch = null;
+    for (const [k, v] of params.entries()) {
+      if (k.toLowerCase() === 'xt' && /urn:btih:/i.test(v)) {
+        xtMatch = v.split(/urn:btih:/i)[1].split('&')[0].trim();
+        break;
+      }
+    }
+    if (!xtMatch) {
+      const m = raw.match(/urn:btih:([0-9a-fA-F]{40}|[A-Za-z2-7]{32})/i);
+      if (m) xtMatch = m[1];
+    }
+    let infohash = '';
+    if (xtMatch && /^[0-9a-fA-F]{40}$/.test(xtMatch)) {
+      infohash = xtMatch.toLowerCase();
+    } else if (xtMatch && /^[A-Za-z2-7]{32}$/.test(xtMatch)) {
+      infohash = base32ToHex(xtMatch) || '';
+    }
+    if (!infohash) return { isTorrent: false };
+
+    const dn = params.get('dn');
+    const title = dn ? dn.replace(/\+/g, ' ').trim() : `Torrent · ${infohash.slice(0, 10)}`;
+    const sources = [];
+    params.getAll('tr').forEach((tr) => {
+      const cleanTr = String(tr || '').trim();
+      if (cleanTr && !sources.includes(cleanTr)) sources.push(cleanTr);
+    });
+    return { isTorrent: true, infohash, title, sources };
+  }
+
+  if (/^[0-9a-fA-F]{40}$/.test(raw)) {
+    const infohash = raw.toLowerCase();
+    return { isTorrent: true, infohash, title: `Torrent · ${infohash.slice(0, 10)}`, sources: [] };
+  }
+
+  return { isTorrent: false };
+}
+
+function closeTorrentLaunchModal() {
+  state.focusedTransferId = null;
+  document.getElementById('torrent-launch-modal')?.classList.add('hidden');
+}
+
+function minimizeTorrentLaunchModal() {
+  closeTorrentLaunchModal();
+  openTransfersDrawer();
+}
+
+async function launchTorrentDownloadWithAnimation({
+  infohash,
+  fileIdx = 0,
+  title = '',
+  filename = '',
+  posterUrl = null,
+  imdbId = null,
+  mediaType = null,
+  sources = [],
+}) {
+  document.getElementById('stremio-modal')?.classList.add('hidden');
+  document.getElementById('url-modal')?.classList.add('hidden');
+
+  const modal = document.getElementById('torrent-launch-modal');
+  const stageEl = document.getElementById('torrent-launch-stage');
+  const dlView = document.getElementById('torrent-download-view');
+  const ringEl = document.getElementById('torrent-launch-ring');
+  const arcEl = document.getElementById('torrent-launch-arc');
+  const iconEl = document.getElementById('torrent-launch-icon');
+  const titleEl = document.getElementById('torrent-launch-title');
+  const statusEl = document.getElementById('torrent-launch-status');
+  const errBox = document.getElementById('torrent-launch-error-actions');
+  const adminBtn = document.getElementById('torrent-launch-admin-btn');
+
+  if (!modal || !stageEl || !dlView) return;
+
+  stageEl.classList.remove('hidden');
+  dlView.classList.add('hidden');
+  errBox?.classList.add('hidden');
+  adminBtn?.classList.add('hidden');
+  ringEl?.classList.add('dc-ring-spinning');
+  arcEl?.classList.add('dc-ring-arc-loading');
+  if (iconEl) {
+    iconEl.classList.remove('dc-torrent-drop-in');
+    void iconEl.offsetWidth;
+    iconEl.classList.add('dc-torrent-drop-in');
+  }
+  if (titleEl) titleEl.textContent = title || `Torrent · ${String(infohash || '').slice(0, 10)}`;
+  if (statusEl) statusEl.textContent = 'Validating VPN & adding torrent...';
+
+  modal.classList.remove('hidden');
   refreshIcons();
-  refreshVpnStatus(true);
-  refreshWireguardInfo();
+
+  const reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const minDelayMs = reducedMotion ? 100 : 880;
+  const midTimer = setTimeout(() => {
+    if (!stageEl.classList.contains('hidden') && statusEl) {
+      statusEl.textContent = 'Connecting to qBittorrent peers...';
+    }
+  }, Math.floor(minDelayMs * 0.5));
+
+  const requestPromise = window.dcApi.downloadStremioStream({
+    infohash,
+    file_idx: Number(fileIdx || 0),
+    title: title || undefined,
+    filename: filename || undefined,
+    poster_url: posterUrl || state.exploreActiveTitle?.poster || undefined,
+    imdb_id: imdbId || state.exploreActiveTitle?.id || undefined,
+    media_type: mediaType || state.exploreActiveTitle?.type || undefined,
+    sources: Array.isArray(sources) && sources.length ? sources : undefined,
+  });
+
+  try {
+    const [res] = await Promise.all([
+      requestPromise,
+      new Promise((resolve) => setTimeout(resolve, minDelayMs)),
+    ]);
+    clearTimeout(midTimer);
+
+    if (res.already_ready && res.video?.video_id) {
+      if (statusEl) statusEl.textContent = 'Already in library — opening player...';
+      ringEl?.classList.remove('dc-ring-spinning');
+      arcEl?.classList.remove('dc-ring-arc-loading');
+      setTimeout(() => {
+        closeTorrentLaunchModal();
+        openPlayer(res.video.video_id);
+      }, reducedMotion ? 50 : 280);
+      return;
+    }
+
+    if (statusEl) statusEl.textContent = 'Torrent queued — opening monitor...';
+    ringEl?.classList.remove('dc-ring-spinning');
+    arcEl?.classList.remove('dc-ring-arc-loading');
+
+    const tr = res.transfer || null;
+    const derivedId = (tr && tr.video_id) || (res.video && res.video.video_id) || `stremio-${String(infohash).toLowerCase().slice(0, 16)}-${Number(fileIdx || 0)}`;
+    if (tr) {
+      const idx = lastServerTransfers.findIndex((x) => x.video_id === tr.video_id);
+      if (idx >= 0) lastServerTransfers[idx] = tr;
+      else lastServerTransfers.unshift(tr);
+    }
+
+    setTimeout(() => {
+      state.focusedTransferId = derivedId;
+      stageEl.classList.add('hidden');
+      dlView.classList.remove('hidden');
+      renderTransfersCombined();
+      refreshIcons();
+      pollTransfers();
+      if (!state.transfersTimer) state.transfersTimer = setInterval(pollTransfers, 1500);
+      loadLibrary();
+    }, reducedMotion ? 50 : 220);
+  } catch (err) {
+    clearTimeout(midTimer);
+    ringEl?.classList.remove('dc-ring-spinning');
+    arcEl?.classList.remove('dc-ring-arc-loading');
+    const msg = err?.message || 'Failed to queue torrent download';
+    if (statusEl) statusEl.textContent = msg;
+    errBox?.classList.remove('hidden');
+    if (String(msg).toLowerCase().includes('vpn') && adminBtn) {
+      adminBtn.classList.remove('hidden');
+    }
+    showToast(msg, 'error');
+  }
+}
+
+async function queueStremioDownload({ infohash, fileIdx = 0, title = '', filename = '', sources = [] }) {
+  return launchTorrentDownloadWithAnimation({
+    infohash,
+    fileIdx,
+    title,
+    filename,
+    sources,
+  });
 }
 
 function openStremioModal(titleLabel = '') {
@@ -2510,42 +2492,6 @@ async function openExploreTitle(id, type, name) {
   }
 
   await fetchAndRenderTorrentioStreams('series', defaultEpisodeId);
-}
-
-async function queueStremioDownload({ infohash, fileIdx = 0, title = '', filename = '', sources = [] }) {
-  try {
-    const res = await window.dcApi.downloadStremioStream({
-      infohash,
-      file_idx: Number(fileIdx || 0),
-      title: title || undefined,
-      filename: filename || undefined,
-      poster_url: state.exploreActiveTitle?.poster || undefined,
-      imdb_id: state.exploreActiveTitle?.id || undefined,
-      media_type: state.exploreActiveTitle?.type || undefined,
-      sources: Array.isArray(sources) && sources.length ? sources : undefined,
-    });
-    if (res.already_ready && res.video?.video_id) {
-      document.getElementById('stremio-modal').classList.add('hidden');
-      showToast('Already downloaded — opening player', 'success');
-      openPlayer(res.video.video_id);
-      return;
-    }
-    const tr = res.transfer;
-    const etaMsg = tr && Number(tr.eta_seconds || 0) > 0
-      ? formatReadyInEta(tr.eta_seconds)
-      : (res.message || 'Added to downloads — will be ready once finished.');
-    showToast(etaMsg, 'success');
-    document.getElementById('stremio-modal').classList.add('hidden');
-    openTransfersDrawer();
-    loadLibrary();
-  } catch (err) {
-    if (String(err?.message || '').toLowerCase().includes('vpn')) {
-      showToast('Turn on your WireGuard VPN before downloading Stremio sources.', 'error');
-      openVpnModal();
-      return;
-    }
-    showToast(err.message || 'Failed to queue Stremio download', 'error');
-  }
 }
 
 function queueStremioDownloadByIndex(idx) {
@@ -2731,8 +2677,9 @@ function renderCommandResults(q) {
     { label: 'Sync Google Drive Library', hint: 'Action', fn: () => openSyncModal() },
     { label: 'Explore Stremio Catalog', hint: 'Streaming', fn: () => document.getElementById('explore-section')?.scrollIntoView({ behavior: 'smooth' }) },
     { label: 'Upload Video Files', hint: 'Action', fn: () => document.getElementById('upload-file-input').click() },
+    { label: 'Add Video or Torrent URL', hint: 'Action', fn: () => document.getElementById('url-modal').classList.remove('hidden') },
     { label: 'Scan Local Storage', hint: 'Action', fn: () => runLocalScan() },
-    { label: 'Storage Analytics & Cache', hint: 'System', fn: () => openStorageModal() },
+    { label: 'Open Server Stats & Admin', hint: '/admin', fn: () => { window.location.href = '/admin'; } },
     { label: 'Open Active Transfers', hint: 'View', fn: () => openTransfersDrawer() },
   ].filter((a) => !term || a.label.toLowerCase().includes(term));
 
@@ -2763,7 +2710,7 @@ document.addEventListener('DOMContentLoaded', () => {
   attachButtonRipple();
   updateViewButtons();
   refreshIcons();
-  refreshHealth();
+  refreshFooterBuildMeta();
   initClientSession();
   refreshVpnStatus();
   loadPlaylists();
@@ -2771,9 +2718,7 @@ document.addEventListener('DOMContentLoaded', () => {
   loadExploreCatalog();
   loadSpotlightCatalog();
   pollTransfers();
-  setInterval(refreshHealth, 8000);
-  setInterval(() => refreshVpnStatus(false), 10000);
-  setInterval(renderVpnUi, 1000);
+  setInterval(() => refreshVpnStatus(false), 15000);
 
   document.getElementById('confirm-dialog-cancel-btn').addEventListener('click', () => resolveConfirmDialog(false));
   document.getElementById('confirm-dialog-ok-btn').addEventListener('click', () => resolveConfirmDialog(true));
@@ -2784,9 +2729,6 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('detail-dialog-modal').addEventListener('click', (e) => {
     if (e.target.id === 'detail-dialog-modal') document.getElementById('detail-dialog-modal').classList.add('hidden');
   });
-  document.getElementById('open-sessions-btn').addEventListener('click', openSessionsModal);
-  document.getElementById('sessions-close-btn').addEventListener('click', () => document.getElementById('sessions-modal').classList.add('hidden'));
-  document.getElementById('sessions-refresh-btn').addEventListener('click', openSessionsModal);
   document.getElementById('hero-prev-btn').addEventListener('click', () => goToSpotlightSlide(state.spotlightIndex - 1));
   document.getElementById('hero-next-btn').addEventListener('click', () => goToSpotlightSlide(state.spotlightIndex + 1));
   const heroBox = document.getElementById('hero-spotlight');
@@ -2815,24 +2757,6 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('upload-file-input').addEventListener('change', (e) => {
     if (e.target.files?.length) handleUploadFiles(e.target.files);
     e.target.value = '';
-  });
-
-  // Search
-  let searchTimer = null;
-  const searchInput = document.getElementById('search-input');
-  const clearBtn = document.getElementById('search-clear-btn');
-  searchInput.addEventListener('input', () => {
-    state.search = searchInput.value.trim();
-    clearBtn.classList.toggle('hidden', !state.search);
-    clearTimeout(searchTimer);
-    searchTimer = setTimeout(() => { state.page = 1; loadLibrary(); }, 250);
-  });
-  clearBtn.addEventListener('click', () => {
-    searchInput.value = '';
-    state.search = '';
-    clearBtn.classList.add('hidden');
-    state.page = 1;
-    loadLibrary();
   });
 
   // Filter Pills & Sort & Views
@@ -2923,9 +2847,6 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('prev-page-btn').addEventListener('click', () => { if (state.page > 1) { state.page--; loadLibrary(); } });
   document.getElementById('next-page-btn').addEventListener('click', () => { if (state.page < state.totalPages) { state.page++; loadLibrary(); } });
   document.getElementById('open-sync-btn').addEventListener('click', openSyncModal);
-  document.getElementById('vpn-status-pill').addEventListener('click', openVpnModal);
-  document.getElementById('vpn-modal-close-btn').addEventListener('click', () => document.getElementById('vpn-modal').classList.add('hidden'));
-  document.getElementById('vpn-refresh-btn').addEventListener('click', () => refreshVpnStatus(true));
   document.querySelectorAll('.explore-type-pill').forEach((btn) => {
     btn.addEventListener('click', () => {
       state.exploreType = btn.dataset.exploreType === 'series' ? 'series' : 'movie';
@@ -2949,28 +2870,9 @@ document.addEventListener('DOMContentLoaded', () => {
       loadExploreCatalog();
     }
   });
-  document.getElementById('vpn-wg-upload-btn').addEventListener('click', () => document.getElementById('vpn-wg-file-input').click());
-  document.getElementById('vpn-wg-file-input').addEventListener('change', async (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const btn = document.getElementById('vpn-wg-upload-btn');
-    btn.disabled = true;
-    try {
-      const res = await window.dcApi.uploadWireguardConfig(file);
-      showToast(res.message || 'WireGuard config uploaded', 'success');
-      await refreshWireguardInfo();
-      await refreshVpnStatus(true);
-    } catch (err) {
-      showToast(err.message || 'WireGuard upload failed', 'error');
-    } finally {
-      btn.disabled = false;
-      e.target.value = '';
-    }
-  });
   document.getElementById('stremio-close-btn').addEventListener('click', () => document.getElementById('stremio-modal').classList.add('hidden'));
   document.getElementById('stremio-open-vpn-btn').addEventListener('click', () => {
-    document.getElementById('stremio-modal').classList.add('hidden');
-    openVpnModal();
+    window.location.href = '/admin#vpn';
   });
   document.getElementById('stremio-recheck-vpn-btn').addEventListener('click', () => {
     if (state.exploreActiveTitle) {
@@ -2995,8 +2897,6 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('empty-sync-btn').addEventListener('click', openSyncModal);
   document.getElementById('empty-reset-btn').addEventListener('click', () => {
     state.search = '';
-    searchInput.value = '';
-    clearBtn.classList.add('hidden');
     state.statusFilter = 'all';
     state.activePlaylistId = null;
     state.currentFolder = '';
@@ -3024,37 +2924,21 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Mobile Bottom Bar
   document.getElementById('mob-library-btn').addEventListener('click', () => window.scrollTo({ top: 0, behavior: 'smooth' }));
-  document.getElementById('mob-search-btn').addEventListener('click', openCommandPalette);
   document.getElementById('mob-upload-btn').addEventListener('click', () => document.getElementById('upload-file-input').click());
   document.getElementById('mob-url-btn').addEventListener('click', () => document.getElementById('url-modal').classList.remove('hidden'));
   document.getElementById('mob-sync-btn').addEventListener('click', openSyncModal);
   document.getElementById('mob-transfers-btn').addEventListener('click', openTransfersDrawer);
 
   // Command Palette
-  document.getElementById('cmd-palette-trigger').addEventListener('click', openCommandPalette);
   document.getElementById('cmd-palette-input').addEventListener('input', (e) => renderCommandResults(e.target.value));
   document.getElementById('cmd-palette-input').addEventListener('keydown', (e) => {
     if (e.key === 'Enter') runCmdIndex(0);
   });
 
-  // Storage Modal
-  document.getElementById('health-storage-btn').addEventListener('click', openStorageModal);
-  document.getElementById('storage-close-btn').addEventListener('click', () => document.getElementById('storage-modal').classList.add('hidden'));
-  document.getElementById('clear-cache-btn').addEventListener('click', async () => {
-    const ok = await showConfirmDialog({
-      title: 'Clear Cloud Cache',
-      message: 'Clear locally cached Google Drive video files? Catalog records and watch progress are preserved.',
-      confirmLabel: 'Clear Cache',
-    });
-    if (!ok) return;
-    try {
-      const res = await window.dcApi.clearCloudCache();
-      showToast(`Cleared ${res.cleared_count} cached videos (${formatBytes(res.freed_bytes)} freed)`, 'success');
-      openStorageModal();
-      refreshHealth();
-      loadLibrary();
-    } catch (err) { showToast(err.message, 'error'); }
-  });
+  // Torrent Launch / Progress Modal Controls
+  document.getElementById('torrent-dl-minimize-btn').addEventListener('click', minimizeTorrentLaunchModal);
+  document.getElementById('torrent-dl-close-btn').addEventListener('click', closeTorrentLaunchModal);
+  document.getElementById('torrent-launch-error-close-btn').addEventListener('click', closeTorrentLaunchModal);
 
   // Drive Sync Modal
   document.getElementById('sync-close-btn').addEventListener('click', () => document.getElementById('sync-modal').classList.add('hidden'));
@@ -3107,17 +2991,37 @@ document.addEventListener('DOMContentLoaded', () => {
     finally { btn.disabled = false; btn.textContent = 'Save & Sync Library'; }
   });
 
-  // URL Modal
+  // URL / Magnet Modal
   document.getElementById('url-close-btn').addEventListener('click', () => document.getElementById('url-modal').classList.add('hidden'));
   document.getElementById('url-cancel-btn').addEventListener('click', () => document.getElementById('url-modal').classList.add('hidden'));
+  const urlInputEl = document.getElementById('url-input');
+  const urlBadgeEl = document.getElementById('url-type-badge');
+  const updateUrlTypeBadge = () => {
+    if (!urlInputEl || !urlBadgeEl) return;
+    const parsed = parseMagnetOrTorrentUrl(urlInputEl.value);
+    urlBadgeEl.textContent = parsed.isTorrent ? 'Torrent · VPN' : 'Direct URL';
+  };
+  urlInputEl.addEventListener('input', updateUrlTypeBadge);
   document.getElementById('url-ingest-form').addEventListener('submit', async (e) => {
     e.preventDefault();
-    const url = document.getElementById('url-input').value.trim();
+    const url = urlInputEl.value.trim();
     const title = document.getElementById('url-title-input').value.trim();
+    const parsed = parseMagnetOrTorrentUrl(url);
+    if (parsed.isTorrent) {
+      document.getElementById('url-ingest-form').reset();
+      updateUrlTypeBadge();
+      await launchTorrentDownloadWithAnimation({
+        infohash: parsed.infohash,
+        title: title || parsed.title,
+        sources: parsed.sources,
+      });
+      return;
+    }
     try {
       await window.dcApi.ingestUrl(url, title || null);
       document.getElementById('url-modal').classList.add('hidden');
       document.getElementById('url-ingest-form').reset();
+      updateUrlTypeBadge();
       showToast('URL download started', 'success');
       openTransfersDrawer();
       loadLibrary();
@@ -3389,19 +3293,17 @@ document.addEventListener('DOMContentLoaded', () => {
     if (e.key === 'Escape') {
       resolveConfirmDialog(false);
       document.getElementById('detail-dialog-modal').classList.add('hidden');
-      document.getElementById('sessions-modal').classList.add('hidden');
       document.getElementById('cmd-palette-modal').classList.add('hidden');
       document.getElementById('sync-modal').classList.add('hidden');
-      document.getElementById('vpn-modal').classList.add('hidden');
       document.getElementById('stremio-modal').classList.add('hidden');
       document.getElementById('url-modal').classList.add('hidden');
+      closeTorrentLaunchModal();
       document.getElementById('playlist-modal').classList.add('hidden');
-      document.getElementById('storage-modal').classList.add('hidden');
       document.getElementById('transfers-drawer').classList.add('hidden');
       if (state.activeVideo && !state.isMiniMode) closePlayer();
     } else if (e.key === '/' && !isInput) {
       e.preventDefault();
-      searchInput.focus();
+      openCommandPalette();
     } else if (state.activeVideo && !isInput) {
       const k = e.key.toLowerCase();
       if (k === ' ' || k === 'k') { e.preventDefault(); vid.paused ? vid.play() : vid.pause(); }

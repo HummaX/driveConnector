@@ -231,7 +231,7 @@ def create_app(
     @app.middleware("http")
     async def static_revalidation_headers(request: Request, call_next):
         response = await call_next(request)
-        if request.url.path == "/" or request.url.path.startswith("/static/"):
+        if request.url.path in ("/", "/admin") or request.url.path.startswith("/static/"):
             response.headers.setdefault("Cache-Control", "no-cache")
         return response
 
@@ -268,6 +268,13 @@ def create_app(
             if index_path.is_file():
                 return FileResponse(index_path, media_type="text/html")
             return JSONResponse({"status": "driveConnector API online"})
+
+        @app.get("/admin", include_in_schema=False)
+        async def serve_admin():
+            admin_path = static_dir / "admin.html"
+            if admin_path.is_file():
+                return FileResponse(admin_path, media_type="text/html")
+            return JSONResponse({"detail": "Admin UI not found"}, status_code=404)
 
     return app
 

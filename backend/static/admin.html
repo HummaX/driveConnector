@@ -1,0 +1,414 @@
+<!DOCTYPE html>
+<html lang="en" class="dark" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>driveConnector Admin — Server Telemetry &amp; Operations</title>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
+  <link rel="alternate icon" type="image/x-icon" href="/static/favicon.ico" />
+  <link rel="icon" type="image/png" sizes="32x32" href="/static/favicon-32.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon.png" />
+  <link rel="manifest" href="/static/site.webmanifest" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <meta id="meta-theme-color" name="theme-color" content="#09090b" />
+  <script>
+    (function () {
+      const origWarn = console.warn;
+      console.warn = function (...args) {
+        if (typeof args[0] === 'string' && args[0].includes('cdn.tailwindcss.com')) return;
+        origWarn.apply(console, args);
+      };
+    })();
+  </script>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <style>
+    :root,
+    html[data-theme="dark"] {
+      color-scheme: dark;
+      --accent: #fafafa;
+      --accent-solid: #fafafa;
+      --accent-text: #09090b;
+      --bg-base: #09090b;
+      --surface-bg: #111114;
+    }
+    html[data-theme="light"] {
+      color-scheme: light;
+      --accent: #09090b;
+      --accent-solid: #09090b;
+      --accent-text: #fafafa;
+      --bg-base: #f5f5f7;
+      --surface-bg: #ffffff;
+    }
+    body {
+      background-color: var(--bg-base);
+      color: #fafafa;
+      font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      -webkit-font-smoothing: antialiased;
+      transition: background-color 0.25s ease, color 0.25s ease;
+    }
+    ::view-transition-old(root),
+    ::view-transition-new(root) {
+      animation: none;
+      mix-blend-mode: normal;
+    }
+    ::view-transition-old(root) { z-index: 1; }
+    ::view-transition-new(root) { z-index: 9999; }
+    html.dc-theme-transitioning,
+    html.dc-theme-transitioning body,
+    html.dc-theme-transitioning header,
+    html.dc-theme-transitioning main,
+    html.dc-theme-transitioning section,
+    html.dc-theme-transitioning [id$="-modal"] > div {
+      transition: background-color 0.95s cubic-bezier(0.22, 1, 0.36, 1),
+                  color 0.95s cubic-bezier(0.22, 1, 0.36, 1),
+                  border-color 0.95s cubic-bezier(0.22, 1, 0.36, 1),
+                  box-shadow 0.95s cubic-bezier(0.22, 1, 0.36, 1) !important;
+    }
+    .font-mono {
+      font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace !important;
+    }
+    html[data-theme="light"] body {
+      color: #09090b;
+    }
+    html[data-theme="light"] header,
+    html[data-theme="light"] [id$="-modal"] > div,
+    html[data-theme="light"] section {
+      background-color: #ffffff !important;
+      color: #09090b !important;
+      border-color: rgba(0, 0, 0, 0.14) !important;
+    }
+    html[data-theme="light"] header {
+      background-color: rgba(255, 255, 255, 0.94) !important;
+    }
+    html[data-theme="light"] .text-white,
+    html[data-theme="light"] .text-neutral-100,
+    html[data-theme="light"] .text-neutral-200,
+    html[data-theme="light"] .text-slate-100,
+    html[data-theme="light"] .text-slate-200 {
+      color: #09090b !important;
+    }
+    html[data-theme="light"] #admin-health-dot.bg-white,
+    html[data-theme="light"] #admin-vpn-dot.bg-white {
+      background-color: #09090b !important;
+    }
+    html[data-theme="light"] .text-slate-300,
+    html[data-theme="light"] .text-neutral-300 {
+      color: #18181b !important;
+    }
+    html[data-theme="light"] .text-slate-400,
+    html[data-theme="light"] .text-slate-500,
+    html[data-theme="light"] .text-neutral-400,
+    html[data-theme="light"] .text-neutral-500 {
+      color: #3f3f46 !important;
+    }
+    html[data-theme="light"] .btn-accent {
+      background-color: #09090b !important;
+      color: #fafafa !important;
+    }
+    html[data-theme="light"] .btn-accent * {
+      color: #fafafa !important;
+    }
+    html[data-theme="light"] [class*="bg-white/"],
+    html[data-theme="light"] [class*="bg-black/"],
+    html[data-theme="light"] [class*="bg-slate-9"],
+    html[data-theme="light"] [class*="bg-neutral-9"] {
+      background-color: rgba(0, 0, 0, 0.05) !important;
+      border-color: rgba(0, 0, 0, 0.15) !important;
+    }
+    html[data-theme="light"] [class*="border-white/"] {
+      border-color: rgba(0, 0, 0, 0.15) !important;
+    }
+    html[data-theme="light"] #admin-cpu-bar,
+    html[data-theme="light"] #admin-ram-bar,
+    html[data-theme="light"] #admin-disk-bar,
+    html[data-theme="light"] #admin-storage-bar-videos {
+      background-color: #09090b !important;
+    }
+    .btn-accent { background-color: var(--accent-solid); color: var(--accent-text); }
+    .btn-accent:hover { opacity: 0.90; }
+    .text-accent { color: var(--accent); }
+    .bg-accent-fill { background-color: var(--accent); }
+    button {
+      position: relative;
+      transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.2s ease, border-color 0.2s ease, opacity 0.2s ease;
+    }
+    button:not(:disabled):hover { transform: translateY(-1px); }
+    button:not(:disabled):active { transform: scale(0.96); }
+    .dc-ripple {
+      position: absolute;
+      border-radius: 9999px;
+      background: currentColor;
+      opacity: 0.2;
+      pointer-events: none;
+      transform: scale(0);
+      animation: dcRippleAnim 0.45s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
+    @keyframes dcRippleAnim { to { transform: scale(2.8); opacity: 0; } }
+    @keyframes dcIconSpin {
+      from { transform: rotate(-135deg) scale(0.7); opacity: 0.45; }
+      to { transform: rotate(0deg) scale(1); opacity: 1; }
+    }
+    @keyframes dcToastIn {
+      from { opacity: 0; transform: translateX(16px); }
+      to { opacity: 1; transform: translateX(0); }
+    }
+    @keyframes dcProgressFlow {
+      0%, 100% { opacity: 0.85; }
+      50% { opacity: 1; }
+    }
+    .dc-icon-spin { animation: dcIconSpin 0.55s cubic-bezier(0.22, 1, 0.36, 1); }
+    .dc-progress-active { animation: dcProgressFlow 1.8s ease-in-out infinite; }
+    #toast-container > div { animation: dcToastIn 0.22s cubic-bezier(0.22, 1, 0.36, 1); }
+    @media (prefers-reduced-motion: reduce) {
+      button, .dc-ripple, .dc-icon-spin, .dc-progress-active, #toast-container > div {
+        transition: none !important;
+        animation: none !important;
+        transform: none !important;
+      }
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col selection:bg-neutral-400 selection:text-black">
+  <div id="theme-wipe-overlay" aria-hidden="true" class="hidden fixed inset-0 z-[95] pointer-events-none"></div>
+
+  <!-- Sticky Admin Navbar -->
+  <header class="sticky top-0 z-40 border-b border-white/10 bg-[#09090b]/90 backdrop-blur-xl">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <a href="/" class="group flex items-center gap-3 focus:outline-none">
+          <div class="w-9 h-9 rounded-xl bg-white/5 border border-white/15 flex items-center justify-center shadow-lg transition-transform duration-300 group-hover:scale-105">
+            <svg viewBox="0 0 64 64" class="w-6 h-6 text-white" fill="none" aria-hidden="true">
+              <circle cx="32" cy="32" r="22" stroke="currentColor" stroke-opacity="0.22" stroke-width="2.5" />
+              <path d="M16.5 18.5A22 22 0 0 1 46.5 16" stroke="currentColor" stroke-opacity="0.7" stroke-width="2.75" stroke-linecap="round" />
+              <path d="M26 21.5C26 20.1 27.6 19.3 28.8 20.1L43.5 30.6C44.5 31.3 44.5 32.7 43.5 33.4L28.8 43.9C27.6 44.7 26 43.9 26 42.5Z" fill="currentColor" />
+              <circle cx="19.5" cy="32" r="2.6" fill="currentColor" />
+            </svg>
+          </div>
+          <div>
+            <div class="flex items-center gap-2">
+              <span class="text-base font-bold tracking-tight text-white">driveConnector</span>
+              <span class="text-[10px] font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded-md bg-white/10 text-accent border border-white/15 font-mono">Admin</span>
+            </div>
+            <p class="text-[11px] text-neutral-400 hidden sm:block">Server Telemetry, VPN &amp; Operations</p>
+          </div>
+        </a>
+      </div>
+
+      <div class="flex items-center gap-2">
+        <a id="admin-back-cinema-link" href="/" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-white/5 hover:bg-white/10 text-neutral-200 border border-white/10 transition">
+          <i data-lucide="arrow-left" class="w-3.5 h-3.5"></i>
+          <span>Cinema</span>
+        </a>
+        <button id="admin-refresh-all-btn" type="button" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium bg-white/5 hover:bg-white/10 text-neutral-200 border border-white/10 transition">
+          <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
+          <span class="hidden sm:inline">Refresh</span>
+        </button>
+        <button id="theme-toggle-btn" type="button" aria-label="Toggle dark or light mode" class="inline-flex items-center gap-1.5 bg-white/5 hover:bg-white/10 border border-white/10 rounded-xl px-3 py-2 text-xs text-neutral-200 transition">
+          <i id="theme-toggle-icon" data-lucide="sun" class="w-3.5 h-3.5"></i>
+          <span id="theme-toggle-label">Light</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+    <!-- Top System KPI Cards -->
+    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <section class="rounded-2xl bg-white/[0.03] border border-white/10 p-4 space-y-2.5">
+        <div class="flex items-center justify-between text-[11px] font-mono text-neutral-400">
+          <span>SERVICE &amp; DATABASE</span>
+          <span id="admin-db-badge" class="px-1.5 py-0.5 rounded bg-white/5 border border-white/10 text-neutral-200">DB: --</span>
+        </div>
+        <div class="flex items-center gap-2">
+          <span id="admin-health-dot" class="w-2.5 h-2.5 rounded-full bg-white animate-pulse shrink-0"></span>
+          <span id="admin-health-status" class="text-xl font-bold text-white">Connecting...</span>
+        </div>
+        <div class="flex items-center justify-between text-[11px] font-mono text-neutral-400 pt-1 border-t border-white/10">
+          <span id="admin-uptime-text">Uptime: --</span>
+          <span id="admin-media-count">0 items</span>
+        </div>
+        <p id="admin-version-text" class="text-[10px] font-mono text-neutral-500 truncate">v2.1.0</p>
+      </section>
+
+      <section class="rounded-2xl bg-white/[0.03] border border-white/10 p-4 space-y-2.5">
+        <div class="flex items-center justify-between text-[11px] font-mono text-neutral-400">
+          <span>CPU LOAD</span>
+          <i data-lucide="cpu" class="w-4 h-4 text-neutral-400"></i>
+        </div>
+        <p id="admin-cpu-value" class="text-2xl font-bold font-mono text-white">--%</p>
+        <div class="h-1.5 rounded-full bg-white/10 overflow-hidden">
+          <div id="admin-cpu-bar" class="h-full bg-white transition-all duration-300" style="width: 0%"></div>
+        </div>
+        <p id="admin-cpu-budget" class="text-[11px] font-mono text-neutral-400 truncate">Budget: --</p>
+      </section>
+
+      <section class="rounded-2xl bg-white/[0.03] border border-white/10 p-4 space-y-2.5">
+        <div class="flex items-center justify-between text-[11px] font-mono text-neutral-400">
+          <span>MEMORY (RAM)</span>
+          <i data-lucide="memory-stick" class="w-4 h-4 text-neutral-400"></i>
+        </div>
+        <p id="admin-ram-value" class="text-2xl font-bold font-mono text-white">-- / -- GB</p>
+        <div class="h-1.5 rounded-full bg-white/10 overflow-hidden">
+          <div id="admin-ram-bar" class="h-full bg-white transition-all duration-300" style="width: 0%"></div>
+        </div>
+        <p id="admin-ram-budget" class="text-[11px] font-mono text-neutral-400 truncate">Allocation: --</p>
+      </section>
+
+      <section class="rounded-2xl bg-white/[0.03] border border-white/10 p-4 space-y-2.5">
+        <div class="flex items-center justify-between text-[11px] font-mono text-neutral-400">
+          <span>STORAGE DISK</span>
+          <i data-lucide="hard-drive" class="w-4 h-4 text-neutral-400"></i>
+        </div>
+        <p id="admin-disk-value" class="text-2xl font-bold font-mono text-white">-- free</p>
+        <div class="h-1.5 rounded-full bg-white/10 overflow-hidden">
+          <div id="admin-disk-bar" class="h-full bg-white transition-all duration-300" style="width: 0%"></div>
+        </div>
+        <p id="admin-storage-path" class="text-[11px] font-mono text-neutral-400 truncate">--</p>
+      </section>
+    </div>
+
+    <!-- VPN & Storage Operations -->
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      <!-- VPN & WireGuard -->
+      <section id="vpn" class="rounded-2xl bg-white/[0.03] border border-white/10 p-5 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-white/10">
+          <div class="flex items-center gap-2 min-w-0">
+            <i data-lucide="shield" class="w-4 h-4 text-accent shrink-0"></i>
+            <h2 class="text-sm font-bold text-white">WireGuard VPN &amp; Engine Status</h2>
+          </div>
+          <div class="flex items-center gap-2">
+            <span id="admin-vpn-time" class="font-mono text-[11px] text-neutral-300">--</span>
+            <button id="admin-vpn-refresh-btn" type="button" class="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/15 text-[11px] font-mono text-white border border-white/10 transition">Refresh</button>
+          </div>
+        </div>
+
+        <div class="p-3.5 rounded-xl bg-white/[0.03] border border-white/10 space-y-3">
+          <div class="flex items-center gap-2 min-w-0">
+            <span id="admin-vpn-dot" class="w-2.5 h-2.5 rounded-full border border-neutral-400 shrink-0"></span>
+            <span id="admin-vpn-flag" class="hidden inline-flex items-center shrink-0"></span>
+            <p id="admin-vpn-state" class="text-xs font-semibold text-white truncate">VPN: Checking...</p>
+          </div>
+          <div class="grid grid-cols-2 gap-3 pt-2.5 border-t border-white/10 text-xs">
+            <div class="min-w-0">
+              <p class="text-[10px] font-mono uppercase tracking-wider text-neutral-500">Provider</p>
+              <p id="admin-vpn-provider" class="font-mono text-white truncate">--</p>
+            </div>
+            <div class="min-w-0">
+              <p class="text-[10px] font-mono uppercase tracking-wider text-neutral-500">Country</p>
+              <p id="admin-vpn-country" class="font-mono text-white truncate">--</p>
+            </div>
+            <div class="min-w-0">
+              <p class="text-[10px] font-mono uppercase tracking-wider text-neutral-500">City</p>
+              <p id="admin-vpn-city" class="font-mono text-white truncate">--</p>
+            </div>
+            <div class="min-w-0">
+              <p class="text-[10px] font-mono uppercase tracking-wider text-neutral-500">Public IP</p>
+              <p id="admin-vpn-ip" class="font-mono text-neutral-200 truncate">--</p>
+            </div>
+          </div>
+          <p id="admin-vpn-diag" class="pt-2 border-t border-white/10 text-[11px] font-mono text-neutral-300">Tunnel: Checking...</p>
+        </div>
+
+        <div class="flex flex-wrap items-center justify-between gap-3 p-3 rounded-xl bg-black/30 border border-white/10">
+          <div class="min-w-0 flex-1">
+            <p class="text-xs font-medium text-neutral-200">WireGuard Config (<span class="font-mono">wg0.conf</span>)</p>
+            <p id="admin-wg-config-status" class="text-[11px] font-mono text-neutral-400 truncate">WireGuard: Checking...</p>
+          </div>
+          <div class="shrink-0">
+            <input id="admin-wg-file-input" type="file" accept=".conf,.wireguard,.txt" class="hidden" />
+            <button id="admin-wg-upload-btn" type="button" class="btn-accent inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold transition">
+              <i data-lucide="upload" class="w-3.5 h-3.5"></i>
+              <span>Upload .conf</span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Storage Breakdown & Maintenance -->
+      <section class="rounded-2xl bg-white/[0.03] border border-white/10 p-5 space-y-4 flex flex-col justify-between">
+        <div class="space-y-4">
+          <div class="flex items-center justify-between gap-2 pb-3 border-b border-white/10">
+            <div class="flex items-center gap-2">
+              <i data-lucide="database" class="w-4 h-4 text-accent"></i>
+              <h2 class="text-sm font-bold text-white">Storage Analytics &amp; Cache</h2>
+            </div>
+            <button id="admin-storage-refresh-btn" type="button" class="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/15 text-[11px] font-mono text-white border border-white/10 transition">Refresh</button>
+          </div>
+
+          <div class="h-3 rounded-full bg-white/10 overflow-hidden flex">
+            <div id="admin-storage-bar-videos" class="h-full bg-white transition-all duration-300" style="width: 0%"></div>
+            <div id="admin-storage-bar-meta" class="h-full bg-neutral-400 transition-all duration-300" style="width: 0%"></div>
+            <div id="admin-storage-bar-db" class="h-full bg-neutral-600 transition-all duration-300" style="width: 0%"></div>
+          </div>
+
+          <div id="admin-storage-breakdown" class="space-y-1.5 text-xs font-mono text-neutral-300">Measuring storage...</div>
+        </div>
+
+        <div class="pt-3 border-t border-white/10 flex flex-wrap items-center justify-between gap-2">
+          <button id="admin-scan-local-btn" type="button" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium bg-white/10 hover:bg-white/15 text-white border border-white/15 transition">
+            <i data-lucide="folder-search" class="w-3.5 h-3.5"></i>
+            <span>Scan Local Storage</span>
+          </button>
+          <button id="admin-clear-cache-btn" type="button" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-white/10 hover:bg-white/20 text-white border border-white/15 transition">
+            <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+            <span>Clear Cloud Cache</span>
+          </button>
+        </div>
+      </section>
+    </div>
+
+    <!-- Active Transfers & qBittorrent Controls -->
+    <section class="rounded-2xl bg-white/[0.03] border border-white/10 p-5 space-y-4">
+      <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-white/10">
+        <div class="flex items-center gap-2">
+          <i data-lucide="activity" class="w-4 h-4 text-accent"></i>
+          <h2 class="text-sm font-bold text-white">Active Transfers &amp; qBittorrent Queue</h2>
+          <span id="admin-transfers-count" class="px-2 py-0.5 rounded-full bg-white/10 border border-white/15 text-[10px] font-mono text-white">0</span>
+        </div>
+        <button id="admin-transfers-clear-btn" type="button" class="px-3 py-1 rounded-lg bg-white/10 hover:bg-white/15 text-[11px] font-mono text-neutral-200 border border-white/10 transition">Clear Finished</button>
+      </div>
+      <div id="admin-transfers-list" class="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+        <p class="text-neutral-400 font-mono">Checking active transfers...</p>
+      </div>
+    </section>
+
+    <!-- Browser Sessions & IP Login Log -->
+    <section class="rounded-2xl bg-white/[0.03] border border-white/10 p-5 space-y-4">
+      <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-white/10">
+        <div class="flex items-center gap-2">
+          <i data-lucide="monitor-smartphone" class="w-4 h-4 text-accent"></i>
+          <h2 class="text-sm font-bold text-white">Browser Profiles &amp; IP Login History</h2>
+        </div>
+        <button id="admin-sessions-refresh-btn" type="button" class="px-3 py-1 rounded-lg bg-white/10 hover:bg-white/15 text-[11px] font-mono text-white border border-white/10 transition">Refresh</button>
+      </div>
+      <div id="admin-sessions-list" class="space-y-3 text-xs text-neutral-200">Loading browser sessions...</div>
+    </section>
+  </main>
+
+  <!-- Custom Monochrome Confirm Dialog -->
+  <div id="confirm-dialog-modal" class="hidden fixed inset-0 z-[70] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="w-full max-w-md rounded-2xl bg-[#111114] border border-white/20 shadow-2xl overflow-hidden">
+      <div class="px-5 py-4 border-b border-white/10 flex items-center gap-2.5">
+        <i data-lucide="alert-triangle" class="w-4 h-4 text-white shrink-0"></i>
+        <h2 id="confirm-dialog-title" class="text-sm font-bold text-white">Confirm Action</h2>
+      </div>
+      <div class="p-5 space-y-5">
+        <p id="confirm-dialog-message" class="text-xs sm:text-sm text-neutral-200 leading-relaxed"></p>
+        <div class="flex items-center justify-end gap-2">
+          <button id="confirm-dialog-cancel-btn" type="button" class="px-4 py-2 rounded-xl text-xs font-medium bg-white/5 hover:bg-white/10 text-neutral-200 border border-white/10">Cancel</button>
+          <button id="confirm-dialog-ok-btn" type="button" class="btn-accent px-4 py-2 rounded-xl text-xs font-bold">Confirm</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toast-container" class="fixed top-3 left-1/2 -translate-x-1/2 z-[75] flex flex-col items-center gap-2 w-full max-w-sm px-4 pointer-events-none"></div>
+
+  <script src="/static/app.js"></script>
+  <script src="/static/admin.js"></script>
+</body>
+</html>

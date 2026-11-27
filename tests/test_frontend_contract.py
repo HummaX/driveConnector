@@ -11,16 +11,20 @@ from backend.app import create_app
 ROOT = Path(__file__).resolve().parents[1]
 FRONT = ROOT / "frontend" / "index.html"
 BACK = ROOT / "backend" / "static" / "index.html"
+ADMIN_HTML = ROOT / "backend" / "static" / "admin.html"
 APP_JS = ROOT / "backend" / "static" / "app.js"
 UI_JS = ROOT / "backend" / "static" / "ui.js"
+ADMIN_JS = ROOT / "backend" / "static" / "admin.js"
 
 
 class FrontendContractTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.html = BACK.read_text(encoding="utf-8")
+        cls.admin_html = ADMIN_HTML.read_text(encoding="utf-8")
         cls.app_js = APP_JS.read_text(encoding="utf-8")
         cls.ui_js = UI_JS.read_text(encoding="utf-8")
+        cls.admin_js = ADMIN_JS.read_text(encoding="utf-8")
 
     def test_same_entrypoints_and_loads_scripts(self):
         self.assertEqual(FRONT.read_bytes(), BACK.read_bytes())
@@ -37,31 +41,31 @@ class FrontendContractTests(unittest.TestCase):
     def test_library_and_accessible_controls(self):
         for token in (
             'id="library-heading"',
-            'id="search-input"',
             'id="view-list-btn"',
             "aria-pressed=",
             'preload="auto"',
             'id="player-buffering-spinner"',
             'id="hud-buffer-badge"',
             "disablePictureInPicture",
-            'aria-label="Add direct video URL"',
+            'aria-label="Add video or torrent URL"',
             'aria-label="Scan local storage"',
+            'id="admin-nav-link"',
+            'href="/admin"',
+            'id="url-type-badge"',
+            'id="torrent-launch-modal"',
+            'id="torrent-launch-stage"',
+            'id="torrent-launch-ring"',
+            'id="torrent-launch-icon"',
+            'id="torrent-download-view"',
+            'id="torrent-dl-bar"',
             'id="playlist-modal"',
-            'id="vpn-modal"',
-            'id="vpn-status-pill"',
-            'id="vpn-flag-wrap"',
-            'id="vpn-location-text"',
-            'id="stremio-vpn-flag"',
-            'id="stremio-vpn-provider"',
-            'id="stremio-vpn-country"',
-            'id="stremio-vpn-city"',
             'id="theme-toggle-btn"',
             'id="confirm-dialog-modal"',
             'id="detail-dialog-modal"',
-            'id="sessions-modal"',
             'id="app-footer"',
             'id="footer-version-badge"',
             'id="footer-updated-text"',
+            'id="footer-admin-link"',
             'id="hero-prev-btn"',
             'id="hero-next-btn"',
             'id="hero-dots"',
@@ -81,17 +85,45 @@ class FrontendContractTests(unittest.TestCase):
             'id="stremio-addon-input"',
             'id="explore-direct-btn"',
             'id="theme-select"',
+            'id="search-input"',
+            'id="health-cpu-text"',
+            'id="health-ram-text"',
+            'id="health-storage-btn"',
+            'id="vpn-status-pill"',
+            'id="vpn-modal"',
+            'id="storage-modal"',
+            'id="sessions-modal"',
         ):
             self.assertNotIn(absent, self.html)
+
+        for admin_token in (
+            'id="admin-health-status"',
+            'id="admin-cpu-value"',
+            'id="admin-ram-value"',
+            'id="admin-disk-value"',
+            'id="admin-vpn-state"',
+            'id="admin-vpn-diag"',
+            'id="admin-wg-upload-btn"',
+            'id="admin-storage-breakdown"',
+            'id="admin-clear-cache-btn"',
+            'id="admin-transfers-list"',
+            'id="admin-sessions-list"',
+            'id="theme-toggle-btn"',
+        ):
+            self.assertIn(admin_token, self.admin_html)
+
         hue_re = re.compile(r"(?:sky|emerald|rose|amber|indigo|purple|cyan|green|red|yellow|blue|violet|pink|teal)-[0-9]+")
         self.assertIsNone(hue_re.search(self.html), "index.html must remain strictly monochrome")
         self.assertIsNone(hue_re.search(self.ui_js), "ui.js must remain strictly monochrome")
+        self.assertIsNone(hue_re.search(self.admin_html), "admin.html must remain strictly monochrome")
+        self.assertIsNone(hue_re.search(self.admin_js), "admin.js must remain strictly monochrome")
         for token in (
             "function deleteVideo(",
             "function showConfirmDialog(",
             "function openDetailDialog(",
-            "function openSessionsModal(",
             "function initClientSession(",
+            "function parseMagnetOrTorrentUrl(",
+            "function launchTorrentDownloadWithAnimation(",
             "function computeBufferedMetrics(",
             "function resolutionBadgeHtml(",
             "function activateCompanionAudio(",
@@ -103,17 +135,24 @@ class FrontendContractTests(unittest.TestCase):
             "addEventListener('progress'",
         ):
             self.assertIn(token, self.ui_js)
-        self.assertNotIn("prompt(", self.ui_js)
-        self.assertNotIn("confirm(", self.ui_js)
-        self.assertNotIn("alert(", self.ui_js)
+        for js_src in (self.ui_js, self.admin_js):
+            self.assertNotIn("prompt(", js_src)
+            self.assertNotIn("confirm(", js_src)
+            self.assertNotIn("alert(", js_src)
 
     def test_dom_references_present(self):
         ids = set(re.findall(r'''\bid=["']([^"']+)["']''', self.html))
         refs = set(re.findall(r'''getElementById\(["']([^"']+)["']\)''', self.html + "\n" + self.ui_js))
         self.assertEqual(refs - ids, set())
 
+        admin_ids = set(re.findall(r'''\bid=["']([^"']+)["']''', self.admin_html))
+        admin_refs = set(re.findall(r'''getElementById\(["']([^"']+)["']\)''', self.admin_html + "\n" + self.admin_js))
+        self.assertEqual(admin_refs - admin_ids, set())
+
     def test_frontend_endpoints_exist_in_backend_app(self):
-        """Every API endpoint referenced in app.js / ui.js / index.html must exist on create_app()."""
+        """Every API endpoint referenced in app.js / ui.js / admin.js / HTML must exist on create_app()."""
+        from fastapi.testclient import TestClient
+
         app = create_app(testing=True)
         registered = []
         schema_paths = list(app.openapi().get("paths", {}).keys())
@@ -126,7 +165,7 @@ class FrontendContractTests(unittest.TestCase):
                 regex = "^" + re.sub(r"\{[^/]+\}", r"[^/]+", path) + "$"
                 registered.append(re.compile(regex))
 
-        raw_sources = self.app_js + "\n" + self.ui_js + "\n" + self.html
+        raw_sources = self.app_js + "\n" + self.ui_js + "\n" + self.html + "\n" + self.admin_js + "\n" + self.admin_html
         found_paths = set(re.findall(r"['\"`](/api/[^'\"`\s?]+)", raw_sources))
         self.assertTrue(len(found_paths) >= 20)
 
@@ -139,6 +178,13 @@ class FrontendContractTests(unittest.TestCase):
                 matched,
                 f"Frontend calls '{raw}' (normalized '{normalized}') which is not registered in backend/app.py",
             )
+
+        with TestClient(app) as client:
+            resp = client.get("/admin")
+            self.assertEqual(resp.status_code, 200)
+            self.assertIn("text/html", resp.headers.get("content-type", ""))
+            self.assertEqual(resp.headers.get("cache-control"), "no-cache")
+            self.assertIn('id="admin-health-status"', resp.text)
 
     def test_bookmarks_in_browser(self):
         browser = next(
@@ -359,6 +405,73 @@ class FrontendContractTests(unittest.TestCase):
         )
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "test_sprites.html"
+            path.write_text(page, encoding="utf-8")
+            result = subprocess.run(
+                [
+                    str(browser),
+                    "--headless",
+                    "--disable-gpu",
+                    "--no-first-run",
+                    "--disable-background-networking",
+                    "--host-resolver-rules=MAP * ~NOTFOUND",
+                    "--user-data-dir=" + str(Path(tmp) / "profile"),
+                    "--dump-dom",
+                    path.as_uri(),
+                ],
+                capture_output=True,
+                text=True,
+                timeout=40,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('data-result="PASS"', result.stdout, result.stdout[-2000:])
+
+    def test_parse_magnet_or_torrent_url_in_browser(self):
+        browser = next(
+            (
+                p
+                for p in (
+                    Path(r"C:\Program Files\Google\Chrome\Application\chrome.exe"),
+                    Path(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"),
+                )
+                if p.is_file()
+            ),
+            None,
+        )
+        if not browser:
+            self.skipTest("Chrome or Edge not installed")
+
+        m = re.search(r"function parseMagnetOrTorrentUrl\([^)]*\)\s*\{.*?\n\}", self.ui_js, re.DOTALL)
+        self.assertIsNotNone(m, "parseMagnetOrTorrentUrl missing from ui.js")
+
+        script = m.group(0) + """
+          try {
+            const hexHash = '0123456789abcdef0123456789abcdef01234567';
+            const r1 = parseMagnetOrTorrentUrl('magnet:?xt=urn:btih:' + hexHash + '&dn=Sample+Movie+1080p&tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337%2Fannounce');
+            if (!r1.isTorrent || r1.infohash !== hexHash || r1.title !== 'Sample Movie 1080p' || r1.sources.length !== 1) {
+              throw Error('hex magnet failed: ' + JSON.stringify(r1));
+            }
+            const r2 = parseMagnetOrTorrentUrl('magnet:?xt=urn:btih:ABCDEFGHIJKLMNOPQRSTUVWXYZ234567&dn=Base32Test');
+            if (!r2.isTorrent || !/^[0-9a-f]{40}$/.test(r2.infohash) || r2.title !== 'Base32Test') {
+              throw Error('base32 magnet failed: ' + JSON.stringify(r2));
+            }
+            const r3 = parseMagnetOrTorrentUrl(hexHash.toUpperCase());
+            if (!r3.isTorrent || r3.infohash !== hexHash) {
+              throw Error('raw infohash failed: ' + JSON.stringify(r3));
+            }
+            const r4 = parseMagnetOrTorrentUrl('https://example.com/movie.mp4');
+            if (r4.isTorrent) throw Error('http url wrongly treated as torrent');
+            document.body.setAttribute('data-result', 'PASS');
+          } catch (e) {
+            document.body.setAttribute('data-result', 'FAIL ' + e.message);
+          }
+        """
+        page = (
+            '<!doctype html><meta http-equiv="Content-Security-Policy" '
+            'content="default-src \'none\'; script-src \'unsafe-inline\'">'
+            f"<body><script>{script}</script></body>"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "test_magnet.html"
             path.write_text(page, encoding="utf-8")
             result = subprocess.run(
                 [
