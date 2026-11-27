@@ -2040,6 +2040,18 @@ async function handleUploadFiles(fileList) {
 }
 
 let lastServerTransfers = [];
+const _activeTransferIds = new Set();
+
+function formatReadyInEta(sec) {
+  const s = Math.max(0, Math.floor(Number(sec || 0)));
+  if (s <= 0) return '';
+  if (s < 60) return `Will be ready in ${s}s`;
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  if (m < 60) return `Will be ready in ${m}m ${rem}s`;
+  const h = Math.floor(m / 60);
+  return `Will be ready in ${h}h ${String(m % 60).padStart(2, '0')}m`;
+}
 
 function renderTransfersCombined() {
   const list = [...state.localTransfers, ...lastServerTransfers];
@@ -2059,22 +2071,25 @@ function renderTransfersCombined() {
   }
   container.innerHTML = list.map((t) => {
     const speedText = Number(t.speed_mbs || 0) > 0 ? `${Number(t.speed_mbs).toFixed(2)} MB/s` : '';
-    const etaText = formatEta(t.eta_seconds);
-    const stageText = t.stage || (t.status === 'PROCESSING' ? 'FFmpeg processing...' : t.status);
+    const readyEta = t.status === 'DOWNLOADING' ? formatReadyInEta(t.eta_seconds) : '';
+    const etaText = readyEta || formatEta(t.eta_seconds);
+    const stageText = readyEta || t.stage || (t.status === 'PROCESSING' ? 'FFmpeg processing...' : t.status);
     const pillCls = t.status === 'LOCAL_READY' ? 'bg-white/20 text-white' : (t.status === 'FAILED' ? 'bg-white/5 text-neutral-300 border border-white/20' : 'bg-white/10 text-neutral-200');
+    const canPlayNow = t.status === 'LOCAL_READY' && t.video_id && !String(t.video_id).startsWith('stremio:');
     return `
       <div class="p-2.5 rounded-xl bg-white/5 border border-white/10 space-y-1.5">
         <div class="flex items-center justify-between gap-2">
           <span class="text-[11px] font-medium text-white truncate">${escapeHtml(t.title || t.video_id)}</span>
           <span class="text-[9px] font-mono px-1.5 py-0.5 rounded shrink-0 ${pillCls}">${escapeHtml(t.status)}</span>
         </div>
-        <p class="text-[10px] text-neutral-400 truncate">${escapeHtml(stageText)}</p>
+        <p class="text-[10px] text-neutral-300 truncate">${escapeHtml(stageText)}</p>
         <div class="h-1 rounded-full bg-white/10 overflow-hidden"><div class="h-full bg-accent-fill transition-all" style="width:${Math.min(100, Number(t.percentage || 0))}%"></div></div>
         <div class="flex items-center justify-between gap-2 text-[10px] font-mono text-neutral-400">
           <span class="truncate">${formatBytes(t.downloaded_bytes)} / ${formatBytes(t.total_bytes)}</span>
           <span class="shrink-0 text-accent">${speedText || `${Number(t.percentage || 0).toFixed(0)}%`}</span>
         </div>
-        ${(speedText || etaText) ? `<div class="flex items-center justify-between text-[9px] font-mono text-neutral-500"><span>${Number(t.percentage || 0).toFixed(1)}%</span><span>${etaText}</span></div>` : ''}
+        ${(speedText || etaText) ? `<div class="flex items-center justify-between text-[9px] font-mono text-neutral-400"><span>${Number(t.percentage || 0).toFixed(1)}%</span><span>${escapeHtml(etaText)}</span></div>` : ''}
+        ${canPlayNow ? `<button type="button" onclick="openPlayer('${escapeHtml(t.video_id)}')" class="btn-accent w-full py-1.5 rounded-lg text-[11px] font-semibold">Play Now</button>` : ''}
         ${t.error ? `<p class="text-[10px] text-neutral-300 truncate">${escapeHtml(t.error)}</p>` : ''}
       </div>
     `;
@@ -2084,8 +2099,22 @@ function renderTransfersCombined() {
 async function pollTransfers() {
   try {
     const data = await window.dcApi.getActiveTransfers();
-    lastServerTransfers = data.transfers || [];
+    const serverList = data.transfers || [];
+    let newlyReadyTitle = null;
+    serverList.forEach((t) => {
+      if (t.status === 'DOWNLOADING' || t.status === 'PROCESSING') {
+        _activeTransferIds.add(t.video_id);
+      } else if (t.status === 'LOCAL_READY' && _activeTransferIds.has(t.video_id)) {
+        _activeTransferIds.delete(t.video_id);
+        newlyReadyTitle = t.title || 'Media';
+      }
+    });
+    lastServerTransfers = serverList;
     renderTransfersCombined();
+    if (newlyReadyTitle) {
+      showToast(`Ready to play: "${newlyReadyTitle}"`, 'success');
+      loadLibrary();
+    }
     const activeCount = [...state.localTransfers, ...lastServerTransfers].filter(
       (t) => t.status === 'DOWNLOADING' || t.status === 'PROCESSING'
     ).length;
@@ -2246,7 +2275,10 @@ async function fetchAndRenderTorrentioStreams(mediaType, streamId) {
 
 async function openExploreTitle(id, type, name) {
   const mediaType = type === 'series' ? 'series' : 'movie';
-  state.exploreActiveTitle = { id, type: mediaType, name: name || id, episodes: [] };
+  const matchedExplore = (state.exploreItems || []).find((x) => x.id === id);
+  const matchedSlide = (state.spotlightSlides || []).find((x) => x.stremioId === id);
+  const knownPoster = (matchedExplore && matchedExplore.poster) || (matchedSlide && matchedSlide.posterUrl) || null;
+  state.exploreActiveTitle = { id, type: mediaType, name: name || id, poster: knownPoster, episodes: [] };
   openStremioModal(name || id);
 
   const gateEl = document.getElementById('stremio-vpn-gate');
@@ -2283,6 +2315,7 @@ async function openExploreTitle(id, type, name) {
     const episodes = (meta.episodes || []).filter((e) => Number(e.season) > 0);
     const useEpisodes = episodes.length ? episodes : (meta.episodes || []);
     if (useEpisodes.length > 0 && state.exploreActiveTitle && state.exploreActiveTitle.id === id) {
+      if (meta.poster && !state.exploreActiveTitle.poster) state.exploreActiveTitle.poster = meta.poster;
       state.exploreActiveTitle.episodes = useEpisodes;
       const seasons = [...new Set(useEpisodes.map((e) => Number(e.season)))].sort((a, b) => a - b);
       seasonSel.innerHTML = seasons.map((s) => `<option value="${s}" class="bg-slate-900">Season ${s}</option>`).join('');
@@ -2300,6 +2333,41 @@ async function openExploreTitle(id, type, name) {
   }
 
   await fetchAndRenderTorrentioStreams('series', defaultEpisodeId);
+}
+
+async function queueStremioDownload({ infohash, fileIdx = 0, title = '', filename = '' }) {
+  try {
+    const res = await window.dcApi.downloadStremioStream({
+      infohash,
+      file_idx: Number(fileIdx || 0),
+      title: title || undefined,
+      filename: filename || undefined,
+      poster_url: state.exploreActiveTitle?.poster || undefined,
+      imdb_id: state.exploreActiveTitle?.id || undefined,
+      media_type: state.exploreActiveTitle?.type || undefined,
+    });
+    if (res.already_ready && res.video?.video_id) {
+      document.getElementById('stremio-modal').classList.add('hidden');
+      showToast('Already downloaded — opening player', 'success');
+      openPlayer(res.video.video_id);
+      return;
+    }
+    const tr = res.transfer;
+    const etaMsg = tr && Number(tr.eta_seconds || 0) > 0
+      ? formatReadyInEta(tr.eta_seconds)
+      : (res.message || 'Added to downloads — will be ready once finished.');
+    showToast(etaMsg, 'success');
+    document.getElementById('stremio-modal').classList.add('hidden');
+    openTransfersDrawer();
+    loadLibrary();
+  } catch (err) {
+    if (String(err?.message || '').toLowerCase().includes('vpn')) {
+      showToast('Turn on your WireGuard VPN before downloading Stremio sources.', 'error');
+      openVpnModal();
+      return;
+    }
+    showToast(err.message || 'Failed to queue Stremio download', 'error');
+  }
 }
 
 function renderStremioStreams(data) {
@@ -2326,6 +2394,22 @@ function renderStremioStreams(data) {
       : '';
     const streamTitle = escapeHtml(s.release_title || s.title || s.name);
     const playLabel = escapeHtml(`${baseLabel} (${s.quality || s.name || 'Torrentio'})`);
+    const fIdx = Number(s.file_idx || 0);
+    const deterministicId = `stremio-${String(s.infohash || '').toLowerCase().slice(0, 16)}-${fIdx}`;
+    const readyItem = (state.allItems || []).find((v) => v.video_id === deterministicId && v.status === 'LOCAL_READY');
+    const activeTr = (lastServerTransfers || []).find((t) => t.video_id === deterministicId && (t.status === 'DOWNLOADING' || t.status === 'PROCESSING'));
+    const rawFile = (s.behavior_hints && s.behavior_hints.filename) || s.release_title || '';
+
+    let actionBtnHtml = '';
+    if (readyItem) {
+      actionBtnHtml = `<button type="button" onclick="document.getElementById('stremio-modal').classList.add('hidden');openPlayer('${escapeHtml(deterministicId)}')" class="btn-accent px-3.5 py-1.5 rounded-lg text-[11px] font-semibold shrink-0">Play Now</button>`;
+    } else if (activeTr) {
+      const waitText = activeTr.eta_seconds > 0 ? formatReadyInEta(activeTr.eta_seconds) : 'Added to Downloads';
+      actionBtnHtml = `<button type="button" onclick="openTransfersDrawer()" class="px-3 py-1.5 rounded-lg text-[11px] font-mono bg-white/15 text-white border border-white/25 shrink-0">${escapeHtml(waitText)}</button>`;
+    } else {
+      actionBtnHtml = `<button type="button" onclick="queueStremioDownload({ infohash: '${escapeHtml(s.infohash)}', fileIdx: ${fIdx}, title: '${playLabel}', filename: '${escapeHtml(rawFile)}' })" class="btn-accent px-3.5 py-1.5 rounded-lg text-[11px] font-semibold shrink-0">Download</button>`;
+    }
+
     return `
       <div class="flex items-center justify-between gap-3 p-3 rounded-xl bg-white/[0.04] hover:bg-white/[0.07] border border-white/10 transition">
         <div class="min-w-0 space-y-1.5">
@@ -2337,7 +2421,7 @@ function renderStremioStreams(data) {
             ${providerBadge}
           </div>
         </div>
-        <button type="button" onclick="openHlsPlayer({ infohash: '${escapeHtml(s.infohash)}', fileIdx: ${Number(s.file_idx || 0)}, title: '${playLabel}' })" class="btn-accent px-3.5 py-1.5 rounded-lg text-[11px] font-semibold shrink-0">Play</button>
+        ${actionBtnHtml}
       </div>
     `;
   }).join('');

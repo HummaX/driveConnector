@@ -11,6 +11,7 @@ import socket
 import time
 from typing import Any, Dict, List, Optional
 from urllib.parse import quote, urlparse
+import uuid
 
 from fastapi import APIRouter, Body, Depends, File, HTTPException, Query, Request, Response, UploadFile, status
 from fastapi.responses import FileResponse, Response as PlainResponse
@@ -65,6 +66,16 @@ class SpriteEnqueueRequest(BaseModel):
     infohash: Optional[str] = None
     file_idx: int = 0
     video_id: Optional[str] = None
+
+
+class StremioDownloadRequest(BaseModel):
+    infohash: str
+    file_idx: int = 0
+    title: Optional[str] = None
+    filename: Optional[str] = None
+    poster_url: Optional[str] = None
+    imdb_id: Optional[str] = None
+    media_type: Optional[str] = None
 
 
 def _get_settings(request: Request) -> Any:
@@ -534,6 +545,14 @@ async def refresh_stremio_transfers(request: Request) -> None:
                 continue
 
             parsed = parse_stremio_stats(stats_payload)
+            if entry.get("download_mode") == "direct_download":
+                # Keep exact HTTP disk stream counters; only enrich peer count and initial total_bytes
+                entry["peers"] = parsed["peers"]
+                if not entry.get("total_bytes") and parsed["total_bytes"] > 0:
+                    entry["total_bytes"] = parsed["total_bytes"]
+                entry["updated_at"] = datetime.now(timezone.utc).isoformat()
+                continue
+
             entry.update(parsed)
             entry["updated_at"] = datetime.now(timezone.utc).isoformat()
             if parsed["percentage"] >= 99.9 and parsed["total_bytes"] > 0:
@@ -550,6 +569,272 @@ async def refresh_stremio_transfers(request: Request) -> None:
                 )
             else:
                 entry["stage"] = "Connecting to VPN torrent peers..."
+
+
+def _format_eta_words(seconds: int) -> str:
+    sec = max(0, int(seconds or 0))
+    if sec < 60:
+        return f"{sec}s"
+    mins, rem = divmod(sec, 60)
+    if mins < 60:
+        return f"{mins}m {rem}s"
+    hrs, mins = divmod(mins, 60)
+    return f"{hrs}h {mins:02d}m"
+
+
+def _infer_stremio_ext(
+    filename: Optional[str] = None,
+    content_type: str = "",
+    content_disp: str = "",
+) -> str:
+    for candidate in (filename or "", content_disp or ""):
+        low = candidate.lower()
+        for ext in MEDIA_EXTENSIONS:
+            if ext in low:
+                return ext
+    ct = (content_type or "").lower()
+    if "matroska" in ct:
+        return ".mkv"
+    if "webm" in ct:
+        return ".webm"
+    if "quicktime" in ct:
+        return ".mov"
+    if "x-msvideo" in ct:
+        return ".avi"
+    return ".mp4"
+
+
+@router.post("/api/stremio/download")
+async def download_stremio_stream(
+    payload: StremioDownloadRequest,
+    request: Request,
+    _user: Dict[str, Any] = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Download a Stremio VPN torrent stream to local library storage first, then play."""
+    await _require_vpn_connected(request)
+    clean_hash = validate_infohash(payload.infohash)
+    if payload.file_idx < 0:
+        raise HTTPException(status_code=400, detail="file_idx must be non-negative.")
+
+    try:
+        from backend.database import VideoModel
+        from backend.routes.media import _ensure_ssd_reserve_available, _extract_and_save_metadata
+    except ImportError:
+        from database import VideoModel
+        from routes.media import _ensure_ssd_reserve_available, _extract_and_save_metadata
+
+    app_settings = _get_settings(request)
+    _ensure_ssd_reserve_available(app_settings)
+    repo = getattr(request.app.state, "repository", None) or get_repository()
+    transfers = _get_transfers(request)
+
+    file_idx = int(payload.file_idx or 0)
+    video_id = f"stremio-{clean_hash[:16]}-{file_idx}"
+    existing = await repo.get_by_id(video_id)
+
+    if existing and existing.get("status") == "LOCAL_READY" and existing.get("local_path"):
+        if Path(existing["local_path"]).is_file():
+            return {
+                "status": "ready",
+                "already_ready": True,
+                "already_queued": False,
+                "message": "Already downloaded and ready to play.",
+                "video": existing,
+            }
+
+    if transfers.get(video_id, {}).get("status") in {"DOWNLOADING", "PROCESSING"}:
+        return {
+            "status": "downloading",
+            "already_ready": False,
+            "already_queued": True,
+            "message": "Added to downloads — download already in progress.",
+            "video": existing,
+            "transfer": transfers[video_id],
+        }
+
+    title = (payload.title or f"Stremio · {clean_hash[:10]}").strip()
+    source_url = f"{app_settings.STREMIO_SERVER_URL.rstrip('/')}/{clean_hash}/{file_idx}"
+
+    if existing:
+        created = await repo.update_video(
+            video_id,
+            {
+                "title": title,
+                "source": "STREMIO_VPN",
+                "url": source_url,
+                "status": "DOWNLOADING",
+                "local_path": None,
+                "poster_url": payload.poster_url or existing.get("poster_url"),
+                "folder_path": "Stremio",
+            },
+        )
+    else:
+        doc = VideoModel(
+            video_id=video_id,
+            title=title,
+            source="STREMIO_VPN",
+            url=source_url,
+            file_size_bytes=0,
+            status="DOWNLOADING",
+            poster_url=payload.poster_url,
+            folder_path="Stremio",
+        ).model_dump()
+        created = await repo.create_video(doc)
+
+    transfers[video_id] = {
+        "video_id": video_id,
+        "title": title,
+        "source": "STREMIO_VPN",
+        "download_mode": "direct_download",
+        "infohash": clean_hash,
+        "file_idx": file_idx,
+        "status": "DOWNLOADING",
+        "stage": "Added to downloads · Connecting to VPN peers...",
+        "downloaded_bytes": 0,
+        "total_bytes": 0,
+        "speed_bytes_sec": 0,
+        "speed_mbs": 0.0,
+        "eta_seconds": 0,
+        "percentage": 0.0,
+        "peers": 0,
+        "error": None,
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+    async def _run_stremio_download() -> None:
+        part_path = app_settings.videos_dir / f"{video_id}.{uuid.uuid4().hex}.part"
+        dest_path: Optional[Path] = None
+        try:
+            async with httpx.AsyncClient(
+                timeout=httpx.Timeout(30.0, read=180.0),
+                follow_redirects=True,
+            ) as client:
+                async with client.stream("GET", source_url) as resp:
+                    if resp.status_code not in (200, 206):
+                        raise RuntimeError(f"Stremio server returned HTTP {resp.status_code}")
+
+                    ext = _infer_stremio_ext(
+                        payload.filename,
+                        resp.headers.get("content-type", ""),
+                        resp.headers.get("content-disposition", ""),
+                    )
+                    dest_path = app_settings.videos_dir / f"{video_id}{ext}"
+                    total_bytes = int(resp.headers.get("content-length") or 0)
+                    if total_bytes > 0:
+                        transfers[video_id]["total_bytes"] = total_bytes
+
+                    downloaded = 0
+                    last_time = time.monotonic()
+                    last_bytes = 0
+
+                    def _open_part():
+                        part_path.parent.mkdir(parents=True, exist_ok=True)
+                        return open(part_path, "wb")
+
+                    fh = await asyncio.to_thread(_open_part)
+                    try:
+                        async for chunk in resp.aiter_bytes(chunk_size=1024 * 1024):
+                            await asyncio.to_thread(fh.write, chunk)
+                            downloaded += len(chunk)
+                            now = time.monotonic()
+                            dt = now - last_time
+                            eff_total = total_bytes or int(transfers[video_id].get("total_bytes") or 0)
+                            if dt >= 0.35 or (eff_total > 0 and downloaded >= eff_total):
+                                speed_bps = (downloaded - last_bytes) / dt if dt > 0 else 0.0
+                                speed_mbs = round(speed_bps / (1024 * 1024), 2)
+                                eta_sec = (
+                                    int((eff_total - downloaded) / speed_bps)
+                                    if speed_bps > 0 and eff_total > downloaded
+                                    else 0
+                                )
+                                pct = round((downloaded / eff_total) * 100, 1) if eff_total > 0 else 0.0
+                                peers = int(transfers[video_id].get("peers") or 0)
+                                peer_suffix = f" ({peers} peers)" if peers > 0 else ""
+                                stage_msg = (
+                                    f"Will be ready in {_format_eta_words(eta_sec)}{peer_suffix}"
+                                    if eta_sec > 0
+                                    else f"Downloading via VPN{peer_suffix}"
+                                )
+                                transfers[video_id].update({
+                                    "downloaded_bytes": downloaded,
+                                    "total_bytes": eff_total,
+                                    "speed_bytes_sec": int(speed_bps),
+                                    "speed_mbs": speed_mbs,
+                                    "eta_seconds": eta_sec,
+                                    "percentage": min(100.0, pct),
+                                    "stage": stage_msg,
+                                    "updated_at": datetime.now(timezone.utc).isoformat(),
+                                })
+                                last_time = now
+                                last_bytes = downloaded
+                    finally:
+                        await asyncio.to_thread(fh.close)
+
+            if dest_path is None:
+                dest_path = app_settings.videos_dir / f"{video_id}.mp4"
+            await asyncio.to_thread(os.replace, str(part_path), str(dest_path))
+            final_size = dest_path.stat().st_size
+            await repo.update_video(
+                video_id,
+                {
+                    "status": "PROCESSING",
+                    "local_path": str(dest_path),
+                    "file_size_bytes": final_size,
+                },
+            )
+            transfers[video_id].update({
+                "status": "PROCESSING",
+                "stage": "Probing streams & preparing playback",
+                "downloaded_bytes": final_size,
+                "total_bytes": final_size,
+                "speed_bytes_sec": 0,
+                "speed_mbs": 0.0,
+                "eta_seconds": 0,
+                "percentage": 15.0,
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            })
+            await _extract_and_save_metadata(
+                repo, app_settings, video_id, dest_path, transfer_entry=transfers[video_id]
+            )
+            ready_updates: Dict[str, Any] = {"status": "LOCAL_READY"}
+            if payload.poster_url:
+                ready_updates["poster_url"] = payload.poster_url
+            await repo.update_video(video_id, ready_updates)
+            transfers[video_id].update({
+                "status": "LOCAL_READY",
+                "stage": "Ready to play",
+                "percentage": 100.0,
+                "eta_seconds": 0,
+                "speed_bytes_sec": 0,
+                "speed_mbs": 0.0,
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            })
+        except Exception as exc:
+            if part_path.exists():
+                try:
+                    part_path.unlink()
+                except Exception:
+                    pass
+            await repo.update_video(video_id, {"status": "FAILED"})
+            transfers[video_id].update({
+                "status": "FAILED",
+                "stage": "Download failed",
+                "speed_bytes_sec": 0,
+                "speed_mbs": 0.0,
+                "eta_seconds": 0,
+                "error": str(exc),
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            })
+
+    asyncio.create_task(_run_stremio_download())
+    return {
+        "status": "queued",
+        "already_ready": False,
+        "already_queued": False,
+        "message": "Added to downloads — will be ready once finished.",
+        "video": created,
+        "transfer": transfers[video_id],
+    }
 
 
 @router.post("/api/hls/start")

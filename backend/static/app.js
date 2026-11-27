@@ -337,6 +337,15 @@ class DriveConnectorAPI {
     return this._jsonOrThrow(res, 'Failed to fetch Stremio streams');
   }
 
+  async downloadStremioStream(payload) {
+    const res = await this.request('/api/stremio/download', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    return this._jsonOrThrow(res, 'Failed to queue Stremio download');
+  }
+
   async startHlsSession(payload) {
     const res = await this.request('/api/hls/start', {
       method: 'POST',

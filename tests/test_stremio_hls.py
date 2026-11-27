@@ -1003,6 +1003,116 @@ class StremioHLSRouteTests(unittest.TestCase):
                 self.assertEqual(after["status"], "STOPPED")
                 self.assertEqual(after["speed_mbs"], 0.0)
 
+    def test_stremio_download_first_queues_downloads_and_marks_local_ready(self):
+        infohash = "e" * 40
+        cfg = Settings(
+            _env_file=None,
+            STORAGE_DIR=str(Path(self.tmp.name) / "dl_storage"),
+            HLS_RAM_DIR=str(Path(self.tmp.name) / "dl_ram"),
+            SPRITES_DIR=str(Path(self.tmp.name) / "dl_sprites"),
+            STREMIO_SERVER_URL="http://127.0.0.1:11470",
+            REQUIRE_VPN_FOR_STREMIO=True,
+            GLUETUN_CONTROL_URL="http://127.0.0.1:8001",
+            DISABLE_AUTH=True,
+        )
+        vpn_box = {"running": False}
+        fake_payload = b"FAKE_MP4_STREAM_DATA_" * 512
+
+        class _MockStreamResp:
+            status_code = 200
+            headers = {
+                "content-length": str(len(fake_payload)),
+                "content-type": "video/mp4",
+            }
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            async def aiter_bytes(self, chunk_size=1024):
+                yield fake_payload
+
+        class _MockJsonResp:
+            def __init__(self, code, data):
+                self.status_code = code
+                self._data = data
+
+            def json(self):
+                return self._data
+
+        class _MockClient:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            def stream(self, method, url, **kwargs):
+                return _MockStreamResp()
+
+            async def get(self, url, headers=None):
+                if url.endswith("/v1/vpn/status"):
+                    return _MockJsonResp(200, {"status": "running" if vpn_box["running"] else "stopped"})
+                if url.endswith("/v1/publicip/ip"):
+                    return _MockJsonResp(200, {"public_ip": "198.51.100.55", "country": "Netherlands"})
+                if url.endswith("/stats.json"):
+                    return _MockJsonResp(200, {"downloaded": len(fake_payload), "streamLen": len(fake_payload), "peers": 9})
+                return _MockJsonResp(404, {})
+
+        async def _fake_extract(repo, app_settings, video_id, dest_path, transfer_entry=None):
+            return {"duration": 120.0}
+
+        app = create_app(settings=cfg, db=self.repo, testing=True)
+        with patch("backend.routes.stremio.httpx.AsyncClient", _MockClient), patch(
+            "backend.routes.media._extract_and_save_metadata", side_effect=_fake_extract
+        ):
+            with TestClient(app) as client:
+                # Blocked when VPN is off
+                denied = client.post("/api/stremio/download", json={"infohash": infohash, "file_idx": 0})
+                self.assertEqual(denied.status_code, 403)
+
+                # Allowed once VPN is running
+                vpn_box["running"] = True
+                client.get("/api/vpn/status?force=true")
+                q_res = client.post(
+                    "/api/stremio/download",
+                    json={
+                        "infohash": infohash,
+                        "file_idx": 0,
+                        "title": "Inception (4K)",
+                        "filename": "Inception.2010.2160p.mp4",
+                        "poster_url": "https://images.metahub.space/poster/medium/tt1375666/img",
+                    },
+                )
+                self.assertEqual(q_res.status_code, 200)
+                q_body = q_res.json()
+                self.assertEqual(q_body["status"], "queued")
+                self.assertIn("Added to downloads", q_body["message"])
+
+                # Wait briefly for background stream coroutine to finish writing & probing
+                vid_id = q_body["video"]["video_id"]
+                for _ in range(25):
+                    item = client.get(f"/api/media/{vid_id}").json()
+                    if item.get("status") == "LOCAL_READY":
+                        break
+                    time.sleep(0.05)
+
+                final_item = client.get(f"/api/media/{vid_id}").json()
+                self.assertEqual(final_item["status"], "LOCAL_READY")
+                self.assertEqual(final_item["folder_path"], "Stremio")
+                self.assertTrue(Path(final_item["local_path"]).is_file())
+                self.assertEqual(final_item["file_size_bytes"], len(fake_payload))
+
+                # Second call recognizes file is already downloaded & ready
+                dup = client.post("/api/stremio/download", json={"infohash": infohash, "file_idx": 0})
+                self.assertEqual(dup.status_code, 200)
+                self.assertTrue(dup.json()["already_ready"])
+
     def test_ninety_ten_resource_allocation_and_ssd_reserve_guard(self):
         cfg = Settings(
             _env_file=None,
