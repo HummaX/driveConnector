@@ -310,6 +310,11 @@ class DriveConnectorAPI {
     return this._jsonOrThrow(res, 'Failed to fetch Stremio catalog');
   }
 
+  async getStremioMeta(type, id) {
+    const res = await this.request(`/api/stremio/meta/${encodeURIComponent(type)}/${encodeURIComponent(id)}`);
+    return this._jsonOrThrow(res, 'Failed to fetch Stremio series details');
+  }
+
   async getStremioStreams({ type = 'movie', id, addonUrl = '' }) {
     const clean = { type, id };
     if (addonUrl) clean.addon_url = addonUrl;

@@ -249,6 +249,7 @@ class StremioHLSRouteTests(unittest.TestCase):
             HLS_RAM_DIR=str(root / "hls-ram"),
             SPRITES_DIR=str(root / "sprites"),
             STREMIO_ADDON_URL="https://addon.example.test",
+            REQUIRE_VPN_FOR_STREMIO=False,
             DISABLE_AUTH=True,
         )
         self.repo = InMemoryMediaRepository()
@@ -585,6 +586,7 @@ class StremioHLSRouteTests(unittest.TestCase):
             HLS_RAM_DIR=str(Path(self.tmp.name) / "cat_ram"),
             SPRITES_DIR=str(Path(self.tmp.name) / "cat_sprites"),
             STREMIO_CATALOG_URL="https://v3-cinemeta.example.test",
+            REQUIRE_VPN_FOR_STREMIO=False,
             DISABLE_AUTH=True,
         )
         app = create_app(settings=cat_settings, db=self.repo, testing=True)
@@ -607,6 +609,108 @@ class StremioHLSRouteTests(unittest.TestCase):
                     "/api/stremio/streams?type=movie&id=tt0848228&addon_url=http://127.0.0.1:8000"
                 )
                 self.assertEqual(ssrf_res.status_code, 400)
+
+    def test_vpn_gate_torrentio_metadata_parsing_and_series_episodes(self):
+        root = Path(self.tmp.name)
+        vpn_settings = Settings(
+            _env_file=None,
+            STORAGE_DIR=str(root / "vpn_storage"),
+            HLS_RAM_DIR=str(root / "vpn_ram"),
+            SPRITES_DIR=str(root / "vpn_sprites"),
+            STREMIO_CATALOG_URL="https://cinemeta.example.test",
+            STREMIO_ADDON_URL="https://torrentio.example.test",
+            REQUIRE_VPN_FOR_STREMIO=True,
+            GLUETUN_CONTROL_URL="http://127.0.0.1:8001",
+            DISABLE_AUTH=True,
+        )
+        vpn_box = {"running": False}
+
+        class _FakeResp:
+            def __init__(self, status_code, data):
+                self.status_code = status_code
+                self._data = data
+
+            def json(self):
+                return self._data
+
+        class _FakeClient:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            async def get(self, url, headers=None):
+                if url.endswith("/v1/vpn/status"):
+                    return _FakeResp(200, {"status": "running" if vpn_box["running"] else "stopped"})
+                if url.endswith("/v1/publicip/ip"):
+                    return _FakeResp(200, {"public_ip": "198.51.100.50"})
+                if "/meta/series/tt0903747.json" in url:
+                    return _FakeResp(
+                        200,
+                        {
+                            "meta": {
+                                "id": "tt0903747",
+                                "name": "Breaking Bad",
+                                "videos": [
+                                    {"id": "tt0903747:2:1", "season": 2, "episode": 1, "title": "Seven Thirty-Seven"},
+                                    {"id": "tt0903747:1:1", "season": 1, "episode": 1, "title": "Pilot"},
+                                ],
+                            }
+                        },
+                    )
+                if "/stream/" in url:
+                    return _FakeResp(
+                        200,
+                        {
+                            "streams": [
+                                {
+                                    "name": "Torrentio\n720p",
+                                    "title": "Show.S01E01.720p.WEB-DL\n👤 12 💾 1.4 GB ⚙️ YTS",
+                                    "infoHash": "b" * 40,
+                                    "fileIdx": 0,
+                                },
+                                {
+                                    "name": "Torrentio\n4K HDR",
+                                    "title": "Show.S01E01.2160p.REMUX\n👤 240 💾 18.5 GB ⚙️ 1337x",
+                                    "infoHash": "a" * 40,
+                                    "fileIdx": 2,
+                                },
+                            ]
+                        },
+                    )
+                return _FakeResp(404, {})
+
+        app = create_app(settings=vpn_settings, db=self.repo, testing=True)
+        with patch("backend.routes.stremio.httpx.AsyncClient", _FakeClient):
+            with TestClient(app) as client:
+                # Blocked when VPN is disconnected
+                blocked_streams = client.get("/api/stremio/streams?type=series&id=tt0903747:1:1")
+                self.assertEqual(blocked_streams.status_code, 403)
+                blocked_hls = client.post("/api/hls/start", json={"infohash": "a" * 40, "file_idx": 0})
+                self.assertEqual(blocked_hls.status_code, 403)
+
+                # Allowed once VPN connects + parses & sorts Torrentio streams by seeds descending
+                vpn_box["running"] = True
+                client.get("/api/vpn/status?force=true")
+                ok_streams = client.get("/api/stremio/streams?type=series&id=tt0903747:1:1")
+                self.assertEqual(ok_streams.status_code, 200)
+                streams = ok_streams.json()["streams"]
+                self.assertEqual(len(streams), 2)
+                self.assertEqual(streams[0]["seeds"], 240)
+                self.assertEqual(streams[0]["size"], "18.5 GB")
+                self.assertIn("4K", streams[0]["quality"])
+                self.assertEqual(streams[0]["provider"], "1337x")
+                self.assertEqual(streams[1]["seeds"], 12)
+
+                meta_res = client.get("/api/stremio/meta/series/tt0903747")
+                self.assertEqual(meta_res.status_code, 200)
+                meta_body = meta_res.json()
+                self.assertEqual(meta_body["seasons"], [1, 2])
+                self.assertEqual(meta_body["episodes"][0]["id"], "tt0903747:1:1")
 
     def test_extract_metadata_never_creates_mp4_hover_preview(self):
         vid_path = self.settings.videos_dir / "vid-no-preview.mp4"

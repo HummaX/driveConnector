@@ -140,6 +140,70 @@ def _normalize_addon_base(raw_url: str) -> str:
     return clean
 
 
+_TORRENTIO_SEEDS_RE = re.compile(r"(?:👤|👥|\bseeds?\s*[:=]?|\bs\s*:)\s*(\d+)", re.IGNORECASE)
+_TORRENTIO_SIZE_RE = re.compile(r"(?:💾\s*)?(\d+(?:\.\d+)?\s*(?:TB|GB|MB))", re.IGNORECASE)
+_TORRENTIO_PROVIDER_RE = re.compile(r"⚙️\s*([^\n\r]+)")
+_TORRENTIO_QUALITY_RE = re.compile(r"(2160p|4K|1080p|720p|480p|REMUX|HDR10\+?|DV|BluRay|WEB-DL|WEBRip)", re.IGNORECASE)
+
+
+async def _require_vpn_connected(request: Request) -> None:
+    """Block Stremio torrent stream lookup and infohash playback when VPN is disconnected."""
+    app_settings = _get_settings(request)
+    if not getattr(app_settings, "REQUIRE_VPN_FOR_STREMIO", True):
+        return
+    control_url = getattr(app_settings, "GLUETUN_CONTROL_URL", "http://127.0.0.1:8001")
+    api_key = getattr(app_settings, "GLUETUN_API_KEY", "") or ""
+    tracker = _get_vpn_tracker(request)
+    vpn = await tracker.get_status(control_url, api_key=api_key, force=False)
+    if not vpn.get("connected"):
+        raise HTTPException(
+            status_code=403,
+            detail="VPN is not connected. Turn on your WireGuard VPN before streaming Stremio torrents.",
+        )
+
+
+def parse_torrentio_stream(item: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Extract clean release title, quality, seeders, file size, and tracker from Stremio stream JSON."""
+    ih = (item.get("infoHash") or item.get("infohash") or "").strip().lower()
+    if not ih:
+        return None
+    f_idx = int(item.get("fileIdx") if item.get("fileIdx") is not None else 0)
+    raw_name = str(item.get("name") or "Torrentio").strip()
+    raw_title = str(item.get("title") or item.get("description") or raw_name or ih).strip()
+    combined = f"{raw_name}\n{raw_title}"
+
+    first_line = next((ln.strip() for ln in raw_title.splitlines() if ln.strip()), raw_name)
+    seeds_match = _TORRENTIO_SEEDS_RE.search(combined)
+    seeds = int(seeds_match.group(1)) if seeds_match else 0
+    size_match = _TORRENTIO_SIZE_RE.search(combined)
+    size = size_match.group(1).upper() if size_match else ""
+    prov_match = _TORRENTIO_PROVIDER_RE.search(combined)
+    provider = prov_match.group(1).strip() if prov_match else ""
+
+    q_tags = []
+    for m in _TORRENTIO_QUALITY_RE.finditer(combined):
+        tok = m.group(1)
+        norm = "4K" if tok.lower() in ("4k", "2160p") else tok
+        if norm.lower() not in {x.lower() for x in q_tags}:
+            q_tags.append(norm)
+        if len(q_tags) >= 3:
+            break
+    quality = " · ".join(q_tags)
+
+    return {
+        "infohash": ih,
+        "file_idx": f_idx,
+        "name": raw_name,
+        "title": raw_title,
+        "release_title": first_line,
+        "quality": quality,
+        "seeds": seeds,
+        "size": size,
+        "provider": provider,
+        "behavior_hints": item.get("behaviorHints") or {},
+    }
+
+
 @router.get("/api/stremio/streams")
 async def list_stremio_streams(
     request: Request,
@@ -148,11 +212,12 @@ async def list_stremio_streams(
     addon_url: Optional[str] = Query(None),
     _user: Dict[str, Any] = Depends(get_current_user),
 ) -> Dict[str, Any]:
-    """Fetch torrent stream candidates (infohash + fileIdx) from the configured Stremio addon."""
+    """Fetch torrent stream candidates (infohash, seeds, size, quality) from Torrentio/addon."""
+    await _require_vpn_connected(request)
     app_settings = _get_settings(request)
-    raw_addon = (addon_url or app_settings.STREMIO_ADDON_URL or "").strip()
+    raw_addon = (addon_url or getattr(app_settings, "STREMIO_ADDON_URL", "") or "https://torrentio.strem.fun").strip()
     if not raw_addon:
-        return {"addon_configured": False, "count": 0, "streams": []}
+        raw_addon = "https://torrentio.strem.fun"
 
     addon_base = _normalize_addon_base(raw_addon)
     if addon_url and addon_url.strip():
@@ -178,21 +243,10 @@ async def list_stremio_streams(
 
     normalized: List[Dict[str, Any]] = []
     for item in data.get("streams") or []:
-        ih = (item.get("infoHash") or item.get("infohash") or "").strip().lower()
-        if not ih:
-            continue
-        f_idx = int(item.get("fileIdx") if item.get("fileIdx") is not None else 0)
-        title = str(item.get("title") or item.get("description") or item.get("name") or ih)
-        name = str(item.get("name") or "Stream")
-        normalized.append(
-            {
-                "infohash": ih,
-                "file_idx": f_idx,
-                "name": name,
-                "title": title,
-                "behavior_hints": item.get("behaviorHints") or {},
-            }
-        )
+        parsed = parse_torrentio_stream(item)
+        if parsed is not None:
+            normalized.append(parsed)
+    normalized.sort(key=lambda s: s.get("seeds", 0), reverse=True)
 
     return {"addon_configured": True, "count": len(normalized), "streams": normalized}
 
@@ -279,6 +333,69 @@ async def list_stremio_catalog(
     return {"type": type, "search": q, "count": len(items), "items": items, "error": None}
 
 
+@router.get("/api/stremio/meta/{type}/{id}")
+async def get_stremio_meta(
+    type: str,
+    id: str,
+    request: Request,
+    _user: Dict[str, Any] = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Fetch Stremio Cinemeta metadata and season/episode list for movies or series."""
+    if type not in ("movie", "series"):
+        raise HTTPException(status_code=400, detail="type must be 'movie' or 'series'")
+    clean_id = (id or "").strip().split(":")[0]
+    if not clean_id:
+        raise HTTPException(status_code=400, detail="Invalid media identifier")
+
+    app_settings = _get_settings(request)
+    raw_base = (getattr(app_settings, "STREMIO_CATALOG_URL", "") or "https://v3-cinemeta.strem.io").strip().rstrip("/")
+    target_url = f"{raw_base}/meta/{type}/{quote(clean_id, safe='')}.json"
+
+    try:
+        async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
+            resp = await client.get(target_url, headers={"Accept": "application/json"})
+            if resp.status_code != 200:
+                return {"id": clean_id, "type": type, "name": clean_id, "seasons": [], "episodes": [], "error": f"HTTP {resp.status_code}"}
+            data = resp.json()
+    except Exception as exc:
+        return {"id": clean_id, "type": type, "name": clean_id, "seasons": [], "episodes": [], "error": str(exc)}
+
+    meta = data.get("meta") or {}
+    episodes: List[Dict[str, Any]] = []
+    seasons_set = set()
+    for vid in meta.get("videos") or []:
+        ep_id = str(vid.get("id") or "").strip()
+        if not ep_id:
+            continue
+        season_num = int(vid.get("season") if vid.get("season") is not None else 1)
+        ep_num = int(vid.get("episode") if vid.get("episode") is not None else 1)
+        if season_num < 0:
+            continue
+        seasons_set.add(season_num)
+        episodes.append(
+            {
+                "id": ep_id,
+                "season": season_num,
+                "episode": ep_num,
+                "title": str(vid.get("title") or vid.get("name") or f"Episode {ep_num}").strip(),
+                "released": str(vid.get("released") or "")[:10],
+            }
+        )
+    episodes.sort(key=lambda e: (e["season"], e["episode"]))
+    seasons = sorted(seasons_set)
+    return {
+        "id": clean_id,
+        "type": type,
+        "name": str(meta.get("name") or clean_id),
+        "poster": meta.get("poster"),
+        "release_info": str(meta.get("releaseInfo") or ""),
+        "description": str(meta.get("description") or ""),
+        "seasons": seasons,
+        "episodes": episodes,
+        "error": None,
+    }
+
+
 @router.post("/api/hls/start")
 async def start_hls_stream(
     payload: HLSStartRequest,
@@ -286,6 +403,8 @@ async def start_hls_stream(
     _user: Dict[str, Any] = Depends(get_current_user),
 ) -> Dict[str, Any]:
     """Start a RAM-backed 5-second fMP4 HLS playback session and enqueue WebP sprites."""
+    if payload.infohash:
+        await _require_vpn_connected(request)
     source_url, media_key, known_duration = await _resolve_media_source(
         request, payload.infohash, payload.file_idx, payload.video_id
     )

@@ -51,6 +51,7 @@ const state = {
   exploreType: 'movie',
   exploreSearch: '',
   exploreItems: [],
+  exploreActiveTitle: null,
   vpn: {
     connected: false,
     status: 'checking',
@@ -1277,6 +1278,14 @@ async function resetActiveStreamState(stopRemote = true) {
 }
 
 async function openHlsPlayer({ infohash, fileIdx = 0, videoId = null, title = null, startSec = 0 }) {
+  if (infohash) {
+    if (!state.vpn.connected) await refreshVpnStatus(true);
+    if (!state.vpn.connected) {
+      showToast('Turn on your WireGuard VPN before playing Stremio torrents.', 'error');
+      openVpnModal();
+      return;
+    }
+  }
   if (state.isMiniMode) expandMiniPlayer();
   await resetActiveStreamState(true);
 
@@ -1631,7 +1640,7 @@ function renderExploreGrid(items, errorMsg = null) {
   if (!grid || !statusEl) return;
 
   if (errorMsg && (!items || items.length === 0)) {
-    statusEl.textContent = `Could not reach Stremio catalog (${errorMsg}). Use Direct InfoHash or try again.`;
+    statusEl.textContent = `Could not reach Stremio catalog (${errorMsg}). Please try again shortly.`;
     grid.innerHTML = '';
     return;
   }
@@ -1698,43 +1707,136 @@ async function loadExploreCatalog() {
   }
 }
 
-async function openExploreTitle(id, type, name) {
-  const mediaType = type === 'series' ? 'series' : 'movie';
-  const queryId = mediaType === 'series' && !id.includes(':') ? `${id}:1:1` : id;
-  document.getElementById('stremio-type-select').value = mediaType;
-  document.getElementById('stremio-id-input').value = queryId;
-  document.getElementById('stremio-results').innerHTML = '<p class="text-slate-400">Querying configured Stremio addon...</p>';
-  openStremioModal(name || id);
+function populateSeriesEpisodes(seasonNum) {
+  const active = state.exploreActiveTitle;
+  const epSel = document.getElementById('stremio-episode-select');
+  if (!active || !epSel) return [];
+  const filtered = (active.episodes || []).filter((e) => Number(e.season) === Number(seasonNum));
+  epSel.innerHTML = filtered.map((ep) => {
+    const label = `E${String(ep.episode).padStart(2, '0')} · ${ep.title || `Episode ${ep.episode}`}`;
+    return `<option value="${escapeHtml(ep.id)}" class="bg-slate-900">${escapeHtml(label)}</option>`;
+  }).join('');
+  return filtered;
+}
 
+async function fetchAndRenderTorrentioStreams(mediaType, streamId) {
+  const resultsEl = document.getElementById('stremio-results');
+  if (resultsEl) {
+    resultsEl.innerHTML = '<p class="text-slate-400">Fetching Torrentio sources (seeds, size, quality)...</p>';
+  }
   try {
-    const addonUrl = document.getElementById('stremio-addon-input').value.trim();
-    const data = await window.dcApi.getStremioStreams({ type: mediaType, id: queryId, addonUrl });
+    const data = await window.dcApi.getStremioStreams({ type: mediaType, id: streamId });
     renderStremioStreams(data);
   } catch (err) {
-    document.getElementById('stremio-results').innerHTML = `<p class="text-rose-300">${escapeHtml(err.message)}</p>`;
+    if (String(err?.message || '').toLowerCase().includes('vpn')) {
+      document.getElementById('stremio-vpn-gate').classList.remove('hidden');
+      document.getElementById('stremio-stream-content').classList.add('hidden');
+      refreshIcons();
+      return;
+    }
+    if (resultsEl) {
+      resultsEl.innerHTML = `<p class="text-rose-300">${escapeHtml(err.message || 'Failed to load Torrentio streams')}</p>`;
+    }
   }
+}
+
+async function openExploreTitle(id, type, name) {
+  const mediaType = type === 'series' ? 'series' : 'movie';
+  state.exploreActiveTitle = { id, type: mediaType, name: name || id, episodes: [] };
+  openStremioModal(name || id);
+
+  const gateEl = document.getElementById('stremio-vpn-gate');
+  const contentEl = document.getElementById('stremio-stream-content');
+  const seriesBox = document.getElementById('stremio-series-controls');
+  const resultsEl = document.getElementById('stremio-results');
+  gateEl.classList.add('hidden');
+  contentEl.classList.remove('hidden');
+  seriesBox.classList.add('hidden');
+  resultsEl.innerHTML = '<p class="text-slate-400">Checking VPN status...</p>';
+
+  await refreshVpnStatus(true);
+  if (!state.vpn.connected) {
+    gateEl.classList.remove('hidden');
+    contentEl.classList.add('hidden');
+    refreshIcons();
+    return;
+  }
+
+  if (mediaType === 'movie') {
+    await fetchAndRenderTorrentioStreams('movie', id);
+    return;
+  }
+
+  seriesBox.classList.remove('hidden');
+  const seasonSel = document.getElementById('stremio-season-select');
+  const epSel = document.getElementById('stremio-episode-select');
+  seasonSel.innerHTML = '<option class="bg-slate-900">Loading seasons...</option>';
+  epSel.innerHTML = '<option class="bg-slate-900">Loading episodes...</option>';
+
+  let defaultEpisodeId = `${id}:1:1`;
+  try {
+    const meta = await window.dcApi.getStremioMeta('series', id);
+    const episodes = (meta.episodes || []).filter((e) => Number(e.season) > 0);
+    const useEpisodes = episodes.length ? episodes : (meta.episodes || []);
+    if (useEpisodes.length > 0 && state.exploreActiveTitle && state.exploreActiveTitle.id === id) {
+      state.exploreActiveTitle.episodes = useEpisodes;
+      const seasons = [...new Set(useEpisodes.map((e) => Number(e.season)))].sort((a, b) => a - b);
+      seasonSel.innerHTML = seasons.map((s) => `<option value="${s}" class="bg-slate-900">Season ${s}</option>`).join('');
+      const firstSeasonEps = populateSeriesEpisodes(seasons[0]);
+      if (firstSeasonEps.length > 0) {
+        defaultEpisodeId = firstSeasonEps[0].id;
+      }
+    } else {
+      seasonSel.innerHTML = '<option value="1" class="bg-slate-900">Season 1</option>';
+      epSel.innerHTML = `<option value="${escapeHtml(defaultEpisodeId)}" class="bg-slate-900">Episode 1</option>`;
+    }
+  } catch (_) {
+    seasonSel.innerHTML = '<option value="1" class="bg-slate-900">Season 1</option>';
+    epSel.innerHTML = `<option value="${escapeHtml(defaultEpisodeId)}" class="bg-slate-900">Episode 1</option>`;
+  }
+
+  await fetchAndRenderTorrentioStreams('series', defaultEpisodeId);
 }
 
 function renderStremioStreams(data) {
   const box = document.getElementById('stremio-results');
   const streams = data.streams || [];
-  if (!data.addon_configured) {
-    box.innerHTML = '<p class="text-amber-300">No default STREMIO_ADDON_URL configured — paste an addon base URL above or launch an infohash below.</p>';
-    return;
-  }
   if (streams.length === 0) {
-    box.innerHTML = '<p class="text-slate-400">No torrent streams returned for that ID.</p>';
+    box.innerHTML = '<p class="text-slate-400">No Torrentio streams found for this selection.</p>';
     return;
   }
-  box.innerHTML = streams.slice(0, 20).map((s) => `
-    <div class="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-white/5 border border-white/10">
-      <div class="min-w-0">
-        <p class="font-semibold text-white truncate">${escapeHtml(s.name)}</p>
-        <p class="text-[11px] text-slate-400 truncate">${escapeHtml(s.title)}</p>
+  const baseLabel = state.exploreActiveTitle?.name || 'Stremio';
+  box.innerHTML = streams.slice(0, 30).map((s) => {
+    const qualityBadge = s.quality
+      ? `<span class="px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 border border-sky-400/30 font-semibold">${escapeHtml(s.quality)}</span>`
+      : '';
+    const seedsColor = Number(s.seeds || 0) >= 20
+      ? 'bg-emerald-500/15 text-emerald-300 border-emerald-400/30'
+      : 'bg-amber-500/15 text-amber-300 border-amber-400/30';
+    const seedsBadge = `<span class="px-1.5 py-0.5 rounded border ${seedsColor}">Seeds: ${Number(s.seeds || 0)}</span>`;
+    const sizeBadge = s.size
+      ? `<span class="px-1.5 py-0.5 rounded bg-white/10 text-slate-200 border border-white/10">${escapeHtml(s.size)}</span>`
+      : '';
+    const providerBadge = s.provider
+      ? `<span class="text-slate-400 truncate">${escapeHtml(s.provider)}</span>`
+      : '';
+    const streamTitle = escapeHtml(s.release_title || s.title || s.name);
+    const playLabel = escapeHtml(`${baseLabel} (${s.quality || s.name || 'Torrentio'})`);
+    return `
+      <div class="flex items-center justify-between gap-3 p-3 rounded-xl bg-white/[0.04] hover:bg-white/[0.07] border border-white/10 transition">
+        <div class="min-w-0 space-y-1.5">
+          <p class="font-semibold text-white truncate" title="${escapeHtml(s.title)}">${streamTitle}</p>
+          <div class="flex flex-wrap items-center gap-1.5 text-[10px] font-mono">
+            ${qualityBadge}
+            ${seedsBadge}
+            ${sizeBadge}
+            ${providerBadge}
+          </div>
+        </div>
+        <button type="button" onclick="openHlsPlayer({ infohash: '${escapeHtml(s.infohash)}', fileIdx: ${Number(s.file_idx || 0)}, title: '${playLabel}' })" class="btn-accent px-3.5 py-1.5 rounded-lg text-[11px] font-semibold shrink-0">Play</button>
       </div>
-      <button type="button" onclick="openHlsPlayer({ infohash: '${escapeHtml(s.infohash)}', fileIdx: ${Number(s.file_idx || 0)}, title: '${escapeHtml(s.name + ' ' + s.title)}' })" class="btn-accent px-3 py-1.5 rounded-lg text-[11px] font-semibold shrink-0">Play HLS</button>
-    </div>
-  `).join('');
+    `;
+  }).join('');
 }
 
 // ==================== Multi-Folder Drive Sync Modal ====================
@@ -1838,7 +1940,7 @@ function renderCommandResults(q) {
   const term = q.trim().toLowerCase();
   const actions = [
     { label: 'Sync Google Drive Library', hint: 'Action', fn: () => openSyncModal() },
-    { label: 'Stream via Stremio VPN (HLS)', hint: 'Streaming', fn: () => openStremioModal() },
+    { label: 'Explore Stremio Catalog', hint: 'Streaming', fn: () => document.getElementById('explore-section')?.scrollIntoView({ behavior: 'smooth' }) },
     { label: 'Upload Video Files', hint: 'Action', fn: () => document.getElementById('upload-file-input').click() },
     { label: 'Scan Local Storage', hint: 'Action', fn: () => runLocalScan() },
     { label: 'Storage Analytics & Cache', hint: 'System', fn: () => openStorageModal() },
@@ -2004,7 +2106,6 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('vpn-status-pill').addEventListener('click', openVpnModal);
   document.getElementById('vpn-modal-close-btn').addEventListener('click', () => document.getElementById('vpn-modal').classList.add('hidden'));
   document.getElementById('vpn-refresh-btn').addEventListener('click', () => refreshVpnStatus(true));
-  document.getElementById('explore-direct-btn').addEventListener('click', () => openStremioModal());
   document.querySelectorAll('.explore-type-pill').forEach((btn) => {
     btn.addEventListener('click', () => {
       state.exploreType = btn.dataset.exploreType === 'series' ? 'series' : 'movie';
@@ -2047,29 +2148,29 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   });
   document.getElementById('stremio-close-btn').addEventListener('click', () => document.getElementById('stremio-modal').classList.add('hidden'));
-  document.getElementById('stremio-form').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const type = document.getElementById('stremio-type-select').value;
-    const id = document.getElementById('stremio-id-input').value.trim();
-    const addonUrl = document.getElementById('stremio-addon-input').value.trim();
-    if (!id) { showToast('Enter an IMDb ID (e.g. tt0848228)', 'error'); return; }
-    const btn = document.getElementById('stremio-search-btn');
-    btn.disabled = true;
-    try {
-      const data = await window.dcApi.getStremioStreams({ type, id, addonUrl });
-      renderStremioStreams(data);
-    } catch (err) {
-      document.getElementById('stremio-results').innerHTML = `<p class="text-rose-300">${escapeHtml(err.message)}</p>`;
-    } finally {
-      btn.disabled = false;
+  document.getElementById('stremio-open-vpn-btn').addEventListener('click', () => {
+    document.getElementById('stremio-modal').classList.add('hidden');
+    openVpnModal();
+  });
+  document.getElementById('stremio-recheck-vpn-btn').addEventListener('click', () => {
+    if (state.exploreActiveTitle) {
+      openExploreTitle(
+        state.exploreActiveTitle.id,
+        state.exploreActiveTitle.type,
+        state.exploreActiveTitle.name
+      );
     }
   });
-  document.getElementById('stremio-direct-form').addEventListener('submit', (e) => {
-    e.preventDefault();
-    const ih = document.getElementById('stremio-infohash-input').value.trim();
-    const fileIdx = Number(document.getElementById('stremio-fileidx-input').value || 0);
-    if (!ih) return;
-    openHlsPlayer({ infohash: ih, fileIdx });
+  document.getElementById('stremio-season-select').addEventListener('change', (e) => {
+    const eps = populateSeriesEpisodes(Number(e.target.value || 1));
+    if (eps.length > 0) {
+      fetchAndRenderTorrentioStreams('series', eps[0].id);
+    }
+  });
+  document.getElementById('stremio-episode-select').addEventListener('change', (e) => {
+    if (e.target.value) {
+      fetchAndRenderTorrentioStreams('series', e.target.value);
+    }
   });
   document.getElementById('empty-sync-btn').addEventListener('click', openSyncModal);
   document.getElementById('empty-reset-btn').addEventListener('click', () => {

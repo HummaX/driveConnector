@@ -52,11 +52,15 @@ class FrontendContractTests(unittest.TestCase):
             'id="explore-section"',
             'id="explore-grid"',
             'id="stremio-modal"',
+            'id="stremio-vpn-gate"',
+            'id="stremio-season-select"',
+            'id="stremio-episode-select"',
             'id="empty-reset-btn"',
             'hls.js',
         ):
             self.assertIn(token, self.html)
-        self.assertNotIn('id="open-stremio-btn"', self.html)
+        for absent in ('id="open-stremio-btn"', 'id="stremio-direct-form"', 'id="stremio-addon-input"', 'id="explore-direct-btn"'):
+            self.assertNotIn(absent, self.html)
         for token in (
             "function deleteVideo(",
             "confirm(`Delete",

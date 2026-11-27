@@ -77,7 +77,8 @@ services:
       - MAX_HLS_SESSIONS=${MAX_HLS_SESSIONS:-4}
       - SPRITES_DIR=${SPRITES_DIR:-/mnt/storage/sprites}
       - STREMIO_SERVER_URL=${STREMIO_SERVER_URL:-http://gluetun:11470}
-      - STREMIO_ADDON_URL=${STREMIO_ADDON_URL:-}
+      - STREMIO_ADDON_URL=${STREMIO_ADDON_URL:-https://torrentio.strem.fun}
+      - REQUIRE_VPN_FOR_STREMIO=${REQUIRE_VPN_FOR_STREMIO:-true}
       - GLUETUN_CONTROL_URL=${GLUETUN_CONTROL_URL:-http://gluetun:8000}
       - GLUETUN_API_KEY=${GLUETUN_API_KEY:-}
       - GLUETUN_WIREGUARD_DIR=${GLUETUN_WIREGUARD_DIR:-/gluetun/wireguard}
