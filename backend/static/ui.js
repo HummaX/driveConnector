@@ -2335,7 +2335,7 @@ async function openExploreTitle(id, type, name) {
   await fetchAndRenderTorrentioStreams('series', defaultEpisodeId);
 }
 
-async function queueStremioDownload({ infohash, fileIdx = 0, title = '', filename = '' }) {
+async function queueStremioDownload({ infohash, fileIdx = 0, title = '', filename = '', sources = [] }) {
   try {
     const res = await window.dcApi.downloadStremioStream({
       infohash,
@@ -2345,6 +2345,7 @@ async function queueStremioDownload({ infohash, fileIdx = 0, title = '', filenam
       poster_url: state.exploreActiveTitle?.poster || undefined,
       imdb_id: state.exploreActiveTitle?.id || undefined,
       media_type: state.exploreActiveTitle?.type || undefined,
+      sources: Array.isArray(sources) && sources.length ? sources : undefined,
     });
     if (res.already_ready && res.video?.video_id) {
       document.getElementById('stremio-modal').classList.add('hidden');
@@ -2370,15 +2371,30 @@ async function queueStremioDownload({ infohash, fileIdx = 0, title = '', filenam
   }
 }
 
+function queueStremioDownloadByIndex(idx) {
+  const s = (state.stremioStreams || [])[Number(idx)];
+  if (!s || !s.infohash) return;
+  const baseLabel = state.exploreActiveTitle?.name || 'Stremio';
+  const playLabel = `${baseLabel} (${s.quality || s.name || 'Torrentio'})`;
+  const rawFile = (s.behavior_hints && s.behavior_hints.filename) || s.release_title || '';
+  queueStremioDownload({
+    infohash: s.infohash,
+    fileIdx: Number(s.file_idx || 0),
+    title: playLabel,
+    filename: rawFile,
+    sources: Array.isArray(s.sources) ? s.sources : [],
+  });
+}
+
 function renderStremioStreams(data) {
   const box = document.getElementById('stremio-results');
   const streams = data.streams || [];
+  state.stremioStreams = streams.slice(0, 30);
   if (streams.length === 0) {
     box.innerHTML = '<p class="text-slate-400">No Torrentio streams found for this selection.</p>';
     return;
   }
-  const baseLabel = state.exploreActiveTitle?.name || 'Stremio';
-  box.innerHTML = streams.slice(0, 30).map((s) => {
+  box.innerHTML = state.stremioStreams.map((s, idx) => {
     const qualityBadge = s.quality
       ? `<span class="px-1.5 py-0.5 rounded bg-white/15 text-white border border-white/30 font-semibold">${escapeHtml(s.quality)}</span>`
       : '';
@@ -2393,12 +2409,10 @@ function renderStremioStreams(data) {
       ? `<span class="text-slate-400 truncate">${escapeHtml(s.provider)}</span>`
       : '';
     const streamTitle = escapeHtml(s.release_title || s.title || s.name);
-    const playLabel = escapeHtml(`${baseLabel} (${s.quality || s.name || 'Torrentio'})`);
     const fIdx = Number(s.file_idx || 0);
     const deterministicId = `stremio-${String(s.infohash || '').toLowerCase().slice(0, 16)}-${fIdx}`;
     const readyItem = (state.allItems || []).find((v) => v.video_id === deterministicId && v.status === 'LOCAL_READY');
     const activeTr = (lastServerTransfers || []).find((t) => t.video_id === deterministicId && (t.status === 'DOWNLOADING' || t.status === 'PROCESSING'));
-    const rawFile = (s.behavior_hints && s.behavior_hints.filename) || s.release_title || '';
 
     let actionBtnHtml = '';
     if (readyItem) {
@@ -2407,7 +2421,7 @@ function renderStremioStreams(data) {
       const waitText = activeTr.eta_seconds > 0 ? formatReadyInEta(activeTr.eta_seconds) : 'Added to Downloads';
       actionBtnHtml = `<button type="button" onclick="openTransfersDrawer()" class="px-3 py-1.5 rounded-lg text-[11px] font-mono bg-white/15 text-white border border-white/25 shrink-0">${escapeHtml(waitText)}</button>`;
     } else {
-      actionBtnHtml = `<button type="button" onclick="queueStremioDownload({ infohash: '${escapeHtml(s.infohash)}', fileIdx: ${fIdx}, title: '${playLabel}', filename: '${escapeHtml(rawFile)}' })" class="btn-accent px-3.5 py-1.5 rounded-lg text-[11px] font-semibold shrink-0">Download</button>`;
+      actionBtnHtml = `<button type="button" onclick="queueStremioDownloadByIndex(${idx})" class="btn-accent px-3.5 py-1.5 rounded-lg text-[11px] font-semibold shrink-0">Download</button>`;
     }
 
     return `

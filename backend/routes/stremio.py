@@ -56,6 +56,7 @@ class HLSStartRequest(BaseModel):
     video_id: Optional[str] = None
     start_sec: float = 0.0
     title: Optional[str] = None
+    sources: Optional[List[str]] = None
 
 
 class HLSSeekRequest(BaseModel):
@@ -76,6 +77,7 @@ class StremioDownloadRequest(BaseModel):
     poster_url: Optional[str] = None
     imdb_id: Optional[str] = None
     media_type: Optional[str] = None
+    sources: Optional[List[str]] = None
 
 
 def _get_settings(request: Request) -> Any:
@@ -226,6 +228,7 @@ def parse_torrentio_stream(item: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         "size": size,
         "provider": provider,
         "behavior_hints": item.get("behaviorHints") or {},
+        "sources": list(item.get("sources") or [])[:30],
     }
 
 
@@ -604,6 +607,71 @@ def _infer_stremio_ext(
     return ".mp4"
 
 
+DEFAULT_PUBLIC_TRACKERS = (
+    "udp://tracker.opentrackr.org:1337/announce",
+    "udp://open.stealth.si:80/announce",
+    "udp://tracker.torrent.eu.org:451/announce",
+    "udp://open.demonii.com:1337/announce",
+    "udp://exodus.desync.com:6969/announce",
+    "udp://tracker.openbittorrent.com:6969/announce",
+    "http://tracker.opentrackr.org:1337/announce",
+)
+
+
+async def _bootstrap_stremio_engine(
+    client: Any,
+    stremio_base: str,
+    infohash: str,
+    extra_sources: Optional[List[str]] = None,
+) -> None:
+    """Create the Stremio torrent engine with DHT and tracker sources before streaming."""
+    if not hasattr(client, "post"):
+        return
+
+    announce: List[str] = []
+    sources: List[str] = [f"dht:{infohash}"]
+    for raw in [*(extra_sources or []), *DEFAULT_PUBLIC_TRACKERS]:
+        s = str(raw or "").strip()
+        if not s:
+            continue
+        if s.startswith("dht:") and s not in sources:
+            sources.append(s)
+            continue
+        tr = s[8:].strip() if s.startswith("tracker:") else s
+        if tr and tr.startswith(("udp://", "http://", "https://", "wss://")):
+            if tr not in announce:
+                announce.append(tr)
+            tagged = f"tracker:{tr}"
+            if tagged not in sources:
+                sources.append(tagged)
+
+    payload = {
+        "torrent": {
+            "infoHash": infohash,
+            "announce": announce,
+        },
+        "peerSearch": {
+            "min": 40,
+            "max": 200,
+            "sources": sources,
+        },
+    }
+    try:
+        resp = await client.post(
+            f"{stremio_base.rstrip('/')}/{infohash}/create",
+            json=payload,
+        )
+        if getattr(resp, "status_code", 200) not in (200, 201, 204, 404, 405):
+            logger.debug("Stremio /create returned HTTP %s", getattr(resp, "status_code", "?"))
+    except (httpx.ConnectError, httpx.ConnectTimeout, OSError) as exc:
+        raise RuntimeError(
+            f"Cannot reach Stremio engine at {stremio_base} "
+            f"(ensure gluetun FIREWALL_INPUT_PORTS=11470 is set and media_stremio is running): {exc}"
+        ) from exc
+    except Exception:
+        pass
+
+
 @router.post("/api/stremio/download")
 async def download_stremio_stream(
     payload: StremioDownloadRequest,
@@ -704,11 +772,19 @@ async def download_stremio_stream(
     async def _run_stremio_download() -> None:
         part_path = app_settings.videos_dir / f"{video_id}.{uuid.uuid4().hex}.part"
         dest_path: Optional[Path] = None
+        stremio_base = app_settings.STREMIO_SERVER_URL.rstrip("/")
         try:
             async with httpx.AsyncClient(
                 timeout=httpx.Timeout(30.0, read=180.0),
                 follow_redirects=True,
             ) as client:
+                transfers[video_id]["stage"] = "Bootstrapping torrent peers via VPN..."
+                await _bootstrap_stremio_engine(
+                    client,
+                    stremio_base,
+                    clean_hash,
+                    extra_sources=payload.sources,
+                )
                 async with client.stream("GET", source_url) as resp:
                     if resp.status_code not in (200, 206):
                         raise RuntimeError(f"Stremio server returned HTTP {resp.status_code}")
@@ -769,6 +845,9 @@ async def download_stremio_stream(
                                 last_bytes = downloaded
                     finally:
                         await asyncio.to_thread(fh.close)
+
+                    if downloaded == 0:
+                        raise RuntimeError("Stremio engine returned 0 bytes (no peers or invalid file index).")
 
             if dest_path is None:
                 dest_path = app_settings.videos_dir / f"{video_id}.mp4"
@@ -856,6 +935,16 @@ async def start_hls_stream(
     transfer_key = f"stremio:{media_key}" if payload.infohash else None
     if transfer_key and payload.infohash:
         clean_hash = validate_infohash(payload.infohash)
+        try:
+            async with httpx.AsyncClient(timeout=4.0, follow_redirects=True) as boot_client:
+                await _bootstrap_stremio_engine(
+                    boot_client,
+                    app_settings.STREMIO_SERVER_URL,
+                    clean_hash,
+                    extra_sources=payload.sources,
+                )
+        except Exception:
+            pass
         transfers[transfer_key] = {
             "video_id": transfer_key,
             "title": (payload.title or f"Stremio · {media_key}").strip(),

@@ -56,6 +56,8 @@ class DockerComposeVpnTests(unittest.TestCase):
             self.assertIn("NET_ADMIN", gluetun["cap_add"])
             self.assertIn("127.0.0.1:11470:11470", gluetun["ports"])
             self.assertIn("127.0.0.1:8001:8000", gluetun["ports"])
+            gluetun_env = "\n".join(str(x) for x in gluetun["environment"])
+            self.assertIn("FIREWALL_INPUT_PORTS=${FIREWALL_INPUT_PORTS:-11470,8000}", gluetun_env)
             for port_map in gluetun["ports"]:
                 self.assertTrue(str(port_map).startswith("127.0.0.1:"))
             self.assertEqual(stremio["image"], "stremio/server:latest")
@@ -1043,6 +1045,8 @@ class StremioHLSRouteTests(unittest.TestCase):
                 return self._data
 
         class _MockClient:
+            create_calls = []
+
             def __init__(self, *args, **kwargs):
                 pass
 
@@ -1051,6 +1055,10 @@ class StremioHLSRouteTests(unittest.TestCase):
 
             async def __aexit__(self, *args):
                 return False
+
+            async def post(self, url, json=None, headers=None):
+                _MockClient.create_calls.append((url, json))
+                return _MockJsonResp(200, {"ok": True})
 
             def stream(self, method, url, **kwargs):
                 return _MockStreamResp()
@@ -1112,6 +1120,11 @@ class StremioHLSRouteTests(unittest.TestCase):
                 dup = client.post("/api/stremio/download", json={"infohash": infohash, "file_idx": 0})
                 self.assertEqual(dup.status_code, 200)
                 self.assertTrue(dup.json()["already_ready"])
+                self.assertTrue(any(f"/{infohash}/create" in u for u, _ in _MockClient.create_calls))
+                create_body = next(b for u, b in _MockClient.create_calls if f"/{infohash}/create" in u)
+                self.assertEqual(create_body["torrent"]["infoHash"], infohash)
+                self.assertTrue(len(create_body["torrent"]["announce"]) > 0)
+                self.assertTrue(len(create_body["peerSearch"]["sources"]) > 0)
 
     def test_ninety_ten_resource_allocation_and_ssd_reserve_guard(self):
         cfg = Settings(
