@@ -7,6 +7,20 @@ class DriveConnectorAPI {
   constructor(baseUrl = '') {
     this.baseUrl = baseUrl;
     this.token = localStorage.getItem('dc_access_token') || null;
+    this.clientId = this._ensureClientId();
+  }
+
+  _ensureClientId() {
+    let cid = localStorage.getItem('dc_client_id');
+    if (!cid || !/^[A-Za-z0-9_-]{8,64}$/.test(cid)) {
+      if (window.crypto && typeof window.crypto.randomUUID === 'function') {
+        cid = window.crypto.randomUUID();
+      } else {
+        cid = 'dc-' + Math.random().toString(16).slice(2, 10) + Date.now().toString(16);
+      }
+      localStorage.setItem('dc_client_id', cid);
+    }
+    return cid;
   }
 
   setToken(token) {
@@ -19,7 +33,7 @@ class DriveConnectorAPI {
   }
 
   getHeaders(extraHeaders = {}) {
-    const headers = { Accept: 'application/json', ...extraHeaders };
+    const headers = { Accept: 'application/json', 'X-Client-Id': this.clientId, ...extraHeaders };
     if (this.token) {
       headers['Authorization'] = `Bearer ${this.token}`;
     }
@@ -382,6 +396,41 @@ class DriveConnectorAPI {
       body: fd,
     });
     return this._jsonOrThrow(res, 'Failed to upload WireGuard config');
+  }
+
+  async registerClientSession(meta = {}) {
+    const res = await this.request('/api/client/session', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ client_id: this.clientId, ...meta }),
+    });
+    return this._jsonOrThrow(res, 'Failed to register browser session');
+  }
+
+  async getClientSessions() {
+    const res = await this.request('/api/client/sessions');
+    return this._jsonOrThrow(res, 'Failed to fetch browser sessions');
+  }
+
+  async getContinueWatching() {
+    const res = await this.request('/api/client/continue-watching');
+    return this._jsonOrThrow(res, 'Failed to load browser Continue Watching');
+  }
+
+  async saveContinueWatching(payload) {
+    const res = await this.request('/api/client/continue-watching', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ client_id: this.clientId, ...payload }),
+    });
+    return this._jsonOrThrow(res, 'Failed to save Continue Watching progress');
+  }
+
+  async removeContinueWatching(itemId) {
+    const res = await this.request(`/api/client/continue-watching/${encodeURIComponent(itemId)}`, {
+      method: 'DELETE',
+    });
+    return this._jsonOrThrow(res, 'Failed to remove Continue Watching item');
   }
 }
 

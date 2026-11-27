@@ -56,6 +56,15 @@ class FrontendContractTests(unittest.TestCase):
             'id="stremio-vpn-country"',
             'id="stremio-vpn-city"',
             'id="theme-toggle-btn"',
+            'id="confirm-dialog-modal"',
+            'id="detail-dialog-modal"',
+            'id="sessions-modal"',
+            'id="app-footer"',
+            'id="footer-version-badge"',
+            'id="footer-updated-text"',
+            'id="hero-prev-btn"',
+            'id="hero-next-btn"',
+            'id="hero-dots"',
             'id="explore-section"',
             'id="explore-grid"',
             'id="stremio-modal"',
@@ -79,7 +88,10 @@ class FrontendContractTests(unittest.TestCase):
         self.assertIsNone(hue_re.search(self.ui_js), "ui.js must remain strictly monochrome")
         for token in (
             "function deleteVideo(",
-            "confirm(`Delete",
+            "function showConfirmDialog(",
+            "function openDetailDialog(",
+            "function openSessionsModal(",
+            "function initClientSession(",
             "function computeBufferedMetrics(",
             "function resolutionBadgeHtml(",
             "function activateCompanionAudio(",
@@ -92,6 +104,8 @@ class FrontendContractTests(unittest.TestCase):
         ):
             self.assertIn(token, self.ui_js)
         self.assertNotIn("prompt(", self.ui_js)
+        self.assertNotIn("confirm(", self.ui_js)
+        self.assertNotIn("alert(", self.ui_js)
 
     def test_dom_references_present(self):
         ids = set(re.findall(r'''\bid=["']([^"']+)["']''', self.html))

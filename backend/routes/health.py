@@ -1,11 +1,13 @@
 """Health check, system telemetry, and storage breakdown routes."""
 
 import asyncio
-from datetime import datetime
+from datetime import datetime, timezone
+import os
 from pathlib import Path
 import shutil
+import subprocess
 import time
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Request
 
@@ -19,6 +21,53 @@ except ImportError:
 router = APIRouter(prefix="/api", tags=["health"])
 
 APP_START_TIME = time.time()
+_BUILD_META_CACHE: Optional[Dict[str, str]] = None
+
+
+def _get_build_metadata() -> Dict[str, str]:
+    """Return cached repository version, short git commit, and last-updated timestamp."""
+    global _BUILD_META_CACHE
+    if _BUILD_META_CACHE is not None:
+        return dict(_BUILD_META_CACHE)
+
+    repo_root = Path(__file__).resolve().parents[2]
+    git_commit = (os.getenv("APP_GIT_COMMIT") or "").strip()
+    last_updated = (os.getenv("APP_LAST_UPDATED") or "").strip()
+
+    if not git_commit or not last_updated:
+        try:
+            proc = subprocess.run(
+                ["git", "log", "-1", "--format=%h|%cI"],
+                cwd=str(repo_root),
+                capture_output=True,
+                text=True,
+                timeout=2,
+            )
+            if proc.returncode == 0 and "|" in proc.stdout:
+                raw_commit, raw_date = proc.stdout.strip().split("|", 1)
+                if not git_commit and raw_commit.strip():
+                    git_commit = raw_commit.strip()
+                if not last_updated and raw_date.strip():
+                    last_updated = raw_date.strip()
+        except Exception:
+            pass
+
+    if not git_commit:
+        git_commit = "main"
+    if not last_updated:
+        try:
+            last_updated = datetime.fromtimestamp(Path(__file__).stat().st_mtime, tz=timezone.utc).isoformat()
+        except Exception:
+            last_updated = datetime.now(timezone.utc).isoformat()
+
+    _BUILD_META_CACHE = {
+        "version": "2.0.0",
+        "git_commit": git_commit,
+        "last_updated": last_updated,
+        "repo_name": "HummaX/driveConnector",
+        "repo_url": "https://github.com/HummaX/driveConnector",
+    }
+    return dict(_BUILD_META_CACHE)
 
 
 @router.api_route("/health", methods=["GET", "HEAD"])
@@ -101,6 +150,7 @@ async def health_check(request: Request) -> Any:
         "storage_path": str(storage_dir),
         "storage": storage_stats,
         "system": system_stats,
+        "build": _get_build_metadata(),
     }
 
 

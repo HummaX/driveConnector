@@ -52,6 +52,12 @@ const state = {
   exploreSearch: '',
   exploreItems: [],
   exploreActiveTitle: null,
+  spotlightSlides: [],
+  spotlightIndex: 0,
+  spotlightTimer: null,
+  spotlightPaused: false,
+  clientSession: null,
+  continueWatching: [],
   vpn: {
     connected: false,
     status: 'checking',
@@ -132,6 +138,116 @@ function showToast(message, type = 'info') {
   setTimeout(() => el.remove(), 4000);
 }
 
+// ==================== Custom Monochrome Dialogs & Click Ripple ====================
+let _pendingConfirmResolve = null;
+
+function resolveConfirmDialog(accepted) {
+  const modal = document.getElementById('confirm-dialog-modal');
+  if (modal) modal.classList.add('hidden');
+  if (_pendingConfirmResolve) {
+    const fn = _pendingConfirmResolve;
+    _pendingConfirmResolve = null;
+    fn(Boolean(accepted));
+  }
+}
+
+function showConfirmDialog({
+  title = 'Confirm Action',
+  message = 'Are you sure you want to continue?',
+  confirmLabel = 'Confirm',
+  cancelLabel = 'Cancel',
+} = {}) {
+  const modal = document.getElementById('confirm-dialog-modal');
+  if (!modal) return Promise.resolve(false);
+  if (_pendingConfirmResolve) resolveConfirmDialog(false);
+
+  document.getElementById('confirm-dialog-title').textContent = title;
+  document.getElementById('confirm-dialog-message').textContent = message;
+  document.getElementById('confirm-dialog-ok-btn').textContent = confirmLabel;
+  document.getElementById('confirm-dialog-cancel-btn').textContent = cancelLabel;
+  modal.classList.remove('hidden');
+  refreshIcons();
+
+  return new Promise((resolve) => {
+    _pendingConfirmResolve = resolve;
+    setTimeout(() => document.getElementById('confirm-dialog-cancel-btn')?.focus(), 20);
+  });
+}
+
+function openDetailDialog(slide) {
+  if (!slide) return;
+  const modal = document.getElementById('detail-dialog-modal');
+  if (!modal) return;
+  const posterEl = document.getElementById('detail-dialog-poster');
+  const titleEl = document.getElementById('detail-dialog-title');
+  const typeEl = document.getElementById('detail-dialog-type');
+  const metaEl = document.getElementById('detail-dialog-meta');
+  const genresEl = document.getElementById('detail-dialog-genres');
+  const overviewEl = document.getElementById('detail-dialog-overview');
+  const playBtn = document.getElementById('detail-dialog-play-btn');
+
+  titleEl.textContent = slide.title || 'Title Details';
+  typeEl.textContent = String(slide.badgeType || 'MEDIA').toUpperCase();
+  metaEl.textContent = slide.metaText || '';
+  overviewEl.textContent = slide.overview || 'No description available.';
+  genresEl.innerHTML = (slide.genres || [])
+    .map((g) => `<span class="px-2 py-0.5 rounded bg-white/10 border border-white/15 text-neutral-200">${escapeHtml(g)}</span>`)
+    .join('');
+
+  if (slide.posterUrl) {
+    posterEl.src = slide.posterUrl;
+    posterEl.alt = slide.title || '';
+    posterEl.classList.remove('hidden');
+  } else {
+    posterEl.removeAttribute('src');
+    posterEl.classList.add('hidden');
+  }
+
+  playBtn.onclick = () => {
+    modal.classList.add('hidden');
+    if (slide.kind === 'library' && slide.videoId) {
+      openPlayer(slide.videoId);
+    } else if (slide.stremioId) {
+      openExploreTitle(slide.stremioId, slide.stremioType || 'movie', slide.title || '');
+    }
+  };
+
+  modal.classList.remove('hidden');
+  refreshIcons();
+}
+
+function attachButtonRipple() {
+  if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  document.addEventListener('pointerdown', (e) => {
+    const btn = e.target?.closest?.('button');
+    if (!btn || btn.disabled) return;
+    const rect = btn.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const size = Math.max(rect.width, rect.height);
+    const ripple = document.createElement('span');
+    ripple.className = 'dc-ripple';
+    ripple.style.width = `${size}px`;
+    ripple.style.height = `${size}px`;
+    ripple.style.left = `${e.clientX - rect.left - size / 2}px`;
+    ripple.style.top = `${e.clientY - rect.top - size / 2}px`;
+    btn.appendChild(ripple);
+    setTimeout(() => ripple.remove(), 500);
+  });
+}
+
+function formatShortTimestamp(iso) {
+  if (!iso) return '--';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return String(iso).slice(0, 16);
+  return d.toLocaleString(undefined, {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
 // ==================== Monochrome Dark / Light Mode ====================
 function applyTheme(theme) {
   const val = theme === 'light' ? 'light' : 'dark';
@@ -166,9 +282,105 @@ async function refreshHealth() {
         `RAM: ${h.system.ram_used_gb || 0}/${h.system.ram_total_gb || 0} GB`;
     }
     document.getElementById('health-uptime-text').textContent = `Uptime: ${Math.floor(h.uptime_seconds || 0)}s`;
+    if (h.build) {
+      const ghLink = document.getElementById('footer-github-link');
+      const verBadge = document.getElementById('footer-version-badge');
+      const updText = document.getElementById('footer-updated-text');
+      if (ghLink && h.build.repo_url) ghLink.href = h.build.repo_url;
+      if (verBadge) {
+        const commit = h.build.git_commit ? ` · ${h.build.git_commit}` : '';
+        verBadge.textContent = `v${h.build.version || h.version || '2.0.0'}${commit}`;
+      }
+      if (updText) {
+        updText.textContent = `Last updated: ${formatShortTimestamp(h.build.last_updated)}`;
+      }
+    }
   } catch (_) {
     document.getElementById('health-status-text').textContent = 'Offline';
     document.getElementById('health-dot').className = 'w-2 h-2 rounded-full border border-neutral-400';
+  }
+}
+
+// ==================== Browser Session, IP History & Per-Browser Continue Watching ====================
+async function initClientSession() {
+  try {
+    const meta = {
+      language: navigator.language || '',
+      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || '',
+      platform: navigator.platform || '',
+      screen: `${window.screen?.width || 0}x${window.screen?.height || 0}`,
+    };
+    const res = await window.dcApi.registerClientSession(meta);
+    state.clientSession = res;
+    state.continueWatching = Array.isArray(res.continue_watching) ? res.continue_watching : [];
+    const sessTextEl = document.getElementById('footer-session-text');
+    if (sessTextEl) {
+      sessTextEl.textContent = `${res.browser_name || 'Browser'} (${res.os_name || ''}) · ${res.current_ip || '--'}`;
+    }
+    const cwBadge = document.getElementById('continue-browser-badge');
+    if (cwBadge) {
+      cwBadge.textContent = `${res.browser_name || 'Browser'} · This Browser`;
+    }
+    if (res.ip_updated) {
+      showToast(`IP change logged for ${res.browser_name}: ${res.current_ip}`, 'info');
+    }
+    renderContinueWatching();
+  } catch (_) {}
+}
+
+async function openSessionsModal() {
+  const modal = document.getElementById('sessions-modal');
+  const listEl = document.getElementById('sessions-list');
+  if (!modal || !listEl) return;
+  modal.classList.remove('hidden');
+  refreshIcons();
+  listEl.innerHTML = '<p class="text-neutral-300 font-mono">Loading browser profiles &amp; IP log...</p>';
+  try {
+    const data = await window.dcApi.getClientSessions();
+    const sessions = data.sessions || [];
+    if (sessions.length === 0) {
+      listEl.innerHTML = '<p class="text-neutral-300">No browser sessions recorded yet.</p>';
+      return;
+    }
+    const myId = window.dcApi.clientId;
+    listEl.innerHTML = sessions.map((s) => {
+      const isCurrent = s.client_id === myId;
+      const ips = [...(s.ip_history || [])].reverse();
+      const changes = [...(s.ip_change_log || [])].reverse().slice(0, 6);
+      return `
+        <div class="p-3.5 rounded-xl bg-white/[0.04] border ${isCurrent ? 'border-white/40' : 'border-white/10'} space-y-2.5">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-2">
+              <span class="font-bold text-white">${escapeHtml(s.browser_name)} · ${escapeHtml(s.os_name)}</span>
+              ${isCurrent ? '<span class="px-1.5 py-0.5 rounded bg-white text-black text-[10px] font-bold">This Browser</span>' : ''}
+            </div>
+            <span class="font-mono text-[11px] text-neutral-300">Visits: ${Number(s.visit_count || 1)} · CW: ${Number(s.continue_watching_count || 0)}</span>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5 font-mono text-[11px] text-neutral-300">
+            <div>Current IP: <span class="text-white">${escapeHtml(s.current_ip || '--')}</span></div>
+            <div>Last Seen: <span class="text-white">${escapeHtml(formatShortTimestamp(s.last_seen))}</span></div>
+            <div>Language / TZ: <span class="text-neutral-200">${escapeHtml(s.language || '--')} · ${escapeHtml(s.timezone || '--')}</span></div>
+            <div>Screen: <span class="text-neutral-200">${escapeHtml(s.screen || '--')}</span></div>
+          </div>
+          <div class="pt-2 border-t border-white/10 space-y-1">
+            <p class="text-[10px] uppercase tracking-wider text-neutral-400 font-semibold">Logged IPs (${ips.length})</p>
+            <div class="flex flex-wrap gap-1.5">
+              ${ips.map((e) => `<span class="px-2 py-0.5 rounded bg-white/5 border border-white/10 font-mono text-[10px] text-neutral-200">${escapeHtml(e.ip)} (${Number(e.seen_count || 1)}x · ${escapeHtml(formatShortTimestamp(e.last_seen))})</span>`).join('')}
+            </div>
+          </div>
+          ${changes.length > 0 ? `
+            <div class="pt-1.5 space-y-1">
+              <p class="text-[10px] uppercase tracking-wider text-neutral-400 font-semibold">Recent IP Events</p>
+              <div class="space-y-0.5 font-mono text-[10px] text-neutral-300">
+                ${changes.map((c) => `<div>${escapeHtml(formatShortTimestamp(c.changed_at))} — ${c.event === 'ip_changed' ? `${escapeHtml(c.previous_ip || '?')} -> ${escapeHtml(c.ip)}` : `Initial ${escapeHtml(c.ip)}`}</div>`).join('')}
+              </div>
+            </div>
+          ` : ''}
+        </div>
+      `;
+    }).join('');
+  } catch (err) {
+    listEl.innerHTML = `<p class="text-neutral-200">${escapeHtml(err.message || 'Failed to load sessions')}</p>`;
   }
 }
 
@@ -523,64 +735,230 @@ function resolutionBadgeHtml(tag, extraCls = '') {
   return `<span class="px-1.5 py-0.5 rounded border text-[10px] font-mono font-bold tracking-wide backdrop-blur-md ${tone} ${extraCls}">${escapeHtml(tag)}</span>`;
 }
 
-function renderHeroSpotlight() {
+function buildSpotlightSlides(catalogMovies = [], catalogSeries = []) {
+  const slides = [];
+  const movies = Array.isArray(catalogMovies) ? catalogMovies.slice(0, 6) : [];
+  const series = Array.isArray(catalogSeries) ? catalogSeries.slice(0, 6) : [];
+  const maxLen = Math.max(movies.length, series.length);
+
+  for (let i = 0; i < maxLen; i++) {
+    if (movies[i]) {
+      const m = movies[i];
+      slides.push({
+        kind: 'stremio',
+        stremioId: m.id,
+        stremioType: 'movie',
+        badgeType: 'MOVIE',
+        title: m.name,
+        posterUrl: m.poster || null,
+        genres: m.genres || [],
+        metaText: [m.release_info, m.imdb_rating ? `★ ${m.imdb_rating}` : ''].filter(Boolean).join(' • ') || 'Popular Movie',
+        overview: m.description || 'Explore this movie with live Torrentio sources streamed securely over WireGuard VPN.',
+      });
+    }
+    if (series[i]) {
+      const s = series[i];
+      slides.push({
+        kind: 'stremio',
+        stremioId: s.id,
+        stremioType: 'series',
+        badgeType: 'SERIES',
+        title: s.name,
+        posterUrl: s.poster || null,
+        genres: s.genres || [],
+        metaText: [s.release_info, s.imdb_rating ? `★ ${s.imdb_rating}` : ''].filter(Boolean).join(' • ') || 'Popular Series',
+        overview: s.description || 'Browse seasons and episodes with live Torrentio sources over WireGuard VPN.',
+      });
+    }
+  }
+
+  const libPool = (state.allItems || []).filter((v) => v.poster_url).slice(0, 3);
+  const fallbackLib = libPool.length ? libPool : (state.allItems || []).slice(0, 2);
+  fallbackLib.forEach((v) => {
+    const resTag = inferResolutionTag(v);
+    slides.push({
+      kind: 'library',
+      videoId: v.video_id,
+      badgeType: 'LIBRARY',
+      isFavorite: Boolean(v.is_favorite),
+      lastPosition: Number(v.last_position_seconds || 0),
+      watched: Boolean(v.watched),
+      title: formatDisplayTitle(v.title),
+      posterUrl: v.poster_url || null,
+      genres: resTag ? [resTag] : [],
+      metaText: `${v.status || 'READY'} • ${formatBytes(v.file_size_bytes)}${resTag ? ` • ${resTag}` : ''}`,
+      overview: v.folder_path ? `Folder: ${v.folder_path}` : 'Instant progressive range streaming from your media library.',
+    });
+  });
+
+  state.spotlightSlides = slides;
+  if (state.spotlightIndex >= slides.length) state.spotlightIndex = 0;
+  renderHeroSpotlight();
+  startSpotlightAutoAdvance();
+}
+
+async function loadSpotlightCatalog() {
+  try {
+    const [mvRes, srRes] = await Promise.all([
+      window.dcApi.getStremioCatalog({ type: 'movie', limit: 6 }).catch(() => ({ items: [] })),
+      window.dcApi.getStremioCatalog({ type: 'series', limit: 6 }).catch(() => ({ items: [] })),
+    ]);
+    buildSpotlightSlides(mvRes.items || [], srRes.items || []);
+  } catch (_) {
+    buildSpotlightSlides([], []);
+  }
+}
+
+function goToSpotlightSlide(idx) {
+  const total = state.spotlightSlides.length;
+  if (!total) return;
+  state.spotlightIndex = ((idx % total) + total) % total;
+  renderHeroSpotlight(true);
+}
+
+function startSpotlightAutoAdvance() {
+  clearInterval(state.spotlightTimer);
+  if (state.spotlightSlides.length <= 1) return;
+  state.spotlightTimer = setInterval(() => {
+    if (state.spotlightPaused) return;
+    const anyModalOpen = Array.from(document.querySelectorAll('[id$="-modal"]')).some(
+      (el) => !el.classList.contains('hidden')
+    );
+    if (!anyModalOpen) goToSpotlightSlide(state.spotlightIndex + 1);
+  }, 7000);
+}
+
+function renderHeroSpotlight(animate = false) {
   const hero = document.getElementById('hero-spotlight');
-  const pool = state.allItems;
-  if (!pool.length || state.search || state.currentFolder) {
+  if (!hero) return;
+  if (state.search || state.currentFolder) {
     hero.classList.add('hidden');
     return;
   }
-  const featured =
-    pool.find((v) => Number(v.last_position_seconds || 0) > 5 && !v.watched) ||
-    pool.find((v) => v.poster_url) ||
-    pool[0];
-  if (!featured) {
+  if (!state.spotlightSlides.length && state.allItems.length) {
+    buildSpotlightSlides([], []);
+    return;
+  }
+  const slide = state.spotlightSlides[state.spotlightIndex];
+  if (!slide) {
     hero.classList.add('hidden');
     return;
   }
   hero.classList.remove('hidden');
-  document.getElementById('hero-backdrop').style.backgroundImage = featured.poster_url ? `url('${featured.poster_url}')` : 'none';
-  const resTag = inferResolutionTag(featured);
+
+  const slideBody = document.getElementById('hero-slide-body');
+  if (animate && slideBody) {
+    slideBody.classList.remove('dc-slide-enter');
+    void slideBody.offsetWidth;
+    slideBody.classList.add('dc-slide-enter');
+  }
+
+  document.getElementById('hero-backdrop').style.backgroundImage = slide.posterUrl ? `url('${slide.posterUrl}')` : 'none';
+  document.getElementById('hero-type-badge').textContent = slide.badgeType || 'FEATURED';
   const heroTitleEl = document.getElementById('hero-title');
-  heroTitleEl.textContent = formatDisplayTitle(featured.title);
-  heroTitleEl.title = featured.title || '';
-  document.getElementById('hero-badge').textContent = `${featured.status || 'READY'} • ${formatBytes(featured.file_size_bytes)}${resTag ? ` • ${resTag}` : ''}`;
+  heroTitleEl.textContent = slide.title || 'Featured Title';
+  heroTitleEl.title = slide.title || '';
+  document.getElementById('hero-badge').textContent = slide.metaText || 'MEDIA';
+  document.getElementById('hero-overview').textContent = slide.overview || '';
+  document.getElementById('hero-genres').innerHTML = (slide.genres || [])
+    .slice(0, 3)
+    .map((g) => `<span class="px-2 py-0.5 rounded bg-white/10 border border-white/15 text-neutral-200">${escapeHtml(g)}</span>`)
+    .join('');
 
-  document.getElementById('hero-overview').textContent =
-    featured.folder_path ? `Folder: ${featured.folder_path}` : 'Instant progressive range streaming from cloud or local storage.';
+  const posterWrap = document.getElementById('hero-poster-wrap');
+  const posterImg = document.getElementById('hero-poster-img');
+  if (posterWrap && posterImg) {
+    if (slide.posterUrl) {
+      posterImg.src = slide.posterUrl;
+      posterImg.alt = slide.title || '';
+      posterWrap.classList.remove('hidden');
+    } else {
+      posterWrap.classList.add('hidden');
+    }
+  }
 
-  const resume = Number(featured.last_position_seconds || 0) > 5 && !featured.watched;
-  document.getElementById('hero-play-label').textContent = resume ? `Resume (${formatDuration(featured.last_position_seconds)})` : 'Play Now';
-  document.getElementById('hero-play-btn').onclick = () => openPlayer(featured.video_id);
-  document.getElementById('hero-fav-btn').onclick = () => toggleFlag(featured.video_id, 'is_favorite', !featured.is_favorite);
+  const playLabel = document.getElementById('hero-play-label');
+  const playBtn = document.getElementById('hero-play-btn');
+  const detailsBtn = document.getElementById('hero-details-btn');
+  const favBtn = document.getElementById('hero-fav-btn');
+
+  if (slide.kind === 'library' && slide.videoId) {
+    const resume = Number(slide.lastPosition || 0) > 5 && !slide.watched;
+    playLabel.textContent = resume ? `Resume (${formatDuration(slide.lastPosition)})` : 'Play Now';
+    playBtn.onclick = () => openPlayer(slide.videoId);
+    favBtn.classList.remove('hidden');
+    favBtn.onclick = () => toggleFlag(slide.videoId, 'is_favorite', !slide.isFavorite);
+  } else {
+    playLabel.textContent = slide.stremioType === 'series' ? 'Browse Episodes & Play' : 'Find Streams & Play';
+    playBtn.onclick = () => openExploreTitle(slide.stremioId, slide.stremioType || 'movie', slide.title || '');
+    favBtn.classList.add('hidden');
+  }
+  if (detailsBtn) {
+    detailsBtn.onclick = () => openDetailDialog(slide);
+  }
+
+  const total = state.spotlightSlides.length;
+  const counterEl = document.getElementById('hero-slide-counter');
+  if (counterEl) counterEl.textContent = `${state.spotlightIndex + 1} / ${total}`;
+  const dotsEl = document.getElementById('hero-dots');
+  if (dotsEl) {
+    dotsEl.innerHTML = state.spotlightSlides.map((_, idx) => {
+      const active = idx === state.spotlightIndex;
+      return `<button type="button" onclick="goToSpotlightSlide(${idx})" aria-label="Slide ${idx + 1}" class="h-1.5 rounded-full transition-all ${active ? 'is-active w-6 bg-white' : 'w-2 bg-white/30 hover:bg-white/60'}"></button>`;
+    }).join('');
+  }
+}
+
+async function removeContinueWatchingItem(itemId, evt) {
+  if (evt) evt.stopPropagation();
+  try {
+    const res = await window.dcApi.removeContinueWatching(itemId);
+    state.continueWatching = res.items || [];
+    renderContinueWatching();
+  } catch (_) {}
+}
+
+function resumeContinueItem(idx) {
+  const item = state.continueWatching[idx];
+  if (!item) return;
+  if (item.source_type === 'stremio' && item.imdb_id) {
+    openExploreTitle(item.imdb_id, item.media_type || 'movie', item.title || '');
+    return;
+  }
+  openPlayer(item.item_id);
 }
 
 function renderContinueWatching() {
   const section = document.getElementById('continue-section');
   const rail = document.getElementById('continue-rail');
-  const resumable = state.allItems.filter((v) => Number(v.last_position_seconds || 0) > 5 && !v.watched);
-  if (resumable.length === 0) {
+  const list = Array.isArray(state.continueWatching) ? state.continueWatching : [];
+  if (list.length === 0) {
     section.classList.add('hidden');
     rail.innerHTML = '';
     return;
   }
   section.classList.remove('hidden');
-  rail.innerHTML = resumable.slice(0, 10).map((v) => {
-    const dur = Number(v.duration_seconds || 0);
-    const pos = Number(v.last_position_seconds || 0);
+  rail.innerHTML = list.slice(0, 12).map((item, idx) => {
+    const dur = Number(item.duration_seconds || 0);
+    const pos = Number(item.position_seconds || 0);
     const pct = dur > 0 ? Math.min(100, Math.round((pos / dur) * 100)) : 25;
+    const libMatch = (state.allItems || []).find((v) => v.video_id === item.item_id);
+    const poster = item.poster_url || (libMatch && libMatch.poster_url) || '';
+    const displayTitle = formatDisplayTitle(item.title);
     return `
-      <div onclick="openPlayer('${escapeHtml(v.video_id)}')" class="shrink-0 w-60 rounded-xl bg-white/5 border border-white/10 hover:border-white/40 overflow-hidden cursor-pointer transition">
+      <div onclick="resumeContinueItem(${idx})" class="relative group shrink-0 w-60 rounded-xl bg-white/5 border border-white/10 hover:border-white/40 overflow-hidden cursor-pointer transition">
         <div class="relative aspect-video bg-neutral-900 flex items-center justify-center">
-          ${v.poster_url ? `<img src="${escapeHtml(v.poster_url)}" alt="${escapeHtml(v.title)}" onerror="this.style.display='none'" class="w-full h-full object-cover" />` : `<i data-lucide="film" class="w-7 h-7 text-slate-600"></i>`}
-          <div class="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent"></div>
-          <span class="absolute bottom-2 left-2 px-1.5 py-0.5 rounded bg-black/70 text-[10px] font-mono text-accent">Resume ${formatDuration(pos)}</span>
+          ${poster ? `<img src="${escapeHtml(poster)}" alt="${escapeHtml(item.title)}" onerror="this.style.display='none'" class="w-full h-full object-cover" />` : `<i data-lucide="film" class="w-7 h-7 text-neutral-500"></i>`}
+          <div class="absolute inset-0 bg-gradient-to-t from-black/85 via-transparent to-transparent"></div>
+          <button type="button" onclick="removeContinueWatchingItem('${escapeHtml(item.item_id)}', event)" aria-label="Remove from Continue Watching" title="Remove" class="opacity-0 group-hover:opacity-100 absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-black/80 text-white border border-white/25 text-xs flex items-center justify-center transition">&times;</button>
+          <span class="absolute bottom-2 left-2 px-1.5 py-0.5 rounded bg-black/80 text-[10px] font-mono text-white">Resume ${formatDuration(pos)}</span>
           <div class="absolute bottom-0 inset-x-0 h-1 bg-white/15"><div class="h-full bg-accent-fill" style="width:${pct}%"></div></div>
         </div>
-        <div class="p-2.5"><p title="${escapeHtml(v.title)}" class="text-xs font-medium text-white truncate">${escapeHtml(formatDisplayTitle(v.title))}</p></div>
+        <div class="p-2.5"><p title="${escapeHtml(item.title)}" class="text-xs font-medium text-white truncate">${escapeHtml(displayTitle)}</p></div>
       </div>
     `;
   }).join('');
+  refreshIcons();
 }
 
 function renderBreadcrumbs() {
@@ -1156,16 +1534,31 @@ function activateCompanionAudio(trackIndex) {
 
 async function persistWatchProgress() {
   if (!state.activeVideo) return;
-  if (state.hlsSessionId || state.activeVideo.source === 'STREMIO_VPN') return;
   const vid = document.getElementById('cinema-video');
-  const pos = vid.currentTime || 0;
-  const dur = Number.isFinite(vid.duration) ? vid.duration : 0;
-  if (pos < 1) return;
+  const pos = getEffectiveCurrentTime(vid);
+  const dur = getEffectiveDuration(vid);
+  if (pos < 5) return;
+
+  const isStremio = Boolean(state.hlsSessionId || state.activeVideo.source === 'STREMIO_VPN');
   try {
-    await window.dcApi.saveProgress(state.activeVideo.video_id, {
-      positionSeconds: pos,
-      durationSeconds: dur > 0 ? dur : null,
+    if (!isStremio) {
+      await window.dcApi.saveProgress(state.activeVideo.video_id, {
+        positionSeconds: pos,
+        durationSeconds: dur > 0 ? dur : null,
+      });
+    }
+    const cwRes = await window.dcApi.saveContinueWatching({
+      item_id: state.activeVideo.video_id,
+      title: state.activeVideo.title || 'Media',
+      source_type: isStremio ? 'stremio' : 'library',
+      position_seconds: pos,
+      duration_seconds: dur > 0 ? dur : 0,
+      poster_url: state.activeVideo.poster_url || null,
+      media_type: state.activeVideo.media_type || null,
+      imdb_id: state.activeVideo.imdb_id || null,
     });
+    state.continueWatching = cwRes.items || state.continueWatching;
+    renderContinueWatching();
   } catch (_) {}
 }
 
@@ -1500,7 +1893,8 @@ async function openPlayer(videoId) {
   }
   state.upNextTarget = computeNextVideo(video);
 
-  const resumePos = Number(video.last_position_seconds || 0);
+  const resumeEntry = (state.continueWatching || []).find((c) => c.item_id === video.video_id);
+  const resumePos = Number((resumeEntry && resumeEntry.position_seconds) || 0);
   vid.onloadedmetadata = () => {
     const liveTag = inferResolutionTag({ ...video, width: vid.videoWidth, height: vid.videoHeight });
     if (liveTag) document.getElementById('player-meta').textContent = `${baseMeta} • ${liveTag}`;
@@ -1561,7 +1955,12 @@ async function closePlayer() {
 
 // ==================== Actions, Upload & Transfers ====================
 async function deleteVideo(videoId, title) {
-  if (!confirm(`Delete "${title}" from library?`)) return;
+  const ok = await showConfirmDialog({
+    title: 'Delete Video',
+    message: `Delete "${title}" from your media library?`,
+    confirmLabel: 'Delete',
+  });
+  if (!ok) return;
   try {
     await window.dcApi.deleteMedia(videoId);
     showToast(`Deleted "${title}"`, 'success');
@@ -2072,17 +2471,38 @@ function runCmdIndex(idx) {
 // ==================== Boot & Event Listeners ====================
 document.addEventListener('DOMContentLoaded', () => {
   applyTheme(localStorage.getItem('dc_theme') || 'dark');
+  attachButtonRipple();
   updateViewButtons();
   refreshIcons();
   refreshHealth();
+  initClientSession();
   refreshVpnStatus();
   loadPlaylists();
   loadLibrary();
   loadExploreCatalog();
+  loadSpotlightCatalog();
   pollTransfers();
   setInterval(refreshHealth, 8000);
   setInterval(() => refreshVpnStatus(false), 10000);
   setInterval(renderVpnUi, 1000);
+
+  document.getElementById('confirm-dialog-cancel-btn').addEventListener('click', () => resolveConfirmDialog(false));
+  document.getElementById('confirm-dialog-ok-btn').addEventListener('click', () => resolveConfirmDialog(true));
+  document.getElementById('confirm-dialog-modal').addEventListener('click', (e) => {
+    if (e.target.id === 'confirm-dialog-modal') resolveConfirmDialog(false);
+  });
+  document.getElementById('detail-dialog-close-btn').addEventListener('click', () => document.getElementById('detail-dialog-modal').classList.add('hidden'));
+  document.getElementById('detail-dialog-modal').addEventListener('click', (e) => {
+    if (e.target.id === 'detail-dialog-modal') document.getElementById('detail-dialog-modal').classList.add('hidden');
+  });
+  document.getElementById('open-sessions-btn').addEventListener('click', openSessionsModal);
+  document.getElementById('sessions-close-btn').addEventListener('click', () => document.getElementById('sessions-modal').classList.add('hidden'));
+  document.getElementById('sessions-refresh-btn').addEventListener('click', openSessionsModal);
+  document.getElementById('hero-prev-btn').addEventListener('click', () => goToSpotlightSlide(state.spotlightIndex - 1));
+  document.getElementById('hero-next-btn').addEventListener('click', () => goToSpotlightSlide(state.spotlightIndex + 1));
+  const heroBox = document.getElementById('hero-spotlight');
+  heroBox.addEventListener('mouseenter', () => { state.spotlightPaused = true; });
+  heroBox.addEventListener('mouseleave', () => { state.spotlightPaused = false; });
 
   document.getElementById('theme-toggle-btn').addEventListener('click', () => {
     const cur = document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
@@ -2162,7 +2582,14 @@ document.addEventListener('DOMContentLoaded', () => {
   async function runBulk(action) {
     const ids = Array.from(state.selectedIds);
     if (!ids.length) return;
-    if (action === 'delete' && !confirm(`Delete ${ids.length} selected videos?`)) return;
+    if (action === 'delete') {
+      const ok = await showConfirmDialog({
+        title: 'Delete Selected Videos',
+        message: `Delete ${ids.length} selected videos from library?`,
+        confirmLabel: 'Delete All',
+      });
+      if (!ok) return;
+    }
     try {
       await window.dcApi.bulkAction(action, ids);
       showToast(`Applied ${action} to ${ids.length} items`, 'success');
@@ -2324,7 +2751,12 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('health-storage-btn').addEventListener('click', openStorageModal);
   document.getElementById('storage-close-btn').addEventListener('click', () => document.getElementById('storage-modal').classList.add('hidden'));
   document.getElementById('clear-cache-btn').addEventListener('click', async () => {
-    if (!confirm('Clear locally cached Google Drive video files?')) return;
+    const ok = await showConfirmDialog({
+      title: 'Clear Cloud Cache',
+      message: 'Clear locally cached Google Drive video files? Catalog records and watch progress are preserved.',
+      confirmLabel: 'Clear Cache',
+    });
+    if (!ok) return;
     try {
       const res = await window.dcApi.clearCloudCache();
       showToast(`Cleared ${res.cleared_count} cached videos (${formatBytes(res.freed_bytes)} freed)`, 'success');
@@ -2665,6 +3097,9 @@ document.addEventListener('DOMContentLoaded', () => {
     const tag = document.activeElement?.tagName;
     const isInput = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
     if (e.key === 'Escape') {
+      resolveConfirmDialog(false);
+      document.getElementById('detail-dialog-modal').classList.add('hidden');
+      document.getElementById('sessions-modal').classList.add('hidden');
       document.getElementById('cmd-palette-modal').classList.add('hidden');
       document.getElementById('sync-modal').classList.add('hidden');
       document.getElementById('vpn-modal').classList.add('hidden');

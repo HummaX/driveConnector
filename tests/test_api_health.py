@@ -30,6 +30,14 @@ class ApiHealthTests(unittest.TestCase):
         self.assertIn("free_bytes", storage)
         self.assertIn("percent_free", storage)
 
+        # Build / GitHub metadata verification
+        self.assertIn("build", data)
+        build = data["build"]
+        self.assertEqual(build.get("repo_name"), "HummaX/driveConnector")
+        self.assertIn("github.com/HummaX/driveConnector", build.get("repo_url", ""))
+        self.assertTrue(build.get("git_commit"))
+        self.assertTrue(build.get("last_updated"))
+
     def test_health_check_allows_head_method(self):
         response = self.client.head("/api/health")
         self.assertEqual(response.status_code, 200)

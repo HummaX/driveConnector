@@ -9,6 +9,9 @@
   <link rel="icon" type="image/png" sizes="32x32" href="/static/favicon-32.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon.png" />
   <link rel="manifest" href="/static/site.webmanifest" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <meta id="meta-theme-color" name="theme-color" content="#09090b" />
   <script>
     (function () {
@@ -42,9 +45,26 @@
     }
     body {
       background-color: var(--bg-base);
-      color: #f4f4f5;
-      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      transition: background-color 0.15s ease, color 0.15s ease;
+      color: #fafafa;
+      font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      -webkit-font-smoothing: antialiased;
+      transition: background-color 0.18s ease, color 0.18s ease;
+    }
+    .font-mono {
+      font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace !important;
+    }
+    /* High-contrast monochrome text visibility */
+    .text-slate-300,
+    .text-neutral-300 {
+      color: #e4e4e7;
+    }
+    .text-slate-400,
+    .text-neutral-400 {
+      color: #c4c4cc;
+    }
+    .text-slate-500,
+    .text-neutral-500 {
+      color: #a1a1aa;
     }
     html[data-theme="light"] body {
       color: #09090b;
@@ -54,13 +74,14 @@
     html[data-theme="light"] #transfers-drawer,
     html[data-theme="light"] #bulk-action-bar,
     html[data-theme="light"] #mini-player-dock,
-    html[data-theme="light"] [id$="-modal"] > div {
+    html[data-theme="light"] [id$="-modal"] > div,
+    html[data-theme="light"] #app-footer {
       background-color: #ffffff !important;
       color: #09090b !important;
-      border-color: rgba(0, 0, 0, 0.14) !important;
+      border-color: rgba(0, 0, 0, 0.16) !important;
     }
     html[data-theme="light"] header {
-      background-color: rgba(255, 255, 255, 0.92) !important;
+      background-color: rgba(255, 255, 255, 0.94) !important;
     }
     html[data-theme="light"] .text-white,
     html[data-theme="light"] .text-neutral-100,
@@ -76,32 +97,55 @@
     }
     html[data-theme="light"] .text-slate-300,
     html[data-theme="light"] .text-neutral-300 {
-      color: #27272a !important;
+      color: #18181b !important;
     }
     html[data-theme="light"] .text-slate-400,
     html[data-theme="light"] .text-slate-500,
     html[data-theme="light"] .text-neutral-400,
     html[data-theme="light"] .text-neutral-500 {
-      color: #52525b !important;
+      color: #3f3f46 !important;
+    }
+    html[data-theme="light"] #hero-spotlight {
+      background-color: #ffffff !important;
+      border-color: rgba(0, 0, 0, 0.16) !important;
+    }
+    html[data-theme="light"] #hero-scrim {
+      background: linear-gradient(90deg, rgba(255,255,255,0.96) 0%, rgba(255,255,255,0.88) 55%, rgba(255,255,255,0.45) 100%) !important;
+    }
+    html[data-theme="light"] #hero-dots button {
+      background-color: rgba(9, 9, 11, 0.25) !important;
+    }
+    html[data-theme="light"] #hero-dots button.is-active {
+      background-color: #09090b !important;
+    }
+    html[data-theme="light"] .btn-accent {
+      background-color: #09090b !important;
+      color: #fafafa !important;
+    }
+    html[data-theme="light"] .btn-accent * {
+      color: #fafafa !important;
     }
     html[data-theme="light"] [class*="bg-white/"],
     html[data-theme="light"] [class*="bg-black/"],
     html[data-theme="light"] [class*="bg-slate-9"],
     html[data-theme="light"] [class*="bg-neutral-9"] {
       background-color: rgba(0, 0, 0, 0.05) !important;
-      border-color: rgba(0, 0, 0, 0.14) !important;
+      border-color: rgba(0, 0, 0, 0.16) !important;
     }
     html[data-theme="light"] .cinema-card .relative [class*="bg-black/"],
-    html[data-theme="light"] .explore-card .relative [class*="bg-black/"] {
-      background-color: rgba(0, 0, 0, 0.80) !important;
+    html[data-theme="light"] .explore-card .relative [class*="bg-black/"],
+    html[data-theme="light"] #continue-rail .relative [class*="bg-black/"] {
+      background-color: rgba(0, 0, 0, 0.82) !important;
       color: #fafafa !important;
     }
     html[data-theme="light"] .cinema-card .relative [class*="bg-black/"] *,
-    html[data-theme="light"] .explore-card .relative [class*="bg-black/"] * {
+    html[data-theme="light"] .explore-card .relative [class*="bg-black/"] *,
+    html[data-theme="light"] #continue-rail .relative [class*="bg-black/"] *,
+    html[data-theme="light"] #continue-rail .relative [class*="bg-black/"].text-white {
       color: #fafafa !important;
     }
     html[data-theme="light"] [class*="border-white/"] {
-      border-color: rgba(0, 0, 0, 0.14) !important;
+      border-color: rgba(0, 0, 0, 0.16) !important;
     }
     html[data-theme="light"] select option {
       background-color: #ffffff !important;
@@ -118,9 +162,53 @@
       background-color: #000000 !important;
     }
     .btn-accent { background-color: var(--accent-solid); color: var(--accent-text); }
-    .btn-accent:hover { opacity: 0.88; }
+    .btn-accent:hover { opacity: 0.90; }
     .text-accent { color: var(--accent); }
     .bg-accent-fill { background-color: var(--accent); }
+    /* Interactive Button, Click Ripple, Modal & Slideshow Motion */
+    button, .explore-card, .cinema-card {
+      position: relative;
+      transition: transform 0.15s cubic-bezier(0.2, 0.8, 0.2, 1), background-color 0.15s ease, border-color 0.15s ease, opacity 0.15s ease, box-shadow 0.15s ease;
+    }
+    button:not(:disabled):hover {
+      transform: translateY(-1px);
+    }
+    button:not(:disabled):active {
+      transform: scale(0.96);
+    }
+    .dc-ripple {
+      position: absolute;
+      border-radius: 9999px;
+      background: currentColor;
+      opacity: 0.22;
+      pointer-events: none;
+      transform: scale(0);
+      animation: dcRippleAnim 0.48s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
+    @keyframes dcRippleAnim {
+      to { transform: scale(2.8); opacity: 0; }
+    }
+    @keyframes dcModalIn {
+      from { opacity: 0; transform: translateY(8px) scale(0.98); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    @keyframes dcSlideFade {
+      from { opacity: 0.35; transform: translateX(8px); }
+      to { opacity: 1; transform: translateX(0); }
+    }
+    [id$="-modal"]:not(.hidden) > div {
+      animation: dcModalIn 0.2s cubic-bezier(0.2, 0.8, 0.2, 1);
+    }
+    .dc-slide-enter {
+      animation: dcSlideFade 0.32s cubic-bezier(0.2, 0.8, 0.2, 1);
+    }
+    @media (prefers-reduced-motion: reduce) {
+      button, .explore-card, .cinema-card, [id$="-modal"] > div, .dc-slide-enter, .dc-ripple {
+        transition: none !important;
+        animation: none !important;
+        transform: none !important;
+      }
+    }
     ::-webkit-scrollbar { width: 8px; height: 8px; }
     ::-webkit-scrollbar-track { background: var(--bg-base); }
     ::-webkit-scrollbar-thumb { background: #3f3f46; border-radius: 9999px; }
@@ -252,39 +340,61 @@
   <!-- Main Content -->
   <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-7">
 
-    <!-- Hero Spotlight Banner -->
-    <section id="hero-spotlight" class="hidden relative rounded-3xl overflow-hidden border border-white/15 bg-slate-900/70 shadow-2xl">
-      <div id="hero-backdrop" class="absolute inset-0 bg-cover bg-center opacity-35 scale-105 blur-[2px]"></div>
-      <div class="absolute inset-0 bg-gradient-to-r from-[#07090f] via-[#07090f]/85 to-transparent"></div>
-      <div class="relative z-10 p-6 sm:p-8 flex flex-col md:flex-row md:items-end justify-between gap-6 min-h-[220px]">
+    <!-- Hero Spotlight Slideshow Banner -->
+    <section id="hero-spotlight" class="hidden relative rounded-3xl overflow-hidden border border-white/15 bg-neutral-900/75 shadow-2xl">
+      <div id="hero-backdrop" class="absolute inset-0 bg-cover bg-center opacity-35 scale-105 blur-[2px] transition-all duration-500"></div>
+      <div id="hero-scrim" class="absolute inset-0 bg-gradient-to-r from-[#09090b] via-[#09090b]/85 to-transparent"></div>
+      <div id="hero-slide-body" class="relative z-10 p-6 sm:p-8 flex flex-col md:flex-row md:items-center justify-between gap-6 min-h-[250px]">
         <div class="max-w-2xl space-y-3">
           <div class="flex flex-wrap items-center gap-2 text-[11px] font-mono">
             <span class="px-2 py-0.5 rounded-md bg-white/10 text-accent font-semibold uppercase">Spotlight</span>
-            <span id="hero-badge" class="px-2 py-0.5 rounded-md bg-white/10 text-slate-200">MEDIA</span>
+            <span id="hero-type-badge" class="px-2 py-0.5 rounded-md bg-white/10 text-white font-semibold uppercase">MOVIE</span>
+            <span id="hero-badge" class="px-2 py-0.5 rounded-md bg-white/10 text-neutral-200">MEDIA</span>
           </div>
           <h2 id="hero-title" class="text-2xl sm:text-3xl font-extrabold text-white tracking-tight line-clamp-2">Featured Title</h2>
-          <p id="hero-overview" class="text-xs sm:text-sm text-slate-300 line-clamp-2 leading-relaxed"></p>
+          <div id="hero-genres" class="flex flex-wrap items-center gap-1.5 text-[10px] font-mono"></div>
+          <p id="hero-overview" class="text-xs sm:text-sm text-neutral-300 line-clamp-3 leading-relaxed"></p>
           <div class="flex flex-wrap items-center gap-2.5 pt-1">
-            <button id="hero-play-btn" type="button" class="btn-accent inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-bold shadow-lg transition">
+            <button id="hero-play-btn" type="button" class="btn-accent inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-bold shadow-lg overflow-hidden">
               <i data-lucide="play" class="w-4 h-4"></i>
               <span id="hero-play-label">Play Now</span>
             </button>
-            <button id="hero-fav-btn" type="button" class="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs font-medium bg-white/10 hover:bg-white/15 text-white border border-white/10 transition">
+            <button id="hero-details-btn" type="button" class="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs font-medium bg-white/10 hover:bg-white/15 text-white border border-white/15 overflow-hidden">
+              <i data-lucide="info" class="w-3.5 h-3.5"></i>
+              <span>Details</span>
+            </button>
+            <button id="hero-fav-btn" type="button" class="hidden inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs font-medium bg-white/10 hover:bg-white/15 text-white border border-white/15 overflow-hidden">
               <i data-lucide="heart" class="w-3.5 h-3.5"></i>
               <span>Favorite</span>
             </button>
           </div>
         </div>
+        <div class="flex md:flex-col items-end justify-between gap-4 shrink-0">
+          <div id="hero-poster-wrap" class="hidden md:block w-28 aspect-[2/3] rounded-xl overflow-hidden border border-white/20 shadow-2xl bg-neutral-900">
+            <img id="hero-poster-img" src="" alt="" class="w-full h-full object-cover" />
+          </div>
+          <div class="flex items-center gap-2">
+            <span id="hero-slide-counter" class="text-[11px] font-mono text-neutral-300 mr-1">1 / 1</span>
+            <button id="hero-prev-btn" type="button" aria-label="Previous spotlight slide" class="p-2 rounded-lg bg-white/10 hover:bg-white/20 text-white border border-white/15 overflow-hidden">
+              <i data-lucide="chevron-left" class="w-4 h-4"></i>
+            </button>
+            <button id="hero-next-btn" type="button" aria-label="Next spotlight slide" class="p-2 rounded-lg bg-white/10 hover:bg-white/20 text-white border border-white/15 overflow-hidden">
+              <i data-lucide="chevron-right" class="w-4 h-4"></i>
+            </button>
+          </div>
+        </div>
       </div>
+      <div id="hero-dots" class="relative z-10 px-6 sm:px-8 pb-4 flex items-center gap-1.5"></div>
     </section>
 
-    <!-- Continue Watching Rail -->
+    <!-- Continue Watching Rail (Isolated Per Browser) -->
     <section id="continue-section" class="hidden space-y-3">
-      <div class="flex items-center justify-between">
-        <h2 class="text-xs font-semibold uppercase tracking-wider text-slate-300 flex items-center gap-2">
-          <i data-lucide="play-circle" class="w-4 h-4 text-accent"></i>
+      <div class="flex items-center justify-between gap-2">
+        <h2 class="text-xs font-semibold uppercase tracking-wider text-neutral-300 flex items-center gap-2">
+          <i data-lucide="history" class="w-4 h-4 text-accent"></i>
           <span>Continue Watching</span>
         </h2>
+        <span id="continue-browser-badge" class="px-2 py-0.5 rounded-md bg-white/5 border border-white/10 text-[10px] font-mono text-neutral-400">This Browser</span>
       </div>
       <div id="continue-rail" class="flex gap-4 overflow-x-auto pb-2 no-scrollbar"></div>
     </section>
@@ -303,7 +413,10 @@
     <section class="space-y-4">
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div class="flex flex-wrap items-center gap-3">
-          <h1 id="library-heading" class="text-xl font-bold text-white tracking-tight">Media Library</h1>
+          <h1 id="library-heading" class="text-xl font-bold text-white tracking-tight inline-flex items-center gap-2">
+            <i data-lucide="clapperboard" class="w-5 h-5 text-accent"></i>
+            <span>Media Library</span>
+          </h1>
           <span id="library-count-badge" class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-white/5 text-slate-300 border border-white/10">0 items</span>
           <div id="folder-breadcrumbs" class="hidden flex items-center gap-1 text-xs text-slate-400 font-mono"></div>
         </div>
@@ -403,6 +516,96 @@
       <div id="explore-grid" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4"></div>
     </section>
   </main>
+
+  <!-- Monochrome Footer (GitHub Version, Last Updated & Client Sessions) -->
+  <footer id="app-footer" class="border-t border-white/10 bg-[#09090b]/80 mt-6">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 flex flex-wrap items-center justify-between gap-3 text-xs text-neutral-300">
+      <div class="flex flex-wrap items-center gap-2.5">
+        <a id="footer-github-link" href="https://github.com/HummaX/driveConnector" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 font-semibold text-white hover:underline">
+          <i data-lucide="github" class="w-3.5 h-3.5"></i>
+          <span>HummaX/driveConnector</span>
+        </a>
+        <span id="footer-version-badge" class="px-2 py-0.5 rounded-md bg-white/5 border border-white/10 font-mono text-[11px] text-neutral-200">v2.0.0</span>
+        <span class="text-neutral-500">•</span>
+        <span class="inline-flex items-center gap-1.5 font-mono text-[11px] text-neutral-300">
+          <i data-lucide="clock" class="w-3 h-3"></i>
+          <span id="footer-updated-text">Last updated: --</span>
+        </span>
+      </div>
+      <div class="flex items-center gap-2">
+        <button id="open-sessions-btn" type="button" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-[11px] font-mono text-neutral-200 overflow-hidden">
+          <i data-lucide="monitor-smartphone" class="w-3.5 h-3.5"></i>
+          <span id="footer-session-text">Browser &amp; IP Log</span>
+        </button>
+      </div>
+    </div>
+  </footer>
+
+  <!-- ==================== Custom Monochrome Confirm Dialog ==================== -->
+  <div id="confirm-dialog-modal" class="hidden fixed inset-0 z-[70] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="w-full max-w-md rounded-2xl bg-[#111114] border border-white/20 shadow-2xl overflow-hidden">
+      <div class="px-5 py-4 border-b border-white/10 flex items-center gap-2.5">
+        <i id="confirm-dialog-icon" data-lucide="alert-triangle" class="w-4 h-4 text-white shrink-0"></i>
+        <h2 id="confirm-dialog-title" class="text-sm font-bold text-white">Confirm Action</h2>
+      </div>
+      <div class="p-5 space-y-5">
+        <p id="confirm-dialog-message" class="text-xs sm:text-sm text-neutral-200 leading-relaxed"></p>
+        <div class="flex items-center justify-end gap-2">
+          <button id="confirm-dialog-cancel-btn" type="button" class="px-4 py-2 rounded-xl text-xs font-medium bg-white/5 hover:bg-white/10 text-neutral-200 border border-white/10 overflow-hidden">Cancel</button>
+          <button id="confirm-dialog-ok-btn" type="button" class="btn-accent px-4 py-2 rounded-xl text-xs font-bold overflow-hidden">Confirm</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== Spotlight Details Dialog ==================== -->
+  <div id="detail-dialog-modal" class="hidden fixed inset-0 z-[65] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="w-full max-w-lg rounded-2xl bg-[#111114] border border-white/20 shadow-2xl overflow-hidden">
+      <div class="px-5 py-4 border-b border-white/10 flex items-center justify-between gap-3">
+        <div class="flex items-center gap-2 min-w-0">
+          <i data-lucide="info" class="w-4 h-4 text-accent shrink-0"></i>
+          <h2 id="detail-dialog-title" class="text-sm font-bold text-white truncate">Title Details</h2>
+        </div>
+        <button id="detail-dialog-close-btn" type="button" aria-label="Close details dialog" class="p-1.5 rounded-lg hover:bg-white/10 text-neutral-300 hover:text-white">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+      <div class="p-5 space-y-4">
+        <div class="flex gap-4">
+          <img id="detail-dialog-poster" src="" alt="" class="w-24 aspect-[2/3] rounded-xl object-cover border border-white/15 bg-neutral-900 shrink-0" />
+          <div class="space-y-2 min-w-0">
+            <span id="detail-dialog-type" class="inline-block px-2 py-0.5 rounded bg-white/10 border border-white/15 text-[10px] font-mono uppercase text-white">MOVIE</span>
+            <p id="detail-dialog-meta" class="text-xs font-mono text-neutral-300"></p>
+            <div id="detail-dialog-genres" class="flex flex-wrap gap-1.5 text-[10px] font-mono"></div>
+          </div>
+        </div>
+        <p id="detail-dialog-overview" class="text-xs sm:text-sm text-neutral-200 leading-relaxed max-h-40 overflow-y-auto"></p>
+        <div class="flex justify-end gap-2 pt-2 border-t border-white/10">
+          <button id="detail-dialog-play-btn" type="button" class="btn-accent inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold overflow-hidden">
+            <i data-lucide="play" class="w-3.5 h-3.5"></i>
+            <span>Find Streams / Play</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== Browser Sessions & IP History Modal ==================== -->
+  <div id="sessions-modal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="w-full max-w-2xl rounded-2xl bg-[#111114] border border-white/20 shadow-2xl overflow-hidden max-h-[88vh] flex flex-col">
+      <div class="px-5 py-4 border-b border-white/10 flex items-center justify-between gap-3">
+        <div class="flex items-center gap-2">
+          <i data-lucide="monitor-smartphone" class="w-4 h-4 text-accent"></i>
+          <h2 class="text-sm font-bold text-white">Browser Profiles &amp; IP Login History</h2>
+        </div>
+        <div class="flex items-center gap-1.5">
+          <button id="sessions-refresh-btn" type="button" class="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/15 text-[11px] font-mono text-white">Refresh</button>
+          <button id="sessions-close-btn" type="button" aria-label="Close browser sessions modal" class="p-1.5 rounded-lg hover:bg-white/10 text-neutral-300 hover:text-white"><i data-lucide="x" class="w-4 h-4"></i></button>
+        </div>
+      </div>
+      <div id="sessions-list" class="p-5 space-y-3 overflow-y-auto text-xs text-neutral-200">Loading browser sessions...</div>
+    </div>
+  </div>
 
   <!-- Bulk Action Floating Bar -->
   <div id="bulk-action-bar" class="hidden fixed bottom-20 sm:bottom-5 left-1/2 -translate-x-1/2 z-40 px-4 py-2.5 rounded-2xl bg-[#111114]/95 backdrop-blur-xl border border-white/20 shadow-2xl flex items-center gap-1.5 whitespace-nowrap max-w-[calc(100vw-1.5rem)] overflow-x-auto no-scrollbar text-xs">

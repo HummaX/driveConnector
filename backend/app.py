@@ -33,6 +33,7 @@ from backend.metadata import resolve_metadata_asset
 from backend.providers.base import StorageProvider
 from backend.providers.local import LocalFileSystemProvider
 from backend.routes.auth import router as auth_router
+from backend.routes.client_sessions import router as client_sessions_router
 from backend.routes.health import router as health_router
 from backend.routes.media import recover_interrupted_jobs, router as media_router
 from backend.routes.playlists import router as playlists_router
@@ -219,9 +220,18 @@ def create_app(
         allow_headers=["*"],
     )
 
+    # Ensure HTML/JS entrypoints always revalidate so UI updates never serve stale cached JS
+    @app.middleware("http")
+    async def static_revalidation_headers(request: Request, call_next):
+        response = await call_next(request)
+        if request.url.path == "/" or request.url.path.startswith("/static/"):
+            response.headers.setdefault("Cache-Control", "no-cache")
+        return response
+
     # Register modular API routers
     app.include_router(health_router)
     app.include_router(auth_router)
+    app.include_router(client_sessions_router)
     app.include_router(media_router)
     app.include_router(playlists_router)
     app.include_router(sync_router)
