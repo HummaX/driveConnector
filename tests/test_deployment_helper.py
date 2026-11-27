@@ -137,7 +137,8 @@ def vals():
     return dict(line.split('=', 1) for line in (root / '.env').read_text().splitlines()
                 if '=' in line and not line.startswith('#'))
 names = {'mongodb':'media_mongodb','backend':'media_backend','media-worker':'media_worker',
-         'mongo-express':'media_mongo_express', 'jdownloader':'media_jdownloader','nginx':'media_nginx'}
+         'mongo-express':'media_mongo_express', 'jdownloader':'media_jdownloader',
+         'gluetun':'media_gluetun','stremio':'media_stremio','nginx':'media_nginx'}
 def config():
     e = vals()
     services = {k:{'container_name':v} for k,v in names.items()}
@@ -605,7 +606,8 @@ def storage_path():
 
 
 names = {'mongodb': 'media_mongodb', 'backend': 'media_backend', 'media-worker': 'media_worker',
-         'mongo-express': 'media_mongo_express', 'jdownloader': 'media_jdownloader', 'nginx': 'media_nginx'}
+         'mongo-express': 'media_mongo_express', 'jdownloader': 'media_jdownloader',
+         'gluetun': 'media_gluetun', 'stremio': 'media_stremio', 'nginx': 'media_nginx'}
 
 def configuration():
     env = values()

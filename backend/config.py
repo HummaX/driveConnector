@@ -75,6 +75,13 @@ class Settings(BaseSettings):
     # Ingestion Mock Toggle
     ENABLE_DRIVE_MOCK: bool = False
 
+    # VPN-Isolated Stremio, RAM-Backed HLS & Animated WebP Sprites
+    STREMIO_SERVER_URL: str = "http://127.0.0.1:11470"
+    STREMIO_ADDON_URL: str = ""
+    HLS_RAM_DIR: str = "/mnt/hls-ram"
+    HLS_SESSION_IDLE_SECONDS: int = 120
+    SPRITES_DIR: str = ""
+
     model_config = SettingsConfigDict(
         env_file=(Path(__file__).resolve().parent.parent / ".env", ".env"),
         env_file_encoding="utf-8",
@@ -233,6 +240,40 @@ class Settings(BaseSettings):
         p = self.metadata_dir / video_id
         p.mkdir(parents=True, exist_ok=True)
         return p
+
+    @property
+    def hls_ram_dir(self) -> Path:
+        if os.name != "posix" and self.HLS_RAM_DIR == "/mnt/hls-ram":
+            p = self.storage_dir / "hls-ram"
+            p.mkdir(parents=True, exist_ok=True)
+            return p
+        try:
+            p = Path(self.HLS_RAM_DIR).resolve()
+            p.mkdir(parents=True, exist_ok=True)
+            return p
+        except (PermissionError, OSError):
+            fallback = (self.storage_dir / "hls-ram").resolve()
+            fallback.mkdir(parents=True, exist_ok=True)
+            return fallback
+
+    @property
+    def sprites_dir(self) -> Path:
+        target = self.SPRITES_DIR.strip() if self.SPRITES_DIR else ""
+        if target:
+            try:
+                p = Path(target).resolve()
+                p.mkdir(parents=True, exist_ok=True)
+                return p
+            except (PermissionError, OSError):
+                pass
+        try:
+            p = (self.storage_dir / "sprites").resolve()
+            p.mkdir(parents=True, exist_ok=True)
+            return p
+        except (PermissionError, OSError):
+            fallback = (Path(__file__).resolve().parent.parent / "storage" / "sprites").resolve()
+            fallback.mkdir(parents=True, exist_ok=True)
+            return fallback
 
 
 settings = Settings()

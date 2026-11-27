@@ -1,0 +1,344 @@
+"""Tests for Docker VPN/Stremio stack, RAM-backed HLS sessions, WebP sprite queue, and API routes."""
+
+import asyncio
+from pathlib import Path
+import tempfile
+import time
+import unittest
+from unittest.mock import patch
+
+from fastapi.testclient import TestClient
+
+from backend.app import create_app
+from backend.config import Settings
+from backend.database import InMemoryMediaRepository
+from backend.hls_manager import HLSSessionManager, build_hls_ffmpeg_command
+from backend.routes.media import _extract_and_save_metadata
+from backend.sprite_worker import AnimatedSpriteQueue, build_sprite_ffmpeg_command
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class _DummyProc:
+    def __init__(self, pid: int = 100):
+        self.pid = pid
+        self.returncode = None
+        self.terminated = False
+        self.killed = False
+
+    def terminate(self):
+        self.terminated = True
+        self.returncode = 0
+
+    def kill(self):
+        self.killed = True
+        self.returncode = -9
+
+    async def communicate(self):
+        if self.returncode is None:
+            self.returncode = 0
+        return b"", b""
+
+
+class DockerComposeVpnTests(unittest.TestCase):
+    def test_compose_binds_stremio_to_localhost_via_gluetun_wireguard(self):
+        compose_text = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
+        try:
+            import yaml  # type: ignore
+            data = yaml.safe_load(compose_text)
+            services = data["services"]
+            self.assertIn("gluetun", services)
+            self.assertIn("stremio", services)
+            gluetun = services["gluetun"]
+            stremio = services["stremio"]
+            self.assertEqual(gluetun["image"], "qmcgaw/gluetun:latest")
+            self.assertIn("NET_ADMIN", gluetun["cap_add"])
+            self.assertEqual(gluetun["ports"], ["127.0.0.1:11470:11470"])
+            self.assertEqual(stremio["image"], "stremio/server:latest")
+            self.assertEqual(stremio["network_mode"], "service:gluetun")
+            self.assertNotIn("ports", stremio)
+            env_list = stremio["environment"]
+            self.assertIn("NO_CORS=1", env_list)
+            self.assertIn("CASTING_DISABLED=1", env_list)
+            self.assertIn("./stremio-cache:/root/.stremio-server", stremio["volumes"])
+        except ImportError:
+            self.assertIn("qmcgaw/gluetun:latest", compose_text)
+            self.assertIn("127.0.0.1:11470:11470", compose_text)
+            self.assertIn('network_mode: "service:gluetun"', compose_text)
+            self.assertIn("NO_CORS=1", compose_text)
+            self.assertIn("CASTING_DISABLED=1", compose_text)
+
+    def test_ramdisk_and_cache_cleanup_scripts_exist(self):
+        ram_sh = (ROOT / "scripts" / "setup-ramdisk.sh").read_text(encoding="utf-8")
+        self.assertIn("size=${RAMDISK_SIZE}", ram_sh)
+        self.assertIn("/mnt/hls-ram", ram_sh)
+        cache_sh = (ROOT / "scripts" / "cleanup-cache.sh").read_text(encoding="utf-8")
+        self.assertIn("360", cache_sh)
+        self.assertIn("200 * 1024 * 1024 * 1024", cache_sh)
+
+
+class HLSAndSpriteUnitTests(unittest.TestCase):
+    def test_hls_ffmpeg_command_uses_video_copy_and_5s_fmp4(self):
+        cmd = build_hls_ffmpeg_command(
+            "http://127.0.0.1:11470/0123456789abcdef0123456789abcdef01234567/0",
+            Path("/mnt/hls-ram/sess1"),
+            start_sec=125.0,
+            ffmpeg_bin="ffmpeg",
+        )
+        for token in (
+            "-ss", "125.000",
+            "-map", "0:v:0",
+            "0:a:0",
+            "-c:v", "copy",
+            "-tag:v", "hvc1",
+            "-c:a", "aac",
+            "-b:a", "192k",
+            "-ac", "2",
+            "-f", "hls",
+            "-hls_time", "5",
+            "-hls_list_size", "12",
+            "-hls_flags", "delete_segments",
+            "-hls_segment_type", "fmp4",
+            "-hls_fmp4_init_filename", "init.mp4",
+        ):
+            self.assertIn(token, cmd)
+
+    def test_sprite_ffmpeg_command_uses_1fps_tile_libwebp(self):
+        cmd = build_sprite_ffmpeg_command(
+            "http://127.0.0.1:11470/hash/0",
+            Path("/tmp/sprites/item1"),
+            ffmpeg_bin="ffmpeg",
+        )
+        for token in (
+            "-threads", "4",
+            "-skip_frame", "noref",
+            "-vf", "fps=1,scale=160:90,tile=10x10",
+            "-c:v", "libwebp",
+            "-quality", "65",
+        ):
+            self.assertIn(token, cmd)
+
+    def test_hls_session_start_seek_stop_and_idle_reaper(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            mgr = HLSSessionManager(Path(tmp), idle_timeout_seconds=10)
+            spawned = []
+
+            async def _fake_exec(*cmd, **kwargs):
+                proc = _DummyProc(pid=100 + len(spawned))
+                spawned.append((proc, list(cmd), dict(kwargs)))
+                out_m3u8 = Path(cmd[-1])
+                self.assertEqual(kwargs.get("cwd"), str(out_m3u8.parent))
+                out_m3u8.parent.mkdir(parents=True, exist_ok=True)
+                out_m3u8.write_text("#EXTM3U\n#EXT-X-VERSION:7\n", encoding="utf-8")
+                (out_m3u8.parent / "init.mp4").write_bytes(b"INITMP4")
+                return proc
+
+            async def _run():
+                with patch("backend.hls_manager.shutil.which", return_value="ffmpeg"), patch(
+                    "backend.hls_manager.probe_source_duration", return_value=3600.0
+                ), patch("backend.hls_manager.asyncio.create_subprocess_exec", side_effect=_fake_exec):
+                    sess = await mgr.start_session("http://127.0.0.1:11470/abc/0", "abc_0", start_sec=0.0, wait_timeout=1.0)
+                    stale_marker = sess.session_dir / "seg_0000.m4s"
+                    stale_marker.write_bytes(b"OLDSEG")
+
+                    # Seek kills previous proc, wipes stale RAM files, restarts with -ss 240.000
+                    sought = await mgr.seek_session(sess.session_id, 240.0, wait_timeout=1.0)
+                    self.assertTrue(spawned[0][0].terminated)
+                    self.assertFalse(stale_marker.exists())
+                    self.assertEqual(sought.stream_offset_sec, 240.0)
+                    self.assertIn("240.000", spawned[1][1])
+
+                    # Mark session idle past timeout and trigger reaper
+                    sought.last_activity = time.monotonic() - 30.0
+                    reaped = await mgr.reap_idle_sessions()
+                    self.assertEqual(reaped, 1)
+                    self.assertTrue(spawned[1][0].terminated)
+                    self.assertFalse(sought.session_dir.exists())
+
+            asyncio.run(_run())
+
+    def test_sprite_queue_caps_at_two_concurrent_and_deduplicates(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            queue = AnimatedSpriteQueue(Path(tmp), max_concurrent=2)
+            active = 0
+            peak = 0
+            started_keys = []
+
+            async def _fake_exec(*cmd, **kwargs):
+                nonlocal active, peak
+                active += 1
+                peak = max(peak, active)
+                out_pattern = Path(cmd[-1])
+                started_keys.append(out_pattern.parent.name)
+                await asyncio.sleep(0.05)
+                (out_pattern.parent / "sheet_001.webp").write_bytes(b"RIFFWEBP")
+                active -= 1
+                return _DummyProc()
+
+            async def _run():
+                with patch("backend.sprite_worker.shutil.which", return_value="ffmpeg"), patch(
+                    "backend.sprite_worker.asyncio.create_subprocess_exec", side_effect=_fake_exec
+                ):
+                    queue.enqueue("key_1", "http://127.0.0.1:11470/a/0")
+                    queue.enqueue("key_1", "http://127.0.0.1:11470/a/0")  # duplicate should be ignored
+                    queue.enqueue("key_2", "http://127.0.0.1:11470/b/0")
+                    queue.enqueue("key_3", "http://127.0.0.1:11470/c/0")
+                    queue.enqueue("key_4", "http://127.0.0.1:11470/d/0")
+                    tasks = list(queue._tasks.values())
+                    await asyncio.gather(*tasks)
+
+            asyncio.run(_run())
+            self.assertLessEqual(peak, 2)
+            self.assertEqual(sorted(started_keys), ["key_1", "key_2", "key_3", "key_4"])
+            self.assertEqual(queue.get_status("key_1")["status"], "ready")
+            self.assertEqual(queue.get_status("key_1")["sheet_count"], 1)
+
+
+class StremioHLSRouteTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        self.settings = Settings(
+            _env_file=None,
+            STORAGE_DIR=str(root / "storage"),
+            HLS_RAM_DIR=str(root / "hls-ram"),
+            SPRITES_DIR=str(root / "sprites"),
+            STREMIO_ADDON_URL="https://addon.example.test",
+            DISABLE_AUTH=True,
+        )
+        self.repo = InMemoryMediaRepository()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_stremio_streams_hls_lifecycle_and_sprite_routes(self):
+        app = create_app(settings=self.settings, db=self.repo, testing=True)
+        infohash = "0123456789abcdef0123456789abcdef01234567"
+
+        class _MockResp:
+            status_code = 200
+
+            def json(self):
+                return {
+                    "streams": [
+                        {
+                            "name": "Torrentio 4K",
+                            "title": "Movie.2025.2160p.DV.HDR.mkv",
+                            "infoHash": infohash,
+                            "fileIdx": 1,
+                        }
+                    ]
+                }
+
+        class _MockClient:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            async def get(self, url, **kwargs):
+                return _MockResp()
+
+        async def _fake_exec(*cmd, **kwargs):
+            out = Path(cmd[-1])
+            out.parent.mkdir(parents=True, exist_ok=True)
+            if out.name == "playlist.m3u8":
+                out.write_text("#EXTM3U\n#EXTINF:5.0,\nseg_0000.m4s\n", encoding="utf-8")
+                (out.parent / "init.mp4").write_bytes(b"INITDATA")
+                (out.parent / "seg_0000.m4s").write_bytes(b"SEGDATA")
+            elif "sheet_%03d.webp" in out.name:
+                (out.parent / "sheet_001.webp").write_bytes(b"RIFF\x00\x00\x00\x00WEBPVP8 ")
+            return _DummyProc()
+
+        with TestClient(app) as client:
+            with patch("backend.routes.stremio.httpx.AsyncClient", _MockClient):
+                st_res = client.get("/api/stremio/streams?type=movie&id=tt0848228")
+                self.assertEqual(st_res.status_code, 200)
+                st_data = st_res.json()
+                self.assertTrue(st_data["addon_configured"])
+                self.assertEqual(st_data["count"], 1)
+                self.assertEqual(st_data["streams"][0]["infohash"], infohash)
+                self.assertEqual(st_data["streams"][0]["file_idx"], 1)
+
+            with patch("backend.hls_manager.shutil.which", return_value="ffmpeg"), patch(
+                "backend.hls_manager.probe_source_duration", return_value=7200.0
+            ), patch("backend.hls_manager.asyncio.create_subprocess_exec", side_effect=_fake_exec), patch(
+                "backend.sprite_worker.shutil.which", return_value="ffmpeg"
+            ), patch("backend.sprite_worker.asyncio.create_subprocess_exec", side_effect=_fake_exec):
+                start_res = client.post("/api/hls/start", json={"infohash": infohash, "file_idx": 1})
+                self.assertEqual(start_res.status_code, 200)
+                body = start_res.json()
+                sid = body["session_id"]
+                self.assertEqual(body["duration_seconds"], 7200.0)
+                self.assertEqual(body["media_key"], f"{infohash}_1")
+
+                m3u8 = client.get(body["playlist_url"])
+                self.assertEqual(m3u8.status_code, 200)
+                self.assertIn("seg_0000.m4s", m3u8.text)
+
+                init_res = client.get(f"/api/hls/{sid}/init.mp4")
+                self.assertEqual(init_res.status_code, 200)
+                self.assertEqual(init_res.content, b"INITDATA")
+
+                seek_res = client.post(f"/api/hls/{sid}/seek?start=600")
+                self.assertEqual(seek_res.status_code, 200)
+                self.assertEqual(seek_res.json()["stream_offset_sec"], 600.0)
+
+                # Sprite status & cached webp sheet
+                status_res = client.get(body["sprite_status_url"])
+                self.assertEqual(status_res.status_code, 200)
+                sheet_res = client.get(f"/api/sprites/{body['media_key']}/sheet_001.webp")
+                self.assertEqual(sheet_res.status_code, 200)
+                self.assertIn("max-age=31536000", sheet_res.headers["cache-control"])
+
+                stop_res = client.delete(f"/api/hls/{sid}")
+                self.assertEqual(stop_res.status_code, 200)
+                self.assertTrue(stop_res.json()["stopped"])
+                self.assertEqual(client.get(body["playlist_url"]).status_code, 404)
+
+    def test_routes_enforce_auth_when_disable_auth_is_false(self):
+        strict_settings = Settings(
+            _env_file=None,
+            STORAGE_DIR=str(Path(self.tmp.name) / "strict"),
+            HLS_RAM_DIR=str(Path(self.tmp.name) / "strict-ram"),
+            SPRITES_DIR=str(Path(self.tmp.name) / "strict-sprites"),
+            DISABLE_AUTH=False,
+        )
+        app = create_app(settings=strict_settings, db=self.repo, testing=True)
+        with TestClient(app) as client:
+            self.assertEqual(client.get("/api/stremio/streams?type=movie&id=tt0848228").status_code, 401)
+            self.assertEqual(client.post("/api/hls/start", json={"infohash": "a" * 40}).status_code, 401)
+            self.assertEqual(client.get("/api/hls/session123/playlist.m3u8").status_code, 401)
+
+    def test_extract_metadata_never_creates_mp4_hover_preview(self):
+        vid_path = self.settings.videos_dir / "vid-no-preview.mp4"
+        vid_path.write_bytes(b"FAKEVIDEO")
+
+        async def _run():
+            await self.repo.create_video(
+                {"video_id": "vid-no-preview", "title": "No Preview Clip", "source": "LOCAL", "local_path": str(vid_path)}
+            )
+            with patch(
+                "backend.routes.media.probe_video",
+                return_value={"duration": 120.0, "width": 1920, "height": 1080, "resolution_tag": "1080p", "audio_tracks": [], "subtitle_tracks": []},
+            ), patch("backend.routes.media.generate_poster", return_value=True), patch(
+                "backend.routes.media.extract_tracks_single_pass", return_value=([], [])
+            ), patch(
+                "backend.routes.media.generate_vtt_sprites",
+                return_value=(False, Path("x"), Path("y")),
+            ):
+                updates = await _extract_and_save_metadata(self.repo, self.settings, "vid-no-preview", vid_path)
+            return updates
+
+        updates = asyncio.run(_run())
+        self.assertNotIn("preview_url", updates)
+        self.assertFalse((self.settings.metadata_dir / "vid-no-preview" / "preview.mp4").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

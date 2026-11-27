@@ -23,7 +23,7 @@ BAD = {'secretpassword', 'expresspassword', 'drive-connector-super-secret-key-20
        'Admin@Drive2026!', 'admin123'}
 CONTAINERS = {'mongodb': 'media_mongodb', 'backend': 'media_backend', 'media-worker': 'media_worker',
               'mongo-express': 'media_mongo_express', 'jdownloader': 'media_jdownloader',
-              'nginx': 'media_nginx'}
+              'gluetun': 'media_gluetun', 'stremio': 'media_stremio', 'nginx': 'media_nginx'}
 PROJECT = 'driveconnector'
 MARGIN_KIB = 102400
 

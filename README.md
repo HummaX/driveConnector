@@ -270,3 +270,30 @@ python scripts/auto_pr.py --title "feat: descriptive title" --auto-merge
 
 The workflow template in `ci/auto-review.yml` can be placed into `.github/workflows/auto-review.yml` for automatic cloud-based Bandit security audits, Flake8 linting, and Vite frontend builds on every GitHub pull request.
 
+---
+
+## 🔒 VPN-Isolated Stremio, RAM-Backed HLS & Animated WebP Sprites
+
+Designed for a **16 vCPU / 32 GB RAM / 400 GB SSD** Linux host without transcoding 4K video or writing live HLS segments to SSD:
+
+### 1. Mount 12 GB RAM Disk (`tmpfs`)
+```bash
+sudo bash scripts/setup-ramdisk.sh
+# Add persistently to /etc/fstab:
+# tmpfs /mnt/hls-ram tmpfs defaults,noatime,size=12G,mode=0775 0 0
+```
+
+### 2. Configure WireGuard VPN & Stremio in `.env`
+Set `VPN_SERVICE_PROVIDER`, `VPN_TYPE=wireguard`, `WIREGUARD_PRIVATE_KEY`, `WIREGUARD_PUBLIC_KEY`, `WIREGUARD_ADDRESSES`, `VPN_ENDPOINT_IP`, `VPN_ENDPOINT_PORT`, and `STREMIO_ADDON_URL` (e.g., Torrentio manifest base URL). Port `11470` is bound strictly to `127.0.0.1:11470:11470` on `gluetun`.
+
+### 3. Verify Compose & Schedule Cache Cleanup (Under 200 GB / 6h Idle)
+```bash
+docker compose config
+# Test VPN egress IP inside Stremio namespace:
+docker exec media_stremio wget -qO- https://api.ipify.org; echo
+
+# Hourly cron job to prune Stremio torrent cache:
+# 0 * * * * /bin/bash /path/to/driveConnector/scripts/cleanup-cache.sh >/dev/null 2>&1
+```
+
+

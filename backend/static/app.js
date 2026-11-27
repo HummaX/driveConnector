@@ -301,6 +301,54 @@ class DriveConnectorAPI {
     const res = await this.request('/api/health/storage-breakdown');
     return this._jsonOrThrow(res, 'Failed to load storage breakdown');
   }
+
+  async getStremioStreams({ type = 'movie', id, addonUrl = '' }) {
+    const clean = { type, id };
+    if (addonUrl) clean.addon_url = addonUrl;
+    const qs = new URLSearchParams(clean).toString();
+    const res = await this.request(`/api/stremio/streams?${qs}`);
+    return this._jsonOrThrow(res, 'Failed to fetch Stremio streams');
+  }
+
+  async startHlsSession(payload) {
+    const res = await this.request('/api/hls/start', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    return this._jsonOrThrow(res, 'Failed to start HLS stream');
+  }
+
+  async seekHlsSession(sessionId, startSec) {
+    const res = await this.request(`/api/hls/${encodeURIComponent(sessionId)}/seek?start=${encodeURIComponent(startSec)}`, {
+      method: 'POST',
+    });
+    return this._jsonOrThrow(res, 'Failed to seek HLS stream');
+  }
+
+  async stopHlsSession(sessionId) {
+    const res = await this.request(`/api/hls/${encodeURIComponent(sessionId)}/stop`, { method: 'POST' });
+    return this._jsonOrThrow(res, 'Failed to stop HLS stream');
+  }
+
+  async enqueueSprites(payload) {
+    const res = await this.request('/api/sprites/enqueue', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    return this._jsonOrThrow(res, 'Failed to enqueue WebP sprites');
+  }
+
+  async getSpriteStatus(mediaKey) {
+    const res = await this.request(`/api/sprites/${encodeURIComponent(mediaKey)}/status`);
+    return this._jsonOrThrow(res, 'Failed to fetch sprite status');
+  }
+
+  getSpriteSheetUrl(mediaKey, sheetNumber) {
+    const padded = String(sheetNumber).padStart(3, '0');
+    return `${this.baseUrl}/api/sprites/${encodeURIComponent(mediaKey)}/sheet_${padded}.webp`;
+  }
 }
 
 window.dcApi = new DriveConnectorAPI();

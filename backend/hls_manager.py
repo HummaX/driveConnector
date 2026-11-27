@@ -1,0 +1,309 @@
+"""RAM-backed 5-second fMP4 HLS session manager with zero video transcoding."""
+
+import asyncio
+from dataclasses import dataclass, field
+import json
+import logging
+from pathlib import Path
+import re
+import shutil
+import time
+from typing import Any, Dict, List, Optional
+import uuid
+
+from fastapi import HTTPException, status
+
+logger = logging.getLogger("driveconnector.hls")
+
+INFOHASH_RE = re.compile(r"^[a-fA-F0-9]{32,40}$")
+SESSION_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{8,64}$")
+HLS_FILE_RE = re.compile(r"^(playlist\.m3u8|init\.mp4|seg_\d{4,6}\.m4s)$")
+
+
+def validate_infohash(infohash: str) -> str:
+    clean = (infohash or "").strip().lower()
+    if not INFOHASH_RE.match(clean):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid torrent infohash format.",
+        )
+    return clean
+
+
+def validate_session_id(session_id: str) -> str:
+    clean = (session_id or "").strip()
+    if not SESSION_ID_RE.match(clean):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid HLS session ID format.",
+        )
+    return clean
+
+
+def validate_hls_filename(filename: str) -> str:
+    clean = (filename or "").strip()
+    if not HLS_FILE_RE.match(clean):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid HLS segment filename.",
+        )
+    return clean
+
+
+def build_hls_ffmpeg_command(
+    source_url: str,
+    session_dir: Path,
+    start_sec: float = 0.0,
+    ffmpeg_bin: Optional[str] = None,
+) -> List[str]:
+    """Build FFmpeg command producing 5-second fMP4 HLS chunks in RAM with -c:v copy."""
+    bin_path = ffmpeg_bin or shutil.which("ffmpeg") or "ffmpeg"
+    offset = max(0.0, float(start_sec or 0.0))
+    return [
+        bin_path,
+        "-y",
+        "-ss", f"{offset:.3f}",
+        "-i", str(source_url),
+        "-map", "0:v:0",
+        "-map", "0:a:0",
+        "-c:v", "copy",
+        "-tag:v", "hvc1",
+        "-c:a", "aac",
+        "-b:a", "192k",
+        "-ac", "2",
+        "-f", "hls",
+        "-hls_time", "5",
+        "-hls_list_size", "12",
+        "-hls_flags", "delete_segments",
+        "-hls_segment_type", "fmp4",
+        "-hls_fmp4_init_filename", "init.mp4",
+        "-hls_segment_filename", str(Path(session_dir) / "seg_%04d.m4s"),
+        str(Path(session_dir) / "playlist.m3u8"),
+    ]
+
+
+async def probe_source_duration(source_url: str) -> float:
+    """Probe full container duration via ffprobe so seeking retains full timeline length."""
+    ffprobe_bin = shutil.which("ffprobe")
+    if not ffprobe_bin:
+        return 0.0
+    cmd = [
+        ffprobe_bin,
+        "-v", "quiet",
+        "-print_format", "json",
+        "-show_format",
+        str(source_url),
+    ]
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *cmd,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+        stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=15)
+        if proc.returncode != 0 or not stdout:
+            return 0.0
+        payload = json.loads(stdout.decode("utf-8", errors="ignore"))
+        return max(0.0, float((payload.get("format") or {}).get("duration") or 0.0))
+    except Exception:
+        return 0.0
+
+
+async def _stop_process(proc: Optional[Any]) -> None:
+    """Terminate an active FFmpeg child process safely."""
+    if proc is None or getattr(proc, "returncode", None) is not None:
+        return
+    try:
+        proc.terminate()
+        await asyncio.wait_for(proc.communicate(), timeout=2.0)
+    except asyncio.TimeoutError:
+        try:
+            proc.kill()
+            await proc.communicate()
+        except Exception:
+            pass
+    except Exception:
+        pass
+
+
+def _wipe_directory_contents(directory: Path) -> None:
+    """Delete all files inside a RAM session directory without deleting the folder itself."""
+    if not directory.exists():
+        return
+    for entry in directory.iterdir():
+        try:
+            if entry.is_dir():
+                shutil.rmtree(entry, ignore_errors=True)
+            else:
+                entry.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+@dataclass
+class HLSSession:
+    session_id: str
+    source_url: str
+    media_key: str
+    session_dir: Path
+    stream_offset_sec: float = 0.0
+    duration_seconds: float = 0.0
+    process: Optional[Any] = None
+    last_activity: float = field(default_factory=time.monotonic)
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+
+
+class HLSSessionManager:
+    """Manage per-playback RAM HLS directories, FFmpeg processes, seeking, and reaping."""
+
+    def __init__(self, hls_ram_dir: Path, idle_timeout_seconds: int = 120):
+        self.hls_ram_dir = Path(hls_ram_dir).resolve()
+        self.hls_ram_dir.mkdir(parents=True, exist_ok=True)
+        self.idle_timeout_seconds = max(10, int(idle_timeout_seconds or 120))
+        self.sessions: Dict[str, HLSSession] = {}
+        self._reaper_task: Optional[asyncio.Task] = None
+
+    async def _spawn_ffmpeg(
+        self,
+        session: HLSSession,
+        start_sec: float,
+        wait_timeout: float = 12.0,
+    ) -> None:
+        cmd = build_hls_ffmpeg_command(session.source_url, session.session_dir, start_sec=start_sec)
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                *cmd,
+                cwd=str(session.session_dir),
+                stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.DEVNULL,
+            )
+            session.process = proc
+        except FileNotFoundError:
+            logger.warning("ffmpeg binary missing; cannot start HLS process")
+            session.process = None
+            return
+
+        playlist_path = session.session_dir / "playlist.m3u8"
+        init_path = session.session_dir / "init.mp4"
+        deadline = time.monotonic() + max(0.2, wait_timeout)
+        while time.monotonic() < deadline:
+            if playlist_path.is_file() and playlist_path.stat().st_size > 0 and init_path.is_file():
+                break
+            if session.process.returncode is not None:
+                break
+            await asyncio.sleep(0.15)
+
+    async def start_session(
+        self,
+        source_url: str,
+        media_key: str,
+        start_sec: float = 0.0,
+        known_duration: float = 0.0,
+        wait_timeout: float = 12.0,
+    ) -> HLSSession:
+        session_id = uuid.uuid4().hex[:20]
+        session_dir = (self.hls_ram_dir / session_id).resolve()
+        session_dir.mkdir(parents=True, exist_ok=True)
+
+        duration = float(known_duration or 0.0)
+        if duration <= 0.0:
+            duration = await probe_source_duration(source_url)
+
+        session = HLSSession(
+            session_id=session_id,
+            source_url=source_url,
+            media_key=media_key,
+            session_dir=session_dir,
+            stream_offset_sec=max(0.0, float(start_sec or 0.0)),
+            duration_seconds=duration,
+        )
+        self.sessions[session_id] = session
+        await self._spawn_ffmpeg(session, session.stream_offset_sec, wait_timeout=wait_timeout)
+        session.last_activity = time.monotonic()
+        return session
+
+    async def seek_session(
+        self,
+        session_id: str,
+        start_sec: float,
+        wait_timeout: float = 12.0,
+    ) -> HLSSession:
+        clean_id = validate_session_id(session_id)
+        session = self.sessions.get(clean_id)
+        if session is None:
+            raise HTTPException(status_code=404, detail="HLS session not found or expired.")
+
+        async with session.lock:
+            await _stop_process(session.process)
+            session.process = None
+            _wipe_directory_contents(session.session_dir)
+            session.stream_offset_sec = max(0.0, float(start_sec or 0.0))
+            await self._spawn_ffmpeg(session, session.stream_offset_sec, wait_timeout=wait_timeout)
+            session.last_activity = time.monotonic()
+        return session
+
+    async def stop_session(self, session_id: str) -> bool:
+        clean_id = validate_session_id(session_id)
+        session = self.sessions.pop(clean_id, None)
+        if session is None:
+            candidate = (self.hls_ram_dir / clean_id).resolve()
+            if candidate.exists() and candidate.parent == self.hls_ram_dir:
+                shutil.rmtree(candidate, ignore_errors=True)
+                return True
+            return False
+
+        async with session.lock:
+            await _stop_process(session.process)
+            session.process = None
+            shutil.rmtree(session.session_dir, ignore_errors=True)
+        return True
+
+    def touch_session(self, session_id: str) -> Optional[HLSSession]:
+        clean_id = validate_session_id(session_id)
+        session = self.sessions.get(clean_id)
+        if session is not None:
+            session.last_activity = time.monotonic()
+        return session
+
+    def get_session(self, session_id: str) -> Optional[HLSSession]:
+        clean_id = validate_session_id(session_id)
+        return self.sessions.get(clean_id)
+
+    async def reap_idle_sessions(self) -> int:
+        now = time.monotonic()
+        expired = [
+            sid
+            for sid, sess in list(self.sessions.items())
+            if (now - sess.last_activity) > self.idle_timeout_seconds
+        ]
+        for sid in expired:
+            await self.stop_session(sid)
+        return len(expired)
+
+    def start_reaper(self, interval_seconds: float = 15.0) -> None:
+        if self._reaper_task is not None and not self._reaper_task.done():
+            return
+
+        async def _loop() -> None:
+            while True:
+                await asyncio.sleep(interval_seconds)
+                try:
+                    await self.reap_idle_sessions()
+                except asyncio.CancelledError:
+                    break
+                except Exception as exc:
+                    logger.warning("HLS reaper iteration warning: %s", exc)
+
+        self._reaper_task = asyncio.create_task(_loop())
+
+    async def shutdown(self) -> None:
+        if self._reaper_task is not None:
+            self._reaper_task.cancel()
+            try:
+                await self._reaper_task
+            except asyncio.CancelledError:
+                pass
+            self._reaper_task = None
+
+        for sid in list(self.sessions.keys()):
+            await self.stop_session(sid)

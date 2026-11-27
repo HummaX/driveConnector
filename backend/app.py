@@ -27,6 +27,7 @@ from backend.database import (
     set_repository,
 )
 import backend.drive_catalog as drive_catalog
+from backend.hls_manager import HLSSessionManager
 from backend.metadata import resolve_metadata_asset
 from backend.providers.base import StorageProvider
 from backend.providers.local import LocalFileSystemProvider
@@ -34,7 +35,9 @@ from backend.routes.auth import router as auth_router
 from backend.routes.health import router as health_router
 from backend.routes.media import recover_interrupted_jobs, router as media_router
 from backend.routes.playlists import router as playlists_router
+from backend.routes.stremio import router as stremio_router
 from backend.routes.sync import router as sync_router
+from backend.sprite_worker import AnimatedSpriteQueue
 
 logger = logging.getLogger("driveconnector")
 
@@ -145,10 +148,19 @@ def create_app(
                         logger.warning("Auto-sync tick skipped: %s", exc)
 
             auto_sync_task = asyncio.create_task(_auto_sync_loop())
+            app.state.hls_manager.start_reaper()
 
         yield
 
         # Shutdown cleanup
+        try:
+            await app.state.hls_manager.shutdown()
+        except Exception:
+            pass
+        try:
+            await app.state.sprite_queue.shutdown()
+        except Exception:
+            pass
         if auto_sync_task is not None:
             auto_sync_task.cancel()
             try:
@@ -182,6 +194,11 @@ def create_app(
     app.state.storage_provider = provider
     app.state.cloud_provider = None
     app.state.transfers = {}
+    app.state.hls_manager = HLSSessionManager(
+        app_settings.hls_ram_dir,
+        idle_timeout_seconds=getattr(app_settings, "HLS_SESSION_IDLE_SECONDS", 120),
+    )
+    app.state.sprite_queue = AnimatedSpriteQueue(app_settings.sprites_dir, max_concurrent=2)
     if drive_client is not None:
         app.state.drive_client = drive_client
 
@@ -201,6 +218,7 @@ def create_app(
     app.include_router(media_router)
     app.include_router(playlists_router)
     app.include_router(sync_router)
+    app.include_router(stremio_router)
 
     # Serve protected metadata assets (posters, hover previews, VTT, sprites)
     @app.api_route("/metadata/{video_id}/{asset_path:path}", methods=["GET", "HEAD"], include_in_schema=False)

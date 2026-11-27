@@ -28,7 +28,6 @@ try:
         extract_subtitle_tracks,
         extract_tracks_single_pass,
         format_resolution_tag,
-        generate_hover_preview,
         generate_poster,
         generate_vtt_sprites,
         is_corrupt_mp4_file,
@@ -58,7 +57,6 @@ except ImportError:
         extract_subtitle_tracks,
         extract_tracks_single_pass,
         format_resolution_tag,
-        generate_hover_preview,
         generate_poster,
         generate_vtt_sprites,
         is_corrupt_mp4_file,
@@ -270,11 +268,6 @@ async def _extract_and_save_metadata(
             "subtitle_tracks": subtitle_tracks,
         })
         await repo.update_video(video_id, updates)
-
-        _set_stage("Generating 4s hover preview", 75.0)
-        preview_path = meta_dir / "preview.mp4"
-        if duration >= 5 and await generate_hover_preview(file_path, preview_path, duration):
-            updates["preview_url"] = f"/metadata/{video_id}/preview.mp4"
 
         if duration > 0:
             _set_stage("Building WebVTT seekbar sprites", 90.0)

@@ -72,9 +72,15 @@ services:
       - RESERVED_RAM_RATIO=${RESERVED_RAM_RATIO:-0.10}
       - CLOUD_PIPELINE_RAM_RATIO=${CLOUD_PIPELINE_RAM_RATIO:-0.90}
       - MAX_CONCURRENT_FFMPEG=${MAX_CONCURRENT_FFMPEG:-4}
+      - HLS_RAM_DIR=${HLS_RAM_DIR:-/mnt/hls-ram}
+      - HLS_SESSION_IDLE_SECONDS=${HLS_SESSION_IDLE_SECONDS:-120}
+      - SPRITES_DIR=${SPRITES_DIR:-/mnt/storage/sprites}
+      - STREMIO_SERVER_URL=${STREMIO_SERVER_URL:-http://gluetun:11470}
+      - STREMIO_ADDON_URL=${STREMIO_ADDON_URL:-}
     volumes:
       # Mount 1TB block storage for media, metadata, and database
       - ${STORAGE_DIR:-/mnt/storage}:${STORAGE_DIR:-/mnt/storage}
+      - ${HLS_RAM_DIR:-/mnt/hls-ram}:${HLS_RAM_DIR:-/mnt/hls-ram}
       - ./backend:/app:ro
       - ./frontend:/frontend:ro
     depends_on:
@@ -82,6 +88,42 @@ services:
         condition: service_healthy
     networks:
       - media_net
+
+  gluetun:
+    image: qmcgaw/gluetun:latest
+    container_name: media_gluetun
+    restart: unless-stopped
+    cap_add:
+      - NET_ADMIN
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    ports:
+      # Bound strictly to localhost; never expose Stremio port 11470 publicly
+      - "127.0.0.1:11470:11470"
+    environment:
+      - VPN_SERVICE_PROVIDER=${VPN_SERVICE_PROVIDER:-custom}
+      - VPN_TYPE=${VPN_TYPE:-wireguard}
+      - WIREGUARD_PRIVATE_KEY=${WIREGUARD_PRIVATE_KEY:-}
+      - WIREGUARD_PUBLIC_KEY=${WIREGUARD_PUBLIC_KEY:-}
+      - WIREGUARD_ADDRESSES=${WIREGUARD_ADDRESSES:-}
+      - VPN_ENDPOINT_IP=${VPN_ENDPOINT_IP:-}
+      - VPN_ENDPOINT_PORT=${VPN_ENDPOINT_PORT:-51820}
+      - FIREWALL_OUTBOUND_SUBNETS=${FIREWALL_OUTBOUND_SUBNETS:-172.16.0.0/12}
+    networks:
+      - media_net
+
+  stremio:
+    image: stremio/server:latest
+    container_name: media_stremio
+    restart: unless-stopped
+    network_mode: "service:gluetun"
+    depends_on:
+      - gluetun
+    environment:
+      - NO_CORS=1
+      - CASTING_DISABLED=1
+    volumes:
+      - ./stremio-cache:/root/.stremio-server
 
   media-worker:
     build: *backend_build

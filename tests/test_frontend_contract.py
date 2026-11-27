@@ -47,7 +47,9 @@ class FrontendContractTests(unittest.TestCase):
             'aria-label="Add direct video URL"',
             'aria-label="Scan local storage"',
             'id="playlist-modal"',
+            'id="stremio-modal"',
             'id="empty-reset-btn"',
+            'hls.js',
         ):
             self.assertIn(token, self.html)
         for token in (
@@ -58,6 +60,9 @@ class FrontendContractTests(unittest.TestCase):
             "function activateCompanionAudio(",
             "function applyVolumeAndMute(",
             "function formatDisplayTitle(",
+            "function computeSpriteFrameCoords(",
+            "function computeHoverWindow(",
+            "function clampTooltipLeft(",
             "addEventListener('progress'",
         ):
             self.assertIn(token, self.ui_js)
@@ -243,6 +248,78 @@ class FrontendContractTests(unittest.TestCase):
         )
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "test_buf.html"
+            path.write_text(page, encoding="utf-8")
+            result = subprocess.run(
+                [
+                    str(browser),
+                    "--headless",
+                    "--disable-gpu",
+                    "--no-first-run",
+                    "--disable-background-networking",
+                    "--host-resolver-rules=MAP * ~NOTFOUND",
+                    "--user-data-dir=" + str(Path(tmp) / "profile"),
+                    "--dump-dom",
+                    path.as_uri(),
+                ],
+                capture_output=True,
+                text=True,
+                timeout=40,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('data-result="PASS"', result.stdout, result.stdout[-2000:])
+
+    def test_sprite_hover_math_and_clamping_in_browser(self):
+        browser = next(
+            (
+                p
+                for p in (
+                    Path(r"C:\Program Files\Google\Chrome\Application\chrome.exe"),
+                    Path(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"),
+                )
+                if p.is_file()
+            ),
+            None,
+        )
+        if not browser:
+            self.skipTest("Chrome or Edge not installed")
+
+        fns = []
+        for name in ("computeSpriteFrameCoords", "computeHoverWindow", "clampTooltipLeft"):
+            m = re.search(rf"function {name}\([^)]*\)\s*\{{.*?\n\}}", self.ui_js, re.DOTALL)
+            self.assertIsNotNone(m, f"{name} missing from ui.js")
+            fns.append(m.group(0))
+
+        script = "\n".join(fns) + """
+          try {
+            if (computeHoverWindow(14.9) !== 10 || computeHoverWindow(15.0) !== 15) {
+              throw Error('window math failed');
+            }
+            const c0 = computeSpriteFrameCoords(0);
+            if (c0.sheetName !== 'sheet_001.webp' || c0.bgX !== 0 || c0.bgY !== 0) {
+              throw Error('c0 failed: ' + JSON.stringify(c0));
+            }
+            const c105 = computeSpriteFrameCoords(105);
+            if (c105.sheetName !== 'sheet_002.webp' || c105.col !== 5 || c105.row !== 0 || c105.bgX !== -800 || c105.bgY !== 0) {
+              throw Error('c105 failed: ' + JSON.stringify(c105));
+            }
+            const c123 = computeSpriteFrameCoords(123);
+            if (c123.col !== 3 || c123.row !== 2 || c123.bgX !== -480 || c123.bgY !== -180) {
+              throw Error('c123 failed: ' + JSON.stringify(c123));
+            }
+            if (clampTooltipLeft(-40, 160, 800, 8) !== 8) throw Error('left clamp failed');
+            if (clampTooltipLeft(750, 160, 800, 8) !== 632) throw Error('right clamp failed');
+            document.body.setAttribute('data-result', 'PASS');
+          } catch (e) {
+            document.body.setAttribute('data-result', 'FAIL ' + e.message);
+          }
+        """
+        page = (
+            '<!doctype html><meta http-equiv="Content-Security-Policy" '
+            'content="default-src \'none\'; script-src \'unsafe-inline\'">'
+            f"<body><script>{script}</script></body>"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "test_sprites.html"
             path.write_text(page, encoding="utf-8")
             result = subprocess.run(
                 [
