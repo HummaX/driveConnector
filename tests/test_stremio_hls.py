@@ -54,7 +54,10 @@ class DockerComposeVpnTests(unittest.TestCase):
             stremio = services["stremio"]
             self.assertEqual(gluetun["image"], "qmcgaw/gluetun:latest")
             self.assertIn("NET_ADMIN", gluetun["cap_add"])
-            self.assertEqual(gluetun["ports"], ["127.0.0.1:11470:11470"])
+            self.assertIn("127.0.0.1:11470:11470", gluetun["ports"])
+            self.assertIn("127.0.0.1:8001:8000", gluetun["ports"])
+            for port_map in gluetun["ports"]:
+                self.assertTrue(str(port_map).startswith("127.0.0.1:"))
             self.assertEqual(stremio["image"], "stremio/server:latest")
             self.assertEqual(stremio["network_mode"], "service:gluetun")
             self.assertNotIn("ports", stremio)
@@ -311,9 +314,79 @@ class StremioHLSRouteTests(unittest.TestCase):
         )
         app = create_app(settings=strict_settings, db=self.repo, testing=True)
         with TestClient(app) as client:
+            self.assertEqual(client.get("/api/vpn/status").status_code, 401)
             self.assertEqual(client.get("/api/stremio/streams?type=movie&id=tt0848228").status_code, 401)
             self.assertEqual(client.post("/api/hls/start", json={"infohash": "a" * 40}).status_code, 401)
             self.assertEqual(client.get("/api/hls/session123/playlist.m3u8").status_code, 401)
+
+    def test_vpn_status_tracks_connected_uptime_ip_and_disconnects(self):
+        class _FakeResp:
+            def __init__(self, status_code, data):
+                self.status_code = status_code
+                self._data = data
+
+            def json(self):
+                return self._data
+
+        state_box = {"running": True, "ip": "198.51.100.42"}
+
+        class _FakeClient:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            async def get(self, url, headers=None):
+                if url.endswith("/v1/vpn/status"):
+                    return _FakeResp(200, {"status": "running" if state_box["running"] else "stopped"})
+                if url.endswith("/v1/publicip/ip"):
+                    return _FakeResp(
+                        200,
+                        {
+                            "public_ip": state_box["ip"],
+                            "country": "Netherlands",
+                            "city": "Amsterdam",
+                            "organization": "ProtonVPN",
+                        },
+                    )
+                return _FakeResp(404, {})
+
+        app = create_app(settings=self.settings, db=self.repo, testing=True)
+        with patch("backend.routes.stremio.httpx.AsyncClient", _FakeClient):
+            with TestClient(app) as client:
+                r1 = client.get("/api/vpn/status?force=true")
+                self.assertEqual(r1.status_code, 200)
+                d1 = r1.json()
+                self.assertTrue(d1["connected"])
+                self.assertEqual(d1["status"], "running")
+                self.assertEqual(d1["ip"], "198.51.100.42")
+                self.assertEqual(d1["country"], "Netherlands")
+                self.assertGreaterEqual(d1["connected_seconds"], 0)
+                first_since = d1["connected_since"]
+                self.assertIsNotNone(first_since)
+
+                # Changing public VPN IP resets connected_since
+                state_box["ip"] = "203.0.113.77"
+                r2 = client.get("/api/vpn/status?force=true")
+                self.assertEqual(r2.status_code, 200)
+                d2 = r2.json()
+                self.assertTrue(d2["connected"])
+                self.assertEqual(d2["ip"], "203.0.113.77")
+                self.assertNotEqual(d2["connected_since"], first_since)
+
+                # Stopped / disconnected clears IP and resets connected_seconds to 0
+                state_box["running"] = False
+                r3 = client.get("/api/vpn/status?force=true")
+                self.assertEqual(r3.status_code, 200)
+                d3 = r3.json()
+                self.assertFalse(d3["connected"])
+                self.assertEqual(d3["status"], "disconnected")
+                self.assertIsNone(d3["ip"])
+                self.assertEqual(d3["connected_seconds"], 0)
 
     def test_extract_metadata_never_creates_mp4_hover_preview(self):
         vid_path = self.settings.videos_dir / "vid-no-preview.mp4"

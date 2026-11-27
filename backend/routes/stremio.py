@@ -1,7 +1,9 @@
 """Stremio addon discovery, RAM-backed HLS session control, and WebP sprite routes."""
 
 import asyncio
+from datetime import datetime, timezone
 from pathlib import Path
+import time
 from typing import Any, Dict, List, Optional
 from urllib.parse import quote, urlparse
 
@@ -349,3 +351,151 @@ async def get_animated_sprite_sheet(
         media_type="image/webp",
         headers={"Cache-Control": "public, max-age=31536000, immutable"},
     )
+
+
+class VPNStatusTracker:
+    """Poll Gluetun HTTP control server and track live VPN uptime & egress IP."""
+
+    def __init__(self, cache_ttl_seconds: float = 3.0):
+        self.cache_ttl_seconds = cache_ttl_seconds
+        self._lock = asyncio.Lock()
+        self._connected_since_mono: Optional[float] = None
+        self._connected_since_iso: Optional[str] = None
+        self._last_ip: Optional[str] = None
+        self._last_checked_mono: float = 0.0
+        self._last_payload: Optional[Dict[str, Any]] = None
+
+    def _reset_uptime(self) -> None:
+        self._connected_since_mono = None
+        self._connected_since_iso = None
+        self._last_ip = None
+
+    def _build_snapshot(self, base: Dict[str, Any]) -> Dict[str, Any]:
+        payload = dict(base)
+        if payload.get("connected") and self._connected_since_mono is not None:
+            payload["connected_seconds"] = int(max(0.0, time.monotonic() - self._connected_since_mono))
+            payload["connected_since"] = self._connected_since_iso
+        else:
+            payload["connected_seconds"] = 0
+            payload["connected_since"] = None
+        return payload
+
+    async def get_status(
+        self,
+        control_url: str,
+        api_key: str = "",
+        force: bool = False,
+    ) -> Dict[str, Any]:
+        now = time.monotonic()
+        if (
+            not force
+            and self._last_payload is not None
+            and (now - self._last_checked_mono) < self.cache_ttl_seconds
+        ):
+            return self._build_snapshot(self._last_payload)
+
+        async with self._lock:
+            now = time.monotonic()
+            if (
+                not force
+                and self._last_payload is not None
+                and (now - self._last_checked_mono) < self.cache_ttl_seconds
+            ):
+                return self._build_snapshot(self._last_payload)
+
+            base_url = (control_url or "").strip().rstrip("/")
+            if not base_url:
+                self._reset_uptime()
+                self._last_payload = {
+                    "connected": False,
+                    "status": "disconnected",
+                    "ip": None,
+                    "country": None,
+                    "city": None,
+                    "region": None,
+                    "organization": None,
+                    "error": "GLUETUN_CONTROL_URL not configured",
+                }
+                self._last_checked_mono = time.monotonic()
+                return self._build_snapshot(self._last_payload)
+
+            headers: Dict[str, str] = {"Accept": "application/json"}
+            if api_key:
+                headers["X-API-Key"] = api_key
+
+            status_str = "disconnected"
+            connected = False
+            ip_data: Dict[str, Any] = {}
+            err_msg: Optional[str] = None
+
+            try:
+                async with httpx.AsyncClient(timeout=3.0, follow_redirects=True) as client:
+                    vpn_resp = await client.get(f"{base_url}/v1/vpn/status", headers=headers)
+                    if vpn_resp.status_code == 404:
+                        vpn_resp = await client.get(f"{base_url}/v1/openvpn/status", headers=headers)
+                    if vpn_resp.status_code == 200:
+                        vpn_json = vpn_resp.json()
+                        raw_state = str(vpn_json.get("status") or "").strip().lower()
+                        status_str = raw_state or "stopped"
+                        connected = raw_state == "running"
+                    else:
+                        err_msg = f"Gluetun HTTP {vpn_resp.status_code}"
+
+                    if connected:
+                        try:
+                            ip_resp = await client.get(f"{base_url}/v1/publicip/ip", headers=headers)
+                            if ip_resp.status_code == 200:
+                                ip_data = ip_resp.json() or {}
+                        except Exception:
+                            ip_data = {}
+            except Exception as exc:
+                err_msg = str(exc) or "Gluetun control server unreachable"
+
+            ip_addr = str(ip_data.get("public_ip") or ip_data.get("ip") or "").strip() or None
+
+            if connected:
+                if self._connected_since_mono is None or (ip_addr and self._last_ip and ip_addr != self._last_ip):
+                    self._connected_since_mono = time.monotonic()
+                    self._connected_since_iso = datetime.now(timezone.utc).isoformat()
+                if ip_addr:
+                    self._last_ip = ip_addr
+                display_status = "running"
+            else:
+                self._reset_uptime()
+                display_status = "disconnected" if status_str in ("", "stopped") else status_str
+                ip_addr = None
+
+            self._last_payload = {
+                "connected": connected,
+                "status": display_status,
+                "ip": ip_addr,
+                "country": ip_data.get("country") if connected else None,
+                "city": ip_data.get("city") if connected else None,
+                "region": ip_data.get("region") if connected else None,
+                "organization": ip_data.get("organization") if connected else None,
+                "error": None if connected else err_msg,
+            }
+            self._last_checked_mono = time.monotonic()
+            return self._build_snapshot(self._last_payload)
+
+
+def _get_vpn_tracker(request: Request) -> VPNStatusTracker:
+    tracker = getattr(request.app.state, "vpn_tracker", None)
+    if tracker is None:
+        tracker = VPNStatusTracker()
+        request.app.state.vpn_tracker = tracker
+    return tracker
+
+
+@router.get("/api/vpn/status")
+async def get_vpn_status(
+    request: Request,
+    force: bool = Query(False),
+    _user: Dict[str, Any] = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Return Gluetun VPN connection status, live connection duration, and egress IP."""
+    app_settings = _get_settings(request)
+    control_url = getattr(app_settings, "GLUETUN_CONTROL_URL", "http://127.0.0.1:8001")
+    api_key = getattr(app_settings, "GLUETUN_API_KEY", "") or ""
+    tracker = _get_vpn_tracker(request)
+    return await tracker.get_status(control_url, api_key=api_key, force=force)

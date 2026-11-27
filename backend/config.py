@@ -78,6 +78,8 @@ class Settings(BaseSettings):
     # VPN-Isolated Stremio, RAM-Backed HLS & Animated WebP Sprites
     STREMIO_SERVER_URL: str = "http://127.0.0.1:11470"
     STREMIO_ADDON_URL: str = ""
+    GLUETUN_CONTROL_URL: str = "http://127.0.0.1:8001"
+    GLUETUN_API_KEY: str = ""
     HLS_RAM_DIR: str = "/mnt/hls-ram"
     HLS_SESSION_IDLE_SECONDS: int = 120
     SPRITES_DIR: str = ""

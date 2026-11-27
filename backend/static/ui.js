@@ -48,6 +48,17 @@ const state = {
   upNextTarget: null,
   upNextCancelled: false,
   statsTimer: null,
+  vpn: {
+    connected: false,
+    status: 'checking',
+    ip: null,
+    country: null,
+    city: null,
+    organization: null,
+    baseConnectedSeconds: 0,
+    syncedAtMs: 0,
+    error: null,
+  },
 };
 
 function escapeHtml(str) {
@@ -144,6 +155,100 @@ async function refreshHealth() {
     document.getElementById('health-status-text').textContent = 'Offline';
     document.getElementById('health-dot').className = 'w-2 h-2 rounded-full bg-rose-400';
   }
+}
+
+function formatVpnDuration(totalSeconds) {
+  const sec = Math.max(0, Math.floor(Number(totalSeconds || 0)));
+  const days = Math.floor(sec / 86400);
+  const hrs = Math.floor((sec % 86400) / 3600);
+  const mins = Math.floor((sec % 3600) / 60);
+  const rem = sec % 60;
+  const hhmmss = `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+  return days > 0 ? `${days}d ${hhmmss}` : hhmmss;
+}
+
+function getLiveVpnSeconds() {
+  if (!state.vpn.connected || !state.vpn.syncedAtMs) return 0;
+  const elapsed = Math.max(0, Math.floor((Date.now() - state.vpn.syncedAtMs) / 1000));
+  return Math.max(0, Number(state.vpn.baseConnectedSeconds || 0) + elapsed);
+}
+
+function renderVpnUi() {
+  const dotEl = document.getElementById('vpn-status-dot');
+  const labelEl = document.getElementById('vpn-status-label');
+  const ipEl = document.getElementById('vpn-ip-text');
+  const timeEl = document.getElementById('vpn-time-text');
+  const modalDot = document.getElementById('stremio-vpn-dot');
+  const modalState = document.getElementById('stremio-vpn-state');
+  const modalIp = document.getElementById('stremio-vpn-ip');
+  const modalTime = document.getElementById('stremio-vpn-time');
+  if (!dotEl || !labelEl) return;
+
+  if (state.vpn.status === 'checking') {
+    dotEl.className = 'w-2 h-2 rounded-full bg-amber-400 animate-pulse';
+    labelEl.textContent = 'VPN: Checking...';
+    if (ipEl) ipEl.textContent = '--';
+    if (timeEl) timeEl.textContent = '--';
+    if (modalDot) modalDot.className = 'w-2.5 h-2.5 rounded-full bg-amber-400 animate-pulse shrink-0';
+    if (modalState) modalState.textContent = 'VPN: Checking...';
+    if (modalIp) modalIp.textContent = 'IP: --';
+    if (modalTime) modalTime.textContent = 'Time: --';
+    return;
+  }
+
+  if (state.vpn.connected) {
+    const dur = formatVpnDuration(getLiveVpnSeconds());
+    const ipText = state.vpn.ip || 'IP Hidden';
+    const geo = [state.vpn.city, state.vpn.country, state.vpn.organization].filter(Boolean).join(', ');
+    dotEl.className = 'w-2 h-2 rounded-full bg-emerald-400';
+    labelEl.textContent = 'VPN: Connected';
+    if (ipEl) ipEl.textContent = ipText;
+    if (timeEl) timeEl.textContent = dur;
+    if (modalDot) modalDot.className = 'w-2.5 h-2.5 rounded-full bg-emerald-400 shrink-0';
+    if (modalState) modalState.textContent = 'VPN: Connected';
+    if (modalIp) modalIp.textContent = geo ? `IP: ${ipText} (${geo})` : `IP: ${ipText}`;
+    if (modalTime) modalTime.textContent = `Connected: ${dur}`;
+    return;
+  }
+
+  dotEl.className = 'w-2 h-2 rounded-full bg-rose-400';
+  labelEl.textContent = 'VPN: Disconnected';
+  if (ipEl) ipEl.textContent = 'No IP';
+  if (timeEl) timeEl.textContent = '--';
+  if (modalDot) modalDot.className = 'w-2.5 h-2.5 rounded-full bg-rose-400 shrink-0';
+  if (modalState) modalState.textContent = 'VPN: Disconnected';
+  if (modalIp) modalIp.textContent = state.vpn.error ? `Offline (${state.vpn.error})` : 'IP: Not connected';
+  if (modalTime) modalTime.textContent = 'Not connected';
+}
+
+async function refreshVpnStatus(force = false) {
+  try {
+    const v = await window.dcApi.getVpnStatus(force);
+    state.vpn = {
+      connected: Boolean(v.connected),
+      status: v.connected ? 'connected' : (v.status || 'disconnected'),
+      ip: v.ip || null,
+      country: v.country || null,
+      city: v.city || null,
+      organization: v.organization || null,
+      baseConnectedSeconds: Number(v.connected_seconds || 0),
+      syncedAtMs: Date.now(),
+      error: v.error || null,
+    };
+  } catch (err) {
+    state.vpn = {
+      connected: false,
+      status: 'disconnected',
+      ip: null,
+      country: null,
+      city: null,
+      organization: null,
+      baseConnectedSeconds: 0,
+      syncedAtMs: 0,
+      error: err?.message || 'Status error',
+    };
+  }
+  renderVpnUi();
 }
 
 async function openStorageModal() {
@@ -1483,6 +1588,7 @@ function openPlaylistModal(videoIds = []) {
 function openStremioModal() {
   document.getElementById('stremio-modal').classList.remove('hidden');
   refreshIcons();
+  refreshVpnStatus(true);
 }
 
 function renderStremioStreams(data) {
@@ -1642,10 +1748,13 @@ document.addEventListener('DOMContentLoaded', () => {
   updateViewButtons();
   refreshIcons();
   refreshHealth();
+  refreshVpnStatus();
   loadPlaylists();
   loadLibrary();
   pollTransfers();
   setInterval(refreshHealth, 8000);
+  setInterval(() => refreshVpnStatus(false), 10000);
+  setInterval(renderVpnUi, 1000);
 
   document.getElementById('theme-select').addEventListener('change', (e) => applyTheme(e.target.value));
 
@@ -1768,6 +1877,8 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('next-page-btn').addEventListener('click', () => { if (state.page < state.totalPages) { state.page++; loadLibrary(); } });
   document.getElementById('open-sync-btn').addEventListener('click', openSyncModal);
   document.getElementById('open-stremio-btn').addEventListener('click', openStremioModal);
+  document.getElementById('vpn-status-pill').addEventListener('click', openStremioModal);
+  document.getElementById('vpn-refresh-btn').addEventListener('click', () => refreshVpnStatus(true));
   document.getElementById('stremio-close-btn').addEventListener('click', () => document.getElementById('stremio-modal').classList.add('hidden'));
   document.getElementById('stremio-form').addEventListener('submit', async (e) => {
     e.preventDefault();

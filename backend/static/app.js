@@ -349,6 +349,12 @@ class DriveConnectorAPI {
     const padded = String(sheetNumber).padStart(3, '0');
     return `${this.baseUrl}/api/sprites/${encodeURIComponent(mediaKey)}/sheet_${padded}.webp`;
   }
+
+  async getVpnStatus(force = false) {
+    const url = force ? '/api/vpn/status?force=true' : '/api/vpn/status';
+    const res = await this.request(url);
+    return this._jsonOrThrow(res, 'Failed to fetch VPN status');
+  }
 }
 
 window.dcApi = new DriveConnectorAPI();
