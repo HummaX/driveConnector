@@ -1768,6 +1768,7 @@ async function resetActiveStreamState(stopRemote = true) {
   state.preloadedSheets = new Set();
   if (stopRemote && prevSid) {
     try { await window.dcApi.stopHlsSession(prevSid); } catch (_) {}
+    pollTransfers();
   }
 }
 
@@ -1811,6 +1812,8 @@ async function openHlsPlayer({ infohash, fileIdx = 0, videoId = null, title = nu
   applyVolumeAndMute();
   populateTrackSelectors(state.activeVideo);
   document.getElementById('player-modal').classList.remove('hidden');
+  document.getElementById('stremio-modal').classList.add('hidden');
+  if (infohash) openTransfersDrawer();
   refreshIcons();
 
   try {
@@ -1821,6 +1824,7 @@ async function openHlsPlayer({ infohash, fileIdx = 0, videoId = null, title = nu
       start_sec: Number(startSec || 0),
       title: label,
     });
+    pollTransfers();
     state.hlsSessionId = res.session_id;
     state.streamOffsetSec = Number(res.stream_offset_sec || 0);
     state.fullDurationSec = Number(res.duration_seconds || 0);
@@ -1837,9 +1841,9 @@ async function openHlsPlayer({ infohash, fileIdx = 0, videoId = null, title = nu
     startSpritePolling(res.media_key);
     clearInterval(state.statsTimer);
     state.statsTimer = setInterval(updateStatsNerds, 1000);
-    document.getElementById('stremio-modal').classList.add('hidden');
   } catch (err) {
     setBufferingOverlay(false);
+    pollTransfers();
     showToast(err.message || 'Failed to start HLS playback', 'error');
   }
 }

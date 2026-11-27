@@ -922,6 +922,87 @@ class StremioHLSRouteTests(unittest.TestCase):
                 self.assertIn("https://torrentio.strem.fun/stream/movie/tt1375666.json", requested[0])
                 self.assertIn("https://torrentsdb.com/stream/movie/tt1375666.json", requested[1])
 
+    def test_stremio_hls_reports_live_download_progress_in_active_transfers(self):
+        infohash = "d" * 40
+        cfg = Settings(
+            _env_file=None,
+            STORAGE_DIR=str(Path(self.tmp.name) / "tr_storage"),
+            HLS_RAM_DIR=str(Path(self.tmp.name) / "tr_ram"),
+            SPRITES_DIR=str(Path(self.tmp.name) / "tr_sprites"),
+            STREMIO_SERVER_URL="http://127.0.0.1:11470",
+            REQUIRE_VPN_FOR_STREMIO=False,
+            DISABLE_AUTH=True,
+        )
+
+        class _StatsResp:
+            status_code = 200
+
+            def json(self):
+                return {
+                    "downloaded": 500 * 1024 * 1024,
+                    "streamLen": 2000 * 1024 * 1024,
+                    "downloadSpeed": 10 * 1024 * 1024,
+                    "peers": 14,
+                }
+
+        class _StatsClient:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            async def get(self, url, headers=None):
+                return _StatsResp()
+
+        async def _fake_exec(*cmd, **kwargs):
+            out = Path(cmd[-1])
+            out.parent.mkdir(parents=True, exist_ok=True)
+            if out.name == "playlist.m3u8":
+                out.write_text("#EXTM3U\n#EXTINF:5.0,\nseg_0000.m4s\n", encoding="utf-8")
+                (out.parent / "init.mp4").write_bytes(b"INITDATA")
+                (out.parent / "seg_0000.m4s").write_bytes(b"SEGDATA")
+            return _DummyProc()
+
+        app = create_app(settings=cfg, db=self.repo, testing=True)
+        with patch("backend.hls_manager.shutil.which", return_value="ffmpeg"), patch(
+            "backend.hls_manager.probe_source_duration", return_value=3600.0
+        ), patch("backend.hls_manager.asyncio.create_subprocess_exec", side_effect=_fake_exec), patch(
+            "backend.sprite_worker.shutil.which", return_value="ffmpeg"
+        ), patch("backend.sprite_worker.asyncio.create_subprocess_exec", side_effect=_fake_exec), patch(
+            "backend.routes.stremio.httpx.AsyncClient", _StatsClient
+        ):
+            with TestClient(app) as client:
+                start_res = client.post(
+                    "/api/hls/start",
+                    json={"infohash": infohash, "file_idx": 1, "title": "Inception (4K)"},
+                )
+                self.assertEqual(start_res.status_code, 200)
+                sid = start_res.json()["session_id"]
+
+                tr_res = client.get("/api/media/transfers/active")
+                self.assertEqual(tr_res.status_code, 200)
+                transfers = tr_res.json()["transfers"]
+                self.assertEqual(len(transfers), 1)
+                entry = transfers[0]
+                self.assertEqual(entry["source"], "STREMIO_VPN")
+                self.assertEqual(entry["title"], "Inception (4K)")
+                self.assertEqual(entry["downloaded_bytes"], 500 * 1024 * 1024)
+                self.assertEqual(entry["total_bytes"], 2000 * 1024 * 1024)
+                self.assertEqual(entry["speed_mbs"], 10.0)
+                self.assertEqual(entry["percentage"], 25.0)
+                self.assertEqual(entry["peers"], 14)
+                self.assertEqual(entry["stage"], "Downloading via VPN (14 peers)")
+
+                stop_res = client.post(f"/api/hls/{sid}/stop")
+                self.assertEqual(stop_res.status_code, 200)
+                after = client.get("/api/media/transfers/active").json()["transfers"][0]
+                self.assertEqual(after["status"], "STOPPED")
+                self.assertEqual(after["speed_mbs"], 0.0)
+
     def test_ninety_ten_resource_allocation_and_ssd_reserve_guard(self):
         cfg = Settings(
             _env_file=None,

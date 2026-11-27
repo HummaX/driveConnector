@@ -707,7 +707,15 @@ async def ingest_external_url(
 
 @router.get("/transfers/active", dependencies=[Depends(get_current_user)])
 async def get_active_transfers(request: Request) -> Dict[str, Any]:
-    """Return active and recent media ingestion/download transfers."""
+    """Return active and recent media ingestion, URL, and Stremio torrent transfers."""
+    try:
+        from backend.routes.stremio import refresh_stremio_transfers
+    except ImportError:
+        from routes.stremio import refresh_stremio_transfers
+    try:
+        await refresh_stremio_transfers(request)
+    except Exception:
+        pass
     transfers = _get_transfers(request)
     return {"transfers": list(transfers.values())}
 

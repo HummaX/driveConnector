@@ -448,6 +448,110 @@ async def get_stremio_meta(
     }
 
 
+def _get_transfers(request: Request) -> Dict[str, Dict[str, Any]]:
+    transfers = getattr(request.app.state, "transfers", None)
+    if transfers is None:
+        transfers = {}
+        request.app.state.transfers = transfers
+    return transfers
+
+
+def parse_stremio_stats(stats: Dict[str, Any]) -> Dict[str, Any]:
+    """Normalize stremio/server stats.json payload into Active Transfers telemetry."""
+    downloaded = int(stats.get("downloaded") or stats.get("streamDownloaded") or 0)
+    total = int(stats.get("streamLen") or stats.get("length") or stats.get("totalBytes") or 0)
+    speed_bps = float(stats.get("downloadSpeed") or 0.0)
+    speed_mbs = round(speed_bps / (1024 * 1024), 2) if speed_bps > 0 else 0.0
+    eta_sec = int((total - downloaded) / speed_bps) if speed_bps > 0 and total > downloaded else 0
+
+    raw_pct = stats.get("streamProgress")
+    if raw_pct is None:
+        raw_pct = stats.get("progress")
+    if raw_pct is not None:
+        try:
+            pct = float(raw_pct)
+            if 0.0 < pct <= 1.0 and total > 0 and (downloaded / total) > 0.02:
+                pct *= 100.0
+        except (TypeError, ValueError):
+            pct = (downloaded / total) * 100.0 if total > 0 else 0.0
+    else:
+        pct = (downloaded / total) * 100.0 if total > 0 else 0.0
+    pct = round(max(0.0, min(100.0, pct)), 1)
+
+    peers_val = stats.get("peers")
+    if isinstance(peers_val, (list, dict)):
+        peers = len(peers_val)
+    elif peers_val is not None:
+        peers = int(peers_val)
+    else:
+        peers = int(stats.get("unchoked") or stats.get("swarmConnections") or stats.get("seeders") or 0)
+
+    return {
+        "downloaded_bytes": max(0, downloaded),
+        "total_bytes": max(0, total),
+        "speed_bytes_sec": int(max(0.0, speed_bps)),
+        "speed_mbs": speed_mbs,
+        "eta_seconds": max(0, eta_sec),
+        "percentage": pct,
+        "peers": max(0, peers),
+    }
+
+
+async def refresh_stremio_transfers(request: Request) -> None:
+    """Poll stremio/server stats.json for active STREMIO_VPN transfers."""
+    transfers = _get_transfers(request)
+    active = [
+        (key, entry)
+        for key, entry in list(transfers.items())
+        if entry.get("source") == "STREMIO_VPN"
+        and entry.get("status") in {"DOWNLOADING", "PROCESSING"}
+        and entry.get("infohash")
+    ]
+    if not active:
+        return
+
+    app_settings = _get_settings(request)
+    base = app_settings.STREMIO_SERVER_URL.rstrip("/")
+    async with httpx.AsyncClient(timeout=1.5, follow_redirects=True) as client:
+        for _, entry in active:
+            ih = entry["infohash"]
+            f_idx = int(entry.get("file_idx") or 0)
+            stats_payload: Optional[Dict[str, Any]] = None
+            for url in (f"{base}/{ih}/{f_idx}/stats.json", f"{base}/stats.json"):
+                try:
+                    resp = await client.get(url, headers={"Accept": "application/json"})
+                    if resp.status_code == 200:
+                        data = resp.json()
+                        if isinstance(data, dict) and any(
+                            k in data for k in ("downloaded", "streamLen", "downloadSpeed", "streamProgress", "peers")
+                        ):
+                            stats_payload = data
+                            break
+                except Exception:
+                    continue
+
+            if not stats_payload:
+                continue
+
+            parsed = parse_stremio_stats(stats_payload)
+            entry.update(parsed)
+            entry["updated_at"] = datetime.now(timezone.utc).isoformat()
+            if parsed["percentage"] >= 99.9 and parsed["total_bytes"] > 0:
+                entry["status"] = "LOCAL_READY"
+                entry["stage"] = "Buffered in Stremio cache"
+                entry["speed_bytes_sec"] = 0
+                entry["speed_mbs"] = 0.0
+                entry["eta_seconds"] = 0
+            elif parsed["peers"] > 0 or parsed["downloaded_bytes"] > 0:
+                entry["stage"] = (
+                    f"Downloading via VPN ({parsed['peers']} peers)"
+                    if parsed["peers"] > 0
+                    else "Downloading via VPN torrent"
+                )
+            else:
+                entry["stage"] = "Connecting to VPN torrent peers..."
+
+
 @router.post("/api/hls/start")
 async def start_hls_stream(
     payload: HLSStartRequest,
@@ -463,12 +567,56 @@ async def start_hls_stream(
     mgr = _get_hls_manager(request)
     sprite_queue = _get_sprite_queue(request)
 
-    session = await mgr.start_session(
-        source_url=source_url,
-        media_key=media_key,
-        start_sec=max(0.0, payload.start_sec),
-        known_duration=known_duration,
-    )
+    transfers = _get_transfers(request)
+    transfer_key = f"stremio:{media_key}" if payload.infohash else None
+    if transfer_key and payload.infohash:
+        clean_hash = validate_infohash(payload.infohash)
+        transfers[transfer_key] = {
+            "video_id": transfer_key,
+            "title": (payload.title or f"Stremio · {media_key}").strip(),
+            "source": "STREMIO_VPN",
+            "infohash": clean_hash,
+            "file_idx": int(payload.file_idx or 0),
+            "status": "DOWNLOADING",
+            "stage": "Connecting to VPN torrent peers...",
+            "downloaded_bytes": 0,
+            "total_bytes": 0,
+            "speed_bytes_sec": 0,
+            "speed_mbs": 0.0,
+            "eta_seconds": 0,
+            "percentage": 0.0,
+            "peers": 0,
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }
+
+    try:
+        session = await mgr.start_session(
+            source_url=source_url,
+            media_key=media_key,
+            start_sec=max(0.0, payload.start_sec),
+            known_duration=known_duration,
+        )
+    except Exception as exc:
+        if transfer_key and transfer_key in transfers:
+            transfers[transfer_key].update({
+                "status": "FAILED",
+                "stage": "Stream startup failed",
+                "speed_bytes_sec": 0,
+                "speed_mbs": 0.0,
+                "eta_seconds": 0,
+                "error": str(exc),
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            })
+        raise
+
+    if transfer_key and transfer_key in transfers:
+        transfers[transfer_key]["session_id"] = session.session_id
+        transfers[transfer_key]["stage"] = "Streaming & buffering via VPN"
+        try:
+            await refresh_stremio_transfers(request)
+        except Exception:
+            pass
+
     sprite_queue.enqueue(media_key, source_url)
 
     return {
@@ -511,9 +659,22 @@ async def stop_hls_stream(
     _user: Dict[str, Any] = Depends(get_current_user),
 ) -> Dict[str, Any]:
     """Stop an active HLS FFmpeg process and delete its RAM segment folder."""
+    clean_sid = validate_session_id(session_id)
     mgr = _get_hls_manager(request)
-    stopped = await mgr.stop_session(session_id)
-    return {"stopped": stopped, "session_id": validate_session_id(session_id)}
+    stopped = await mgr.stop_session(clean_sid)
+    transfers = _get_transfers(request)
+    for entry in transfers.values():
+        if entry.get("source") == "STREMIO_VPN" and entry.get("session_id") == clean_sid:
+            pct = float(entry.get("percentage") or 0.0)
+            entry.update({
+                "status": "LOCAL_READY" if pct >= 99.9 else "STOPPED",
+                "stage": "Buffered in Stremio cache" if pct >= 99.9 else "Playback stopped",
+                "speed_bytes_sec": 0,
+                "speed_mbs": 0.0,
+                "eta_seconds": 0,
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            })
+    return {"stopped": stopped, "session_id": clean_sid}
 
 
 @router.get("/api/hls/{session_id}/playlist.m3u8")
