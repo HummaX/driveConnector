@@ -151,6 +151,7 @@ $SUDO chown -R 10001:10001 "${REPO_ROOT}/gluetun" "${STORAGE_DIR}" "${HLS_RAM_DI
 # 4. Build & start the full Docker Compose stack
 echo "[4/5] Building and starting containers..."
 $SUDO docker compose up -d --build
+$SUDO docker compose restart nginx >/dev/null 2>&1 || true
 
 # 5. Print URL and quick instructions
 HOST_IP="$(hostname -I 2>/dev/null | awk '{print $1}' || echo '127.0.0.1')"

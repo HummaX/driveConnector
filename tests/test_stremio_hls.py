@@ -89,6 +89,10 @@ class DockerComposeVpnTests(unittest.TestCase):
         compose_text = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
         self.assertIn("./backend:/app/backend:ro", compose_text)
         self.assertNotIn("./backend:/app:ro", compose_text)
+        nginx_text = (ROOT / "nginx" / "nginx.conf").read_text(encoding="utf-8")
+        self.assertIn("resolver 127.0.0.11", nginx_text)
+        self.assertIn("set $backend_upstream http://backend:8000;", nginx_text)
+        self.assertNotIn("upstream backend_nodes", nginx_text)
 
 
 class HLSAndSpriteUnitTests(unittest.TestCase):
