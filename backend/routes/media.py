@@ -120,6 +120,23 @@ def _get_transfers(request: Request) -> Dict[str, Dict[str, Any]]:
     return transfers
 
 
+def _ensure_ssd_reserve_available(app_settings: Any, incoming_bytes: int = 0) -> None:
+    """Reject new downloads/uploads that would breach the 10% free SSD reserve."""
+    storage_path = app_settings.storage_dir
+    if not storage_path.exists():
+        return
+    try:
+        usage = shutil.disk_usage(storage_path)
+    except OSError:
+        return
+    reserve_bytes = app_settings.effective_min_free_disk_bytes(storage_path)
+    if (usage.free - max(0, int(incoming_bytes or 0))) < reserve_bytes:
+        raise HTTPException(
+            status_code=status.HTTP_507_INSUFFICIENT_STORAGE,
+            detail="SSD storage limit reached: preserving 10% free disk capacity for system stability.",
+        )
+
+
 async def _get_cloud_provider(request: Request):
     """Resolve active cloud StorageProvider (preserving test mocks when injected)."""
     injected = getattr(request.app.state, "storage_provider", None)
@@ -536,6 +553,7 @@ async def ingest_external_url(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
     app_settings = _get_settings(request)
+    _ensure_ssd_reserve_available(app_settings)
     repo = getattr(request.app.state, "repository", None) or get_repository()
     transfers = _get_transfers(request)
 
@@ -702,6 +720,8 @@ async def upload_local_media(
 ) -> Dict[str, Any]:
     """Upload a video file directly from browser drag-and-drop into local storage."""
     app_settings = _get_settings(request)
+    content_len = int(request.headers.get("content-length") or 0)
+    _ensure_ssd_reserve_available(app_settings, incoming_bytes=content_len)
     repo = getattr(request.app.state, "repository", None) or get_repository()
     transfers = _get_transfers(request)
 
@@ -1005,6 +1025,7 @@ async def download_cloud_media_to_local(
     video = await repo.get_by_id(clean_id)
     if not video:
         raise HTTPException(status_code=404, detail=f"Video '{clean_id}' not found.")
+    _ensure_ssd_reserve_available(app_settings, incoming_bytes=int(video.get("file_size_bytes") or 0))
 
     drive_file_id = video.get("drive_file_id")
     if not drive_file_id:

@@ -40,13 +40,14 @@ def build_sprite_ffmpeg_command(
     source_url: str,
     sprite_dir: Path,
     ffmpeg_bin: Optional[str] = None,
+    threads: int = 4,
 ) -> List[str]:
     """Build low-priority 1fps 10x10 160x90 animated WebP sprite command."""
     bin_path = ffmpeg_bin or shutil.which("ffmpeg") or "ffmpeg"
     args = [
         bin_path,
         "-y",
-        "-threads", "4",
+        "-threads", str(max(1, int(threads or 4))),
         "-skip_frame", "noref",
         "-i", str(source_url),
         "-vf", "fps=1,scale=160:90,tile=10x10",
@@ -62,10 +63,11 @@ def build_sprite_ffmpeg_command(
 class AnimatedSpriteQueue:
     """Deduplicated async sprite worker queue capped at max 2 concurrent FFmpeg runs."""
 
-    def __init__(self, sprites_dir: Path, max_concurrent: int = 2):
+    def __init__(self, sprites_dir: Path, max_concurrent: int = 2, worker_threads: int = 4):
         self.sprites_dir = Path(sprites_dir).resolve()
         self.sprites_dir.mkdir(parents=True, exist_ok=True)
         self.max_concurrent = max(1, int(max_concurrent or 2))
+        self.worker_threads = max(1, int(worker_threads or 4))
         self.semaphore = asyncio.Semaphore(self.max_concurrent)
         self._jobs: Dict[str, Dict[str, Any]] = {}
         self._tasks: Dict[str, asyncio.Task] = {}
@@ -124,7 +126,7 @@ class AnimatedSpriteQueue:
         async with self.semaphore:
             self._jobs[clean_key] = {"status": "processing", "error": None}
             sprite_dir.mkdir(parents=True, exist_ok=True)
-            cmd = build_sprite_ffmpeg_command(source_url, sprite_dir)
+            cmd = build_sprite_ffmpeg_command(source_url, sprite_dir, threads=self.worker_threads)
             try:
                 proc = await asyncio.create_subprocess_exec(
                     *cmd,

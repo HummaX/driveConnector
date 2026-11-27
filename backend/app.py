@@ -201,7 +201,11 @@ def create_app(
         idle_timeout_seconds=getattr(app_settings, "HLS_SESSION_IDLE_SECONDS", 120),
         max_sessions=getattr(app_settings, "MAX_HLS_SESSIONS", 4),
     )
-    app.state.sprite_queue = AnimatedSpriteQueue(app_settings.sprites_dir, max_concurrent=2)
+    app.state.sprite_queue = AnimatedSpriteQueue(
+        app_settings.sprites_dir,
+        max_concurrent=2,
+        worker_threads=max(2, app_settings.processing_cpu_threads // 2),
+    )
     if drive_client is not None:
         app.state.drive_client = drive_client
 

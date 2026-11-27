@@ -51,6 +51,8 @@ services:
     restart: unless-stopped
     init: true
     shm_size: 8g
+    cpus: ${PROCESSING_CPUS:-14.4}
+    mem_limit: ${PROCESSING_MEM_LIMIT:-28g}
     ports:
       - "127.0.0.1:8000:8000"
     environment: &backend_environment
@@ -71,6 +73,10 @@ services:
       - TOTAL_RAM_GB=${TOTAL_RAM_GB:-32}
       - RESERVED_RAM_RATIO=${RESERVED_RAM_RATIO:-0.10}
       - CLOUD_PIPELINE_RAM_RATIO=${CLOUD_PIPELINE_RAM_RATIO:-0.90}
+      - PROCESSING_CPU_RATIO=${PROCESSING_CPU_RATIO:-0.90}
+      - PROCESSING_RAM_RATIO=${PROCESSING_RAM_RATIO:-0.90}
+      - PROCESSING_DISK_RATIO=${PROCESSING_DISK_RATIO:-0.90}
+      - RESERVED_DISK_RATIO=${RESERVED_DISK_RATIO:-0.10}
       - MAX_CONCURRENT_FFMPEG=${MAX_CONCURRENT_FFMPEG:-4}
       - HLS_RAM_DIR=${HLS_RAM_DIR:-/mnt/hls-ram}
       - HLS_SESSION_IDLE_SECONDS=${HLS_SESSION_IDLE_SECONDS:-120}
@@ -141,6 +147,8 @@ services:
     container_name: media_worker
     restart: unless-stopped
     init: true
+    cpus: ${PROCESSING_CPUS:-14.4}
+    mem_limit: ${PROCESSING_MEM_LIMIT:-28g}
     working_dir: /app/backend
     command: ["python", "-m", "media_worker"]
     environment: *backend_environment

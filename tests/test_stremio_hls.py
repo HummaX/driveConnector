@@ -712,6 +712,50 @@ class StremioHLSRouteTests(unittest.TestCase):
                 self.assertEqual(meta_body["seasons"], [1, 2])
                 self.assertEqual(meta_body["episodes"][0]["id"], "tt0903747:1:1")
 
+    def test_ninety_ten_resource_allocation_and_ssd_reserve_guard(self):
+        cfg = Settings(
+            _env_file=None,
+            STORAGE_DIR=str(Path(self.tmp.name) / "budget_storage"),
+            PROCESSING_CPU_RATIO=0.90,
+            PROCESSING_RAM_RATIO=0.90,
+            PROCESSING_DISK_RATIO=0.90,
+            RESERVED_DISK_RATIO=0.10,
+            TOTAL_RAM_GB=32.0,
+        )
+        with patch("backend.config.os.cpu_count", return_value=16):
+            self.assertEqual(cfg.processing_cpu_threads, 14)
+
+        class _FakeUsage:
+            total = 400 * 1024**3
+            used = 365 * 1024**3
+            free = 35 * 1024**3  # < 10% (40 GB) reserve
+
+        with patch("backend.config.shutil.disk_usage", return_value=_FakeUsage()):
+            self.assertEqual(cfg.effective_min_free_disk_bytes(Path(cfg.STORAGE_DIR)), 40 * 1024**3)
+            self.assertEqual(cfg.processing_disk_budget_bytes(Path(cfg.STORAGE_DIR)), 360 * 1024**3)
+            summary = cfg.resource_budget_summary()
+            self.assertEqual(summary["processing_ratio"], 0.90)
+            self.assertEqual(summary["reserved_ratio"], 0.10)
+            self.assertEqual(summary["disk_reserve_gb"], 40.0)
+
+        compose_text = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
+        self.assertIn("PROCESSING_CPUS", compose_text)
+        self.assertIn("PROCESSING_MEM_LIMIT", compose_text)
+
+        app = create_app(settings=cfg, db=self.repo, testing=True)
+        with patch("backend.routes.media.shutil.disk_usage", return_value=_FakeUsage()), patch(
+            "backend.config.shutil.disk_usage", return_value=_FakeUsage()
+        ):
+            with TestClient(app) as client:
+                health = client.get("/api/health")
+                self.assertEqual(health.status_code, 200)
+                self.assertEqual(health.json()["system"]["budget"]["processing_ratio"], 0.90)
+                up = client.post(
+                    "/api/media/upload",
+                    files={"file": ("clip.mp4", b"DATA", "video/mp4")},
+                )
+                self.assertEqual(up.status_code, 507)
+
     def test_extract_metadata_never_creates_mp4_hover_preview(self):
         vid_path = self.settings.videos_dir / "vid-no-preview.mp4"
         vid_path.write_bytes(b"FAKEVIDEO")

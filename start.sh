@@ -30,7 +30,7 @@ if [ ! -f ".env" ]; then
   cp .env.example .env
 fi
 python3 - <<'PY'
-import pathlib, secrets
+import os, pathlib, secrets
 
 env_path = pathlib.Path(".env")
 example_path = pathlib.Path(".env.example")
@@ -41,11 +41,32 @@ secret_keys = {
     "ADMIN_DEFAULT_PASSWORD",
     "JDOWNLOADER_PASSWORD",
 }
+cpu_count = os.cpu_count() or 1
+proc_cpus = str(round(max(1.0, cpu_count * 0.90), 2))
+total_ram_gb = 32.0
+try:
+    with open("/proc/meminfo", encoding="utf-8") as mf:
+        for line in mf:
+            if line.startswith("MemTotal:"):
+                kb = int(line.split()[1])
+                total_ram_gb = round(kb / (1024 * 1024), 2)
+                break
+except Exception:
+    pass
+proc_mem_limit = f"{max(1, int(total_ram_gb * 0.90))}g"
+
 default_non_secrets = {
     "MONGO_INITDB_ROOT_USERNAME": "admin",
     "MONGO_INITDB_DATABASE": "media_db",
     "MONGO_EXPRESS_USER": "admin",
     "ADMIN_USERNAME": "admin",
+    "TOTAL_RAM_GB": str(total_ram_gb),
+    "PROCESSING_CPU_RATIO": "0.90",
+    "PROCESSING_RAM_RATIO": "0.90",
+    "PROCESSING_DISK_RATIO": "0.90",
+    "RESERVED_DISK_RATIO": "0.10",
+    "PROCESSING_CPUS": proc_cpus,
+    "PROCESSING_MEM_LIMIT": proc_mem_limit,
 }
 path_keys = {"STORAGE_DIR", "HLS_RAM_DIR", "SPRITES_DIR"}
 

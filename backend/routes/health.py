@@ -70,7 +70,13 @@ async def health_check(request: Request) -> Any:
         except Exception:
             pass
 
-    system_stats: Dict[str, Any] = {"cpu_percent": 0.0, "ram_percent": 0.0, "ram_used_gb": 0.0, "ram_total_gb": 0.0}
+    system_stats: Dict[str, Any] = {
+        "cpu_percent": 0.0,
+        "ram_percent": 0.0,
+        "ram_used_gb": 0.0,
+        "ram_total_gb": 0.0,
+        "budget": app_settings.resource_budget_summary(),
+    }
     try:
         import psutil
         vm = psutil.virtual_memory()
@@ -79,6 +85,7 @@ async def health_check(request: Request) -> Any:
             "ram_percent": round(vm.percent, 1),
             "ram_used_gb": round(vm.used / (1024 ** 3), 2),
             "ram_total_gb": round(vm.total / (1024 ** 3), 2),
+            "budget": app_settings.resource_budget_summary(),
         }
     except Exception:
         pass

@@ -117,9 +117,9 @@ function refreshIcons() {
 function showToast(message, type = 'info') {
   const box = document.getElementById('toast-container');
   const colors = {
-    info: 'border-sky-400/30 bg-[#0d1424]/95 text-slate-100',
-    success: 'border-emerald-400/30 bg-emerald-950/90 text-emerald-100',
-    error: 'border-rose-400/30 bg-rose-950/90 text-rose-100',
+    info: 'border-white/20 bg-[#111114]/95 text-neutral-100',
+    success: 'border-white/30 bg-[#18181b]/95 text-white',
+    error: 'border-white/40 bg-[#18181b]/95 text-white',
   };
   const el = document.createElement('div');
   el.className = `pointer-events-auto px-4 py-2.5 rounded-xl border text-xs font-medium shadow-xl backdrop-blur-md transition ${colors[type] || colors.info}`;
@@ -128,14 +128,21 @@ function showToast(message, type = 'info') {
   setTimeout(() => el.remove(), 4000);
 }
 
-// ==================== Theme Accent ====================
+// ==================== Monochrome Dark / Light Mode ====================
 function applyTheme(theme) {
-  const allowed = ['cyan', 'crimson', 'amoled', 'emerald'];
-  const val = allowed.includes(theme) ? theme : 'cyan';
+  const val = theme === 'light' ? 'light' : 'dark';
   document.documentElement.setAttribute('data-theme', val);
+  document.documentElement.classList.toggle('dark', val === 'dark');
   localStorage.setItem('dc_theme', val);
-  const sel = document.getElementById('theme-select');
-  if (sel) sel.value = val;
+  const metaTheme = document.getElementById('meta-theme-color');
+  if (metaTheme) metaTheme.setAttribute('content', val === 'light' ? '#f5f5f7' : '#09090b');
+  const lbl = document.getElementById('theme-toggle-label');
+  const icon = document.getElementById('theme-toggle-icon');
+  if (lbl) lbl.textContent = val === 'dark' ? 'Light' : 'Dark';
+  if (icon) {
+    icon.setAttribute('data-lucide', val === 'dark' ? 'sun' : 'moon');
+    refreshIcons();
+  }
 }
 
 // ==================== Health & Storage Analytics ====================
@@ -143,7 +150,7 @@ async function refreshHealth() {
   try {
     const h = await window.dcApi.getHealth();
     document.getElementById('health-status-text').textContent = 'Online';
-    document.getElementById('health-dot').className = 'w-2 h-2 rounded-full bg-emerald-400';
+    document.getElementById('health-dot').className = 'w-2 h-2 rounded-full bg-white';
     document.getElementById('health-db-badge').textContent = `DB: ${(h.db_backend || 'ready').toUpperCase()}`;
     if (h.storage && h.storage.total_bytes > 0) {
       document.getElementById('health-storage-text').textContent =
@@ -157,7 +164,7 @@ async function refreshHealth() {
     document.getElementById('health-uptime-text').textContent = `Uptime: ${Math.floor(h.uptime_seconds || 0)}s`;
   } catch (_) {
     document.getElementById('health-status-text').textContent = 'Offline';
-    document.getElementById('health-dot').className = 'w-2 h-2 rounded-full bg-rose-400';
+    document.getElementById('health-dot').className = 'w-2 h-2 rounded-full border border-neutral-400';
   }
 }
 
@@ -189,11 +196,11 @@ function renderVpnUi() {
   if (!dotEl || !labelEl) return;
 
   if (state.vpn.status === 'checking') {
-    dotEl.className = 'w-2 h-2 rounded-full bg-amber-400 animate-pulse';
+    dotEl.className = 'w-2 h-2 rounded-full border border-neutral-400 animate-pulse';
     labelEl.textContent = 'VPN: Checking...';
     if (ipEl) ipEl.textContent = '--';
     if (timeEl) timeEl.textContent = '--';
-    if (modalDot) modalDot.className = 'w-2.5 h-2.5 rounded-full bg-amber-400 animate-pulse shrink-0';
+    if (modalDot) modalDot.className = 'w-2.5 h-2.5 rounded-full border border-neutral-400 animate-pulse shrink-0';
     if (modalState) modalState.textContent = 'VPN: Checking...';
     if (modalIp) modalIp.textContent = 'IP: --';
     if (modalTime) modalTime.textContent = 'Time: --';
@@ -204,22 +211,22 @@ function renderVpnUi() {
     const dur = formatVpnDuration(getLiveVpnSeconds());
     const ipText = state.vpn.ip || 'IP Hidden';
     const geo = [state.vpn.city, state.vpn.country, state.vpn.organization].filter(Boolean).join(', ');
-    dotEl.className = 'w-2 h-2 rounded-full bg-emerald-400';
+    dotEl.className = 'w-2 h-2 rounded-full bg-white';
     labelEl.textContent = 'VPN: Connected';
     if (ipEl) ipEl.textContent = ipText;
     if (timeEl) timeEl.textContent = dur;
-    if (modalDot) modalDot.className = 'w-2.5 h-2.5 rounded-full bg-emerald-400 shrink-0';
+    if (modalDot) modalDot.className = 'w-2.5 h-2.5 rounded-full bg-white shrink-0';
     if (modalState) modalState.textContent = 'VPN: Connected';
     if (modalIp) modalIp.textContent = geo ? `IP: ${ipText} (${geo})` : `IP: ${ipText}`;
     if (modalTime) modalTime.textContent = `Connected: ${dur}`;
     return;
   }
 
-  dotEl.className = 'w-2 h-2 rounded-full bg-rose-400';
+  dotEl.className = 'w-2 h-2 rounded-full border border-neutral-500';
   labelEl.textContent = 'VPN: Disconnected';
   if (ipEl) ipEl.textContent = 'No IP';
   if (timeEl) timeEl.textContent = '--';
-  if (modalDot) modalDot.className = 'w-2.5 h-2.5 rounded-full bg-rose-400 shrink-0';
+  if (modalDot) modalDot.className = 'w-2.5 h-2.5 rounded-full border border-neutral-500 shrink-0';
   if (modalState) modalState.textContent = 'VPN: Disconnected';
   if (modalIp) modalIp.textContent = state.vpn.error ? `Offline (${state.vpn.error})` : 'IP: Not connected';
   if (modalTime) modalTime.textContent = 'Not connected';
@@ -262,10 +269,10 @@ async function refreshWireguardInfo() {
     const info = await window.dcApi.getWireguardConfig();
     if (info && info.configured) {
       statusEl.textContent = `Loaded: wg0.conf · ${info.endpoint || 'configured'}`;
-      statusEl.className = 'text-[11px] font-mono text-emerald-300 truncate';
+      statusEl.className = 'text-[11px] font-mono text-white truncate';
     } else {
       statusEl.textContent = 'WireGuard: Not uploaded yet';
-      statusEl.className = 'text-[11px] font-mono text-slate-400 truncate';
+      statusEl.className = 'text-[11px] font-mono text-neutral-400 truncate';
     }
   } catch (_) {
     statusEl.textContent = 'WireGuard: Unavailable';
@@ -287,10 +294,10 @@ async function openStorageModal() {
     const dbLabel = backend === 'mongodb' ? 'Catalog DB (MongoDB)' : 'SQLite Catalog DB';
     const dbValue = (backend === 'mongodb' && Number(s.db_bytes || 0) === 0) ? 'Atlas / External' : formatBytes(s.db_bytes);
     listEl.innerHTML = `
-      <div class="flex justify-between"><span><span class="inline-block w-2 h-2 rounded-full bg-sky-500 mr-1.5"></span>Videos Folder:</span><span>${formatBytes(s.videos_bytes)}</span></div>
-      <div class="flex justify-between"><span><span class="inline-block w-2 h-2 rounded-full bg-indigo-500 mr-1.5"></span>Posters &amp; Sprites:</span><span>${formatBytes(s.metadata_bytes)}</span></div>
-      <div class="flex justify-between"><span><span class="inline-block w-2 h-2 rounded-full bg-emerald-500 mr-1.5"></span>${escapeHtml(dbLabel)}:</span><span>${escapeHtml(dbValue)}</span></div>
-      <div class="flex justify-between text-amber-300"><span>Cached Drive Videos (${s.cloud_cached_count}):</span><span>${formatBytes(s.cloud_cached_bytes)}</span></div>
+      <div class="flex justify-between"><span><span class="inline-block w-2 h-2 rounded-full bg-white mr-1.5"></span>Videos Folder:</span><span>${formatBytes(s.videos_bytes)}</span></div>
+      <div class="flex justify-between"><span><span class="inline-block w-2 h-2 rounded-full bg-neutral-400 mr-1.5"></span>Posters &amp; Sprites:</span><span>${formatBytes(s.metadata_bytes)}</span></div>
+      <div class="flex justify-between"><span><span class="inline-block w-2 h-2 rounded-full bg-neutral-600 mr-1.5"></span>${escapeHtml(dbLabel)}:</span><span>${escapeHtml(dbValue)}</span></div>
+      <div class="flex justify-between text-neutral-300"><span>Cached Drive Videos (${s.cloud_cached_count}):</span><span>${formatBytes(s.cloud_cached_bytes)}</span></div>
       <div class="flex justify-between pt-1 border-t border-white/10 text-white"><span>Free Disk Space:</span><span>${formatBytes(s.free_bytes)} / ${formatBytes(s.total_bytes)}</span></div>
     `;
   } catch (err) {
@@ -319,7 +326,7 @@ function renderPlaylistsBar() {
     return `
       <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs border ${active ? 'bg-white/15 border-white/30 text-white font-semibold' : 'bg-white/5 border-white/10 text-slate-300'}">
         <button type="button" onclick="togglePlaylistFilter('${escapeHtml(pl.playlist_id)}')" class="hover:text-white">${escapeHtml(pl.name)} (${(pl.video_ids || []).length})</button>
-        <button type="button" onclick="removePlaylist('${escapeHtml(pl.playlist_id)}')" title="Delete playlist" class="text-slate-400 hover:text-rose-300 ml-1">&times;</button>
+        <button type="button" onclick="removePlaylist('${escapeHtml(pl.playlist_id)}')" title="Delete playlist" class="text-neutral-400 hover:text-white ml-1">&times;</button>
       </span>
     `;
   }).join('');
@@ -415,10 +422,10 @@ function inferResolutionTag(v) {
 
 function resolutionBadgeHtml(tag, extraCls = '') {
   if (!tag) return '';
-  let tone = 'bg-slate-600/80 text-slate-100 border-white/15';
-  if (tag === '8K' || tag === '4K') tone = 'bg-amber-500/85 text-slate-950 border-amber-300/60';
-  else if (tag === '1440p' || tag === '1080p') tone = 'bg-sky-500/85 text-slate-950 border-sky-300/60';
-  else if (tag === '720p') tone = 'bg-emerald-500/85 text-slate-950 border-emerald-300/60';
+  let tone = 'bg-black/75 text-neutral-100 border-white/20';
+  if (tag === '8K' || tag === '4K') tone = 'bg-white text-black border-white';
+  else if (tag === '1440p' || tag === '1080p') tone = 'bg-neutral-200 text-black border-white/70';
+  else if (tag === '720p') tone = 'bg-neutral-700 text-white border-white/30';
   return `<span class="px-1.5 py-0.5 rounded border text-[10px] font-mono font-bold tracking-wide backdrop-blur-md ${tone} ${extraCls}">${escapeHtml(tag)}</span>`;
 }
 
@@ -469,8 +476,8 @@ function renderContinueWatching() {
     const pos = Number(v.last_position_seconds || 0);
     const pct = dur > 0 ? Math.min(100, Math.round((pos / dur) * 100)) : 25;
     return `
-      <div onclick="openPlayer('${escapeHtml(v.video_id)}')" class="shrink-0 w-60 rounded-xl bg-white/5 border border-white/10 hover:border-sky-400/50 overflow-hidden cursor-pointer transition">
-        <div class="relative aspect-video bg-slate-900 flex items-center justify-center">
+      <div onclick="openPlayer('${escapeHtml(v.video_id)}')" class="shrink-0 w-60 rounded-xl bg-white/5 border border-white/10 hover:border-white/40 overflow-hidden cursor-pointer transition">
+        <div class="relative aspect-video bg-neutral-900 flex items-center justify-center">
           ${v.poster_url ? `<img src="${escapeHtml(v.poster_url)}" alt="${escapeHtml(v.title)}" onerror="this.style.display='none'" class="w-full h-full object-cover" />` : `<i data-lucide="film" class="w-7 h-7 text-slate-600"></i>`}
           <div class="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent"></div>
           <span class="absolute bottom-2 left-2 px-1.5 py-0.5 rounded bg-black/70 text-[10px] font-mono text-accent">Resume ${formatDuration(pos)}</span>
@@ -512,14 +519,14 @@ function selectFolder(folderPath) {
 
 function statusBadge(status) {
   const map = {
-    LOCAL_READY: { text: 'LOCAL', cls: 'bg-emerald-500/20 text-emerald-300 border-emerald-400/30' },
-    READY: { text: 'LOCAL', cls: 'bg-emerald-500/20 text-emerald-300 border-emerald-400/30' },
-    REMOTE_ONLY: { text: 'CLOUD', cls: 'bg-sky-500/20 text-sky-300 border-sky-400/30' },
-    DOWNLOADING: { text: 'DOWNLOADING', cls: 'bg-amber-500/20 text-amber-300 border-amber-400/30' },
-    PROCESSING: { text: 'PROCESSING', cls: 'bg-indigo-500/20 text-indigo-300 border-indigo-400/30' },
-    FAILED: { text: 'FAILED', cls: 'bg-rose-500/20 text-rose-300 border-rose-400/30' },
+    LOCAL_READY: { text: 'LOCAL', cls: 'bg-white/15 text-white border-white/30' },
+    READY: { text: 'LOCAL', cls: 'bg-white/15 text-white border-white/30' },
+    REMOTE_ONLY: { text: 'CLOUD', cls: 'bg-white/5 text-neutral-200 border-white/20' },
+    DOWNLOADING: { text: 'DOWNLOADING', cls: 'bg-white/10 text-neutral-200 border-white/25' },
+    PROCESSING: { text: 'PROCESSING', cls: 'bg-white/10 text-neutral-200 border-white/25' },
+    FAILED: { text: 'FAILED', cls: 'bg-white/5 text-neutral-400 border-white/25' },
   };
-  return map[status] || { text: status || 'MEDIA', cls: 'bg-white/10 text-slate-300 border-white/15' };
+  return map[status] || { text: status || 'MEDIA', cls: 'bg-white/10 text-neutral-300 border-white/15' };
 }
 
 function renderLibrary() {
@@ -612,16 +619,16 @@ function renderLibrary() {
       const checked = state.selectedIds.has(v.video_id);
       const displayTitle = formatDisplayTitle(v.title);
       return `
-        <div data-video-card="${escapeHtml(v.video_id)}" class="flex items-center justify-between gap-4 p-3 rounded-xl bg-white/[0.03] hover:bg-white/[0.06] border ${checked ? 'border-sky-400' : 'border-white/10'} transition">
-          ${state.bulkMode ? `<input type="checkbox" ${checked ? 'checked' : ''} onchange="toggleSelectId('${escapeHtml(v.video_id)}')" class="w-4 h-4 accent-sky-400" />` : ''}
+        <div data-video-card="${escapeHtml(v.video_id)}" class="flex items-center justify-between gap-4 p-3 rounded-xl bg-white/[0.03] hover:bg-white/[0.06] border ${checked ? 'border-white' : 'border-white/10'} transition">
+          ${state.bulkMode ? `<input type="checkbox" ${checked ? 'checked' : ''} onchange="toggleSelectId('${escapeHtml(v.video_id)}')" class="w-4 h-4 accent-white" />` : ''}
           <div onclick="openPlayer('${escapeHtml(v.video_id)}')" class="flex items-center gap-3 min-w-0 flex-1 cursor-pointer">
-            <div class="relative w-24 aspect-video rounded-lg bg-slate-900 overflow-hidden shrink-0 flex items-center justify-center border border-white/10">
-              ${v.poster_url ? `<img src="${escapeHtml(v.poster_url)}" alt="" onerror="this.style.display='none'" class="w-full h-full object-cover" />` : `<i data-lucide="film" class="w-5 h-5 text-slate-600"></i>`}
+            <div class="relative w-24 aspect-video rounded-lg bg-neutral-900 overflow-hidden shrink-0 flex items-center justify-center border border-white/10">
+              ${v.poster_url ? `<img src="${escapeHtml(v.poster_url)}" alt="" onerror="this.style.display='none'" class="w-full h-full object-cover" />` : `<i data-lucide="film" class="w-5 h-5 text-neutral-600"></i>`}
               ${pct > 0 ? `<div class="absolute bottom-0 inset-x-0 h-1 bg-white/15"><div class="h-full bg-accent-fill" style="width:${pct}%"></div></div>` : ''}
             </div>
             <div class="min-w-0">
               <h3 title="${escapeHtml(v.title)}" class="text-sm font-semibold text-white truncate">${escapeHtml(displayTitle)}</h3>
-              <div class="flex flex-wrap items-center gap-2 text-[11px] text-slate-400 font-mono mt-0.5">
+              <div class="flex flex-wrap items-center gap-2 text-[11px] text-neutral-400 font-mono mt-0.5">
                 <span class="px-1.5 py-0.5 rounded border text-[10px] ${badge.cls}">${badge.text}</span>
                 ${resolutionBadgeHtml(inferResolutionTag(v))}
                 <span>${formatBytes(v.file_size_bytes)}</span>
@@ -630,10 +637,10 @@ function renderLibrary() {
             </div>
           </div>
           <div class="flex items-center gap-1.5 shrink-0">
-            <button type="button" onclick="toggleFlag('${escapeHtml(v.video_id)}','is_favorite',${!v.is_favorite})" class="p-2 rounded-lg bg-white/5 hover:bg-white/10 ${v.is_favorite ? 'text-rose-400' : 'text-slate-400'} border border-white/10"><i data-lucide="heart" class="w-3.5 h-3.5"></i></button>
+            <button type="button" onclick="toggleFlag('${escapeHtml(v.video_id)}','is_favorite',${!v.is_favorite})" class="p-2 rounded-lg bg-white/5 hover:bg-white/10 ${v.is_favorite ? 'text-white border-white/40' : 'text-neutral-400 border-white/10'} border"><i data-lucide="heart" class="w-3.5 h-3.5"></i></button>
             <button type="button" onclick="openPlayer('${escapeHtml(v.video_id)}')" class="btn-accent px-3 py-1.5 rounded-lg text-xs font-semibold transition">Play</button>
-            ${v.status === 'REMOTE_ONLY' ? `<button type="button" onclick="queueDownload('${escapeHtml(v.video_id)}')" title="Download locally" class="p-2 rounded-lg bg-white/5 hover:bg-white/10 text-slate-300 border border-white/10"><i data-lucide="download" class="w-3.5 h-3.5"></i></button>` : ''}
-            <button type="button" onclick="deleteVideo('${escapeHtml(v.video_id)}', '${escapeHtml(v.title)}')" title="Delete" class="p-2 rounded-lg bg-white/5 hover:bg-rose-500/20 text-slate-300 hover:text-rose-300 border border-white/10"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>
+            ${v.status === 'REMOTE_ONLY' ? `<button type="button" onclick="queueDownload('${escapeHtml(v.video_id)}')" title="Download locally" class="p-2 rounded-lg bg-white/5 hover:bg-white/10 text-neutral-300 border border-white/10"><i data-lucide="download" class="w-3.5 h-3.5"></i></button>` : ''}
+            <button type="button" onclick="deleteVideo('${escapeHtml(v.video_id)}', '${escapeHtml(v.title)}')" title="Delete" class="p-2 rounded-lg bg-white/5 hover:bg-white/15 text-neutral-300 hover:text-white border border-white/10"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>
           </div>
         </div>
       `;
@@ -648,36 +655,36 @@ function renderLibrary() {
       const checked = state.selectedIds.has(v.video_id);
       const displayTitle = formatDisplayTitle(v.title);
       return `
-        <article data-video-card="${escapeHtml(v.video_id)}" class="cinema-card group rounded-2xl bg-white/[0.03] border ${checked ? 'border-sky-400' : 'border-white/10'} hover:border-white/30 overflow-hidden flex flex-col transition shadow-lg">
-          <div onclick="${state.bulkMode ? `toggleSelectId('${escapeHtml(v.video_id)}')` : `openPlayer('${escapeHtml(v.video_id)}')`}" class="relative aspect-video bg-gradient-to-br from-slate-900 to-slate-950 overflow-hidden cursor-pointer flex items-center justify-center">
-            ${v.poster_url ? `<img src="${escapeHtml(v.poster_url)}" alt="${escapeHtml(v.title)}" onerror="this.style.display='none'" class="card-poster w-full h-full object-cover transition duration-300" />` : `<i data-lucide="film" class="w-9 h-9 text-slate-700"></i>`}
+        <article data-video-card="${escapeHtml(v.video_id)}" class="cinema-card group rounded-2xl bg-white/[0.03] border ${checked ? 'border-white' : 'border-white/10'} hover:border-white/30 overflow-hidden flex flex-col transition shadow-lg">
+          <div onclick="${state.bulkMode ? `toggleSelectId('${escapeHtml(v.video_id)}')` : `openPlayer('${escapeHtml(v.video_id)}')`}" class="relative aspect-video bg-neutral-900 overflow-hidden cursor-pointer flex items-center justify-center">
+            ${v.poster_url ? `<img src="${escapeHtml(v.poster_url)}" alt="${escapeHtml(v.title)}" onerror="this.style.display='none'" class="card-poster w-full h-full object-cover transition duration-300" />` : `<i data-lucide="film" class="w-9 h-9 text-neutral-700"></i>`}
             <div class="card-overlay opacity-0 transition duration-200 absolute inset-0 bg-black/40 flex items-center justify-center">
               <div class="btn-accent w-12 h-12 rounded-full flex items-center justify-center shadow-xl">
                 <i data-lucide="play" class="w-5 h-5 ml-0.5"></i>
               </div>
             </div>
-            ${state.bulkMode ? `<input type="checkbox" ${checked ? 'checked' : ''} onclick="event.stopPropagation();toggleSelectId('${escapeHtml(v.video_id)}')" class="absolute top-2.5 right-2.5 z-10 w-4 h-4 accent-sky-400" />` : ''}
+            ${state.bulkMode ? `<input type="checkbox" ${checked ? 'checked' : ''} onclick="event.stopPropagation();toggleSelectId('${escapeHtml(v.video_id)}')" class="absolute top-2.5 right-2.5 z-10 w-4 h-4 accent-white" />` : ''}
             <span class="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-md border text-[10px] font-bold tracking-wide backdrop-blur-md ${badge.cls}">${badge.text}</span>
             ${resolutionBadgeHtml(inferResolutionTag(v), `absolute top-2.5 ${state.bulkMode ? 'right-9' : 'right-2.5'}`)}
-            ${dur ? `<span class="absolute bottom-2 right-2 px-1.5 py-0.5 rounded bg-black/75 text-[10px] font-mono text-slate-100">${dur}</span>` : ''}
+            ${dur ? `<span class="absolute bottom-2 right-2 px-1.5 py-0.5 rounded bg-black/75 text-[10px] font-mono text-neutral-100">${dur}</span>` : ''}
             ${pct > 0 ? `<div class="absolute bottom-0 inset-x-0 h-1 bg-white/15"><div class="h-full bg-accent-fill" style="width:${pct}%"></div></div>` : ''}
           </div>
           <div class="p-3.5 flex-1 flex flex-col justify-between gap-3">
             <div class="min-w-0">
               <h3 title="${escapeHtml(v.title)}" onclick="openPlayer('${escapeHtml(v.video_id)}')" class="text-sm font-semibold text-white truncate cursor-pointer hover:text-accent transition">${escapeHtml(displayTitle)}</h3>
-              <p class="text-[11px] text-slate-400 font-mono mt-1 truncate">
+              <p class="text-[11px] text-neutral-400 font-mono mt-1 truncate">
                 ${formatBytes(v.file_size_bytes)}${v.folder_path ? ` • ${escapeHtml(v.folder_path)}` : ''}
               </p>
             </div>
             <div class="flex items-center justify-between gap-1.5 pt-1 border-t border-white/5">
-              <button type="button" onclick="openPlayer('${escapeHtml(v.video_id)}')" class="flex-1 inline-flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-xs font-semibold bg-white/5 hover:bg-white/15 text-slate-200 transition">
+              <button type="button" onclick="openPlayer('${escapeHtml(v.video_id)}')" class="flex-1 inline-flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-xs font-semibold bg-white/5 hover:bg-white/15 text-neutral-200 transition">
                 <i data-lucide="play" class="w-3.5 h-3.5"></i>
                 <span>Stream</span>
               </button>
-              <button type="button" onclick="toggleFlag('${escapeHtml(v.video_id)}','is_favorite',${!v.is_favorite})" title="Favorite" class="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 ${v.is_favorite ? 'text-rose-400' : 'text-slate-400'} border border-white/10 transition"><i data-lucide="heart" class="w-3.5 h-3.5"></i></button>
-              <button type="button" onclick="toggleFlag('${escapeHtml(v.video_id)}','watch_later',${!v.watch_later})" title="Watch Later" class="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 ${v.watch_later ? 'text-sky-400' : 'text-slate-400'} border border-white/10 transition"><i data-lucide="clock" class="w-3.5 h-3.5"></i></button>
-              ${v.status === 'REMOTE_ONLY' ? `<button type="button" onclick="queueDownload('${escapeHtml(v.video_id)}')" title="Download locally" class="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-slate-300 border border-white/10 transition"><i data-lucide="download" class="w-3.5 h-3.5"></i></button>` : ''}
-              <button type="button" onclick="deleteVideo('${escapeHtml(v.video_id)}', '${escapeHtml(v.title)}')" title="Delete" class="p-1.5 rounded-lg bg-white/5 hover:bg-rose-500/20 text-slate-400 hover:text-rose-300 border border-white/10 transition"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>
+              <button type="button" onclick="toggleFlag('${escapeHtml(v.video_id)}','is_favorite',${!v.is_favorite})" title="Favorite" class="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 ${v.is_favorite ? 'text-white border-white/40' : 'text-neutral-400 border-white/10'} border transition"><i data-lucide="heart" class="w-3.5 h-3.5"></i></button>
+              <button type="button" onclick="toggleFlag('${escapeHtml(v.video_id)}','watch_later',${!v.watch_later})" title="Watch Later" class="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 ${v.watch_later ? 'text-white border-white/40' : 'text-neutral-400 border-white/10'} border transition"><i data-lucide="clock" class="w-3.5 h-3.5"></i></button>
+              ${v.status === 'REMOTE_ONLY' ? `<button type="button" onclick="queueDownload('${escapeHtml(v.video_id)}')" title="Download locally" class="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-neutral-300 border border-white/10 transition"><i data-lucide="download" class="w-3.5 h-3.5"></i></button>` : ''}
+              <button type="button" onclick="deleteVideo('${escapeHtml(v.video_id)}', '${escapeHtml(v.title)}')" title="Delete" class="p-1.5 rounded-lg bg-white/5 hover:bg-white/15 text-neutral-400 hover:text-white border border-white/10 transition"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>
             </div>
           </div>
         </article>
@@ -730,7 +737,7 @@ function toggleSelectId(videoId) {
   else state.selectedIds.delete(videoId);
   const card = document.querySelector(`[data-video-card="${CSS.escape(videoId)}"]`);
   if (card) {
-    card.classList.toggle('border-sky-400', selected);
+    card.classList.toggle('border-white', selected);
     card.classList.toggle('border-white/10', !selected);
     const cb = card.querySelector('input[type="checkbox"]');
     if (cb) cb.checked = selected;
@@ -767,7 +774,7 @@ function renderBookmarks(videoId) {
   wrap.innerHTML = list.map((sec) => `
     <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-white/5 border border-white/10 text-[11px] font-mono text-accent">
       <button type="button" onclick="seekPlayer(${sec})" class="hover:underline">${formatDuration(sec) || '0:00'}</button>
-      <button type="button" onclick="removeBookmark(${sec})" aria-label="Remove bookmark" class="text-slate-400 hover:text-rose-300 ml-0.5">&times;</button>
+      <button type="button" onclick="removeBookmark(${sec})" aria-label="Remove bookmark" class="text-neutral-400 hover:text-white ml-0.5">&times;</button>
     </span>
   `).join('');
 }
@@ -1557,21 +1564,21 @@ function renderTransfersCombined() {
     const speedText = Number(t.speed_mbs || 0) > 0 ? `${Number(t.speed_mbs).toFixed(2)} MB/s` : '';
     const etaText = formatEta(t.eta_seconds);
     const stageText = t.stage || (t.status === 'PROCESSING' ? 'FFmpeg processing...' : t.status);
-    const pillCls = t.status === 'LOCAL_READY' ? 'bg-emerald-500/20 text-emerald-300' : (t.status === 'FAILED' ? 'bg-rose-500/20 text-rose-300' : 'bg-sky-500/20 text-sky-300');
+    const pillCls = t.status === 'LOCAL_READY' ? 'bg-white/20 text-white' : (t.status === 'FAILED' ? 'bg-white/5 text-neutral-300 border border-white/20' : 'bg-white/10 text-neutral-200');
     return `
       <div class="p-2.5 rounded-xl bg-white/5 border border-white/10 space-y-1.5">
         <div class="flex items-center justify-between gap-2">
           <span class="text-[11px] font-medium text-white truncate">${escapeHtml(t.title || t.video_id)}</span>
           <span class="text-[9px] font-mono px-1.5 py-0.5 rounded shrink-0 ${pillCls}">${escapeHtml(t.status)}</span>
         </div>
-        <p class="text-[10px] text-slate-400 truncate">${escapeHtml(stageText)}</p>
+        <p class="text-[10px] text-neutral-400 truncate">${escapeHtml(stageText)}</p>
         <div class="h-1 rounded-full bg-white/10 overflow-hidden"><div class="h-full bg-accent-fill transition-all" style="width:${Math.min(100, Number(t.percentage || 0))}%"></div></div>
-        <div class="flex items-center justify-between gap-2 text-[10px] font-mono text-slate-400">
+        <div class="flex items-center justify-between gap-2 text-[10px] font-mono text-neutral-400">
           <span class="truncate">${formatBytes(t.downloaded_bytes)} / ${formatBytes(t.total_bytes)}</span>
           <span class="shrink-0 text-accent">${speedText || `${Number(t.percentage || 0).toFixed(0)}%`}</span>
         </div>
-        ${(speedText || etaText) ? `<div class="flex items-center justify-between text-[9px] font-mono text-slate-500"><span>${Number(t.percentage || 0).toFixed(1)}%</span><span>${etaText}</span></div>` : ''}
-        ${t.error ? `<p class="text-[10px] text-rose-400 truncate">${escapeHtml(t.error)}</p>` : ''}
+        ${(speedText || etaText) ? `<div class="flex items-center justify-between text-[9px] font-mono text-neutral-500"><span>${Number(t.percentage || 0).toFixed(1)}%</span><span>${etaText}</span></div>` : ''}
+        ${t.error ? `<p class="text-[10px] text-neutral-300 truncate">${escapeHtml(t.error)}</p>` : ''}
       </div>
     `;
   }).join('');
@@ -1666,7 +1673,7 @@ function renderExploreGrid(items, errorMsg = null) {
     const metaParts = [item.release_info, item.imdb_rating ? `★ ${item.imdb_rating}` : ''].filter(Boolean).map(escapeHtml).join(' · ');
     return `
       <button type="button" data-explore-id="${safeId}" data-explore-type="${safeType}" data-explore-name="${safeName}"
-        class="explore-card group text-left rounded-2xl bg-white/[0.03] hover:bg-white/[0.07] border border-white/10 hover:border-sky-400/50 overflow-hidden transition flex flex-col">
+        class="explore-card group text-left rounded-2xl bg-white/[0.03] hover:bg-white/[0.07] border border-white/10 hover:border-white/40 overflow-hidden transition flex flex-col">
         <div class="relative aspect-[2/3] w-full bg-slate-900 overflow-hidden">
           ${posterHtml}
           <span class="absolute top-2 left-2 px-1.5 py-0.5 rounded bg-black/75 text-[10px] font-mono uppercase text-slate-200 border border-white/10">${safeType}</span>
@@ -1735,7 +1742,7 @@ async function fetchAndRenderTorrentioStreams(mediaType, streamId) {
       return;
     }
     if (resultsEl) {
-      resultsEl.innerHTML = `<p class="text-rose-300">${escapeHtml(err.message || 'Failed to load Torrentio streams')}</p>`;
+      resultsEl.innerHTML = `<p class="text-neutral-300">${escapeHtml(err.message || 'Failed to load Torrentio streams')}</p>`;
     }
   }
 }
@@ -1808,11 +1815,11 @@ function renderStremioStreams(data) {
   const baseLabel = state.exploreActiveTitle?.name || 'Stremio';
   box.innerHTML = streams.slice(0, 30).map((s) => {
     const qualityBadge = s.quality
-      ? `<span class="px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 border border-sky-400/30 font-semibold">${escapeHtml(s.quality)}</span>`
+      ? `<span class="px-1.5 py-0.5 rounded bg-white/15 text-white border border-white/30 font-semibold">${escapeHtml(s.quality)}</span>`
       : '';
     const seedsColor = Number(s.seeds || 0) >= 20
-      ? 'bg-emerald-500/15 text-emerald-300 border-emerald-400/30'
-      : 'bg-amber-500/15 text-amber-300 border-amber-400/30';
+      ? 'bg-white/10 text-white border-white/30'
+      : 'bg-white/5 text-neutral-300 border-white/15';
     const seedsBadge = `<span class="px-1.5 py-0.5 rounded border ${seedsColor}">Seeds: ${Number(s.seeds || 0)}</span>`;
     const sizeBadge = s.size
       ? `<span class="px-1.5 py-0.5 rounded bg-white/10 text-slate-200 border border-white/10">${escapeHtml(s.size)}</span>`
@@ -1861,7 +1868,7 @@ function setSyncAuthMode(mode) {
 
 function showSyncFeedback(msg, ok = true) {
   const el = document.getElementById('sync-feedback');
-  el.className = `p-3 rounded-xl text-xs border ${ok ? 'bg-emerald-500/10 border-emerald-400/30 text-emerald-300' : 'bg-rose-500/10 border-rose-400/30 text-rose-300'}`;
+  el.className = `p-3 rounded-xl text-xs border ${ok ? 'bg-white/10 border-white/30 text-white' : 'bg-white/5 border-white/40 text-neutral-200'}`;
   el.textContent = msg;
   el.classList.remove('hidden');
 }
@@ -1893,7 +1900,7 @@ function renderSyncFolders(folders) {
         <span class="font-semibold text-white">${escapeHtml(f.name)}</span>
         <span class="text-slate-400 font-mono text-[10px] ml-1.5">${escapeHtml(f.folder_id)}</span>
       </div>
-      <button type="button" onclick="deleteDriveFolder('${escapeHtml(f.id)}')" class="text-slate-400 hover:text-rose-300">&times;</button>
+      <button type="button" onclick="deleteDriveFolder('${escapeHtml(f.id)}')" class="text-neutral-400 hover:text-white">&times;</button>
     </div>
   `).join('');
 }
@@ -1970,7 +1977,7 @@ function runCmdIndex(idx) {
 
 // ==================== Boot & Event Listeners ====================
 document.addEventListener('DOMContentLoaded', () => {
-  applyTheme(localStorage.getItem('dc_theme') || 'cyan');
+  applyTheme(localStorage.getItem('dc_theme') || 'dark');
   updateViewButtons();
   refreshIcons();
   refreshHealth();
@@ -1983,7 +1990,10 @@ document.addEventListener('DOMContentLoaded', () => {
   setInterval(() => refreshVpnStatus(false), 10000);
   setInterval(renderVpnUi, 1000);
 
-  document.getElementById('theme-select').addEventListener('change', (e) => applyTheme(e.target.value));
+  document.getElementById('theme-toggle-btn').addEventListener('click', () => {
+    const cur = document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
+    applyTheme(cur === 'dark' ? 'light' : 'dark');
+  });
 
   // Drag & Drop Upload
   let dragDepth = 0;

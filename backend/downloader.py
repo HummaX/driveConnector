@@ -444,12 +444,13 @@ async def try_download_direct_via_aria2(
         return False
 
 def check_disk_space(required_bytes: int):
-    """OPS-03: Pre-download disk space guard."""
+    """OPS-03: Pre-download disk space guard preserving 10% SSD reserve."""
     usage = shutil.disk_usage(settings.videos_dir)
-    available = usage.free - settings.MIN_FREE_DISK_BYTES
+    min_free = settings.effective_min_free_disk_bytes(settings.videos_dir)
+    available = usage.free - min_free
     if required_bytes > 0 and required_bytes > available:
         raise RuntimeError(
-            f"Insufficient storage: requires {format_bytes(required_bytes)}, but only {format_bytes(max(0, available))} available."
+            f"Insufficient storage: requires {format_bytes(required_bytes)}, but only {format_bytes(max(0, available))} available (10% SSD reserved)."
         )
 
 def format_bytes(bytes_count: int) -> str:

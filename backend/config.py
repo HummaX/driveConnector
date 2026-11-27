@@ -2,7 +2,8 @@
 
 import os
 from pathlib import Path
-from typing import List, Optional
+import shutil
+from typing import Any, Dict, List, Optional
 from urllib.parse import unquote, urlsplit
 
 from pydantic import field_validator
@@ -42,11 +43,13 @@ class Settings(BaseSettings):
 
     # Process & Worker Governance Hints
     MAX_CONCURRENT_FFMPEG: int = 4
-    MIN_FREE_DISK_BYTES: int = 1024 * 1024 * 1024  # 1 GB reserve
+    MIN_FREE_DISK_BYTES: int = 1024 * 1024 * 1024  # 1 GB minimum floor
+    PROCESSING_DISK_RATIO: float = 0.90
+    RESERVED_DISK_RATIO: float = 0.10
     RESERVED_CPU_CORES: int = 1
     FFMPEG_THREADS: Optional[int] = None
     PROCESSING_CPU_RATIO: float = 0.90
-    WHISPER_CPU_RATIO: float = 0.80
+    WHISPER_CPU_RATIO: float = 0.90
 
     # RAM Profile Estimates
     TOTAL_RAM_GB: float = 32.0
@@ -192,6 +195,43 @@ class Settings(BaseSettings):
     @property
     def pipeline_ram_gb(self) -> float:
         return round(self.total_ram_gb * self.CLOUD_PIPELINE_RAM_RATIO, 2)
+
+    def effective_min_free_disk_bytes(self, target_path: Optional[Path] = None) -> int:
+        """Reserve at least 10% of SSD capacity (90% max for media/processing)."""
+        probe_path = Path(target_path) if target_path else self.storage_dir
+        try:
+            usage = shutil.disk_usage(probe_path)
+            ten_percent = int(usage.total * self.RESERVED_DISK_RATIO)
+            return max(self.MIN_FREE_DISK_BYTES, ten_percent)
+        except Exception:
+            return self.MIN_FREE_DISK_BYTES
+
+    def processing_disk_budget_bytes(self, target_path: Optional[Path] = None) -> int:
+        """Compute 90% SSD processing/storage budget."""
+        probe_path = Path(target_path) if target_path else self.storage_dir
+        try:
+            usage = shutil.disk_usage(probe_path)
+            return int(usage.total * self.PROCESSING_DISK_RATIO)
+        except Exception:
+            return 0
+
+    def resource_budget_summary(self) -> Dict[str, Any]:
+        """Return 90% processing / 10% reserve budget summary for CPU, RAM, and SSD."""
+        disk_total = 0
+        try:
+            disk_total = shutil.disk_usage(self.storage_dir).total
+        except Exception:
+            pass
+        reserved_disk = self.effective_min_free_disk_bytes(self.storage_dir)
+        processing_disk = max(0, disk_total - reserved_disk) if disk_total > 0 else 0
+        return {
+            "processing_ratio": 0.90,
+            "reserved_ratio": 0.10,
+            "cpu_threads": self.processing_cpu_threads,
+            "ram_limit_gb": round(self.processing_ram_limit_bytes / (1024**3), 2),
+            "disk_budget_gb": round(processing_disk / (1024**3), 2),
+            "disk_reserve_gb": round(reserved_disk / (1024**3), 2),
+        }
 
     @property
     def whisper_ram_pool_gb(self) -> float:

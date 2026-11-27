@@ -49,6 +49,7 @@ class FrontendContractTests(unittest.TestCase):
             'id="playlist-modal"',
             'id="vpn-modal"',
             'id="vpn-status-pill"',
+            'id="theme-toggle-btn"',
             'id="explore-section"',
             'id="explore-grid"',
             'id="stremio-modal"',
@@ -59,8 +60,17 @@ class FrontendContractTests(unittest.TestCase):
             'hls.js',
         ):
             self.assertIn(token, self.html)
-        for absent in ('id="open-stremio-btn"', 'id="stremio-direct-form"', 'id="stremio-addon-input"', 'id="explore-direct-btn"'):
+        for absent in (
+            'id="open-stremio-btn"',
+            'id="stremio-direct-form"',
+            'id="stremio-addon-input"',
+            'id="explore-direct-btn"',
+            'id="theme-select"',
+        ):
             self.assertNotIn(absent, self.html)
+        hue_re = re.compile(r"(?:sky|emerald|rose|amber|indigo|purple|cyan|green|red|yellow|blue|violet|pink|teal)-[0-9]+")
+        self.assertIsNone(hue_re.search(self.html), "index.html must remain strictly monochrome")
+        self.assertIsNone(hue_re.search(self.ui_js), "ui.js must remain strictly monochrome")
         for token in (
             "function deleteVideo(",
             "confirm(`Delete",
