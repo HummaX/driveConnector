@@ -84,6 +84,7 @@ class Settings(BaseSettings):
     GLUETUN_WIREGUARD_DIR: str = ""
     HLS_RAM_DIR: str = "/mnt/hls-ram"
     HLS_SESSION_IDLE_SECONDS: int = 120
+    MAX_HLS_SESSIONS: int = 4
     SPRITES_DIR: str = ""
 
     model_config = SettingsConfigDict(

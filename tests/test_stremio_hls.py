@@ -75,11 +75,17 @@ class DockerComposeVpnTests(unittest.TestCase):
     def test_ramdisk_and_start_scripts_exist(self):
         ram_sh = (ROOT / "scripts" / "setup-ramdisk.sh").read_text(encoding="utf-8")
         self.assertIn("size=${RAMDISK_SIZE}", ram_sh)
+        self.assertIn("uid=10001,gid=10001", ram_sh)
         self.assertIn("/mnt/hls-ram", ram_sh)
         self.assertFalse((ROOT / "scripts" / "cleanup-cache.sh").exists())
         start_sh = (ROOT / "start.sh").read_text(encoding="utf-8")
         self.assertIn("docker compose up -d --build", start_sh)
         self.assertIn("setup-ramdisk.sh", start_sh)
+        self.assertIn("JDOWNLOADER_PASSWORD", start_sh)
+        self.assertIn("chown -R 10001:10001", start_sh)
+        compose_text = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
+        self.assertIn("./backend:/app/backend:ro", compose_text)
+        self.assertNotIn("./backend:/app:ro", compose_text)
 
 
 class HLSAndSpriteUnitTests(unittest.TestCase):
@@ -159,6 +165,37 @@ class HLSAndSpriteUnitTests(unittest.TestCase):
                     self.assertEqual(reaped, 1)
                     self.assertTrue(spawned[1][0].terminated)
                     self.assertFalse(sought.session_dir.exists())
+
+            asyncio.run(_run())
+
+    def test_hls_max_sessions_eviction_and_orphan_cleanup(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            mgr = HLSSessionManager(Path(tmp), idle_timeout_seconds=120, max_sessions=2)
+            orphan = Path(tmp) / "stale_orphan_session"
+            orphan.mkdir(parents=True, exist_ok=True)
+            (orphan / "seg_0000.m4s").write_bytes(b"STALE")
+            self.assertEqual(mgr.cleanup_orphaned_dirs(), 1)
+            self.assertFalse(orphan.exists())
+
+            async def _fake_exec(*cmd, **kwargs):
+                out_m3u8 = Path(cmd[-1])
+                out_m3u8.parent.mkdir(parents=True, exist_ok=True)
+                out_m3u8.write_text("#EXTM3U\n", encoding="utf-8")
+                (out_m3u8.parent / "init.mp4").write_bytes(b"INIT")
+                return _DummyProc()
+
+            async def _run():
+                with patch("backend.hls_manager.shutil.which", return_value="ffmpeg"), patch(
+                    "backend.hls_manager.probe_source_duration", return_value=100.0
+                ), patch("backend.hls_manager.asyncio.create_subprocess_exec", side_effect=_fake_exec):
+                    s1 = await mgr.start_session("http://127.0.0.1:11470/a/0", "a_0", wait_timeout=1.0)
+                    s1.last_activity -= 50.0
+                    s2 = await mgr.start_session("http://127.0.0.1:11470/b/0", "b_0", wait_timeout=1.0)
+                    s3 = await mgr.start_session("http://127.0.0.1:11470/c/0", "c_0", wait_timeout=1.0)
+                    self.assertEqual(len(mgr.sessions), 2)
+                    self.assertNotIn(s1.session_id, mgr.sessions)
+                    self.assertIn(s2.session_id, mgr.sessions)
+                    self.assertIn(s3.session_id, mgr.sessions)
 
             asyncio.run(_run())
 
@@ -318,6 +355,10 @@ class StremioHLSRouteTests(unittest.TestCase):
             self.assertEqual(client.get("/api/vpn/status").status_code, 401)
             self.assertEqual(client.get("/api/vpn/wireguard").status_code, 401)
             self.assertEqual(client.get("/api/stremio/catalog").status_code, 401)
+            self.assertEqual(client.get("/api/media").status_code, 401)
+            self.assertEqual(client.post("/api/sync/config", json={}).status_code, 401)
+            self.assertEqual(client.get("/api/playlists").status_code, 401)
+            self.assertEqual(client.get("/metadata/vid1/poster.jpg").status_code, 401)
             self.assertEqual(
                 client.post(
                     "/api/vpn/wireguard",
@@ -558,6 +599,11 @@ class StremioHLSRouteTests(unittest.TestCase):
                 self.assertEqual(sres.status_code, 200)
                 self.assertEqual(sres.json()["items"][0]["id"], "tt1375666")
                 self.assertIn("/catalog/movie/top/search=Inception.json", requested_urls[-1])
+
+                ssrf_res = client.get(
+                    "/api/stremio/streams?type=movie&id=tt0848228&addon_url=http://127.0.0.1:8000"
+                )
+                self.assertEqual(ssrf_res.status_code, 400)
 
     def test_extract_metadata_never_creates_mp4_hover_preview(self):
         vid_path = self.settings.videos_dir / "vid-no-preview.mp4"

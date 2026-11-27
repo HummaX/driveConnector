@@ -11,11 +11,12 @@ from pathlib import Path
 import time
 from typing import Any, Optional
 
-from fastapi import FastAPI, Request, Response, status
+from fastapi import Depends, FastAPI, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from backend.auth import get_current_user_flexible
 from backend.config import Settings, settings as global_settings
 from backend.database import (
     AbstractMediaRepository,
@@ -148,6 +149,7 @@ def create_app(
                         logger.warning("Auto-sync tick skipped: %s", exc)
 
             auto_sync_task = asyncio.create_task(_auto_sync_loop())
+            app.state.hls_manager.cleanup_orphaned_dirs()
             app.state.hls_manager.start_reaper()
 
         yield
@@ -197,6 +199,7 @@ def create_app(
     app.state.hls_manager = HLSSessionManager(
         app_settings.hls_ram_dir,
         idle_timeout_seconds=getattr(app_settings, "HLS_SESSION_IDLE_SECONDS", 120),
+        max_sessions=getattr(app_settings, "MAX_HLS_SESSIONS", 4),
     )
     app.state.sprite_queue = AnimatedSpriteQueue(app_settings.sprites_dir, max_concurrent=2)
     if drive_client is not None:
@@ -221,7 +224,12 @@ def create_app(
     app.include_router(stremio_router)
 
     # Serve protected metadata assets (posters, hover previews, VTT, sprites)
-    @app.api_route("/metadata/{video_id}/{asset_path:path}", methods=["GET", "HEAD"], include_in_schema=False)
+    @app.api_route(
+        "/metadata/{video_id}/{asset_path:path}",
+        methods=["GET", "HEAD"],
+        include_in_schema=False,
+        dependencies=[Depends(get_current_user_flexible)],
+    )
     async def serve_metadata_asset(video_id: str, asset_path: str, request: Request):
         target = resolve_metadata_asset(video_id, asset_path, storage_dir=app_settings.storage_dir)
         if not target.is_file():

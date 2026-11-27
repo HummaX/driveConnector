@@ -31,7 +31,13 @@ if [ ! -f ".env" ]; then
   python3 - <<'PY'
 import pathlib, secrets
 p = pathlib.Path(".env")
-secret_keys = {"MONGO_INITDB_ROOT_PASSWORD", "MONGO_EXPRESS_PASS", "JWT_SECRET_KEY", "ADMIN_DEFAULT_PASSWORD"}
+secret_keys = {
+    "MONGO_INITDB_ROOT_PASSWORD",
+    "MONGO_EXPRESS_PASS",
+    "JWT_SECRET_KEY",
+    "ADMIN_DEFAULT_PASSWORD",
+    "JDOWNLOADER_PASSWORD",
+}
 out = []
 for line in p.read_text(encoding="utf-8").splitlines():
     if "=" in line and not line.lstrip().startswith("#"):
@@ -56,10 +62,11 @@ echo "[3/5] Preparing storage, WireGuard, Stremio cache, and 12G tmpfs RAM disk.
 mkdir -p "${REPO_ROOT}/gluetun/wireguard" "${REPO_ROOT}/stremio-cache"
 $SUDO mkdir -p "${STORAGE_DIR}"
 HLS_RAM_DIR="${HLS_RAM_DIR}" bash "${REPO_ROOT}/scripts/setup-ramdisk.sh"
-FSTAB_LINE="tmpfs ${HLS_RAM_DIR} tmpfs defaults,noatime,size=12G,mode=0775 0 0"
+FSTAB_LINE="tmpfs ${HLS_RAM_DIR} tmpfs defaults,noatime,size=12G,mode=0775,uid=10001,gid=10001 0 0"
 if ! grep -Fq "${HLS_RAM_DIR} " /etc/fstab 2>/dev/null; then
   echo "${FSTAB_LINE}" | $SUDO tee -a /etc/fstab >/dev/null
 fi
+$SUDO chown -R 10001:10001 "${REPO_ROOT}/gluetun" "${STORAGE_DIR}" "${HLS_RAM_DIR}"
 
 # 4. Build & start the full Docker Compose stack
 echo "[4/5] Building and starting containers..."

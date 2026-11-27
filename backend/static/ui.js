@@ -1054,6 +1054,7 @@ function activateCompanionAudio(trackIndex) {
 
 async function persistWatchProgress() {
   if (!state.activeVideo) return;
+  if (state.hlsSessionId || state.activeVideo.source === 'STREMIO_VPN') return;
   const vid = document.getElementById('cinema-video');
   const pos = vid.currentTime || 0;
   const dur = Number.isFinite(vid.duration) ? vid.duration : 0;

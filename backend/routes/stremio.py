@@ -18,6 +18,7 @@ try:
     from backend.auth import get_current_user, get_current_user_flexible
     from backend.config import settings as global_settings
     from backend.database import get_repository
+    from backend.downloader import validate_external_url
     from backend.hls_manager import (
         HLSSessionManager,
         validate_hls_filename,
@@ -30,6 +31,7 @@ except ImportError:
     from auth import get_current_user, get_current_user_flexible
     from config import settings as global_settings
     from database import get_repository
+    from downloader import validate_external_url
     from hls_manager import (
         HLSSessionManager,
         validate_hls_filename,
@@ -153,6 +155,11 @@ async def list_stremio_streams(
         return {"addon_configured": False, "count": 0, "streams": []}
 
     addon_base = _normalize_addon_base(raw_addon)
+    if addon_url and addon_url.strip():
+        try:
+            await asyncio.to_thread(validate_external_url, addon_base)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=f"Blocked unsafe addon URL: {exc}") from exc
     target_url = f"{addon_base}/stream/{type}/{quote(id.strip(), safe=':')}.json"
 
     try:
@@ -192,6 +199,17 @@ async def list_stremio_streams(
 
 _CATALOG_CACHE: Dict[str, tuple[float, List[Dict[str, Any]]]] = {}
 _CATALOG_CACHE_TTL = 300.0
+_CATALOG_CACHE_MAX = 128
+
+
+def _store_catalog_cache(cache_key: str, now: float, items: List[Dict[str, Any]]) -> None:
+    stale = [k for k, (ts, _) in _CATALOG_CACHE.items() if (now - ts) >= _CATALOG_CACHE_TTL]
+    for k in stale:
+        _CATALOG_CACHE.pop(k, None)
+    while len(_CATALOG_CACHE) >= _CATALOG_CACHE_MAX:
+        oldest_key = min(_CATALOG_CACHE, key=lambda k: _CATALOG_CACHE[k][0])
+        _CATALOG_CACHE.pop(oldest_key, None)
+    _CATALOG_CACHE[cache_key] = (now, items)
 
 
 @router.get("/api/stremio/catalog")
@@ -256,7 +274,7 @@ async def list_stremio_catalog(
             }
         )
 
-    _CATALOG_CACHE[cache_key] = (now, normalized)
+    _store_catalog_cache(cache_key, now, normalized)
     items = normalized[:limit]
     return {"type": type, "search": q, "count": len(items), "items": items, "error": None}
 

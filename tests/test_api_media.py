@@ -1,7 +1,9 @@
 """Automated verification for /api/media catalog routes, pagination, and deletion."""
 
+import asyncio
 import unittest
 
+from backend.auth import hash_password, rate_limiter
 from tests.fixtures import get_test_client
 
 
@@ -31,6 +33,22 @@ class ApiMediaTests(unittest.TestCase):
             },
         ]
         self.client, self.repo, _, _ = get_test_client(initial_videos=sample_videos)
+        asyncio.run(
+            self.repo.save_user({
+                "username": "admin",
+                "password_hash": hash_password("admin_test_password"),
+                "role": "admin",
+                "created_at": "2026-11-22T10:00:00Z",
+            })
+        )
+        rate_limiter.reset("testclient")
+        rate_limiter.reset("127.0.0.1")
+        token_resp = self.client.post(
+            "/api/auth/token",
+            json={"username": "admin", "password": "admin_test_password"},
+        )
+        self.assertEqual(token_resp.status_code, 200)
+        self.client.headers["Authorization"] = f"Bearer {token_resp.json()['access_token']}"
 
     def tearDown(self):
         self.client.close()

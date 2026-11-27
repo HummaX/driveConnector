@@ -156,10 +156,16 @@ class HLSSession:
 class HLSSessionManager:
     """Manage per-playback RAM HLS directories, FFmpeg processes, seeking, and reaping."""
 
-    def __init__(self, hls_ram_dir: Path, idle_timeout_seconds: int = 120):
+    def __init__(
+        self,
+        hls_ram_dir: Path,
+        idle_timeout_seconds: int = 120,
+        max_sessions: int = 4,
+    ):
         self.hls_ram_dir = Path(hls_ram_dir).resolve()
         self.hls_ram_dir.mkdir(parents=True, exist_ok=True)
         self.idle_timeout_seconds = max(10, int(idle_timeout_seconds or 120))
+        self.max_sessions = max(1, int(max_sessions or 4))
         self.sessions: Dict[str, HLSSession] = {}
         self._reaper_task: Optional[asyncio.Task] = None
 
@@ -201,6 +207,10 @@ class HLSSessionManager:
         known_duration: float = 0.0,
         wait_timeout: float = 12.0,
     ) -> HLSSession:
+        while len(self.sessions) >= self.max_sessions:
+            oldest = min(self.sessions.values(), key=lambda s: s.last_activity)
+            await self.stop_session(oldest.session_id)
+
         session_id = uuid.uuid4().hex[:20]
         session_dir = (self.hls_ram_dir / session_id).resolve()
         session_dir.mkdir(parents=True, exist_ok=True)
@@ -268,6 +278,16 @@ class HLSSessionManager:
     def get_session(self, session_id: str) -> Optional[HLSSession]:
         clean_id = validate_session_id(session_id)
         return self.sessions.get(clean_id)
+
+    def cleanup_orphaned_dirs(self) -> int:
+        removed = 0
+        if not self.hls_ram_dir.is_dir():
+            return 0
+        for child in self.hls_ram_dir.iterdir():
+            if child.is_dir() and child.name not in self.sessions:
+                shutil.rmtree(child, ignore_errors=True)
+                removed += 1
+        return removed
 
     async def reap_idle_sessions(self) -> int:
         now = time.monotonic()

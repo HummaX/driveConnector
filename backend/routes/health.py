@@ -110,6 +110,10 @@ def _dir_size_bytes(path: Path) -> int:
     return total
 
 
+_STORAGE_CACHE: Dict[str, tuple[float, Dict[str, int]]] = {}
+_STORAGE_CACHE_TTL = 15.0
+
+
 @router.get("/health/storage-breakdown")
 async def get_storage_breakdown(request: Request) -> Dict[str, Any]:
     """Return disk breakdown across videos, metadata/sprites, database, and cloud cache."""
@@ -118,8 +122,23 @@ async def get_storage_breakdown(request: Request) -> Dict[str, Any]:
     repo = getattr(request.app.state, "repository", None) or get_repository()
 
     def _measure_disk() -> Dict[str, int]:
+        cache_key = str(storage_dir.resolve())
+        now = time.monotonic()
+        cached = _STORAGE_CACHE.get(cache_key)
+        if cached and (now - cached[0]) < _STORAGE_CACHE_TTL:
+            return dict(cached[1])
+
         videos_bytes = _dir_size_bytes(app_settings.videos_dir)
-        metadata_bytes = _dir_size_bytes(app_settings.metadata_dir)
+        metadata_dir = app_settings.metadata_dir
+        sprites_dir = app_settings.sprites_dir
+        metadata_bytes = _dir_size_bytes(metadata_dir)
+        try:
+            sprites_resolved = sprites_dir.resolve()
+            meta_resolved = metadata_dir.resolve()
+            if sprites_resolved != meta_resolved and meta_resolved not in sprites_resolved.parents:
+                metadata_bytes += _dir_size_bytes(sprites_dir)
+        except OSError:
+            pass
         db_bytes = 0
         for db_file in storage_dir.glob("driveconnector.db*"):
             if db_file.is_file():
@@ -131,7 +150,7 @@ async def get_storage_breakdown(request: Request) -> Dict[str, Any]:
         if storage_dir.exists():
             usage = shutil.disk_usage(storage_dir)
             total_disk, used_disk, free_disk = usage.total, usage.used, usage.free
-        return {
+        result = {
             "videos_bytes": videos_bytes,
             "metadata_bytes": metadata_bytes,
             "db_bytes": db_bytes,
@@ -139,6 +158,8 @@ async def get_storage_breakdown(request: Request) -> Dict[str, Any]:
             "used_bytes": used_disk,
             "free_bytes": free_disk,
         }
+        _STORAGE_CACHE[cache_key] = (now, result)
+        return dict(result)
 
     measured = await asyncio.to_thread(_measure_disk)
     cloud_cached_bytes = 0

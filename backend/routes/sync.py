@@ -17,7 +17,11 @@ except ImportError:
     from database import get_repository
     import drive_catalog
 
-router = APIRouter(prefix="/api/sync", tags=["sync"])
+router = APIRouter(
+    prefix="/api/sync",
+    tags=["sync"],
+    dependencies=[Depends(get_current_user)],
+)
 
 
 class SyncConfigRequest(BaseModel):

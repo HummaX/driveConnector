@@ -4,15 +4,21 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional
 import uuid
 
-from fastapi import APIRouter, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel
 
 try:
+    from backend.auth import get_current_user
     from backend.database import get_repository
 except ImportError:
+    from auth import get_current_user
     from database import get_repository
 
-router = APIRouter(prefix="/api", tags=["playlists"])
+router = APIRouter(
+    prefix="/api",
+    tags=["playlists"],
+    dependencies=[Depends(get_current_user)],
+)
 
 
 class CreatePlaylistRequest(BaseModel):

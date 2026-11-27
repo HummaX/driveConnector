@@ -12,12 +12,13 @@ from typing import Any, AsyncIterator, Dict, List, Optional
 from urllib.parse import unquote, urljoin, urlparse
 import uuid
 
-from fastapi import APIRouter, File, Form, HTTPException, Query, Request, Response, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile, status
 from fastapi.responses import FileResponse, Response as PlainResponse, StreamingResponse
 import httpx
 from pydantic import BaseModel
 
 try:
+    from backend.auth import get_current_user, get_current_user_flexible
     from backend.config import settings as global_settings
     from backend.database import VideoModel, get_repository
     from backend.downloader import get_media_extension, validate_external_url
@@ -47,6 +48,7 @@ try:
         select_byte_range,
     )
 except ImportError:
+    from auth import get_current_user, get_current_user_flexible
     from config import settings as global_settings
     from database import VideoModel, get_repository
     from downloader import get_media_extension, validate_external_url
@@ -413,7 +415,7 @@ async def recover_interrupted_jobs(
     return summary
 
 
-@router.get("")
+@router.get("", dependencies=[Depends(get_current_user)])
 async def list_media(
     request: Request,
     page: int = Query(1, ge=1),
@@ -436,7 +438,7 @@ async def list_media(
     }
 
 
-@router.post("/scan-local")
+@router.post("/scan-local", dependencies=[Depends(get_current_user)])
 async def scan_local_media(request: Request) -> Dict[str, Any]:
     """Scan local videos directory and catalog any unregistered media files."""
     app_settings = _get_settings(request)
@@ -521,7 +523,7 @@ async def scan_local_media(request: Request) -> Dict[str, Any]:
     }
 
 
-@router.post("/ingest-url")
+@router.post("/ingest-url", dependencies=[Depends(get_current_user)])
 async def ingest_external_url(
     payload: IngestUrlRequest,
     request: Request,
@@ -685,14 +687,14 @@ async def ingest_external_url(
     return {"status": "queued", "video": created}
 
 
-@router.get("/transfers/active")
+@router.get("/transfers/active", dependencies=[Depends(get_current_user)])
 async def get_active_transfers(request: Request) -> Dict[str, Any]:
     """Return active and recent media ingestion/download transfers."""
     transfers = _get_transfers(request)
     return {"transfers": list(transfers.values())}
 
 
-@router.post("/upload")
+@router.post("/upload", dependencies=[Depends(get_current_user)])
 async def upload_local_media(
     request: Request,
     file: UploadFile = File(...),
@@ -781,7 +783,7 @@ async def upload_local_media(
     return {"status": "uploaded", "video": created}
 
 
-@router.post("/bulk")
+@router.post("/bulk", dependencies=[Depends(get_current_user)])
 async def bulk_media_action(
     payload: BulkActionRequest,
     request: Request,
@@ -830,7 +832,7 @@ async def bulk_media_action(
     return {"action": action, "processed": processed, "failed": failed}
 
 
-@router.post("/clear-cache")
+@router.post("/clear-cache", dependencies=[Depends(get_current_user)])
 async def clear_cloud_local_cache(request: Request) -> Dict[str, Any]:
     """Delete locally cached video payloads for GDRIVE items while keeping metadata & watch history."""
     app_settings = _get_settings(request)
@@ -855,7 +857,7 @@ async def clear_cloud_local_cache(request: Request) -> Dict[str, Any]:
     return {"cleared_count": cleared_count, "freed_bytes": freed_bytes}
 
 
-@router.get("/folders")
+@router.get("/folders", dependencies=[Depends(get_current_user)])
 async def list_media_folders(request: Request) -> Dict[str, Any]:
     """Return folder/collection summaries aggregated from the catalog."""
     repo = getattr(request.app.state, "repository", None) or get_repository()
@@ -879,7 +881,7 @@ async def list_media_folders(request: Request) -> Dict[str, Any]:
     return {"folders": folders}
 
 
-@router.get("/{video_id}")
+@router.get("/{video_id}", dependencies=[Depends(get_current_user)])
 async def get_media_detail(video_id: str, request: Request) -> Dict[str, Any]:
     """Retrieve detailed metadata for a single video item."""
     clean_id = validate_video_id(video_id)
@@ -893,7 +895,7 @@ async def get_media_detail(video_id: str, request: Request) -> Dict[str, Any]:
     return item
 
 
-@router.delete("/{video_id}")
+@router.delete("/{video_id}", dependencies=[Depends(get_current_user)])
 async def delete_media_item(video_id: str, request: Request) -> Dict[str, Any]:
     """Delete a media item and its associated metadata."""
     clean_id = validate_video_id(video_id)
@@ -929,7 +931,7 @@ async def delete_media_item(video_id: str, request: Request) -> Dict[str, Any]:
     return {"deleted": True, "video_id": clean_id}
 
 
-@router.post("/{video_id}/progress")
+@router.post("/{video_id}/progress", dependencies=[Depends(get_current_user)])
 async def save_watch_progress(
     video_id: str,
     payload: WatchProgressRequest,
@@ -967,7 +969,7 @@ async def save_watch_progress(
     }
 
 
-@router.post("/{video_id}/flags")
+@router.post("/{video_id}/flags", dependencies=[Depends(get_current_user)])
 async def update_media_flags(
     video_id: str,
     payload: MediaFlagsRequest,
@@ -989,7 +991,7 @@ async def update_media_flags(
     return updated
 
 
-@router.post("/{video_id}/download")
+@router.post("/{video_id}/download", dependencies=[Depends(get_current_user)])
 async def download_cloud_media_to_local(
     video_id: str,
     request: Request,
@@ -1119,7 +1121,7 @@ async def download_cloud_media_to_local(
     return {"status": "queued", "video_id": clean_id}
 
 
-@router.post("/{video_id}/probe")
+@router.post("/{video_id}/probe", dependencies=[Depends(get_current_user)])
 async def probe_and_extract_tracks(video_id: str, request: Request) -> Dict[str, Any]:
     """Re-probe a local media file and extract audio/subtitle tracks & sprites."""
     clean_id = validate_video_id(video_id)
@@ -1152,7 +1154,7 @@ async def probe_and_extract_tracks(video_id: str, request: Request) -> Dict[str,
     return updated or video
 
 
-@router.api_route("/{video_id}/stream", methods=["GET", "HEAD"])
+@router.api_route("/{video_id}/stream", methods=["GET", "HEAD"], dependencies=[Depends(get_current_user_flexible)])
 async def stream_media(
     video_id: str,
     request: Request,
@@ -1345,7 +1347,7 @@ async def stream_media(
     )
 
 
-@router.api_route("/{video_id}/audio/{track_index}", methods=["GET", "HEAD"])
+@router.api_route("/{video_id}/audio/{track_index}", methods=["GET", "HEAD"], dependencies=[Depends(get_current_user_flexible)])
 async def stream_audio_track(
     video_id: str,
     track_index: int,
@@ -1466,7 +1468,7 @@ async def stream_audio_track(
     )
 
 
-@router.get("/{video_id}/thumbnails.vtt")
+@router.get("/{video_id}/thumbnails.vtt", dependencies=[Depends(get_current_user_flexible)])
 async def get_thumbnails_vtt(video_id: str, request: Request) -> Response:
     """Serve WebVTT seekbar scrub cues."""
     clean_id = validate_video_id(video_id)
@@ -1480,7 +1482,7 @@ async def get_thumbnails_vtt(video_id: str, request: Request) -> Response:
     return PlainResponse(content, media_type="text/vtt")
 
 
-@router.api_route("/{video_id}/subtitles/{track_index}", methods=["GET", "HEAD"])
+@router.api_route("/{video_id}/subtitles/{track_index}", methods=["GET", "HEAD"], dependencies=[Depends(get_current_user_flexible)])
 async def stream_subtitle_track(
     video_id: str,
     track_index: int,
@@ -1511,7 +1513,7 @@ async def stream_subtitle_track(
     return PlainResponse(content, media_type="text/vtt")
 
 
-@router.get("/{video_id}/sprites.jpg")
+@router.get("/{video_id}/sprites.jpg", dependencies=[Depends(get_current_user_flexible)])
 async def get_sprites_image(video_id: str, request: Request) -> Response:
     """Serve seekbar sprite sheet image."""
     clean_id = validate_video_id(video_id)

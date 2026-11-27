@@ -74,6 +74,7 @@ services:
       - MAX_CONCURRENT_FFMPEG=${MAX_CONCURRENT_FFMPEG:-4}
       - HLS_RAM_DIR=${HLS_RAM_DIR:-/mnt/hls-ram}
       - HLS_SESSION_IDLE_SECONDS=${HLS_SESSION_IDLE_SECONDS:-120}
+      - MAX_HLS_SESSIONS=${MAX_HLS_SESSIONS:-4}
       - SPRITES_DIR=${SPRITES_DIR:-/mnt/storage/sprites}
       - STREMIO_SERVER_URL=${STREMIO_SERVER_URL:-http://gluetun:11470}
       - STREMIO_ADDON_URL=${STREMIO_ADDON_URL:-}
@@ -85,7 +86,7 @@ services:
       - ${STORAGE_DIR:-/mnt/storage}:${STORAGE_DIR:-/mnt/storage}
       - ${HLS_RAM_DIR:-/mnt/hls-ram}:${HLS_RAM_DIR:-/mnt/hls-ram}
       - ./gluetun:/gluetun
-      - ./backend:/app:ro
+      - ./backend:/app/backend:ro
       - ./frontend:/frontend:ro
     depends_on:
       mongodb:
@@ -139,11 +140,12 @@ services:
     container_name: media_worker
     restart: unless-stopped
     init: true
+    working_dir: /app/backend
     command: ["python", "-m", "media_worker"]
     environment: *backend_environment
     volumes:
       - ${STORAGE_DIR:-/mnt/storage}:${STORAGE_DIR:-/mnt/storage}
-      - ./backend:/app:ro
+      - ./backend:/app/backend:ro
     depends_on:
       mongodb:
         condition: service_healthy
