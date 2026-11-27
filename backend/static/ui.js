@@ -250,9 +250,10 @@ function formatShortTimestamp(iso) {
   });
 }
 
-// ==================== Monochrome Dark / Light Mode ====================
-function applyTheme(theme) {
-  const val = theme === 'light' ? 'light' : 'dark';
+// ==================== Monochrome Dark / Light Mode (Animated 1s Transform) ====================
+let _themeTransitionTimer = null;
+
+function _commitThemeDom(val, spinIcon = false) {
   document.documentElement.setAttribute('data-theme', val);
   document.documentElement.classList.toggle('dark', val === 'dark');
   localStorage.setItem('dc_theme', val);
@@ -264,7 +265,80 @@ function applyTheme(theme) {
   if (icon) {
     icon.setAttribute('data-lucide', val === 'dark' ? 'sun' : 'moon');
     refreshIcons();
+    const freshIcon = document.getElementById('theme-toggle-icon');
+    if (spinIcon && freshIcon) {
+      freshIcon.classList.remove('dc-icon-spin');
+      void freshIcon.offsetWidth;
+      freshIcon.classList.add('dc-icon-spin');
+    }
   }
+}
+
+function applyTheme(theme, options = {}) {
+  const val = theme === 'light' ? 'light' : 'dark';
+  const shouldAnimate = Boolean(options && options.animate);
+  const reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (!shouldAnimate || reducedMotion) {
+    _commitThemeDom(val, false);
+    return;
+  }
+
+  const originEl = options.originEl || document.getElementById('theme-toggle-btn');
+  let originX = window.innerWidth * 0.85;
+  let originY = 24;
+  if (originEl && typeof originEl.getBoundingClientRect === 'function') {
+    const rect = originEl.getBoundingClientRect();
+    originX = rect.left + rect.width / 2;
+    originY = rect.top + rect.height / 2;
+  }
+  const endRadius = Math.hypot(
+    Math.max(originX, window.innerWidth - originX),
+    Math.max(originY, window.innerHeight - originY),
+  );
+
+  if (typeof document.startViewTransition === 'function') {
+    try {
+      const vt = document.startViewTransition(() => _commitThemeDom(val, true));
+      vt.ready.then(() => {
+        document.documentElement.animate(
+          {
+            clipPath: [
+              `circle(0px at ${originX}px ${originY}px)`,
+              `circle(${endRadius}px at ${originX}px ${originY}px)`,
+            ],
+          },
+          {
+            duration: 950,
+            easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+            pseudoElement: '::view-transition-new(root)',
+          },
+        );
+      }).catch(() => {});
+      return;
+    } catch (_) {}
+  }
+
+  // Fallback ~1s smooth radial curtain + surface transition
+  if (_themeTransitionTimer) clearTimeout(_themeTransitionTimer);
+  document.documentElement.classList.add('dc-theme-transitioning');
+  const overlay = document.getElementById('theme-wipe-overlay');
+  if (overlay && typeof overlay.animate === 'function') {
+    overlay.style.backgroundColor = val === 'light' ? 'rgba(245, 245, 247, 0.35)' : 'rgba(9, 9, 11, 0.35)';
+    overlay.classList.remove('hidden');
+    overlay.animate(
+      [
+        { clipPath: `circle(0px at ${originX}px ${originY}px)`, opacity: 0.9 },
+        { clipPath: `circle(${endRadius}px at ${originX}px ${originY}px)`, opacity: 0 },
+      ],
+      { duration: 950, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
+    );
+  }
+  _commitThemeDom(val, true);
+  _themeTransitionTimer = setTimeout(() => {
+    document.documentElement.classList.remove('dc-theme-transitioning');
+    if (overlay) overlay.classList.add('hidden');
+    _themeTransitionTimer = null;
+  }, 1000);
 }
 
 // ==================== Health & Storage Analytics ====================
@@ -1140,7 +1214,7 @@ function renderLibrary() {
     }).join('');
   } else {
     grid.className = 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5';
-    grid.innerHTML = items.map((v) => {
+    grid.innerHTML = items.map((v, idx) => {
       const badge = statusBadge(v.status);
       const dur = formatDuration(v.duration_seconds);
       const pos = Number(v.last_position_seconds || 0);
@@ -1148,7 +1222,7 @@ function renderLibrary() {
       const checked = state.selectedIds.has(v.video_id);
       const displayTitle = formatDisplayTitle(v.title);
       return `
-        <article data-video-card="${escapeHtml(v.video_id)}" class="cinema-card group rounded-2xl bg-white/[0.03] border ${checked ? 'border-white' : 'border-white/10'} hover:border-white/30 overflow-hidden flex flex-col transition shadow-lg">
+        <article data-video-card="${escapeHtml(v.video_id)}" style="animation-delay:${Math.min(idx, 10) * 24}ms" class="cinema-card dc-card-enter group rounded-2xl bg-white/[0.03] border ${checked ? 'border-white' : 'border-white/10'} hover:border-white/30 overflow-hidden flex flex-col transition shadow-lg">
           <div onclick="${state.bulkMode ? `toggleSelectId('${escapeHtml(v.video_id)}')` : `openPlayer('${escapeHtml(v.video_id)}')`}" class="relative aspect-video bg-neutral-900 overflow-hidden cursor-pointer flex items-center justify-center">
             ${v.poster_url ? `<img src="${escapeHtml(v.poster_url)}" alt="${escapeHtml(v.title)}" onerror="this.style.display='none'" class="card-poster w-full h-full object-cover transition duration-300" />` : `<i data-lucide="film" class="w-9 h-9 text-neutral-700"></i>`}
             <div class="card-overlay opacity-0 transition duration-200 absolute inset-0 bg-black/40 flex items-center justify-center">
@@ -2184,7 +2258,7 @@ function renderTransfersCombined() {
           </div>
         </div>
         <p class="text-[10px] text-neutral-300 truncate">${escapeHtml(stageText)}</p>
-        <div class="h-1 rounded-full bg-white/10 overflow-hidden"><div class="h-full bg-accent-fill transition-all" style="width:${Math.min(100, Number(t.percentage || 0))}%"></div></div>
+        <div class="h-1 rounded-full bg-white/10 overflow-hidden"><div class="h-full bg-accent-fill transition-all ${t.status === 'DOWNLOADING' ? 'dc-progress-active' : ''}" style="width:${Math.min(100, Number(t.percentage || 0))}%"></div></div>
         <div class="flex items-center justify-between gap-2 text-[10px] font-mono text-neutral-400">
           <span class="truncate">${formatBytes(t.downloaded_bytes)} / ${formatBytes(t.total_bytes)}</span>
           <span class="shrink-0 text-accent">${speedText || `${Number(t.percentage || 0).toFixed(0)}%`}</span>
@@ -2291,7 +2365,7 @@ function renderExploreGrid(items, errorMsg = null) {
     ? `Showing ${items.length} ${state.exploreType} results for "${state.exploreSearch}"`
     : `Showing top ${items.length} ${state.exploreType === 'series' ? 'series' : 'movies'} — click any title to find VPN downloads`;
 
-  grid.innerHTML = items.map((item) => {
+  grid.innerHTML = items.map((item, idx) => {
     const safeId = escapeHtml(item.id);
     const safeType = escapeHtml(item.type || state.exploreType);
     const safeName = escapeHtml(item.name);
@@ -2301,7 +2375,8 @@ function renderExploreGrid(items, errorMsg = null) {
     const metaParts = [item.release_info, item.imdb_rating ? `★ ${item.imdb_rating}` : ''].filter(Boolean).map(escapeHtml).join(' · ');
     return `
       <button type="button" data-explore-id="${safeId}" data-explore-type="${safeType}" data-explore-name="${safeName}"
-        class="explore-card group text-left rounded-2xl bg-white/[0.03] hover:bg-white/[0.07] border border-white/10 hover:border-white/40 overflow-hidden transition flex flex-col">
+        style="animation-delay:${Math.min(idx, 10) * 22}ms"
+        class="explore-card dc-card-enter group text-left rounded-2xl bg-white/[0.03] hover:bg-white/[0.07] border border-white/10 hover:border-white/40 overflow-hidden transition flex flex-col">
         <div class="relative aspect-[2/3] w-full bg-slate-900 overflow-hidden">
           ${posterHtml}
           <span class="absolute top-2 left-2 px-1.5 py-0.5 rounded bg-black/75 text-[10px] font-mono uppercase text-slate-200 border border-white/10">${safeType}</span>
@@ -2684,7 +2759,7 @@ function runCmdIndex(idx) {
 
 // ==================== Boot & Event Listeners ====================
 document.addEventListener('DOMContentLoaded', () => {
-  applyTheme(localStorage.getItem('dc_theme') || 'dark');
+  applyTheme(localStorage.getItem('dc_theme') || 'dark', { animate: false });
   attachButtonRipple();
   updateViewButtons();
   refreshIcons();
@@ -2718,9 +2793,9 @@ document.addEventListener('DOMContentLoaded', () => {
   heroBox.addEventListener('mouseenter', () => { state.spotlightPaused = true; });
   heroBox.addEventListener('mouseleave', () => { state.spotlightPaused = false; });
 
-  document.getElementById('theme-toggle-btn').addEventListener('click', () => {
+  document.getElementById('theme-toggle-btn').addEventListener('click', (e) => {
     const cur = document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
-    applyTheme(cur === 'dark' ? 'light' : 'dark');
+    applyTheme(cur === 'dark' ? 'light' : 'dark', { animate: true, originEl: e.currentTarget });
   });
 
   // Drag & Drop Upload

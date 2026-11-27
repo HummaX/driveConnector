@@ -48,7 +48,28 @@
       color: #fafafa;
       font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       -webkit-font-smoothing: antialiased;
-      transition: background-color 0.18s ease, color 0.18s ease;
+      transition: background-color 0.25s ease, color 0.25s ease;
+    }
+    ::view-transition-old(root),
+    ::view-transition-new(root) {
+      animation: none;
+      mix-blend-mode: normal;
+    }
+    ::view-transition-old(root) { z-index: 1; }
+    ::view-transition-new(root) { z-index: 9999; }
+    html.dc-theme-transitioning,
+    html.dc-theme-transitioning body,
+    html.dc-theme-transitioning header,
+    html.dc-theme-transitioning main,
+    html.dc-theme-transitioning footer,
+    html.dc-theme-transitioning aside,
+    html.dc-theme-transitioning [id$="-modal"] > div,
+    html.dc-theme-transitioning .cinema-card,
+    html.dc-theme-transitioning .explore-card {
+      transition: background-color 0.95s cubic-bezier(0.22, 1, 0.36, 1),
+                  color 0.95s cubic-bezier(0.22, 1, 0.36, 1),
+                  border-color 0.95s cubic-bezier(0.22, 1, 0.36, 1),
+                  box-shadow 0.95s cubic-bezier(0.22, 1, 0.36, 1) !important;
     }
     .font-mono {
       font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace !important;
@@ -165,16 +186,20 @@
     .btn-accent:hover { opacity: 0.90; }
     .text-accent { color: var(--accent); }
     .bg-accent-fill { background-color: var(--accent); }
-    /* Interactive Button, Click Ripple, Modal & Slideshow Motion */
+    /* Interactive Button, Click Ripple, Card Stagger, Drawer & Theme Motion */
     button, .explore-card, .cinema-card {
       position: relative;
-      transition: transform 0.15s cubic-bezier(0.2, 0.8, 0.2, 1), background-color 0.15s ease, border-color 0.15s ease, opacity 0.15s ease, box-shadow 0.15s ease;
+      transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.2s ease, border-color 0.2s ease, opacity 0.2s ease, box-shadow 0.22s ease;
     }
     button:not(:disabled):hover {
       transform: translateY(-1px);
     }
     button:not(:disabled):active {
       transform: scale(0.96);
+    }
+    .explore-card:hover, .cinema-card:hover {
+      transform: translateY(-3px);
+      box-shadow: 0 14px 32px -12px rgba(0, 0, 0, 0.55);
     }
     .dc-ripple {
       position: absolute;
@@ -189,21 +214,57 @@
       to { transform: scale(2.8); opacity: 0; }
     }
     @keyframes dcModalIn {
-      from { opacity: 0; transform: translateY(8px) scale(0.98); }
+      from { opacity: 0; transform: translateY(10px) scale(0.975); }
       to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    @keyframes dcDrawerIn {
+      from { opacity: 0; transform: translateY(14px) scale(0.98); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    @keyframes dcToastIn {
+      from { opacity: 0; transform: translateX(16px); }
+      to { opacity: 1; transform: translateX(0); }
+    }
+    @keyframes dcCardIn {
+      from { opacity: 0; transform: translateY(10px); }
+      to { opacity: 1; transform: translateY(0); }
     }
     @keyframes dcSlideFade {
       from { opacity: 0.35; transform: translateX(8px); }
       to { opacity: 1; transform: translateX(0); }
     }
+    @keyframes dcIconSpin {
+      from { transform: rotate(-135deg) scale(0.7); opacity: 0.45; }
+      to { transform: rotate(0deg) scale(1); opacity: 1; }
+    }
+    @keyframes dcProgressFlow {
+      0% { opacity: 0.85; }
+      50% { opacity: 1; }
+      100% { opacity: 0.85; }
+    }
     [id$="-modal"]:not(.hidden) > div {
-      animation: dcModalIn 0.2s cubic-bezier(0.2, 0.8, 0.2, 1);
+      animation: dcModalIn 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    #transfers-drawer:not(.hidden) {
+      animation: dcDrawerIn 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    #toast-container > div {
+      animation: dcToastIn 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .dc-card-enter {
+      animation: dcCardIn 0.3s cubic-bezier(0.22, 1, 0.36, 1) both;
     }
     .dc-slide-enter {
-      animation: dcSlideFade 0.32s cubic-bezier(0.2, 0.8, 0.2, 1);
+      animation: dcSlideFade 0.34s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .dc-icon-spin {
+      animation: dcIconSpin 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .dc-progress-active {
+      animation: dcProgressFlow 1.8s ease-in-out infinite;
     }
     @media (prefers-reduced-motion: reduce) {
-      button, .explore-card, .cinema-card, [id$="-modal"] > div, .dc-slide-enter, .dc-ripple {
+      button, .explore-card, .cinema-card, [id$="-modal"] > div, #transfers-drawer, #toast-container > div, .dc-card-enter, .dc-slide-enter, .dc-ripple, .dc-icon-spin, .dc-progress-active {
         transition: none !important;
         animation: none !important;
         transform: none !important;
@@ -222,6 +283,7 @@
   </style>
 </head>
 <body class="min-h-screen flex flex-col pb-24 sm:pb-20 selection:bg-neutral-400 selection:text-black">
+  <div id="theme-wipe-overlay" aria-hidden="true" class="hidden fixed inset-0 z-[95] pointer-events-none"></div>
 
   <!-- Full-Window Drag & Drop Upload Overlay -->
   <div id="dropzone-overlay" class="hidden fixed inset-0 z-[70] bg-black/80 backdrop-blur-md border-4 border-dashed border-white/60 flex flex-col items-center justify-center gap-3 pointer-events-none">
@@ -276,9 +338,14 @@
 
       <!-- Main Navbar -->
       <div class="py-3 flex flex-wrap items-center justify-between gap-3">
-        <div class="flex items-center gap-3">
-          <div class="w-9 h-9 rounded-xl bg-white/5 border border-white/15 flex items-center justify-center shadow-lg">
-            <img src="/static/favicon.svg" alt="driveConnector" class="w-5 h-5 grayscale" />
+        <a href="/" class="group flex items-center gap-3 focus:outline-none">
+          <div class="w-9 h-9 rounded-xl bg-white/5 border border-white/15 flex items-center justify-center shadow-lg transition-transform duration-300 group-hover:scale-105">
+            <svg viewBox="0 0 64 64" class="w-6 h-6 text-white transition-transform duration-300 group-hover:scale-105" fill="none" aria-hidden="true">
+              <circle cx="32" cy="32" r="22" stroke="currentColor" stroke-opacity="0.22" stroke-width="2.5" />
+              <path d="M16.5 18.5A22 22 0 0 1 46.5 16" stroke="currentColor" stroke-opacity="0.7" stroke-width="2.75" stroke-linecap="round" />
+              <path d="M26 21.5C26 20.1 27.6 19.3 28.8 20.1L43.5 30.6C44.5 31.3 44.5 32.7 43.5 33.4L28.8 43.9C27.6 44.7 26 43.9 26 42.5Z" fill="currentColor" />
+              <circle cx="19.5" cy="32" r="2.6" fill="currentColor" />
+            </svg>
           </div>
           <div>
             <div class="flex items-center gap-2">
@@ -287,7 +354,7 @@
             </div>
             <p class="text-[11px] text-neutral-400 hidden sm:block">Cloud &amp; Local Range Streamer</p>
           </div>
-        </div>
+        </a>
 
         <!-- Search Input + Ctrl+K Hint -->
         <div class="flex-1 max-w-md min-w-[180px] relative">
