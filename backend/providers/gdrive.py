@@ -15,6 +15,7 @@ from google.oauth2.credentials import Credentials as OAuthCredentials
 import httpx
 
 from backend.providers.base import ConnectionStatus, PageResult, RemoteFileMetadata
+from backend.providers.rclone_gdrive import RcloneGoogleCredentials
 from backend.streaming import MIME_MAP
 
 logger = logging.getLogger(__name__)
@@ -35,6 +36,8 @@ class GoogleDriveProvider:
         credentials_json: Optional[Union[Dict[str, Any], str]] = None,
         credentials_file: Optional[Path] = None,
         oauth_token: Optional[Union[Dict[str, Any], str]] = None,
+        rclone_token: Optional[Union[Dict[str, Any], str]] = None,
+        rclone_config_path: Optional[Path] = None,
         drive_service: Optional[Any] = None,
         httpx_client: Optional[httpx.AsyncClient] = None,
     ):
@@ -42,6 +45,8 @@ class GoogleDriveProvider:
         self.credentials_json = credentials_json
         self.credentials_file = credentials_file
         self.oauth_token = oauth_token
+        self.rclone_token = rclone_token
+        self.rclone_config_path = rclone_config_path
         self._drive_service = drive_service
         self._http_client = httpx_client
         self._access_token: Optional[str] = None
@@ -104,6 +109,15 @@ class GoogleDriveProvider:
                     return self._creds_obj
             except Exception as exc:
                 logger.warning("Failed to parse OAuth token JSON: %s", exc)
+
+        if self.rclone_token:
+            try:
+                self._creds_obj = RcloneGoogleCredentials(
+                    self.rclone_token, config_path=self.rclone_config_path
+                )
+                return self._creds_obj
+            except Exception as exc:
+                logger.warning("Failed to parse rclone token JSON: %s", exc)
 
         return None
 

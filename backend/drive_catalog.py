@@ -21,6 +21,7 @@ try:
         save_drive_config_to_db,
         get_repository
     )
+    from backend.providers.rclone_gdrive import RcloneGoogleCredentials
 except ImportError:
     from config import settings
     from database import (
@@ -30,6 +31,7 @@ except ImportError:
         save_drive_config_to_db,
         get_repository
     )
+    from providers.rclone_gdrive import RcloneGoogleCredentials
 
 SCOPES = ['https://www.googleapis.com/auth/drive']
 
@@ -39,6 +41,7 @@ _ACTIVE_DRIVE_CONFIG: Dict[str, Any] = {
     "api_key": "",
     "service_account_json": "",
     "oauth_token": "",
+    "rclone_token": "",
     "folder_id": "",
     "drive_folders": [],
     "auto_sync_interval_minutes": 0,
@@ -129,14 +132,15 @@ def mask_drive_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
         has_sa = True
 
     has_oauth = bool(oauth_token or os.path.exists(settings.GOOGLE_TOKEN_FILE))
+    has_rclone = bool((cfg.get("rclone_token") or "").strip())
 
-    configured = has_api_key or has_sa or has_oauth
+    configured = has_api_key or has_sa or has_oauth or has_rclone
     status = cfg.get("status")
     if not status or status == "not_configured":
         status = "connected" if configured else "not_configured"
 
     return {
-        "auth_type": auth_type if auth_type != "none" else ("oauth" if has_oauth else ("api_key" if has_api_key else ("service_account" if has_sa else "none"))),
+        "auth_type": auth_type if auth_type != "none" else ("rclone" if has_rclone else ("oauth" if has_oauth else ("api_key" if has_api_key else ("service_account" if has_sa else "none")))),
         "configured": configured,
         "has_api_key": has_api_key,
         "api_key_masked": mask_api_key(api_key or settings.GOOGLE_API_KEY),
@@ -144,6 +148,7 @@ def mask_drive_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
         "service_account_email": sa_email,
         "project_id": project_id,
         "has_oauth_token": has_oauth,
+        "has_rclone_token": has_rclone,
         "folder_id": folder_id or settings.GOOGLE_DRIVE_FOLDER_ID,
         "drive_folders": cfg.get("drive_folders") or [],
         "auto_sync_interval_minutes": int(cfg.get("auto_sync_interval_minutes") or 0),
@@ -174,7 +179,7 @@ async def load_drive_config_from_db() -> Dict[str, Any]:
 
 async def get_drive_config() -> Dict[str, Any]:
     """Retrieves active configuration, falling back to MongoDB if memory is blank."""
-    if not _ACTIVE_DRIVE_CONFIG.get("api_key") and not _ACTIVE_DRIVE_CONFIG.get("service_account_json") and not _ACTIVE_DRIVE_CONFIG.get("oauth_token"):
+    if not _ACTIVE_DRIVE_CONFIG.get("api_key") and not _ACTIVE_DRIVE_CONFIG.get("service_account_json") and not _ACTIVE_DRIVE_CONFIG.get("oauth_token") and not _ACTIVE_DRIVE_CONFIG.get("rclone_token"):
         await load_drive_config_from_db()
     return get_active_drive_config()
 
@@ -192,11 +197,18 @@ async def save_drive_config(new_data: Dict[str, Any]) -> Dict[str, Any]:
         updated["api_key"] = ""
         updated["service_account_json"] = ""
         updated["oauth_token"] = ""
+        updated["rclone_token"] = ""
         updated["folder_id"] = ""
         updated["auth_type"] = "none"
         updated["status"] = "not_configured"
         updated["last_tested_at"] = None
         updated["last_error"] = None
+        rclone_conf = settings.storage_dir / "config" / "rclone.conf"
+        if rclone_conf.is_file():
+            try:
+                rclone_conf.unlink()
+            except OSError:
+                pass
     else:
         # Auth type
         if "auth_type" in new_data and new_data["auth_type"]:
@@ -238,6 +250,20 @@ async def save_drive_config(new_data: Dict[str, Any]) -> Dict[str, Any]:
                 except Exception as e:
                     raise ValueError(f"Invalid OAuth Token JSON format: {str(e)}")
 
+        # rclone Token
+        if "rclone_token" in new_data and new_data["rclone_token"] is not None:
+            clean_rclone = str(new_data["rclone_token"]).strip()
+            if clean_rclone:
+                try:
+                    rt_dict = json.loads(clean_rclone)
+                    if not isinstance(rt_dict, dict) or not (rt_dict.get("refresh_token") or rt_dict.get("access_token")):
+                        raise ValueError("rclone token JSON must contain 'refresh_token' or 'access_token'.")
+                    updated["rclone_token"] = json.dumps(rt_dict)
+                    if not new_data.get("auth_type"):
+                        updated["auth_type"] = "rclone"
+                except Exception as e:
+                    raise ValueError(f"Invalid rclone Token JSON format: {str(e)}")
+
         # Folder ID / URL
         if "folder_id" in new_data and new_data["folder_id"] is not None:
             updated["folder_id"] = extract_drive_id(new_data["folder_id"]) or ""
@@ -266,6 +292,20 @@ def get_drive_service(custom_config: Optional[Dict[str, Any]] = None):
     api_key = (cfg.get("api_key") or "").strip()
     sa_json = cfg.get("service_account_json") or ""
     oauth_token = cfg.get("oauth_token") or ""
+    rclone_token = cfg.get("rclone_token") or ""
+
+    def _build_rclone_service(raw_tok: Any):
+        def _on_refreshed(new_tok_json: str) -> None:
+            _ACTIVE_DRIVE_CONFIG["rclone_token"] = new_tok_json
+
+        creds = RcloneGoogleCredentials(
+            raw_tok,
+            config_path=settings.storage_dir / "config" / "rclone.conf",
+            on_token_refreshed=_on_refreshed,
+        )
+        if not creds.token or creds.expired:
+            creds.refresh(Request())
+        return build('drive', 'v3', credentials=creds, cache_discovery=False)
 
     def _build_oauth_service(raw_tok: Any):
         token_dict = json.loads(raw_tok) if isinstance(raw_tok, str) else raw_tok
@@ -274,6 +314,13 @@ def get_drive_service(custom_config: Optional[Dict[str, Any]] = None):
         if creds and creds.expired and creds.refresh_token:
             creds.refresh(Request())
         return build('drive', 'v3', credentials=creds, cache_discovery=False)
+
+    # Check explicit rclone first
+    if auth_type == "rclone" and rclone_token:
+        try:
+            return _build_rclone_service(rclone_token)
+        except Exception as e:
+            raise RuntimeError(f"Failed to initialize rclone Google Sign-In: {str(e)}")
 
     # Check explicit OAuth first
     if auth_type == "oauth" and oauth_token:
@@ -294,13 +341,19 @@ def get_drive_service(custom_config: Optional[Dict[str, Any]] = None):
             raise RuntimeError(f"Failed to initialize Service Account: {str(e)}")
 
     # Check API Key
-    if auth_type == "api_key" or (api_key and not sa_json and not oauth_token):
+    if auth_type == "api_key" or (api_key and not sa_json and not oauth_token and not rclone_token):
         if api_key:
             return build('drive', 'v3', developerKey=api_key, cache_discovery=False)
         if settings.GOOGLE_API_KEY and settings.GOOGLE_API_KEY.strip():
             return build('drive', 'v3', developerKey=settings.GOOGLE_API_KEY.strip(), cache_discovery=False)
 
     # Non-explicit fallbacks
+    if rclone_token:
+        try:
+            return _build_rclone_service(rclone_token)
+        except Exception:
+            pass
+
     if oauth_token:
         try:
             return _build_oauth_service(oauth_token)

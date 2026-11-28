@@ -226,6 +226,28 @@ class DriveConnectorAPI {
     return this._jsonOrThrow(res, 'Failed to fetch sync status');
   }
 
+  async startRcloneAuth() {
+    const res = await this.request('/api/sync/rclone/start', { method: 'POST' });
+    return this._jsonOrThrow(res, 'Failed to start Google Sign-In');
+  }
+
+  async finishRcloneAuth({ callbackUrl, sessionId = null, folderId = null }) {
+    const payload = { callback_url: callbackUrl };
+    if (sessionId) payload.session_id = sessionId;
+    if (folderId) payload.folder_id = folderId;
+    const res = await this.request('/api/sync/rclone/finish', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    return this._jsonOrThrow(res, 'Failed to complete Google Sign-In');
+  }
+
+  async cancelRcloneAuth() {
+    const res = await this.request('/api/sync/rclone/cancel', { method: 'POST' });
+    return this._jsonOrThrow(res, 'Failed to cancel Google Sign-In');
+  }
+
   uploadFile(file, folderPath = '', onProgress = null) {
     return new Promise((resolve, reject) => {
       const form = new FormData();

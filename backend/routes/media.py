@@ -155,6 +155,8 @@ async def _get_cloud_provider(request: Request):
     api_key = (cfg.get("api_key") or app_settings.GOOGLE_API_KEY or "").strip() or None
     sa_json = cfg.get("service_account_json") or None
     oauth_token = cfg.get("oauth_token") or None
+    rclone_token = cfg.get("rclone_token") or None
+    rclone_cfg_path = app_settings.storage_dir / "config" / "rclone.conf"
 
     cred_path = Path(app_settings.GOOGLE_CREDENTIALS_FILE)
     credentials_file = cred_path if cred_path.is_file() else None
@@ -165,10 +167,14 @@ async def _get_cloud_provider(request: Request):
         except Exception:
             pass
 
-    if drive_client is None and not (api_key or sa_json or oauth_token or credentials_file):
+    if drive_client is None and not (api_key or sa_json or oauth_token or rclone_token or credentials_file):
         return None
 
-    if auth_type == "oauth" and oauth_token:
+    if auth_type == "rclone" and rclone_token:
+        provider = GoogleDriveProvider(
+            rclone_token=rclone_token, rclone_config_path=rclone_cfg_path, drive_service=drive_client
+        )
+    elif auth_type == "oauth" and oauth_token:
         provider = GoogleDriveProvider(oauth_token=oauth_token, drive_service=drive_client)
     elif auth_type == "service_account" and (sa_json or credentials_file):
         provider = GoogleDriveProvider(
@@ -182,6 +188,8 @@ async def _get_cloud_provider(request: Request):
             credentials_json=sa_json,
             credentials_file=credentials_file,
             oauth_token=oauth_token,
+            rclone_token=rclone_token,
+            rclone_config_path=rclone_cfg_path,
             drive_service=drive_client,
         )
     request.app.state.cloud_provider = provider
@@ -906,7 +914,7 @@ async def upload_local_video_to_drive(
     if auth_type == "api_key":
         raise HTTPException(
             status_code=400,
-            detail="Active auth mode is API Key (read-only). Connect Gmail OAuth in Drive Sync to upload videos to Google Drive.",
+            detail="Active auth mode is API Key (read-only). Connect Google Sign-In or Gmail OAuth in Drive Sync to upload videos to Google Drive.",
         )
 
     provider = await _get_cloud_provider(request)

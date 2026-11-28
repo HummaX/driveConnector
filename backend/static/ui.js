@@ -41,7 +41,8 @@ const state = {
   localTransfers: [],
   transfersMinimized: false,
   focusedTransferId: null,
-  syncAuthMode: 'api_key',
+  syncAuthMode: 'rclone',
+  rcloneSessionId: null,
   transfersTimer: null,
   progressTimer: null,
   hudTimer: null,
@@ -2595,9 +2596,11 @@ function renderStremioStreams(data) {
 // ==================== Multi-Folder Drive Sync Modal ====================
 function setSyncAuthMode(mode) {
   state.syncAuthMode = mode;
+  const rcloneBtn = document.getElementById('auth-tab-rclone');
   const apiBtn = document.getElementById('auth-tab-apikey');
   const saBtn = document.getElementById('auth-tab-sa');
   const oauthBtn = document.getElementById('auth-tab-oauth');
+  const rcloneGrp = document.getElementById('sync-rclone-group');
   const apiGrp = document.getElementById('sync-apikey-group');
   const saGrp = document.getElementById('sync-sa-group');
   const oauthGrp = document.getElementById('sync-oauth-group');
@@ -2605,10 +2608,12 @@ function setSyncAuthMode(mode) {
   const activeCls = 'py-1.5 rounded-lg text-xs font-semibold bg-white/10 text-accent transition';
   const idleCls = 'py-1.5 rounded-lg text-xs font-semibold text-slate-400 hover:text-white transition';
 
+  rcloneBtn.className = mode === 'rclone' ? activeCls : idleCls;
   apiBtn.className = mode === 'api_key' ? activeCls : idleCls;
   saBtn.className = mode === 'service_account' ? activeCls : idleCls;
   oauthBtn.className = mode === 'oauth' ? activeCls : idleCls;
 
+  rcloneGrp.classList.toggle('hidden', mode !== 'rclone');
   apiGrp.classList.toggle('hidden', mode !== 'api_key');
   saGrp.classList.toggle('hidden', mode !== 'service_account');
   oauthGrp.classList.toggle('hidden', mode !== 'oauth');
@@ -2672,17 +2677,21 @@ async function openSyncModal() {
     const cfg = await window.dcApi.getSyncConfig();
     const badge = document.getElementById('sync-current-badge');
     if (cfg.configured) {
-      const detail = cfg.auth_type === 'oauth' && cfg.has_oauth_token
-        ? 'Personal Gmail OAuth connected'
-        : (cfg.api_key_masked ? `Key: ${cfg.api_key_masked}` : (cfg.service_account_email || 'Credentials configured'));
+      const detail = cfg.auth_type === 'rclone' && cfg.has_rclone_token
+        ? 'Google Sign-In (rclone) connected'
+        : (cfg.auth_type === 'oauth' && cfg.has_oauth_token
+          ? 'Personal Gmail OAuth connected'
+          : (cfg.api_key_masked ? `Key: ${cfg.api_key_masked}` : (cfg.service_account_email || 'Credentials configured')));
       badge.textContent = `Active: ${cfg.auth_type} (${detail}) • Folder: ${cfg.folder_id || 'root'}`;
     } else {
-      badge.textContent = 'Not configured yet. Add Gmail OAuth, Service Account JSON, or an API Key below.';
+      badge.textContent = 'Not configured yet. Use Google Sign-In below (no Google Cloud account needed).';
     }
     if (cfg.folder_id) document.getElementById('sync-folder-id').value = cfg.folder_id;
     document.getElementById('sync-schedule-select').value = String(cfg.auto_sync_interval_minutes || 0);
     renderSyncFolders(cfg.drive_folders || []);
-    const mode = cfg.auth_type === 'oauth' ? 'oauth' : (cfg.auth_type === 'service_account' ? 'service_account' : 'api_key');
+    const mode = cfg.configured
+      ? (cfg.auth_type === 'rclone' ? 'rclone' : (cfg.auth_type === 'oauth' ? 'oauth' : (cfg.auth_type === 'service_account' ? 'service_account' : 'api_key')))
+      : 'rclone';
     setSyncAuthMode(mode);
   } catch (_) {}
   refreshIcons();
@@ -2968,10 +2977,67 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('torrent-launch-error-close-btn').addEventListener('click', closeTorrentLaunchModal);
 
   // Drive Sync Modal
-  document.getElementById('sync-close-btn').addEventListener('click', () => document.getElementById('sync-modal').classList.add('hidden'));
+  document.getElementById('sync-close-btn').addEventListener('click', () => {
+    document.getElementById('sync-modal').classList.add('hidden');
+    if (state.rcloneSessionId) {
+      state.rcloneSessionId = null;
+      window.dcApi.cancelRcloneAuth().catch(() => {});
+    }
+  });
+  document.getElementById('auth-tab-rclone').addEventListener('click', () => setSyncAuthMode('rclone'));
   document.getElementById('auth-tab-apikey').addEventListener('click', () => setSyncAuthMode('api_key'));
   document.getElementById('auth-tab-sa').addEventListener('click', () => setSyncAuthMode('service_account'));
   document.getElementById('auth-tab-oauth').addEventListener('click', () => setSyncAuthMode('oauth'));
+  document.getElementById('rclone-start-btn').addEventListener('click', async () => {
+    const btn = document.getElementById('rclone-start-btn');
+    btn.disabled = true;
+    btn.textContent = 'Starting Google Sign-In...';
+    try {
+      const res = await window.dcApi.startRcloneAuth();
+      state.rcloneSessionId = res.session_id || null;
+      const linkEl = document.getElementById('rclone-auth-link');
+      linkEl.href = res.auth_url;
+      document.getElementById('rclone-callback-input').value = '';
+      document.getElementById('rclone-step2-box').classList.remove('hidden');
+      showSyncFeedback('Step 2 ready: click "2. Open Google Sign-In", allow access, then paste the redirected URL.', true);
+    } catch (err) {
+      showSyncFeedback(err.message, false);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '1. Start Google Sign-In';
+    }
+  });
+  document.getElementById('rclone-finish-btn').addEventListener('click', async () => {
+    const btn = document.getElementById('rclone-finish-btn');
+    const callbackUrl = document.getElementById('rclone-callback-input').value.trim();
+    const folderId = document.getElementById('sync-folder-id').value.trim() || null;
+    if (!callbackUrl) {
+      showSyncFeedback('Paste the redirected http://127.0.0.1:53682/... URL first.', false);
+      return;
+    }
+    btn.disabled = true;
+    btn.textContent = 'Completing Sign-In...';
+    try {
+      await window.dcApi.finishRcloneAuth({
+        callbackUrl,
+        sessionId: state.rcloneSessionId,
+        folderId,
+      });
+      state.rcloneSessionId = null;
+      document.getElementById('rclone-step2-box').classList.add('hidden');
+      document.getElementById('rclone-callback-input').value = '';
+      const badge = document.getElementById('sync-current-badge');
+      badge.textContent = `Active: rclone (Google Sign-In (rclone) connected) • Folder: ${folderId || 'root'}`;
+      const res = await window.dcApi.triggerSync(folderId);
+      showSyncFeedback(`Google Drive connected! Synced ${res.total_cataloged || 0} videos.`, true);
+      loadLibrary();
+    } catch (err) {
+      showSyncFeedback(err.message, false);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '3. Complete Sign-In & Sync';
+    }
+  });
   document.getElementById('sync-sa-file').addEventListener('change', async (e) => {
     const f = e.target.files?.[0];
     if (f) document.getElementById('sync-sa-json').value = await f.text();

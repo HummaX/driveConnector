@@ -1,12 +1,13 @@
 # Non-root OCI-compliant container for driveConnector backend
 FROM python:3.11-slim
 
-# Install system dependencies: FFmpeg, curl, ca-certificates, tini
+# Install system dependencies: FFmpeg, curl, ca-certificates, tini, rclone
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ffmpeg \
     curl \
     ca-certificates \
     tini \
+    rclone \
     && rm -rf /var/lib/apt/lists/*
 
 # Create non-root application user
