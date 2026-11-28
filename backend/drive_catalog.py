@@ -31,7 +31,7 @@ except ImportError:
         get_repository
     )
 
-SCOPES = ['https://www.googleapis.com/auth/drive.readonly']
+SCOPES = ['https://www.googleapis.com/auth/drive']
 
 # In-memory cached active configuration
 _ACTIVE_DRIVE_CONFIG: Dict[str, Any] = {
@@ -136,7 +136,7 @@ def mask_drive_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
         status = "connected" if configured else "not_configured"
 
     return {
-        "auth_type": auth_type if auth_type != "none" else ("api_key" if has_api_key else ("service_account" if has_sa else "none")),
+        "auth_type": auth_type if auth_type != "none" else ("oauth" if has_oauth else ("api_key" if has_api_key else ("service_account" if has_sa else "none"))),
         "configured": configured,
         "has_api_key": has_api_key,
         "api_key_masked": mask_api_key(api_key or settings.GOOGLE_API_KEY),
@@ -174,7 +174,7 @@ async def load_drive_config_from_db() -> Dict[str, Any]:
 
 async def get_drive_config() -> Dict[str, Any]:
     """Retrieves active configuration, falling back to MongoDB if memory is blank."""
-    if not _ACTIVE_DRIVE_CONFIG.get("api_key") and not _ACTIVE_DRIVE_CONFIG.get("service_account_json"):
+    if not _ACTIVE_DRIVE_CONFIG.get("api_key") and not _ACTIVE_DRIVE_CONFIG.get("service_account_json") and not _ACTIVE_DRIVE_CONFIG.get("oauth_token"):
         await load_drive_config_from_db()
     return get_active_drive_config()
 
@@ -228,9 +228,15 @@ async def save_drive_config(new_data: Dict[str, Any]) -> Dict[str, Any]:
         if "oauth_token" in new_data and new_data["oauth_token"] is not None:
             clean_oauth = str(new_data["oauth_token"]).strip()
             if clean_oauth:
-                updated["oauth_token"] = clean_oauth
-                if not new_data.get("auth_type"):
-                    updated["auth_type"] = "oauth"
+                try:
+                    token_dict = json.loads(clean_oauth)
+                    if not isinstance(token_dict, dict) or not (token_dict.get("refresh_token") or token_dict.get("token")):
+                        raise ValueError("OAuth JSON must contain a 'refresh_token' or 'token' field.")
+                    updated["oauth_token"] = json.dumps(token_dict)
+                    if not new_data.get("auth_type"):
+                        updated["auth_type"] = "oauth"
+                except Exception as e:
+                    raise ValueError(f"Invalid OAuth Token JSON format: {str(e)}")
 
         # Folder ID / URL
         if "folder_id" in new_data and new_data["folder_id"] is not None:
@@ -261,33 +267,55 @@ def get_drive_service(custom_config: Optional[Dict[str, Any]] = None):
     sa_json = cfg.get("service_account_json") or ""
     oauth_token = cfg.get("oauth_token") or ""
 
+    def _build_oauth_service(raw_tok: Any):
+        token_dict = json.loads(raw_tok) if isinstance(raw_tok, str) else raw_tok
+        tok_scopes = token_dict.get("scopes") if isinstance(token_dict, dict) and token_dict.get("scopes") else SCOPES
+        creds = Credentials.from_authorized_user_info(token_dict, tok_scopes)
+        if creds and creds.expired and creds.refresh_token:
+            creds.refresh(Request())
+        return build('drive', 'v3', credentials=creds, cache_discovery=False)
+
+    # Check explicit OAuth first
+    if auth_type == "oauth" and oauth_token:
+        try:
+            return _build_oauth_service(oauth_token)
+        except Exception as e:
+            raise RuntimeError(f"Failed to initialize Gmail OAuth: {str(e)}")
+
+    # Check explicit Service Account
+    if auth_type == "service_account" and sa_json:
+        try:
+            sa_dict = json.loads(sa_json) if isinstance(sa_json, str) else sa_json
+            creds = service_account.Credentials.from_service_account_info(
+                sa_dict, scopes=SCOPES
+            )
+            return build('drive', 'v3', credentials=creds, cache_discovery=False)
+        except Exception as e:
+            raise RuntimeError(f"Failed to initialize Service Account: {str(e)}")
+
     # Check API Key
-    if auth_type == "api_key" or (api_key and not sa_json):
+    if auth_type == "api_key" or (api_key and not sa_json and not oauth_token):
         if api_key:
             return build('drive', 'v3', developerKey=api_key, cache_discovery=False)
         if settings.GOOGLE_API_KEY and settings.GOOGLE_API_KEY.strip():
             return build('drive', 'v3', developerKey=settings.GOOGLE_API_KEY.strip(), cache_discovery=False)
 
-    # Check Service Account JSON in memory/config
-    if auth_type == "service_account" or sa_json:
-        if sa_json:
-            try:
-                sa_dict = json.loads(sa_json) if isinstance(sa_json, str) else sa_json
-                creds = service_account.Credentials.from_service_account_info(
-                    sa_dict, scopes=SCOPES
-                )
-                return build('drive', 'v3', credentials=creds, cache_discovery=False)
-            except Exception as e:
-                raise RuntimeError(f"Failed to initialize Service Account: {str(e)}")
-
-    # Check OAuth token in memory/config
+    # Non-explicit fallbacks
     if oauth_token:
         try:
-            token_dict = json.loads(oauth_token) if isinstance(oauth_token, str) else oauth_token
-            creds = Credentials.from_authorized_user_info(token_dict, SCOPES)
-            return build('drive', 'v3', credentials=creds, cache_discovery=False)
+            return _build_oauth_service(oauth_token)
         except Exception:
             pass
+
+    if sa_json:
+        try:
+            sa_dict = json.loads(sa_json) if isinstance(sa_json, str) else sa_json
+            creds = service_account.Credentials.from_service_account_info(
+                sa_dict, scopes=SCOPES
+            )
+            return build('drive', 'v3', credentials=creds, cache_discovery=False)
+        except Exception as e:
+            raise RuntimeError(f"Failed to initialize Service Account: {str(e)}")
 
     # Check Environment API Key
     if settings.GOOGLE_API_KEY and settings.GOOGLE_API_KEY.strip():

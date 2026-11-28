@@ -28,6 +28,7 @@ class SyncConfigRequest(BaseModel):
     auth_type: Optional[str] = None
     api_key: Optional[str] = None
     service_account_json: Optional[str] = None
+    oauth_token: Optional[str] = None
     folder_id: Optional[str] = None
     clear_credentials: Optional[bool] = False
 
@@ -60,7 +61,10 @@ async def update_sync_configuration(
 ) -> Dict[str, Any]:
     """Update cloud storage credentials safely."""
     data = payload.model_dump(exclude_unset=True)
-    updated = await drive_catalog.save_drive_config(data)
+    try:
+        updated = await drive_catalog.save_drive_config(data)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
     # Reset cached cloud_provider so subsequent streams pick up new credentials
     old_provider = getattr(request.app.state, "cloud_provider", None)

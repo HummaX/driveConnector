@@ -4,6 +4,7 @@ import asyncio
 from datetime import datetime
 import json
 import logging
+import mimetypes
 from pathlib import Path
 import time
 from typing import Any, AsyncIterator, Callable, Dict, Optional, Union
@@ -14,9 +15,11 @@ from google.oauth2.credentials import Credentials as OAuthCredentials
 import httpx
 
 from backend.providers.base import ConnectionStatus, PageResult, RemoteFileMetadata
+from backend.streaming import MIME_MAP
 
 logger = logging.getLogger(__name__)
 
+DRIVE_SCOPES = ["https://www.googleapis.com/auth/drive"]
 DRIVE_READONLY_SCOPES = ["https://www.googleapis.com/auth/drive.readonly"]
 
 
@@ -24,6 +27,7 @@ class GoogleDriveProvider:
     """StorageProvider backed by Google Drive API v3."""
 
     DRIVE_API_BASE = "https://www.googleapis.com/drive/v3"
+    DRIVE_UPLOAD_BASE = "https://www.googleapis.com/upload/drive/v3"
 
     def __init__(
         self,
@@ -70,7 +74,7 @@ class GoogleDriveProvider:
                 )
                 if isinstance(info, dict) and info.get("type") == "service_account":
                     self._creds_obj = service_account.Credentials.from_service_account_info(
-                        info, scopes=DRIVE_READONLY_SCOPES
+                        info, scopes=DRIVE_SCOPES
                     )
                     return self._creds_obj
             except Exception as exc:
@@ -79,7 +83,7 @@ class GoogleDriveProvider:
         if self.credentials_file and Path(self.credentials_file).is_file():
             try:
                 self._creds_obj = service_account.Credentials.from_service_account_file(
-                    str(self.credentials_file), scopes=DRIVE_READONLY_SCOPES
+                    str(self.credentials_file), scopes=DRIVE_SCOPES
                 )
                 return self._creds_obj
             except Exception as exc:
@@ -93,8 +97,9 @@ class GoogleDriveProvider:
                     else self.oauth_token
                 )
                 if isinstance(token_info, dict):
+                    tok_scopes = token_info.get("scopes") or DRIVE_SCOPES
                     self._creds_obj = OAuthCredentials.from_authorized_user_info(
-                        token_info, scopes=DRIVE_READONLY_SCOPES
+                        token_info, scopes=tok_scopes
                     )
                     return self._creds_obj
             except Exception as exc:
@@ -247,6 +252,104 @@ class GoogleDriveProvider:
                     progress_cb(bytes_downloaded, total_size)
 
         return bytes_downloaded
+
+    async def upload_file(
+        self,
+        src_path: Path,
+        filename: Optional[str] = None,
+        folder_id: Optional[str] = None,
+        mime_type: Optional[str] = None,
+        progress_cb: Optional[Callable[[int, int], None]] = None,
+        chunk_size: int = 8 * 1024 * 1024,
+    ) -> Dict[str, Any]:
+        """Stream a local file to Google Drive via Resumable Upload API."""
+        path_obj = Path(src_path).resolve()
+        if not path_obj.is_file():
+            raise FileNotFoundError(f"Local file not found: {path_obj}")
+
+        token = await self._ensure_access_token()
+        if not token:
+            raise PermissionError(
+                "Uploading to Google Drive requires a Personal Gmail OAuth Token or a Workspace Service Account."
+            )
+
+        total_size = path_obj.stat().st_size
+        target_name = (filename or path_obj.name).strip() or path_obj.name
+        resolved_mime = mime_type or MIME_MAP.get(path_obj.suffix.lower()) or mimetypes.guess_type(target_name)[0] or "video/mp4"
+
+        meta_body: Dict[str, Any] = {"name": target_name}
+        if folder_id and str(folder_id).strip().lower() != "root":
+            meta_body["parents"] = [str(folder_id).strip()]
+
+        client = await self._get_client()
+        init_url = f"{self.DRIVE_UPLOAD_BASE}/files?uploadType=resumable&supportsAllDrives=true"
+        init_headers = {
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "application/json; charset=UTF-8",
+            "X-Upload-Content-Type": resolved_mime,
+            "X-Upload-Content-Length": str(total_size),
+        }
+        init_resp = await client.post(init_url, headers=init_headers, json=meta_body)
+        if init_resp.status_code == 403 and "storageQuotaExceeded" in (init_resp.text or ""):
+            raise RuntimeError(
+                "Google Service Accounts have 0 GB storage on personal Gmail. "
+                "Switch to the 'Gmail OAuth' tab in Drive Sync to upload to your personal Google Drive."
+            )
+        if init_resp.status_code >= 400:
+            raise RuntimeError(f"Drive resumable upload init failed ({init_resp.status_code}): {init_resp.text[:300]}")
+
+        upload_url = init_resp.headers.get("location") or init_resp.headers.get("Location")
+        if not upload_url:
+            raise RuntimeError("Google Drive did not return a resumable upload Location URL.")
+
+        if total_size == 0:
+            put_resp = await client.put(
+                upload_url,
+                headers={"Content-Length": "0", "Content-Type": resolved_mime},
+                content=b"",
+            )
+            if put_resp.status_code == 403 and "storageQuotaExceeded" in (put_resp.text or ""):
+                raise RuntimeError(
+                    "Google Service Accounts have 0 GB storage on personal Gmail. "
+                    "Switch to the 'Gmail OAuth' tab in Drive Sync to upload to your personal Google Drive."
+                )
+            if put_resp.status_code not in (200, 201):
+                raise RuntimeError(f"Drive upload failed ({put_resp.status_code}): {put_resp.text[:300]}")
+            if progress_cb:
+                progress_cb(0, 0)
+            return put_resp.json()
+
+        offset = 0
+        final_data: Dict[str, Any] = {}
+        fh = await asyncio.to_thread(open, path_obj, "rb")
+        try:
+            while offset < total_size:
+                chunk = await asyncio.to_thread(fh.read, chunk_size)
+                if not chunk:
+                    break
+                end_byte = offset + len(chunk) - 1
+                put_headers = {
+                    "Content-Length": str(len(chunk)),
+                    "Content-Range": f"bytes {offset}-{end_byte}/{total_size}",
+                    "Content-Type": resolved_mime,
+                }
+                put_resp = await client.put(upload_url, headers=put_headers, content=chunk)
+                if put_resp.status_code == 403 and "storageQuotaExceeded" in (put_resp.text or ""):
+                    raise RuntimeError(
+                        "Google Service Accounts have 0 GB storage on personal Gmail. "
+                        "Switch to the 'Gmail OAuth' tab in Drive Sync to upload to your personal Google Drive."
+                    )
+                if put_resp.status_code in (200, 201):
+                    final_data = put_resp.json() if put_resp.text else {}
+                elif put_resp.status_code != 308:
+                    raise RuntimeError(f"Drive chunk upload failed ({put_resp.status_code}): {put_resp.text[:300]}")
+                offset += len(chunk)
+                if progress_cb:
+                    progress_cb(offset, total_size)
+        finally:
+            await asyncio.to_thread(fh.close)
+
+        return final_data or {"id": "", "name": target_name, "size": total_size}
 
     async def list_items(
         self, folder_id: Optional[str] = None, page_token: Optional[str] = None

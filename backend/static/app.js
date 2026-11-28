@@ -110,6 +110,17 @@ class DriveConnectorAPI {
     return this._jsonOrThrow(res, 'Failed to start local download');
   }
 
+  async uploadToDrive(videoId, { folderId = null, deleteLocal = false } = {}) {
+    const payload = { delete_local: Boolean(deleteLocal) };
+    if (folderId) payload.folder_id = folderId;
+    const res = await this.request(`/api/media/${encodeURIComponent(videoId)}/upload-drive`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    return this._jsonOrThrow(res, 'Failed to start Google Drive upload');
+  }
+
   async scanLocal() {
     const res = await this.request('/api/media/scan-local', { method: 'POST' });
     return this._jsonOrThrow(res, 'Failed to scan local folder');

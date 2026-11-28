@@ -151,6 +151,7 @@ async def _get_cloud_provider(request: Request):
     cfg = await drive_catalog.get_drive_config()
     app_settings = _get_settings(request)
 
+    auth_type = str(cfg.get("auth_type") or "").strip().lower()
     api_key = (cfg.get("api_key") or app_settings.GOOGLE_API_KEY or "").strip() or None
     sa_json = cfg.get("service_account_json") or None
     oauth_token = cfg.get("oauth_token") or None
@@ -167,13 +168,22 @@ async def _get_cloud_provider(request: Request):
     if drive_client is None and not (api_key or sa_json or oauth_token or credentials_file):
         return None
 
-    provider = GoogleDriveProvider(
-        api_key=api_key,
-        credentials_json=sa_json,
-        credentials_file=credentials_file,
-        oauth_token=oauth_token,
-        drive_service=drive_client,
-    )
+    if auth_type == "oauth" and oauth_token:
+        provider = GoogleDriveProvider(oauth_token=oauth_token, drive_service=drive_client)
+    elif auth_type == "service_account" and (sa_json or credentials_file):
+        provider = GoogleDriveProvider(
+            credentials_json=sa_json, credentials_file=credentials_file, drive_service=drive_client
+        )
+    elif auth_type == "api_key" and api_key:
+        provider = GoogleDriveProvider(api_key=api_key, drive_service=drive_client)
+    else:
+        provider = GoogleDriveProvider(
+            api_key=api_key,
+            credentials_json=sa_json,
+            credentials_file=credentials_file,
+            oauth_token=oauth_token,
+            drive_service=drive_client,
+        )
     request.app.state.cloud_provider = provider
     return provider
 
@@ -853,6 +863,171 @@ async def upload_local_media(
 
     asyncio.create_task(_post_upload())
     return {"status": "uploaded", "video": created}
+
+
+class UploadToDriveRequest(BaseModel):
+    folder_id: Optional[str] = None
+    delete_local: bool = False
+
+
+@router.post("/{video_id}/upload-drive", dependencies=[Depends(get_current_user)])
+async def upload_local_video_to_drive(
+    video_id: str,
+    request: Request,
+    payload: Optional[UploadToDriveRequest] = None,
+) -> Dict[str, Any]:
+    """Stream a local video file to the configured Google Drive folder via resumable upload."""
+    clean_id = validate_video_id(video_id)
+    app_settings = _get_settings(request)
+    repo = getattr(request.app.state, "repository", None) or get_repository()
+    video = await repo.get_by_id(clean_id)
+    if not video:
+        raise HTTPException(status_code=404, detail=f"Video '{clean_id}' not found")
+
+    local_path: Optional[Path] = None
+    if video.get("local_path"):
+        try:
+            cand = validate_storage_path(video["local_path"], storage_dir=app_settings.storage_dir)
+            if cand.is_file():
+                local_path = cand
+        except HTTPException:
+            local_path = None
+    if local_path is None:
+        for ext in MEDIA_EXTENSIONS:
+            cand = app_settings.videos_dir / f"{clean_id}{ext}"
+            if cand.is_file():
+                local_path = cand
+                break
+    if local_path is None or not local_path.is_file():
+        raise HTTPException(status_code=400, detail="Local video file not available for upload.")
+
+    cfg = await drive_catalog.get_drive_config()
+    auth_type = str(cfg.get("auth_type") or "").strip().lower()
+    if auth_type == "api_key":
+        raise HTTPException(
+            status_code=400,
+            detail="Active auth mode is API Key (read-only). Connect Gmail OAuth in Drive Sync to upload videos to Google Drive.",
+        )
+
+    provider = await _get_cloud_provider(request)
+    if provider is None or not hasattr(provider, "upload_file"):
+        raise HTTPException(
+            status_code=400,
+            detail="Google Drive is not configured. Open Drive Sync and connect Gmail OAuth first.",
+        )
+
+    req_folder = payload.folder_id if payload else None
+    delete_local = bool(payload.delete_local) if payload else False
+    target_folder = drive_catalog.extract_drive_id(req_folder) or (cfg.get("folder_id") or "").strip() or None
+    if not target_folder:
+        folders = cfg.get("drive_folders") or []
+        if folders and isinstance(folders[0], dict):
+            target_folder = (folders[0].get("folder_id") or "").strip() or None
+
+    file_size = local_path.stat().st_size
+    ext = local_path.suffix or ".mp4"
+    raw_title = str(video.get("title") or clean_id).strip()
+    upload_name = raw_title if raw_title.lower().endswith(ext.lower()) else f"{raw_title}{ext}"
+
+    transfers = _get_transfers(request)
+    transfer_key = f"gdrive-up-{clean_id}"
+    if transfers.get(transfer_key, {}).get("status") == "DOWNLOADING":
+        return {
+            "status": "uploading",
+            "video_id": clean_id,
+            "transfer_id": transfer_key,
+            "folder_id": target_folder or "root",
+        }
+
+    transfers[transfer_key] = {
+        "video_id": transfer_key,
+        "title": f"Drive Upload · {raw_title}",
+        "source": "GDRIVE_UPLOAD",
+        "status": "DOWNLOADING",
+        "stage": "Starting Google Drive upload...",
+        "downloaded_bytes": 0,
+        "total_bytes": file_size,
+        "speed_bytes_sec": 0,
+        "speed_mbs": 0.0,
+        "eta_seconds": 0,
+        "percentage": 0.0,
+        "error": None,
+        "updated_at": datetime.utcnow().isoformat(),
+    }
+
+    async def _run_drive_upload() -> None:
+        last_t = time.monotonic()
+        last_b = 0
+
+        def _on_progress(sent: int, total: int) -> None:
+            nonlocal last_t, last_b
+            now = time.monotonic()
+            dt = now - last_t
+            if dt >= 0.35 or sent >= total:
+                bps = (sent - last_b) / dt if dt > 0 else 0.0
+                pct = round((sent / total) * 100.0, 1) if total > 0 else 100.0
+                eta = int((total - sent) / bps) if bps > 0 and total > sent else 0
+                transfers[transfer_key].update({
+                    "downloaded_bytes": sent,
+                    "total_bytes": total,
+                    "speed_bytes_sec": int(bps),
+                    "speed_mbs": round(bps / (1024 * 1024), 2) if bps > 0 else 0.0,
+                    "eta_seconds": eta,
+                    "percentage": min(100.0, pct),
+                    "stage": "Uploading to Google Drive...",
+                    "updated_at": datetime.utcnow().isoformat(),
+                })
+                last_t = now
+                last_b = sent
+
+        try:
+            res = await provider.upload_file(
+                local_path,
+                filename=upload_name,
+                folder_id=target_folder,
+                progress_cb=_on_progress,
+            )
+            drive_id = str(res.get("id") or "").strip()
+            updates: Dict[str, Any] = {"source": "GDRIVE"}
+            if drive_id:
+                updates["drive_file_id"] = drive_id
+            if delete_local and local_path.is_file():
+                try:
+                    local_path.unlink()
+                    updates["local_path"] = None
+                    updates["status"] = "REMOTE_ONLY"
+                except OSError:
+                    pass
+            await repo.update_video(clean_id, updates)
+            transfers[transfer_key].update({
+                "status": "LOCAL_READY",
+                "stage": "Uploaded to Google Drive",
+                "downloaded_bytes": file_size,
+                "total_bytes": file_size,
+                "speed_bytes_sec": 0,
+                "speed_mbs": 0.0,
+                "eta_seconds": 0,
+                "percentage": 100.0,
+                "updated_at": datetime.utcnow().isoformat(),
+            })
+        except Exception as exc:
+            transfers[transfer_key].update({
+                "status": "FAILED",
+                "stage": "Drive upload failed",
+                "speed_bytes_sec": 0,
+                "speed_mbs": 0.0,
+                "eta_seconds": 0,
+                "error": str(exc),
+                "updated_at": datetime.utcnow().isoformat(),
+            })
+
+    asyncio.create_task(_run_drive_upload())
+    return {
+        "status": "uploading",
+        "video_id": clean_id,
+        "transfer_id": transfer_key,
+        "folder_id": target_folder or "root",
+    }
 
 
 @router.post("/bulk", dependencies=[Depends(get_current_user)])

@@ -59,6 +59,8 @@ class FrontendContractTests(unittest.TestCase):
             'id="torrent-download-view"',
             'id="torrent-dl-bar"',
             'id="playlist-modal"',
+            'id="auth-tab-oauth"',
+            'id="sync-oauth-json"',
             'id="theme-toggle-btn"',
             'id="confirm-dialog-modal"',
             'id="detail-dialog-modal"',
@@ -119,6 +121,7 @@ class FrontendContractTests(unittest.TestCase):
         self.assertIsNone(hue_re.search(self.admin_js), "admin.js must remain strictly monochrome")
         for token in (
             "function deleteVideo(",
+            "function queueUploadToDrive(",
             "function showConfirmDialog(",
             "function openDetailDialog(",
             "function initClientSession(",

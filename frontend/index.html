@@ -804,9 +804,10 @@
       <div class="p-5 space-y-4 overflow-y-auto">
         <div id="sync-current-badge" class="p-3 rounded-xl bg-white/5 border border-white/10 text-xs text-slate-300">Checking current Drive configuration...</div>
 
-        <div class="grid grid-cols-2 gap-2 p-1 rounded-xl bg-white/5 border border-white/10">
-          <button id="auth-tab-apikey" type="button" class="py-1.5 rounded-lg text-xs font-semibold bg-white/10 text-accent transition">API Key (Public Folder)</button>
-          <button id="auth-tab-sa" type="button" class="py-1.5 rounded-lg text-xs font-semibold text-slate-400 hover:text-white transition">Service Account JSON</button>
+        <div class="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-white/5 border border-white/10">
+          <button id="auth-tab-apikey" type="button" class="py-1.5 rounded-lg text-xs font-semibold bg-white/10 text-accent transition">API Key</button>
+          <button id="auth-tab-sa" type="button" class="py-1.5 rounded-lg text-xs font-semibold text-slate-400 hover:text-white transition">Service Account</button>
+          <button id="auth-tab-oauth" type="button" class="py-1.5 rounded-lg text-xs font-semibold text-slate-400 hover:text-white transition">Gmail OAuth</button>
         </div>
 
         <div id="sync-apikey-group" class="space-y-1.5">
@@ -823,6 +824,18 @@
             </label>
           </div>
           <textarea id="sync-sa-json" rows="3" placeholder='{"type": "service_account", ...}' class="w-full px-3 py-2 rounded-xl bg-black/40 border border-white/10 text-xs font-mono text-white placeholder-slate-600 focus:outline-none"></textarea>
+        </div>
+
+        <div id="sync-oauth-group" class="hidden space-y-1.5">
+          <div class="flex items-center justify-between">
+            <label for="sync-oauth-json" class="block text-xs font-medium text-slate-300">Personal Gmail OAuth Token JSON (Upload + Download)</label>
+            <label class="text-[11px] text-accent cursor-pointer">
+              <span>Upload .json</span>
+              <input id="sync-oauth-file" type="file" accept=".json,application/json" class="hidden" />
+            </label>
+          </div>
+          <textarea id="sync-oauth-json" rows="3" placeholder='{"token": "...", "refresh_token": "...", "client_id": "...", "client_secret": "..."}' class="w-full px-3 py-2 rounded-xl bg-black/40 border border-white/10 text-xs font-mono text-white placeholder-slate-600 focus:outline-none"></textarea>
+          <p class="text-[11px] text-neutral-400">Run <span class="font-mono text-neutral-200">python scripts/gdrive_oauth_login.py client_secret.json</span> once on your PC to generate the token for personal Gmail uploads.</p>
         </div>
 
         <div class="space-y-1.5">

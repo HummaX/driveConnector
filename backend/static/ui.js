@@ -927,6 +927,7 @@ function renderLibrary() {
             <button type="button" onclick="toggleFlag('${escapeHtml(v.video_id)}','is_favorite',${!v.is_favorite})" class="p-2 rounded-lg bg-white/5 hover:bg-white/10 ${v.is_favorite ? 'text-white border-white/40' : 'text-neutral-400 border-white/10'} border"><i data-lucide="heart" class="w-3.5 h-3.5"></i></button>
             <button type="button" onclick="openPlayer('${escapeHtml(v.video_id)}')" class="btn-accent px-3 py-1.5 rounded-lg text-xs font-semibold transition">Play</button>
             ${v.status === 'REMOTE_ONLY' ? `<button type="button" onclick="queueDownload('${escapeHtml(v.video_id)}')" title="Download locally" class="p-2 rounded-lg bg-white/5 hover:bg-white/10 text-neutral-300 border border-white/10"><i data-lucide="download" class="w-3.5 h-3.5"></i></button>` : ''}
+            ${v.status === 'LOCAL_READY' && !v.drive_file_id ? `<button type="button" onclick="queueUploadToDrive('${escapeHtml(v.video_id)}', '${escapeHtml(displayTitle)}')" title="Upload to Google Drive" class="p-2 rounded-lg bg-white/5 hover:bg-white/10 text-neutral-300 border border-white/10"><i data-lucide="cloud-upload" class="w-3.5 h-3.5"></i></button>` : ''}
             <button type="button" onclick="deleteVideo('${escapeHtml(v.video_id)}', '${escapeHtml(v.title)}')" title="Delete" class="p-2 rounded-lg bg-white/5 hover:bg-white/15 text-neutral-300 hover:text-white border border-white/10"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>
           </div>
         </div>
@@ -971,6 +972,7 @@ function renderLibrary() {
               <button type="button" onclick="toggleFlag('${escapeHtml(v.video_id)}','is_favorite',${!v.is_favorite})" title="Favorite" class="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 ${v.is_favorite ? 'text-white border-white/40' : 'text-neutral-400 border-white/10'} border transition"><i data-lucide="heart" class="w-3.5 h-3.5"></i></button>
               <button type="button" onclick="toggleFlag('${escapeHtml(v.video_id)}','watch_later',${!v.watch_later})" title="Watch Later" class="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 ${v.watch_later ? 'text-white border-white/40' : 'text-neutral-400 border-white/10'} border transition"><i data-lucide="clock" class="w-3.5 h-3.5"></i></button>
               ${v.status === 'REMOTE_ONLY' ? `<button type="button" onclick="queueDownload('${escapeHtml(v.video_id)}')" title="Download locally" class="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-neutral-300 border border-white/10 transition"><i data-lucide="download" class="w-3.5 h-3.5"></i></button>` : ''}
+              ${v.status === 'LOCAL_READY' && !v.drive_file_id ? `<button type="button" onclick="queueUploadToDrive('${escapeHtml(v.video_id)}', '${escapeHtml(displayTitle)}')" title="Upload to Google Drive" class="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-neutral-300 border border-white/10 transition"><i data-lucide="cloud-upload" class="w-3.5 h-3.5"></i></button>` : ''}
               <button type="button" onclick="deleteVideo('${escapeHtml(v.video_id)}', '${escapeHtml(v.title)}')" title="Delete" class="p-1.5 rounded-lg bg-white/5 hover:bg-white/15 text-neutral-400 hover:text-white border border-white/10 transition"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>
             </div>
           </div>
@@ -1800,6 +1802,22 @@ async function queueDownload(videoId) {
   }
 }
 
+async function queueUploadToDrive(videoId, title = '') {
+  const ok = await showConfirmDialog({
+    title: 'Upload to Google Drive',
+    message: `Upload "${title || videoId}" to your connected Google Drive folder?`,
+    confirmLabel: 'Upload to Drive',
+  });
+  if (!ok) return;
+  try {
+    await window.dcApi.uploadToDrive(videoId);
+    showToast('Google Drive upload started', 'success');
+    openTransfersDrawer();
+  } catch (err) {
+    showToast(err.message || 'Drive upload failed', 'error');
+  }
+}
+
 async function runLocalScan() {
   try {
     const res = await window.dcApi.scanLocal();
@@ -2579,19 +2597,21 @@ function setSyncAuthMode(mode) {
   state.syncAuthMode = mode;
   const apiBtn = document.getElementById('auth-tab-apikey');
   const saBtn = document.getElementById('auth-tab-sa');
+  const oauthBtn = document.getElementById('auth-tab-oauth');
   const apiGrp = document.getElementById('sync-apikey-group');
   const saGrp = document.getElementById('sync-sa-group');
-  if (mode === 'service_account') {
-    saBtn.className = 'py-1.5 rounded-lg text-xs font-semibold bg-white/10 text-accent transition';
-    apiBtn.className = 'py-1.5 rounded-lg text-xs font-semibold text-slate-400 hover:text-white transition';
-    saGrp.classList.remove('hidden');
-    apiGrp.classList.add('hidden');
-  } else {
-    apiBtn.className = 'py-1.5 rounded-lg text-xs font-semibold bg-white/10 text-accent transition';
-    saBtn.className = 'py-1.5 rounded-lg text-xs font-semibold text-slate-400 hover:text-white transition';
-    apiGrp.classList.remove('hidden');
-    saGrp.classList.add('hidden');
-  }
+  const oauthGrp = document.getElementById('sync-oauth-group');
+
+  const activeCls = 'py-1.5 rounded-lg text-xs font-semibold bg-white/10 text-accent transition';
+  const idleCls = 'py-1.5 rounded-lg text-xs font-semibold text-slate-400 hover:text-white transition';
+
+  apiBtn.className = mode === 'api_key' ? activeCls : idleCls;
+  saBtn.className = mode === 'service_account' ? activeCls : idleCls;
+  oauthBtn.className = mode === 'oauth' ? activeCls : idleCls;
+
+  apiGrp.classList.toggle('hidden', mode !== 'api_key');
+  saGrp.classList.toggle('hidden', mode !== 'service_account');
+  oauthGrp.classList.toggle('hidden', mode !== 'oauth');
 }
 
 function showSyncFeedback(msg, ok = true) {
@@ -2609,9 +2629,12 @@ function collectSyncPayload() {
   if (state.syncAuthMode === 'api_key') {
     const key = document.getElementById('sync-api-key').value.trim();
     if (key) payload.api_key = key;
-  } else {
+  } else if (state.syncAuthMode === 'service_account') {
     const sa = document.getElementById('sync-sa-json').value.trim();
     if (sa) payload.service_account_json = sa;
+  } else if (state.syncAuthMode === 'oauth') {
+    const tok = document.getElementById('sync-oauth-json').value.trim();
+    if (tok) payload.oauth_token = tok;
   }
   return payload;
 }
@@ -2649,15 +2672,18 @@ async function openSyncModal() {
     const cfg = await window.dcApi.getSyncConfig();
     const badge = document.getElementById('sync-current-badge');
     if (cfg.configured) {
-      const detail = cfg.api_key_masked ? `Key: ${cfg.api_key_masked}` : (cfg.service_account_email || 'Credentials configured');
+      const detail = cfg.auth_type === 'oauth' && cfg.has_oauth_token
+        ? 'Personal Gmail OAuth connected'
+        : (cfg.api_key_masked ? `Key: ${cfg.api_key_masked}` : (cfg.service_account_email || 'Credentials configured'));
       badge.textContent = `Active: ${cfg.auth_type} (${detail}) • Folder: ${cfg.folder_id || 'root'}`;
     } else {
-      badge.textContent = 'Not configured yet. Add an API Key or Service Account JSON below.';
+      badge.textContent = 'Not configured yet. Add Gmail OAuth, Service Account JSON, or an API Key below.';
     }
     if (cfg.folder_id) document.getElementById('sync-folder-id').value = cfg.folder_id;
     document.getElementById('sync-schedule-select').value = String(cfg.auto_sync_interval_minutes || 0);
     renderSyncFolders(cfg.drive_folders || []);
-    setSyncAuthMode(cfg.auth_type === 'service_account' ? 'service_account' : 'api_key');
+    const mode = cfg.auth_type === 'oauth' ? 'oauth' : (cfg.auth_type === 'service_account' ? 'service_account' : 'api_key');
+    setSyncAuthMode(mode);
   } catch (_) {}
   refreshIcons();
 }
@@ -2945,9 +2971,14 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('sync-close-btn').addEventListener('click', () => document.getElementById('sync-modal').classList.add('hidden'));
   document.getElementById('auth-tab-apikey').addEventListener('click', () => setSyncAuthMode('api_key'));
   document.getElementById('auth-tab-sa').addEventListener('click', () => setSyncAuthMode('service_account'));
+  document.getElementById('auth-tab-oauth').addEventListener('click', () => setSyncAuthMode('oauth'));
   document.getElementById('sync-sa-file').addEventListener('change', async (e) => {
     const f = e.target.files?.[0];
     if (f) document.getElementById('sync-sa-json').value = await f.text();
+  });
+  document.getElementById('sync-oauth-file').addEventListener('change', async (e) => {
+    const f = e.target.files?.[0];
+    if (f) document.getElementById('sync-oauth-json').value = await f.text();
   });
   document.getElementById('sync-add-folder-btn').addEventListener('click', async () => {
     const name = document.getElementById('sync-add-folder-name').value.trim();
