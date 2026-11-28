@@ -57,6 +57,56 @@ class ApiSyncTests(unittest.TestCase):
         self.assertIn("auth_type", data)
         self.assertNotIn("service_account_json", data)
 
+    def test_drive_info_returns_attached_account_and_storage(self):
+        from unittest.mock import patch
+
+        class _FakeAboutService:
+            def about(self):
+                class _Get:
+                    def execute(self_inner):
+                        return {
+                            "user": {
+                                "displayName": "Moeez Drive",
+                                "emailAddress": "moeez@example.com",
+                                "photoLink": "https://example.com/avatar.jpg",
+                            },
+                            "storageQuota": {
+                                "limit": str(15 * 1024 * 1024 * 1024),
+                                "usage": str(4 * 1024 * 1024 * 1024),
+                                "usageInDrive": str(3 * 1024 * 1024 * 1024),
+                                "usageInDriveTrash": "0",
+                            },
+                        }
+
+                return type("_About", (), {"get": lambda *a, **kw: _Get()})()
+
+            def files(self):
+                class _FGet:
+                    def execute(self_inner):
+                        return {"id": "fld-xyz", "name": "Movies Vault"}
+
+                return type("_Files", (), {"get": lambda *a, **kw: _FGet()})()
+
+        self.client.post(
+            "/api/sync/config",
+            json={"auth_type": "rclone", "rclone_token": '{"refresh_token":"rt-info"}', "folder_id": "fld-xyz"},
+        )
+        orig_dc = getattr(self.client.app.state, "drive_client", None)
+        self.client.app.state.drive_client = _FakeAboutService()
+        try:
+            info_res = self.client.get("/api/sync/drive-info")
+        finally:
+            self.client.app.state.drive_client = orig_dc
+        self.assertEqual(info_res.status_code, 200)
+        body = info_res.json()
+        self.assertTrue(body["connected"])
+        acct = body["drive_account"]
+        self.assertEqual(acct["display_name"], "Moeez Drive")
+        self.assertEqual(acct["email"], "moeez@example.com")
+        self.assertEqual(acct["folder_name"], "Movies Vault")
+        self.assertEqual(acct["storage_used_bytes"], 4 * 1024 * 1024 * 1024)
+        self.assertEqual(acct["storage_free_bytes"], 11 * 1024 * 1024 * 1024)
+
     def test_update_sync_config_persists_settings(self):
         payload = {"auth_type": "api_key", "api_key": "AIzaSyTestKey123456789", "folder_id": "test_folder_id"}
         response = self.client.post("/api/sync/config", json=payload)
@@ -334,8 +384,8 @@ class ApiSyncTests(unittest.TestCase):
             app = create_app(settings=cfg, db=repo, storage_provider=_FakeProvider(), testing=True)
             with TestClient(app) as client:
                 # 1. API key only is rejected with 400
-                asyncio.run(drive_catalog.save_drive_config({"clear_credentials": True}))
-                asyncio.run(drive_catalog.save_drive_config({"auth_type": "api_key", "api_key": "AIzaSyFake"}))
+                asyncio.run(drive_catalog.save_drive_config({"clear_credentials": True}, username="admin"))
+                asyncio.run(drive_catalog.save_drive_config({"auth_type": "api_key", "api_key": "AIzaSyFake"}, username="admin"))
                 bad = client.post("/api/media/local_vid_1/upload-drive", json={})
                 self.assertEqual(bad.status_code, 400)
                 self.assertIn("read-only", bad.json()["detail"].lower())
@@ -346,7 +396,7 @@ class ApiSyncTests(unittest.TestCase):
                         "auth_type": "oauth",
                         "oauth_token": '{"refresh_token":"rt1"}',
                         "folder_id": "dest-folder-1",
-                    })
+                    }, username="admin")
                 )
                 ok = client.post("/api/media/local_vid_1/upload-drive", json={"delete_local": True})
                 self.assertEqual(ok.status_code, 200)
@@ -604,13 +654,13 @@ class ApiSyncTests(unittest.TestCase):
 
             app = create_app(settings=cfg, db=repo, storage_provider=_FakeProvider(), testing=True)
             with TestClient(app) as client:
-                asyncio.run(drive_catalog.save_drive_config({"clear_credentials": True}))
+                asyncio.run(drive_catalog.save_drive_config({"clear_credentials": True}, username="admin"))
                 asyncio.run(
                     drive_catalog.save_drive_config({
                         "auth_type": "rclone",
                         "rclone_token": '{"refresh_token":"rt-rclone"}',
                         "folder_id": "rclone-folder-1",
-                    })
+                    }, username="admin")
                 )
                 ok = client.post("/api/media/rclone_local_1/upload-drive", json={})
                 self.assertEqual(ok.status_code, 200)

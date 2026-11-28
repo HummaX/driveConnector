@@ -21,7 +21,7 @@ import httpx
 from pydantic import BaseModel
 
 try:
-    from backend.auth import get_current_user, get_current_user_flexible
+    from backend.auth import get_current_user, get_current_user_flexible, require_admin
     from backend.config import settings as global_settings
     from backend.database import get_repository
     from backend.downloader import validate_external_url
@@ -1228,7 +1228,12 @@ async def download_stremio_stream(
     transfers = _get_transfers(request)
 
     file_idx = int(payload.file_idx or 0)
-    video_id = f"stremio-{clean_hash[:16]}-{file_idx}"
+    owner_name = _user.get("username") or ""
+    if not getattr(app_settings, "DISABLE_AUTH", False) and _user.get("role") != "admin" and owner_name:
+        safe_u = re.sub(r"[^a-zA-Z0-9_-]", "", owner_name)[:12] or "usr"
+        video_id = f"stremio-{safe_u}-{clean_hash[:12]}-{file_idx}"
+    else:
+        video_id = f"stremio-{clean_hash[:16]}-{file_idx}"
     existing = await repo.get_by_id(video_id)
 
     if existing and existing.get("status") == "LOCAL_READY" and existing.get("local_path"):
@@ -1285,11 +1290,13 @@ async def download_stremio_stream(
             status="DOWNLOADING",
             poster_url=payload.poster_url,
             folder_path="Stremio",
+            owner_username=owner_name,
         ).model_dump()
         created = await repo.create_video(doc)
 
     transfers[video_id] = {
         "video_id": video_id,
+        "owner_username": owner_name,
         "title": title,
         "source": "STREMIO_VPN",
         "engine": engine_name,
@@ -2396,7 +2403,7 @@ async def _reload_gluetun_vpn(control_url: str, api_key: str = "") -> bool:
 @router.get("/api/vpn/wireguard")
 async def get_wireguard_config_status(
     request: Request,
-    _user: Dict[str, Any] = Depends(get_current_user),
+    _user: Dict[str, Any] = Depends(require_admin),
 ) -> Dict[str, Any]:
     """Return non-secret WireGuard wg0.conf configuration summary."""
     app_settings = _get_settings(request)
@@ -2448,7 +2455,7 @@ async def get_wireguard_config_status(
 async def upload_wireguard_config(
     request: Request,
     file: UploadFile = File(...),
-    _user: Dict[str, Any] = Depends(get_current_user),
+    _user: Dict[str, Any] = Depends(require_admin),
 ) -> Dict[str, Any]:
     """Upload, sanitize, resolve hostname endpoints, save wg0.conf for Gluetun, and reload VPN."""
     raw_bytes = await file.read(65 * 1024)

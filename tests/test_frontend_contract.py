@@ -30,7 +30,7 @@ class FrontendContractTests(unittest.TestCase):
         self.assertEqual(FRONT.read_bytes(), BACK.read_bytes())
         self.assertIn('<script src="/static/app.js"></script>', self.html)
         self.assertIn('<script src="/static/ui.js"></script>', self.html)
-        self.assertNotIn("login-wall-view", self.html)
+        self.assertIn('id="auth-gate-view"', self.html)
         self.assertEqual(self.ui_js.count("async function openPlayer("), 1)
 
     def test_excluded_features_not_added(self):
@@ -59,6 +59,12 @@ class FrontendContractTests(unittest.TestCase):
             'id="torrent-download-view"',
             'id="torrent-dl-bar"',
             'id="playlist-modal"',
+            'id="auth-form"',
+            'id="auth-username-input"',
+            'id="auth-password-input"',
+            'id="logout-btn"',
+            'id="drive-account-email"',
+            'id="drive-storage-bar"',
             'id="sync-disconnected-view"',
             'id="sync-connected-view"',
             'id="sync-disconnect-btn"',

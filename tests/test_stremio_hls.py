@@ -1162,6 +1162,7 @@ class StremioHLSRouteTests(unittest.TestCase):
             PROCESSING_DISK_RATIO=0.90,
             RESERVED_DISK_RATIO=0.10,
             TOTAL_RAM_GB=32.0,
+            DISABLE_AUTH=True,
         )
         with patch("backend.config.os.cpu_count", return_value=16):
             self.assertEqual(cfg.processing_cpu_threads, 14)

@@ -580,9 +580,20 @@ async function refreshAdminSessions() {
   }
 }
 
-document.addEventListener('DOMContentLoaded', () => {
+document.addEventListener('DOMContentLoaded', async () => {
   applyTheme(localStorage.getItem('dc_theme') || 'dark', { animate: false });
   refreshIcons();
+
+  try {
+    const me = await window.dcApi.getMe();
+    if (!me || me.role !== 'admin') {
+      window.location.href = '/';
+      return;
+    }
+  } catch (_) {
+    window.location.href = '/';
+    return;
+  }
 
   refreshAdminHealth();
   refreshAdminStorage();

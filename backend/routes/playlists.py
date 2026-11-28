@@ -31,38 +31,49 @@ class PlaylistItemsRequest(BaseModel):
     mode: str = "add"  # "add" or "remove"
 
 
-async def _load_playlists(repo: Any) -> List[Dict[str, Any]]:
-    doc = await repo.get_setting("playlists")
+async def _load_playlists(repo: Any, username: Optional[str] = None) -> List[Dict[str, Any]]:
+    if username:
+        doc = await repo.get_setting(f"playlists:{username}")
+        if doc is None:
+            doc = await repo.get_setting("playlists") if username == "admin" else None
+    else:
+        doc = await repo.get_setting("playlists")
     if not doc:
         return []
     items = doc.get("items")
     return list(items) if isinstance(items, list) else []
 
 
-async def _save_playlists(repo: Any, items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    await repo.save_setting("playlists", {"items": items})
+async def _save_playlists(repo: Any, items: List[Dict[str, Any]], username: Optional[str] = None) -> List[Dict[str, Any]]:
+    key = f"playlists:{username}" if username else "playlists"
+    await repo.save_setting(key, {"items": items})
     return items
 
 
 @router.get("/playlists")
-async def list_playlists(request: Request) -> Dict[str, Any]:
-    """List all custom media playlists."""
+async def list_playlists(
+    request: Request,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """List all custom media playlists for the current user."""
     repo = getattr(request.app.state, "repository", None) or get_repository()
-    return {"playlists": await _load_playlists(repo)}
+    return {"playlists": await _load_playlists(repo, username=current_user["username"])}
 
 
 @router.post("/playlists")
 async def create_playlist(
     payload: CreatePlaylistRequest,
     request: Request,
+    current_user: Dict[str, Any] = Depends(get_current_user),
 ) -> Dict[str, Any]:
-    """Create a new custom playlist."""
+    """Create a new custom playlist for the current user."""
     name = payload.name.strip()
     if not name:
         raise HTTPException(status_code=400, detail="Playlist name cannot be empty.")
 
+    username = current_user["username"]
     repo = getattr(request.app.state, "repository", None) or get_repository()
-    items = await _load_playlists(repo)
+    items = await _load_playlists(repo, username=username)
     dedup_ids = list(dict.fromkeys(payload.video_ids or []))
     new_pl = {
         "playlist_id": str(uuid.uuid4()),
@@ -71,19 +82,24 @@ async def create_playlist(
         "created_at": datetime.utcnow().isoformat(),
     }
     items.append(new_pl)
-    await _save_playlists(repo, items)
+    await _save_playlists(repo, items, username=username)
     return new_pl
 
 
 @router.delete("/playlists/{playlist_id}")
-async def delete_playlist(playlist_id: str, request: Request) -> Dict[str, Any]:
+async def delete_playlist(
+    playlist_id: str,
+    request: Request,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+) -> Dict[str, Any]:
     """Delete an existing playlist."""
+    username = current_user["username"]
     repo = getattr(request.app.state, "repository", None) or get_repository()
-    items = await _load_playlists(repo)
+    items = await _load_playlists(repo, username=username)
     filtered = [p for p in items if p.get("playlist_id") != playlist_id]
     if len(filtered) == len(items):
         raise HTTPException(status_code=404, detail="Playlist not found.")
-    await _save_playlists(repo, filtered)
+    await _save_playlists(repo, filtered, username=username)
     return {"deleted": True, "playlist_id": playlist_id}
 
 
@@ -92,13 +108,15 @@ async def update_playlist_items(
     playlist_id: str,
     payload: PlaylistItemsRequest,
     request: Request,
+    current_user: Dict[str, Any] = Depends(get_current_user),
 ) -> Dict[str, Any]:
     """Add or remove videos from a custom playlist."""
     if payload.mode not in ("add", "remove"):
         raise HTTPException(status_code=400, detail="mode must be 'add' or 'remove'.")
 
+    username = current_user["username"]
     repo = getattr(request.app.state, "repository", None) or get_repository()
-    items = await _load_playlists(repo)
+    items = await _load_playlists(repo, username=username)
     target = next((p for p in items if p.get("playlist_id") == playlist_id), None)
     if not target:
         raise HTTPException(status_code=404, detail="Playlist not found.")
@@ -113,5 +131,5 @@ async def update_playlist_items(
         current = [vid for vid in current if vid not in remove_set]
 
     target["video_ids"] = current
-    await _save_playlists(repo, items)
+    await _save_playlists(repo, items, username=username)
     return target

@@ -9,12 +9,14 @@ import subprocess
 import time
 from typing import Any, Dict, Optional
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Depends, Request
 
 try:
+    from backend.auth import require_admin
     from backend.config import settings as global_settings
     from backend.database import get_repository
 except ImportError:
+    from auth import require_admin
     from config import settings as global_settings
     from database import get_repository
 
@@ -171,7 +173,7 @@ _STORAGE_CACHE: Dict[str, tuple[float, Dict[str, int]]] = {}
 _STORAGE_CACHE_TTL = 15.0
 
 
-@router.get("/health/storage-breakdown")
+@router.get("/health/storage-breakdown", dependencies=[Depends(require_admin)])
 async def get_storage_breakdown(request: Request) -> Dict[str, Any]:
     """Return disk breakdown across videos, metadata/sprites, database, and cloud cache."""
     app_settings = getattr(request.app.state, "settings", None) or global_settings

@@ -42,6 +42,10 @@ const state = {
   transfersMinimized: false,
   focusedTransferId: null,
   rcloneSessionId: null,
+  currentUser: null,
+  authMode: 'login',
+  authRequired: false,
+  booted: false,
   transfersTimer: null,
   progressTimer: null,
   hudTimer: null,
@@ -2592,16 +2596,144 @@ function renderStremioStreams(data) {
   }).join('');
 }
 
+// ==================== Auth Gate & Account Shell ====================
+function setAuthGateMode(mode) {
+  state.authMode = mode === 'register' ? 'register' : 'login';
+  const loginBtn = document.getElementById('auth-mode-login');
+  const regBtn = document.getElementById('auth-mode-register');
+  const nameWrap = document.getElementById('auth-displayname-wrap');
+  const submitBtn = document.getElementById('auth-submit-btn');
+  const passInput = document.getElementById('auth-password-input');
+  const errEl = document.getElementById('auth-error-msg');
+  const activeCls = 'py-2 rounded-lg text-xs font-semibold bg-white/10 text-white transition';
+  const idleCls = 'py-2 rounded-lg text-xs font-semibold text-neutral-400 hover:text-white transition';
+  if (loginBtn) loginBtn.className = state.authMode === 'login' ? activeCls : idleCls;
+  if (regBtn) regBtn.className = state.authMode === 'register' ? activeCls : idleCls;
+  if (nameWrap) nameWrap.classList.toggle('hidden', state.authMode !== 'register');
+  if (submitBtn) submitBtn.textContent = state.authMode === 'register' ? 'Create Account' : 'Sign In';
+  if (passInput) passInput.setAttribute('autocomplete', state.authMode === 'register' ? 'new-password' : 'current-password');
+  if (errEl) errEl.classList.add('hidden');
+}
+
+function showAuthGate(msg = '') {
+  const gate = document.getElementById('auth-gate-view');
+  if (gate) gate.classList.remove('hidden');
+  document.querySelector('header')?.classList.add('hidden');
+  document.querySelector('main')?.classList.add('hidden');
+  document.getElementById('app-footer')?.classList.add('hidden');
+  document.getElementById('mobile-bottom-nav')?.classList.add('hidden');
+  const errEl = document.getElementById('auth-error-msg');
+  if (errEl) {
+    if (msg) {
+      errEl.textContent = msg;
+      errEl.classList.remove('hidden');
+    } else {
+      errEl.classList.add('hidden');
+    }
+  }
+}
+
+function applyAuthenticatedShell(user) {
+  state.currentUser = user || null;
+  document.getElementById('auth-gate-view')?.classList.add('hidden');
+  document.querySelector('header')?.classList.remove('hidden');
+  document.querySelector('main')?.classList.remove('hidden');
+  document.getElementById('app-footer')?.classList.remove('hidden');
+  document.getElementById('mobile-bottom-nav')?.classList.remove('hidden');
+
+  const isAdmin = Boolean(user && user.role === 'admin');
+  document.getElementById('admin-nav-link')?.classList.toggle('hidden', !isAdmin);
+  document.getElementById('admin-nav-link')?.classList.toggle('inline-flex', isAdmin);
+  document.getElementById('footer-admin-link')?.classList.toggle('hidden', !isAdmin);
+  document.getElementById('footer-admin-link')?.classList.toggle('inline-flex', isAdmin);
+  document.getElementById('footer-version-badge')?.classList.toggle('hidden', !isAdmin);
+  document.getElementById('scan-local-btn')?.classList.toggle('hidden', !isAdmin);
+  document.getElementById('scan-local-btn')?.classList.toggle('sm:inline-flex', isAdmin);
+  document.getElementById('mob-scan-btn')?.classList.toggle('hidden', !isAdmin);
+  document.getElementById('mob-scan-btn')?.classList.toggle('flex', isAdmin);
+  document.getElementById('empty-scan-btn')?.classList.toggle('hidden', !isAdmin);
+
+  const accountBar = document.getElementById('user-account-bar');
+  if (accountBar) {
+    if (state.authRequired && user && user.username) {
+      const label = user.display_name || user.username;
+      document.getElementById('user-display-label').textContent = label;
+      document.getElementById('user-avatar-initial').textContent = String(label).trim().charAt(0).toUpperCase() || 'U';
+      accountBar.classList.remove('hidden');
+    } else {
+      accountBar.classList.add('hidden');
+    }
+  }
+}
+
+function startAuthenticatedAppBoot() {
+  if (!state.booted) {
+    state.booted = true;
+    setInterval(() => refreshVpnStatus(false), 15000);
+  }
+  refreshFooterBuildMeta();
+  initClientSession();
+  refreshVpnStatus();
+  loadPlaylists();
+  loadLibrary();
+  loadExploreCatalog();
+  loadSpotlightCatalog();
+  pollTransfers();
+}
+
 // ==================== Google Drive Modal ====================
+function renderDriveAccountDetails(acct, folderId = '') {
+  const nameEl = document.getElementById('drive-account-name');
+  const emailEl = document.getElementById('drive-account-email');
+  const avatarEl = document.getElementById('drive-account-avatar');
+  const initEl = document.getElementById('drive-account-initial');
+  const storageWrap = document.getElementById('drive-storage-wrap');
+  const usedEl = document.getElementById('drive-storage-used-text');
+  const freeEl = document.getElementById('drive-storage-free-text');
+  const barEl = document.getElementById('drive-storage-bar');
+  const badgeEl = document.getElementById('sync-current-badge');
+
+  const displayName = (acct && acct.display_name) || 'Google Drive';
+  const email = (acct && acct.email) || 'Personal Google Account';
+  if (nameEl) nameEl.textContent = displayName;
+  if (emailEl) emailEl.textContent = email;
+  if (initEl) initEl.textContent = String(displayName || email || 'G').trim().charAt(0).toUpperCase() || 'G';
+
+  if (avatarEl) {
+    if (acct && acct.photo_url) {
+      avatarEl.src = acct.photo_url;
+      avatarEl.classList.remove('hidden');
+      initEl?.classList.add('hidden');
+    } else {
+      avatarEl.removeAttribute('src');
+      avatarEl.classList.add('hidden');
+      initEl?.classList.remove('hidden');
+    }
+  }
+
+  if (acct && acct.storage_limit_bytes > 0) {
+    const used = Number(acct.storage_used_bytes || 0);
+    const limit = Number(acct.storage_limit_bytes || 0);
+    const free = acct.storage_free_bytes != null ? Number(acct.storage_free_bytes) : Math.max(0, limit - used);
+    const pct = Math.min(100, Math.max(0, (used / limit) * 100));
+    if (usedEl) usedEl.textContent = `${formatBytes(used)} used of ${formatBytes(limit)}`;
+    if (freeEl) freeEl.textContent = `${formatBytes(free)} free`;
+    if (barEl) barEl.style.width = `${pct.toFixed(1)}%`;
+    storageWrap?.classList.remove('hidden');
+  } else {
+    storageWrap?.classList.add('hidden');
+  }
+
+  const folderLabel = (acct && acct.folder_name) || (folderId ? 'Selected Folder' : 'Entire My Drive');
+  if (badgeEl) badgeEl.textContent = `Syncing: ${folderLabel}`;
+}
+
 function renderSyncModalState(cfg) {
   const connected = Boolean(cfg && cfg.configured);
   document.getElementById('sync-connected-view').classList.toggle('hidden', !connected);
   document.getElementById('sync-disconnected-view').classList.toggle('hidden', connected);
-  const badge = document.getElementById('sync-current-badge');
   const folderId = (cfg && cfg.folder_id) ? String(cfg.folder_id).trim() : '';
-  badge.textContent = folderId
-    ? 'Specific folder · Ready to sync, download & upload'
-    : 'Entire My Drive · Ready to sync, download & upload';
+  renderDriveAccountDetails((cfg && cfg.drive_account) || null, folderId);
   document.getElementById('sync-folder-id').value = folderId;
   document.getElementById('sync-schedule-select').value = String((cfg && cfg.auto_sync_interval_minutes) || 0);
 }
@@ -2619,6 +2751,14 @@ async function openSyncModal() {
   try {
     const cfg = await window.dcApi.getSyncConfig();
     renderSyncModalState(cfg);
+
+    if (cfg.configured) {
+      window.dcApi.getDriveInfo().then((info) => {
+        if (info && info.connected && info.drive_account) {
+          renderDriveAccountDetails(info.drive_account, (info.config && info.config.folder_id) || '');
+        }
+      }).catch(() => {});
+    }
 
     try {
       const rStatus = await window.dcApi.getRcloneAuthStatus();
@@ -2652,13 +2792,11 @@ function openCommandPalette() {
 function renderCommandResults(q) {
   const term = q.trim().toLowerCase();
   const actions = [
-    { label: 'Sync Google Drive Library', hint: 'Action', fn: () => openSyncModal() },
-    { label: 'Explore Stremio Catalog', hint: 'Streaming', fn: () => document.getElementById('explore-section')?.scrollIntoView({ behavior: 'smooth' }) },
-    { label: 'Upload Video Files', hint: 'Action', fn: () => document.getElementById('upload-file-input').click() },
-    { label: 'Add Video or Torrent URL', hint: 'Action', fn: () => document.getElementById('url-modal').classList.remove('hidden') },
-    { label: 'Scan Local Storage', hint: 'Action', fn: () => runLocalScan() },
-    { label: 'Open Server Stats & Admin', hint: '/admin', fn: () => { window.location.href = '/admin'; } },
-    { label: 'Open Active Transfers', hint: 'View', fn: () => openTransfersDrawer() },
+    { label: 'Google Drive Settings', hint: 'Cloud', fn: () => openSyncModal() },
+    { label: 'Discover Movies & Shows', hint: 'Catalog', fn: () => document.getElementById('explore-section')?.scrollIntoView({ behavior: 'smooth' }) },
+    { label: 'Upload Video Files', hint: 'Upload', fn: () => document.getElementById('upload-file-input').click() },
+    { label: 'Add Video Link', hint: 'Link', fn: () => document.getElementById('url-modal').classList.remove('hidden') },
+    { label: 'Open Transfers', hint: 'Activity', fn: () => openTransfersDrawer() },
   ].filter((a) => !term || a.label.toLowerCase().includes(term));
 
   const videos = state.allItems
@@ -2683,20 +2821,85 @@ function runCmdIndex(idx) {
 }
 
 // ==================== Boot & Event Listeners ====================
-document.addEventListener('DOMContentLoaded', () => {
+document.addEventListener('DOMContentLoaded', async () => {
   applyTheme(localStorage.getItem('dc_theme') || 'dark', { animate: false });
   attachButtonRipple();
   updateViewButtons();
   refreshIcons();
-  refreshFooterBuildMeta();
-  initClientSession();
-  refreshVpnStatus();
-  loadPlaylists();
-  loadLibrary();
-  loadExploreCatalog();
-  loadSpotlightCatalog();
-  pollTransfers();
-  setInterval(() => refreshVpnStatus(false), 15000);
+
+  document.getElementById('auth-mode-login')?.addEventListener('click', () => setAuthGateMode('login'));
+  document.getElementById('auth-mode-register')?.addEventListener('click', () => setAuthGateMode('register'));
+  document.getElementById('auth-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = document.getElementById('auth-submit-btn');
+    const errEl = document.getElementById('auth-error-msg');
+    const username = document.getElementById('auth-username-input').value.trim();
+    const password = document.getElementById('auth-password-input').value;
+    const displayName = document.getElementById('auth-displayname-input').value.trim();
+    errEl?.classList.add('hidden');
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = state.authMode === 'register' ? 'Creating Account...' : 'Signing In...';
+    }
+    try {
+      if (state.authMode === 'register') {
+        await window.dcApi.register({ username, password, displayName });
+      } else {
+        await window.dcApi.login(username, password);
+      }
+      const me = await window.dcApi.getMe();
+      document.getElementById('auth-form').reset();
+      applyAuthenticatedShell(me);
+      startAuthenticatedAppBoot();
+      refreshIcons();
+    } catch (err) {
+      if (errEl) {
+        errEl.textContent = err?.message || 'Authentication failed';
+        errEl.classList.remove('hidden');
+      }
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = state.authMode === 'register' ? 'Create Account' : 'Sign In';
+      }
+    }
+  });
+
+  document.getElementById('logout-btn')?.addEventListener('click', async () => {
+    await window.dcApi.logout();
+    state.currentUser = null;
+    state.items = [];
+    state.allItems = [];
+    state.playlists = [];
+    state.rcloneSessionId = null;
+    showAuthGate();
+  });
+
+  window.addEventListener('dc-unauthorized', () => {
+    if (!state.authRequired) return;
+    state.currentUser = null;
+    showAuthGate('Your session expired. Please sign in again.');
+  });
+
+  try {
+    const authStatus = await window.dcApi.getAuthStatus();
+    state.authRequired = Boolean(authStatus && authStatus.auth_required);
+  } catch (_) {
+    state.authRequired = false;
+  }
+
+  try {
+    const me = await window.dcApi.getMe();
+    applyAuthenticatedShell(me);
+    startAuthenticatedAppBoot();
+  } catch (_) {
+    if (state.authRequired) {
+      showAuthGate();
+    } else {
+      applyAuthenticatedShell({ username: 'admin', role: 'admin', display_name: 'Admin' });
+      startAuthenticatedAppBoot();
+    }
+  }
 
   document.getElementById('confirm-dialog-cancel-btn').addEventListener('click', () => resolveConfirmDialog(false));
   document.getElementById('confirm-dialog-ok-btn').addEventListener('click', () => resolveConfirmDialog(true));

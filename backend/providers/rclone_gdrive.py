@@ -199,14 +199,18 @@ class RcloneAuthManager:
             except Exception:
                 pass
 
-    async def cancel_auth(self) -> None:
+    async def cancel_auth(self, username: Optional[str] = None) -> None:
         async with self._lock:
+            if username and self._session and self._session.get("owner_username") not in (None, username):
+                return
             await self._terminate_session_unlocked()
 
-    async def get_status(self) -> Dict[str, Any]:
+    async def get_status(self, username: Optional[str] = None) -> Dict[str, Any]:
         async with self._lock:
             sess = self._session
             if not sess:
+                return {"active": False, "session_id": None, "auth_url": None, "expires_in_seconds": 0}
+            if username and sess.get("owner_username") not in (None, username):
                 return {"active": False, "session_id": None, "auth_url": None, "expires_in_seconds": 0}
             elapsed = time.monotonic() - float(sess["created_at"])
             proc = sess.get("proc")
@@ -220,7 +224,7 @@ class RcloneAuthManager:
                 "expires_in_seconds": max(0, int(self.SESSION_TTL_SECONDS - elapsed)),
             }
 
-    async def start_auth(self) -> Dict[str, Any]:
+    async def start_auth(self, username: Optional[str] = None) -> Dict[str, Any]:
         async with self._lock:
             rclone_exe = self._rclone_bin or shutil.which("rclone")
             if not rclone_exe:
@@ -285,6 +289,7 @@ class RcloneAuthManager:
             session_id = uuid.uuid4().hex
             self._session = {
                 "session_id": session_id,
+                "owner_username": username,
                 "auth_url": google_url,
                 "proc": proc,
                 "port": port,
@@ -299,7 +304,7 @@ class RcloneAuthManager:
             }
 
     async def finish_auth(
-        self, callback_url: str, session_id: Optional[str] = None
+        self, callback_url: str, session_id: Optional[str] = None, username: Optional[str] = None
     ) -> Dict[str, Any]:
         raw = (callback_url or "").strip()
         if not raw:
@@ -309,13 +314,16 @@ class RcloneAuthManager:
         if raw.startswith("{") and raw.endswith("}"):
             tok = extract_rclone_token_json(raw)
             async with self._lock:
-                await self._terminate_session_unlocked()
+                if not username or not self._session or self._session.get("owner_username") in (None, username):
+                    await self._terminate_session_unlocked()
             return {"token_dict": tok, "token_json": json.dumps(tok)}
 
         async with self._lock:
             sess = self._session
             if not sess:
-                raise RuntimeError("No active Google Sign-In session. Click '1. Start Google Sign-In' first.")
+                raise RuntimeError("No active Google Sign-In session. Click 'Sign in with Google' first.")
+            if username and sess.get("owner_username") not in (None, username):
+                raise RuntimeError("No active Google Sign-In session for your account. Click 'Sign in with Google' first.")
             if (time.monotonic() - float(sess["created_at"])) > self.SESSION_TTL_SECONDS:
                 await self._terminate_session_unlocked()
                 raise RuntimeError("Google Sign-In session expired. Click '1. Start Google Sign-In' again.")

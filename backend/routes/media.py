@@ -19,7 +19,7 @@ import httpx
 from pydantic import BaseModel
 
 try:
-    from backend.auth import get_current_user, get_current_user_flexible
+    from backend.auth import get_current_user, get_current_user_flexible, require_admin
     from backend.config import settings as global_settings
     from backend.database import VideoModel, get_repository
     from backend.downloader import get_media_extension, validate_external_url
@@ -113,6 +113,20 @@ def _get_settings(request: Request):
     return getattr(request.app.state, "settings", None) or global_settings
 
 
+def _is_admin_user(user: Dict[str, Any], app_settings: Any) -> bool:
+    return bool(
+        user.get("role") == "admin"
+        or user.get("username") == getattr(app_settings, "ADMIN_USERNAME", "admin")
+    )
+
+
+def _video_belongs_to_user(video: Dict[str, Any], user: Dict[str, Any], app_settings: Any) -> bool:
+    owner = (video.get("owner_username") or "").strip()
+    if owner:
+        return owner == user.get("username")
+    return _is_admin_user(user, app_settings)
+
+
 def _get_transfers(request: Request) -> Dict[str, Dict[str, Any]]:
     transfers = getattr(request.app.state, "transfers", None)
     if transfers is None:
@@ -138,31 +152,39 @@ def _ensure_ssd_reserve_available(app_settings: Any, incoming_bytes: int = 0) ->
         )
 
 
-async def _get_cloud_provider(request: Request):
-    """Resolve active cloud StorageProvider (preserving test mocks when injected)."""
+async def _get_cloud_provider(request: Request, username: Optional[str] = None):
+    """Resolve active cloud StorageProvider for a user (preserving test mocks when injected)."""
     injected = getattr(request.app.state, "storage_provider", None)
     if injected is not None and not isinstance(injected, LocalFileSystemProvider):
         return injected
 
-    cached = getattr(request.app.state, "cloud_provider", None)
-    if cached is not None:
-        return cached
+    if username:
+        by_user = getattr(request.app.state, "cloud_providers_by_user", None)
+        if not isinstance(by_user, dict):
+            by_user = {}
+            request.app.state.cloud_providers_by_user = by_user
+        if username in by_user and by_user[username] is not None:
+            return by_user[username]
+    else:
+        cached = getattr(request.app.state, "cloud_provider", None)
+        if cached is not None:
+            return cached
 
     drive_client = getattr(request.app.state, "drive_client", None)
-    cfg = await drive_catalog.get_drive_config()
+    cfg = await drive_catalog.get_drive_config(username=username)
     app_settings = _get_settings(request)
 
     auth_type = str(cfg.get("auth_type") or "").strip().lower()
-    api_key = (cfg.get("api_key") or app_settings.GOOGLE_API_KEY or "").strip() or None
+    api_key = (cfg.get("api_key") or ("" if username else app_settings.GOOGLE_API_KEY) or "").strip() or None
     sa_json = cfg.get("service_account_json") or None
     oauth_token = cfg.get("oauth_token") or None
     rclone_token = cfg.get("rclone_token") or None
-    rclone_cfg_path = app_settings.storage_dir / "config" / "rclone.conf"
+    rclone_cfg_path = drive_catalog.rclone_config_path_for_user(username)
 
     cred_path = Path(app_settings.GOOGLE_CREDENTIALS_FILE)
-    credentials_file = cred_path if cred_path.is_file() else None
+    credentials_file = cred_path if (not username and cred_path.is_file()) else None
     token_path = Path(app_settings.GOOGLE_TOKEN_FILE)
-    if not oauth_token and token_path.is_file():
+    if not username and not oauth_token and token_path.is_file():
         try:
             oauth_token = token_path.read_text(encoding="utf-8")
         except Exception:
@@ -193,7 +215,10 @@ async def _get_cloud_provider(request: Request):
             rclone_config_path=rclone_cfg_path,
             drive_service=drive_client,
         )
-    request.app.state.cloud_provider = provider
+    if username:
+        request.app.state.cloud_providers_by_user[username] = provider
+    else:
+        request.app.state.cloud_provider = provider
     return provider
 
 
@@ -451,18 +476,27 @@ async def recover_interrupted_jobs(
     return summary
 
 
-@router.get("", dependencies=[Depends(get_current_user)])
+@router.get("")
 async def list_media(
     request: Request,
     page: int = Query(1, ge=1),
     limit: int = Query(20, ge=1, le=100),
     status: Optional[str] = Query(None),
     search: Optional[str] = Query(None),
+    current_user: Dict[str, Any] = Depends(get_current_user),
 ) -> Dict[str, Any]:
-    """List cataloged media items with pagination, status filtering, and search."""
+    """List cataloged media items for the current user with pagination, status, and search."""
+    app_settings = _get_settings(request)
     repo = getattr(request.app.state, "repository", None) or get_repository()
     skip = (page - 1) * limit
-    items, total = await repo.list_videos(skip=skip, limit=limit, status=status, search=search)
+    items, total = await repo.list_videos(
+        skip=skip,
+        limit=limit,
+        status=status,
+        search=search,
+        owner_username=current_user["username"],
+        include_unowned=_is_admin_user(current_user, app_settings),
+    )
     total_pages = math.ceil(total / limit) if total > 0 else 1
 
     return {
@@ -474,7 +508,7 @@ async def list_media(
     }
 
 
-@router.post("/scan-local", dependencies=[Depends(get_current_user)])
+@router.post("/scan-local", dependencies=[Depends(require_admin)])
 async def scan_local_media(request: Request) -> Dict[str, Any]:
     """Scan local videos directory and catalog any unregistered media files."""
     app_settings = _get_settings(request)
@@ -559,10 +593,11 @@ async def scan_local_media(request: Request) -> Dict[str, Any]:
     }
 
 
-@router.post("/ingest-url", dependencies=[Depends(get_current_user)])
+@router.post("/ingest-url")
 async def ingest_external_url(
     payload: IngestUrlRequest,
     request: Request,
+    current_user: Dict[str, Any] = Depends(get_current_user),
 ) -> Dict[str, Any]:
     """Validate and download a direct media URL safely with redirect SSRF checks."""
     url = payload.url.strip()
@@ -589,11 +624,13 @@ async def ingest_external_url(
         url=url,
         file_size_bytes=0,
         status="DOWNLOADING",
+        owner_username=current_user["username"],
     ).model_dump()
     created = await repo.create_video(doc)
 
     transfers[video_id] = {
         "video_id": video_id,
+        "owner_username": current_user["username"],
         "title": title,
         "source": "URL",
         "status": "DOWNLOADING",
@@ -724,9 +761,12 @@ async def ingest_external_url(
     return {"status": "queued", "video": created}
 
 
-@router.get("/transfers/active", dependencies=[Depends(get_current_user)])
-async def get_active_transfers(request: Request) -> Dict[str, Any]:
-    """Return active and recent media ingestion, URL, and Stremio/qBittorrent transfers."""
+@router.get("/transfers/active")
+async def get_active_transfers(
+    request: Request,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Return active and recent media transfers belonging to the current user."""
     try:
         from backend.routes.stremio import refresh_stremio_transfers
     except ImportError:
@@ -735,59 +775,110 @@ async def get_active_transfers(request: Request) -> Dict[str, Any]:
         await refresh_stremio_transfers(request)
     except Exception:
         pass
+    app_settings = _get_settings(request)
+    is_admin = _is_admin_user(current_user, app_settings)
+    uname = current_user["username"]
     transfers = _get_transfers(request)
-    return {"transfers": list(transfers.values())}
+    visible = [
+        t
+        for t in transfers.values()
+        if (t.get("owner_username") == uname) or (is_admin and not t.get("owner_username"))
+    ]
+    return {"transfers": visible}
 
 
-@router.post("/transfers/clear-finished", dependencies=[Depends(get_current_user)])
-async def clear_finished_transfers(request: Request) -> Dict[str, Any]:
-    """Remove finished, failed, or stopped transfer cards from the Active Transfers drawer."""
+@router.post("/transfers/clear-finished")
+async def clear_finished_transfers(
+    request: Request,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Remove finished, failed, or stopped transfer cards for the current user."""
+    app_settings = _get_settings(request)
+    is_admin = _is_admin_user(current_user, app_settings)
+    uname = current_user["username"]
     transfers = _get_transfers(request)
     removable = [
         vid
         for vid, entry in list(transfers.items())
         if entry.get("status") in {"LOCAL_READY", "FAILED", "STOPPED", "CANCELLED"}
+        and ((entry.get("owner_username") == uname) or (is_admin and not entry.get("owner_username")))
     ]
     for vid in removable:
         transfers.pop(vid, None)
-    return {"cleared": len(removable), "transfers": list(transfers.values())}
+    visible = [
+        t
+        for t in transfers.values()
+        if (t.get("owner_username") == uname) or (is_admin and not t.get("owner_username"))
+    ]
+    return {"cleared": len(removable), "transfers": visible}
 
 
-@router.post("/transfers/{video_id}/pause", dependencies=[Depends(get_current_user)])
-async def pause_transfer_route(video_id: str, request: Request) -> Dict[str, Any]:
+def _ensure_transfer_owner(request: Request, video_id: str, current_user: Dict[str, Any]) -> None:
+    app_settings = _get_settings(request)
+    transfers = _get_transfers(request)
+    entry = transfers.get(video_id)
+    if entry is not None:
+        owner = entry.get("owner_username")
+        if owner and owner != current_user["username"]:
+            raise HTTPException(status_code=404, detail=f"Transfer '{video_id}' not found.")
+        if not owner and not _is_admin_user(current_user, app_settings):
+            raise HTTPException(status_code=404, detail=f"Transfer '{video_id}' not found.")
+
+
+@router.post("/transfers/{video_id}/pause")
+async def pause_transfer_route(
+    video_id: str,
+    request: Request,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+) -> Dict[str, Any]:
     """Pause an active qBittorrent transfer."""
+    clean_id = validate_video_id(video_id)
+    _ensure_transfer_owner(request, clean_id, current_user)
     try:
         from backend.routes.stremio import pause_torrent_transfer
     except ImportError:
         from routes.stremio import pause_torrent_transfer
-    return await pause_torrent_transfer(request, validate_video_id(video_id))
+    return await pause_torrent_transfer(request, clean_id)
 
 
-@router.post("/transfers/{video_id}/resume", dependencies=[Depends(get_current_user)])
-async def resume_transfer_route(video_id: str, request: Request) -> Dict[str, Any]:
+@router.post("/transfers/{video_id}/resume")
+async def resume_transfer_route(
+    video_id: str,
+    request: Request,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+) -> Dict[str, Any]:
     """Resume a paused qBittorrent transfer."""
+    clean_id = validate_video_id(video_id)
+    _ensure_transfer_owner(request, clean_id, current_user)
     try:
         from backend.routes.stremio import resume_torrent_transfer
     except ImportError:
         from routes.stremio import resume_torrent_transfer
-    return await resume_torrent_transfer(request, validate_video_id(video_id))
+    return await resume_torrent_transfer(request, clean_id)
 
 
-@router.delete("/transfers/{video_id}", dependencies=[Depends(get_current_user)])
-async def cancel_transfer_route(video_id: str, request: Request) -> Dict[str, Any]:
+@router.delete("/transfers/{video_id}")
+async def cancel_transfer_route(
+    video_id: str,
+    request: Request,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+) -> Dict[str, Any]:
     """Cancel an active transfer or dismiss a failed/stopped transfer and clean temp files."""
+    clean_id = validate_video_id(video_id)
+    _ensure_transfer_owner(request, clean_id, current_user)
     try:
         from backend.routes.stremio import cancel_torrent_transfer
     except ImportError:
         from routes.stremio import cancel_torrent_transfer
-    return await cancel_torrent_transfer(request, validate_video_id(video_id))
+    return await cancel_torrent_transfer(request, clean_id)
 
 
-@router.post("/upload", dependencies=[Depends(get_current_user)])
+@router.post("/upload")
 async def upload_local_media(
     request: Request,
     file: UploadFile = File(...),
     folder_path: str = Form(""),
+    current_user: Dict[str, Any] = Depends(get_current_user),
 ) -> Dict[str, Any]:
     """Upload a video file directly from browser drag-and-drop into local storage."""
     app_settings = _get_settings(request)
@@ -818,6 +909,7 @@ async def upload_local_media(
 
     transfers[video_id] = {
         "video_id": video_id,
+        "owner_username": current_user["username"],
         "title": Path(raw_name).stem,
         "source": "UPLOAD",
         "status": "DOWNLOADING",
@@ -861,6 +953,7 @@ async def upload_local_media(
         file_size_bytes=written,
         status="LOCAL_READY",
         folder_path=clean_folder,
+        owner_username=current_user["username"],
     ).model_dump()
     created = await repo.create_video(doc)
 
@@ -879,18 +972,19 @@ class UploadToDriveRequest(BaseModel):
     delete_local: bool = False
 
 
-@router.post("/{video_id}/upload-drive", dependencies=[Depends(get_current_user)])
+@router.post("/{video_id}/upload-drive")
 async def upload_local_video_to_drive(
     video_id: str,
     request: Request,
     payload: Optional[UploadToDriveRequest] = None,
+    current_user: Dict[str, Any] = Depends(get_current_user),
 ) -> Dict[str, Any]:
-    """Stream a local video file to the configured Google Drive folder via resumable upload."""
+    """Stream a local video file to the current user's Google Drive folder."""
     clean_id = validate_video_id(video_id)
     app_settings = _get_settings(request)
     repo = getattr(request.app.state, "repository", None) or get_repository()
     video = await repo.get_by_id(clean_id)
-    if not video:
+    if not video or not _video_belongs_to_user(video, current_user, app_settings):
         raise HTTPException(status_code=404, detail=f"Video '{clean_id}' not found")
 
     local_path: Optional[Path] = None
@@ -910,19 +1004,20 @@ async def upload_local_video_to_drive(
     if local_path is None or not local_path.is_file():
         raise HTTPException(status_code=400, detail="Local video file not available for upload.")
 
-    cfg = await drive_catalog.get_drive_config()
+    username = current_user["username"]
+    cfg = await drive_catalog.get_drive_config(username=username)
     auth_type = str(cfg.get("auth_type") or "").strip().lower()
     if auth_type == "api_key":
         raise HTTPException(
             status_code=400,
-            detail="Active auth mode is API Key (read-only). Connect Google Sign-In or Gmail OAuth in Drive Sync to upload videos to Google Drive.",
+            detail="Active auth mode is API Key (read-only). Connect Google Sign-In in Google Drive first.",
         )
 
-    provider = await _get_cloud_provider(request)
+    provider = await _get_cloud_provider(request, username=username)
     if provider is None or not hasattr(provider, "upload_file"):
         raise HTTPException(
             status_code=400,
-            detail="Google Drive is not configured. Open Drive Sync and connect Gmail OAuth first.",
+            detail="Google Drive is not configured. Open Google Drive and sign in first.",
         )
 
     req_folder = payload.folder_id if payload else None
@@ -950,6 +1045,7 @@ async def upload_local_video_to_drive(
 
     transfers[transfer_key] = {
         "video_id": transfer_key,
+        "owner_username": username,
         "title": f"Drive Upload · {raw_title}",
         "source": "GDRIVE_UPLOAD",
         "status": "DOWNLOADING",
@@ -1049,10 +1145,11 @@ async def upload_local_video_to_drive(
     }
 
 
-@router.post("/bulk", dependencies=[Depends(get_current_user)])
+@router.post("/bulk")
 async def bulk_media_action(
     payload: BulkActionRequest,
     request: Request,
+    current_user: Dict[str, Any] = Depends(get_current_user),
 ) -> Dict[str, Any]:
     """Apply a batch action (favorite, watch_later, watched, delete, download) to selected videos."""
     action = payload.action.strip().lower()
@@ -1068,18 +1165,20 @@ async def bulk_media_action(
     for raw_id in payload.video_ids:
         try:
             clean_id = validate_video_id(raw_id)
+            item = await repo.get_by_id(clean_id)
+            if not item or not _video_belongs_to_user(item, current_user, app_settings):
+                failed.append(raw_id)
+                continue
             if action == "delete":
-                item = await repo.get_by_id(clean_id)
-                if item:
-                    await repo.delete_video(clean_id)
-                    if item.get("local_path"):
-                        try:
-                            p = validate_storage_path(item["local_path"], storage_dir=app_settings.storage_dir)
-                            if p.is_file():
-                                p.unlink()
-                        except Exception:
-                            pass
-                    processed += 1
+                await repo.delete_video(clean_id)
+                if item.get("local_path"):
+                    try:
+                        p = validate_storage_path(item["local_path"], storage_dir=app_settings.storage_dir)
+                        if p.is_file():
+                            p.unlink()
+                    except Exception:
+                        pass
+                processed += 1
             elif action in ("favorite", "unfavorite"):
                 if await repo.update_video(clean_id, {"is_favorite": action == "favorite"}):
                     processed += 1
@@ -1090,7 +1189,7 @@ async def bulk_media_action(
                 if await repo.update_video(clean_id, {"watched": action == "watched"}):
                     processed += 1
             elif action == "download":
-                await download_cloud_media_to_local(clean_id, request)
+                await download_cloud_media_to_local(clean_id, request, current_user=current_user)
                 processed += 1
         except Exception:
             failed.append(raw_id)
@@ -1098,12 +1197,20 @@ async def bulk_media_action(
     return {"action": action, "processed": processed, "failed": failed}
 
 
-@router.post("/clear-cache", dependencies=[Depends(get_current_user)])
-async def clear_cloud_local_cache(request: Request) -> Dict[str, Any]:
-    """Delete locally cached video payloads for GDRIVE items while keeping metadata & watch history."""
+@router.post("/clear-cache")
+async def clear_cloud_local_cache(
+    request: Request,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Delete locally cached video payloads for GDRIVE items belonging to current user."""
     app_settings = _get_settings(request)
     repo = getattr(request.app.state, "repository", None) or get_repository()
-    items, _ = await repo.list_videos(skip=0, limit=5000)
+    items, _ = await repo.list_videos(
+        skip=0,
+        limit=5000,
+        owner_username=current_user["username"],
+        include_unowned=_is_admin_user(current_user, app_settings),
+    )
 
     cleared_count = 0
     freed_bytes = 0
@@ -1123,11 +1230,20 @@ async def clear_cloud_local_cache(request: Request) -> Dict[str, Any]:
     return {"cleared_count": cleared_count, "freed_bytes": freed_bytes}
 
 
-@router.get("/folders", dependencies=[Depends(get_current_user)])
-async def list_media_folders(request: Request) -> Dict[str, Any]:
-    """Return folder/collection summaries aggregated from the catalog."""
+@router.get("/folders")
+async def list_media_folders(
+    request: Request,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Return folder/collection summaries aggregated from the user's catalog."""
+    app_settings = _get_settings(request)
     repo = getattr(request.app.state, "repository", None) or get_repository()
-    items, _ = await repo.list_videos(skip=0, limit=5000)
+    items, _ = await repo.list_videos(
+        skip=0,
+        limit=5000,
+        owner_username=current_user["username"],
+        include_unowned=_is_admin_user(current_user, app_settings),
+    )
     folder_map: Dict[str, Dict[str, Any]] = {}
     for item in items:
         fp = (item.get("folder_path") or "").strip().strip("/")
@@ -1147,13 +1263,18 @@ async def list_media_folders(request: Request) -> Dict[str, Any]:
     return {"folders": folders}
 
 
-@router.get("/{video_id}", dependencies=[Depends(get_current_user)])
-async def get_media_detail(video_id: str, request: Request) -> Dict[str, Any]:
+@router.get("/{video_id}")
+async def get_media_detail(
+    video_id: str,
+    request: Request,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+) -> Dict[str, Any]:
     """Retrieve detailed metadata for a single video item."""
     clean_id = validate_video_id(video_id)
+    app_settings = _get_settings(request)
     repo = getattr(request.app.state, "repository", None) or get_repository()
     item = await repo.get_by_id(clean_id)
-    if not item:
+    if not item or not _video_belongs_to_user(item, current_user, app_settings):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Media item with ID '{clean_id}' was not found.",
@@ -1161,14 +1282,18 @@ async def get_media_detail(video_id: str, request: Request) -> Dict[str, Any]:
     return item
 
 
-@router.delete("/{video_id}", dependencies=[Depends(get_current_user)])
-async def delete_media_item(video_id: str, request: Request) -> Dict[str, Any]:
+@router.delete("/{video_id}")
+async def delete_media_item(
+    video_id: str,
+    request: Request,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+) -> Dict[str, Any]:
     """Delete a media item and its associated metadata."""
     clean_id = validate_video_id(video_id)
     app_settings = _get_settings(request)
     repo = getattr(request.app.state, "repository", None) or get_repository()
     item = await repo.get_by_id(clean_id)
-    if not item:
+    if not item or not _video_belongs_to_user(item, current_user, app_settings):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Media item with ID '{clean_id}' was not found.",
@@ -1197,17 +1322,19 @@ async def delete_media_item(video_id: str, request: Request) -> Dict[str, Any]:
     return {"deleted": True, "video_id": clean_id}
 
 
-@router.post("/{video_id}/progress", dependencies=[Depends(get_current_user)])
+@router.post("/{video_id}/progress")
 async def save_watch_progress(
     video_id: str,
     payload: WatchProgressRequest,
     request: Request,
+    current_user: Dict[str, Any] = Depends(get_current_user),
 ) -> Dict[str, Any]:
     """Persist playback resume position and watched flag for a video."""
     clean_id = validate_video_id(video_id)
+    app_settings = _get_settings(request)
     repo = getattr(request.app.state, "repository", None) or get_repository()
     item = await repo.get_by_id(clean_id)
-    if not item:
+    if not item or not _video_belongs_to_user(item, current_user, app_settings):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Media item with ID '{clean_id}' was not found.",
@@ -1235,20 +1362,22 @@ async def save_watch_progress(
     }
 
 
-@router.post("/{video_id}/flags", dependencies=[Depends(get_current_user)])
+@router.post("/{video_id}/flags")
 async def update_media_flags(
     video_id: str,
     payload: MediaFlagsRequest,
     request: Request,
+    current_user: Dict[str, Any] = Depends(get_current_user),
 ) -> Dict[str, Any]:
     """Update favorite, watch_later, watched, or folder_path flags."""
     clean_id = validate_video_id(video_id)
+    app_settings = _get_settings(request)
     repo = getattr(request.app.state, "repository", None) or get_repository()
+    item = await repo.get_by_id(clean_id)
+    if not item or not _video_belongs_to_user(item, current_user, app_settings):
+        raise HTTPException(status_code=404, detail=f"Media item with ID '{clean_id}' was not found.")
     updates = payload.model_dump(exclude_unset=True)
     if not updates:
-        item = await repo.get_by_id(clean_id)
-        if not item:
-            raise HTTPException(status_code=404, detail=f"Media item with ID '{clean_id}' was not found.")
         return item
 
     updated = await repo.update_video(clean_id, updates)
@@ -1257,10 +1386,11 @@ async def update_media_flags(
     return updated
 
 
-@router.post("/{video_id}/download", dependencies=[Depends(get_current_user)])
+@router.post("/{video_id}/download")
 async def download_cloud_media_to_local(
     video_id: str,
     request: Request,
+    current_user: Dict[str, Any] = Depends(get_current_user),
 ) -> Dict[str, Any]:
     """Download a remote Drive video into local persistent storage for offline/fast playback."""
     clean_id = validate_video_id(video_id)
@@ -1269,7 +1399,7 @@ async def download_cloud_media_to_local(
     transfers = _get_transfers(request)
 
     video = await repo.get_by_id(clean_id)
-    if not video:
+    if not video or not _video_belongs_to_user(video, current_user, app_settings):
         raise HTTPException(status_code=404, detail=f"Video '{clean_id}' not found.")
     _ensure_ssd_reserve_available(app_settings, incoming_bytes=int(video.get("file_size_bytes") or 0))
 
@@ -1277,7 +1407,7 @@ async def download_cloud_media_to_local(
     if not drive_file_id:
         raise HTTPException(status_code=400, detail="Video is not linked to a cloud file.")
 
-    provider = await _get_cloud_provider(request)
+    provider = await _get_cloud_provider(request, username=current_user["username"])
     if provider is None:
         raise HTTPException(
             status_code=400,
@@ -1296,6 +1426,7 @@ async def download_cloud_media_to_local(
     await repo.update_video(clean_id, {"status": "DOWNLOADING"})
     transfers[clean_id] = {
         "video_id": clean_id,
+        "owner_username": current_user["username"],
         "title": title,
         "source": "GDRIVE",
         "status": "DOWNLOADING",
@@ -1388,14 +1519,18 @@ async def download_cloud_media_to_local(
     return {"status": "queued", "video_id": clean_id}
 
 
-@router.post("/{video_id}/probe", dependencies=[Depends(get_current_user)])
-async def probe_and_extract_tracks(video_id: str, request: Request) -> Dict[str, Any]:
+@router.post("/{video_id}/probe")
+async def probe_and_extract_tracks(
+    video_id: str,
+    request: Request,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+) -> Dict[str, Any]:
     """Re-probe a local media file and extract audio/subtitle tracks & sprites."""
     clean_id = validate_video_id(video_id)
     app_settings = _get_settings(request)
     repo = getattr(request.app.state, "repository", None) or get_repository()
     video = await repo.get_by_id(clean_id)
-    if not video:
+    if not video or not _video_belongs_to_user(video, current_user, app_settings):
         raise HTTPException(status_code=404, detail=f"Video '{clean_id}' not found.")
 
     local_path = None
@@ -1421,10 +1556,11 @@ async def probe_and_extract_tracks(video_id: str, request: Request) -> Dict[str,
     return updated or video
 
 
-@router.api_route("/{video_id}/stream", methods=["GET", "HEAD"], dependencies=[Depends(get_current_user_flexible)])
+@router.api_route("/{video_id}/stream", methods=["GET", "HEAD"])
 async def stream_media(
     video_id: str,
     request: Request,
+    current_user: Dict[str, Any] = Depends(get_current_user_flexible),
 ) -> Response:
     """Stream media file using RFC 9110 HTTP Range progressive streaming.
 
@@ -1434,7 +1570,7 @@ async def stream_media(
     app_settings = _get_settings(request)
     repo = getattr(request.app.state, "repository", None) or get_repository()
     video = await repo.get_by_id(clean_id)
-    if not video:
+    if not video or not _video_belongs_to_user(video, current_user, app_settings):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Video '{clean_id}' not found.",
@@ -1530,7 +1666,7 @@ async def stream_media(
         )
 
     # Cloud / StorageProvider proxy streaming
-    storage_provider = await _get_cloud_provider(request)
+    storage_provider = await _get_cloud_provider(request, username=current_user["username"])
     drive_file_id = video.get("drive_file_id")
 
     if storage_provider and drive_file_id:

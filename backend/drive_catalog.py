@@ -35,7 +35,7 @@ except ImportError:
 
 SCOPES = ['https://www.googleapis.com/auth/drive']
 
-# In-memory cached active configuration
+# In-memory cached active configuration (global fallback + per-user isolation)
 _ACTIVE_DRIVE_CONFIG: Dict[str, Any] = {
     "auth_type": "none",
     "api_key": "",
@@ -44,11 +44,38 @@ _ACTIVE_DRIVE_CONFIG: Dict[str, Any] = {
     "rclone_token": "",
     "folder_id": "",
     "drive_folders": [],
+    "drive_account": None,
     "auto_sync_interval_minutes": 0,
     "status": "not_configured",
     "last_tested_at": None,
     "last_error": None
 }
+_USER_DRIVE_CONFIGS: Dict[str, Dict[str, Any]] = {}
+
+
+def _blank_drive_config() -> Dict[str, Any]:
+    return {
+        "auth_type": "none",
+        "api_key": "",
+        "service_account_json": "",
+        "oauth_token": "",
+        "rclone_token": "",
+        "folder_id": "",
+        "drive_folders": [],
+        "drive_account": None,
+        "auto_sync_interval_minutes": 0,
+        "status": "not_configured",
+        "last_tested_at": None,
+        "last_error": None,
+    }
+
+
+def rclone_config_path_for_user(username: Optional[str] = None) -> Path:
+    """Return an isolated rclone.conf path per user (or legacy shared path when username is None)."""
+    if not username:
+        return settings.storage_dir / "config" / "rclone.conf"
+    safe_user = re.sub(r"[^a-zA-Z0-9_.-]", "_", str(username).strip()) or "user"
+    return settings.storage_dir / "config" / f"rclone_{safe_user}.conf"
 
 def extract_drive_id(raw: Optional[str]) -> Optional[str]:
     """
@@ -151,20 +178,32 @@ def mask_drive_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
         "has_rclone_token": has_rclone,
         "folder_id": folder_id or settings.GOOGLE_DRIVE_FOLDER_ID,
         "drive_folders": cfg.get("drive_folders") or [],
+        "drive_account": cfg.get("drive_account"),
         "auto_sync_interval_minutes": int(cfg.get("auto_sync_interval_minutes") or 0),
         "status": status,
         "last_tested_at": cfg.get("last_tested_at"),
         "last_error": cfg.get("last_error")
     }
 
-def get_active_drive_config() -> Dict[str, Any]:
-    """Returns a copy of current active in-memory configuration."""
+def get_active_drive_config(username: Optional[str] = None) -> Dict[str, Any]:
+    """Returns a copy of current active in-memory configuration for a user (or global)."""
+    if username:
+        if username in _USER_DRIVE_CONFIGS:
+            return dict(_USER_DRIVE_CONFIGS[username])
+        return _blank_drive_config()
     return dict(_ACTIVE_DRIVE_CONFIG)
 
-async def load_drive_config_from_db() -> Dict[str, Any]:
-    """Loads configuration from MongoDB into active memory at server startup."""
+async def load_drive_config_from_db(username: Optional[str] = None) -> Dict[str, Any]:
+    """Loads configuration from repository into active memory."""
     global _ACTIVE_DRIVE_CONFIG
-    db_cfg = await get_drive_config_from_db()
+    db_cfg = await get_drive_config_from_db(username=username)
+    if username:
+        cfg = _blank_drive_config()
+        if db_cfg:
+            cfg.update(db_cfg)
+        _USER_DRIVE_CONFIGS[username] = cfg
+        return dict(cfg)
+
     if db_cfg:
         _ACTIVE_DRIVE_CONFIG.update(db_cfg)
     else:
@@ -177,20 +216,31 @@ async def load_drive_config_from_db() -> Dict[str, Any]:
             _ACTIVE_DRIVE_CONFIG["folder_id"] = settings.GOOGLE_DRIVE_FOLDER_ID
     return dict(_ACTIVE_DRIVE_CONFIG)
 
-async def get_drive_config() -> Dict[str, Any]:
-    """Retrieves active configuration, falling back to MongoDB if memory is blank."""
+async def get_drive_config(username: Optional[str] = None) -> Dict[str, Any]:
+    """Retrieves active configuration, falling back to database if memory is blank."""
+    if username:
+        cached = _USER_DRIVE_CONFIGS.get(username)
+        if not cached or (
+            not cached.get("api_key")
+            and not cached.get("service_account_json")
+            and not cached.get("oauth_token")
+            and not cached.get("rclone_token")
+        ):
+            await load_drive_config_from_db(username=username)
+        return get_active_drive_config(username=username)
+
     if not _ACTIVE_DRIVE_CONFIG.get("api_key") and not _ACTIVE_DRIVE_CONFIG.get("service_account_json") and not _ACTIVE_DRIVE_CONFIG.get("oauth_token") and not _ACTIVE_DRIVE_CONFIG.get("rclone_token"):
         await load_drive_config_from_db()
     return get_active_drive_config()
 
-async def save_drive_config(new_data: Dict[str, Any]) -> Dict[str, Any]:
+async def save_drive_config(new_data: Dict[str, Any], username: Optional[str] = None) -> Dict[str, Any]:
     """
     Saves new credentials to database and active memory.
     Preserves existing credentials if omitted in partial updates.
     """
     global _ACTIVE_DRIVE_CONFIG
 
-    current = await get_drive_config()
+    current = await get_drive_config(username=username)
     updated = dict(current)
 
     if new_data.get("clear_credentials"):
@@ -199,11 +249,12 @@ async def save_drive_config(new_data: Dict[str, Any]) -> Dict[str, Any]:
         updated["oauth_token"] = ""
         updated["rclone_token"] = ""
         updated["folder_id"] = ""
+        updated["drive_account"] = None
         updated["auth_type"] = "none"
         updated["status"] = "not_configured"
         updated["last_tested_at"] = None
         updated["last_error"] = None
-        rclone_conf = settings.storage_dir / "config" / "rclone.conf"
+        rclone_conf = rclone_config_path_for_user(username)
         if rclone_conf.is_file():
             try:
                 rclone_conf.unlink()
@@ -274,20 +325,29 @@ async def save_drive_config(new_data: Dict[str, Any]) -> Dict[str, Any]:
         if "auto_sync_interval_minutes" in new_data and new_data["auto_sync_interval_minutes"] is not None:
             updated["auto_sync_interval_minutes"] = max(0, int(new_data["auto_sync_interval_minutes"]))
 
+        if "drive_account" in new_data:
+            updated["drive_account"] = new_data["drive_account"]
+
+    if username:
+        _USER_DRIVE_CONFIGS[username] = updated
+        await save_drive_config_to_db(_USER_DRIVE_CONFIGS[username], username=username)
+        return dict(_USER_DRIVE_CONFIGS[username])
+
     _ACTIVE_DRIVE_CONFIG.update(updated)
     await save_drive_config_to_db(_ACTIVE_DRIVE_CONFIG)
     return dict(_ACTIVE_DRIVE_CONFIG)
 
-def get_drive_service(custom_config: Optional[Dict[str, Any]] = None):
+def get_drive_service(custom_config: Optional[Dict[str, Any]] = None, username: Optional[str] = None):
     """
     Initializes and returns an authenticated Google Drive API v3 service.
     Supports:
-    1. Google Drive API Key (Fast & simple for shared folders)
-    2. Google Service Account JSON (For private drives)
-    3. OAuth 2.0 User Token
-    4. Local credential files fallback
+    1. rclone Google Sign-In
+    2. OAuth 2.0 User Token
+    3. Google Service Account JSON
+    4. Google Drive API Key
+    5. Local credential files fallback (when username is None)
     """
-    cfg = custom_config or _ACTIVE_DRIVE_CONFIG
+    cfg = custom_config or (get_active_drive_config(username=username) if username else _ACTIVE_DRIVE_CONFIG)
     auth_type = cfg.get("auth_type")
     api_key = (cfg.get("api_key") or "").strip()
     sa_json = cfg.get("service_account_json") or ""
@@ -296,11 +356,14 @@ def get_drive_service(custom_config: Optional[Dict[str, Any]] = None):
 
     def _build_rclone_service(raw_tok: Any):
         def _on_refreshed(new_tok_json: str) -> None:
-            _ACTIVE_DRIVE_CONFIG["rclone_token"] = new_tok_json
+            if username and username in _USER_DRIVE_CONFIGS:
+                _USER_DRIVE_CONFIGS[username]["rclone_token"] = new_tok_json
+            elif not username:
+                _ACTIVE_DRIVE_CONFIG["rclone_token"] = new_tok_json
 
         creds = RcloneGoogleCredentials(
             raw_tok,
-            config_path=settings.storage_dir / "config" / "rclone.conf",
+            config_path=rclone_config_path_for_user(username),
             on_token_refreshed=_on_refreshed,
         )
         if not creds.token or creds.expired:
@@ -451,7 +514,69 @@ def get_drive_download_params(drive_file_id: str) -> Tuple[str, Dict[str, str]]:
 
     return url, auth_headers
 
-async def test_drive_connection(test_params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+async def fetch_drive_account_details(
+    cfg: Optional[Dict[str, Any]] = None,
+    username: Optional[str] = None,
+    drive_service: Optional[Any] = None,
+) -> Optional[Dict[str, Any]]:
+    """Fetch attached Google Drive user profile, storage quota, and target folder name."""
+    active_cfg = cfg or await get_drive_config(username=username)
+    try:
+        service = drive_service or get_drive_service(custom_config=active_cfg, username=username)
+    except Exception:
+        return None
+
+    try:
+        about_data = await asyncio.to_thread(
+            lambda: service.about().get(
+                fields="user(displayName,emailAddress,photoLink),storageQuota(limit,usage,usageInDrive,usageInDriveTrash)"
+            ).execute()
+        )
+    except Exception:
+        return None
+
+    user_info = about_data.get("user") or {}
+    quota_info = about_data.get("storageQuota") or {}
+    limit_b = int(quota_info["limit"]) if quota_info.get("limit") is not None else None
+    used_b = int(quota_info.get("usage") or 0)
+    drive_b = int(quota_info.get("usageInDrive") or 0)
+    trash_b = int(quota_info.get("usageInDriveTrash") or 0)
+    free_b = max(0, limit_b - used_b) if limit_b is not None else None
+
+    folder_name = "My Drive"
+    raw_folder = active_cfg.get("folder_id")
+    target_folder = extract_drive_id(raw_folder)
+    if target_folder and target_folder.lower() != "root":
+        try:
+            fmeta = await asyncio.to_thread(
+                lambda: service.files().get(
+                    fileId=target_folder,
+                    fields="id,name",
+                    supportsAllDrives=True,
+                ).execute()
+            )
+            if fmeta and fmeta.get("name"):
+                folder_name = str(fmeta["name"])
+        except Exception:
+            folder_name = target_folder
+
+    return {
+        "display_name": user_info.get("displayName") or "",
+        "email": user_info.get("emailAddress") or "",
+        "photo_url": user_info.get("photoLink") or "",
+        "storage_limit_bytes": limit_b,
+        "storage_used_bytes": used_b,
+        "storage_drive_bytes": drive_b,
+        "storage_trash_bytes": trash_b,
+        "storage_free_bytes": free_b,
+        "folder_name": folder_name,
+    }
+
+
+async def test_drive_connection(
+    test_params: Optional[Dict[str, Any]] = None,
+    username: Optional[str] = None,
+) -> Dict[str, Any]:
     """
     Tests connectivity to Google Drive API v3.
     Accepts provisional credentials to test before saving, or tests active credentials.
@@ -459,7 +584,7 @@ async def test_drive_connection(test_params: Optional[Dict[str, Any]] = None) ->
     global _ACTIVE_DRIVE_CONFIG
 
     # Merge provisional test params over active config
-    cfg_to_test = dict(_ACTIVE_DRIVE_CONFIG)
+    cfg_to_test = dict(await get_drive_config(username=username) if username else _ACTIVE_DRIVE_CONFIG)
     if test_params:
         for k, v in test_params.items():
             if v is not None:
@@ -471,7 +596,7 @@ async def test_drive_connection(test_params: Optional[Dict[str, Any]] = None) ->
     auth_method = cfg_to_test.get("auth_type", "api_key")
 
     try:
-        service = get_drive_service(custom_config=cfg_to_test)
+        service = get_drive_service(custom_config=cfg_to_test, username=username)
         folder_info = None
         folder_msg = ""
 
@@ -660,7 +785,9 @@ class DriveCatalogService:
     def last_result(self) -> Optional[Dict[str, Any]]:
         return self._last_result
 
-    async def trigger_sync(self, folder_id: Optional[str] = None) -> Dict[str, Any]:
+    async def trigger_sync(
+        self, folder_id: Optional[str] = None, username: Optional[str] = None
+    ) -> Dict[str, Any]:
         if self._is_syncing:
             return {
                 "status": "in_progress",
@@ -674,6 +801,7 @@ class DriveCatalogService:
                     folder_id=folder_id,
                     service_override=self.drive_service,
                     repo_override=self.repository,
+                    username=username,
                 )
                 self._last_result = res
                 return res
@@ -686,22 +814,23 @@ async def sync_drive_catalog(
     service_override: Optional[Any] = None,
     repo_override: Optional[Any] = None,
     root_label: str = "",
+    username: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Lightweight Google Drive Catalog Sync:
     Scans Google Drive for all video files, downloads thumbnails, and inserts REMOTE_ONLY records.
     Supports subfolder traversal with folder_path preservation.
     """
+    config = await get_drive_config(username=username) if username else get_active_drive_config()
     if service_override is not None:
         service = service_override
         auth_headers = {}
     else:
-        service = get_drive_service()
+        service = get_drive_service(custom_config=config, username=username)
         auth_headers = get_auth_headers(service)
 
-    raw_folder = folder_id or _ACTIVE_DRIVE_CONFIG.get("folder_id") or settings.GOOGLE_DRIVE_FOLDER_ID
+    raw_folder = folder_id or config.get("folder_id") or ("" if username else settings.GOOGLE_DRIVE_FOLDER_ID)
     target_folder = extract_drive_id(raw_folder)
-    config = get_active_drive_config()
     auth_type = config.get("auth_type", "api_key")
 
     if service_override is None and auth_type == "api_key" and (not target_folder or target_folder.lower() == "root"):
@@ -758,7 +887,10 @@ async def sync_drive_catalog(
                 total_found += 1
 
                 # Consistent UUID preservation
-                existing_doc = await get_existing_fn(file_id)
+                if repo_override:
+                    existing_doc = await repo_override.get_by_drive_id(file_id, owner_username=username)
+                else:
+                    existing_doc = await get_video_by_drive_id(file_id, owner_username=username)
                 if existing_doc:
                     video_id = existing_doc["video_id"]
                 else:
@@ -777,14 +909,26 @@ async def sync_drive_catalog(
                     poster_url = f"/metadata/{video_id}/poster.jpg"
 
                 # Atomic upsert
-                doc = await upsert_fn(
-                    drive_file_id=file_id,
-                    title=title,
-                    file_size_bytes=file_size,
-                    poster_url=poster_url,
-                    assigned_video_id=video_id,
-                    folder_path=current_path,
-                )
+                if repo_override:
+                    doc = await repo_override.upsert_drive_video(
+                        drive_file_id=file_id,
+                        title=title,
+                        file_size_bytes=file_size,
+                        poster_url=poster_url,
+                        assigned_video_id=video_id,
+                        folder_path=current_path,
+                        owner_username=username,
+                    )
+                else:
+                    doc = await upsert_drive_video(
+                        drive_file_id=file_id,
+                        title=title,
+                        file_size_bytes=file_size,
+                        poster_url=poster_url,
+                        assigned_video_id=video_id,
+                        folder_path=current_path,
+                        owner_username=username,
+                    )
                 synced_items.append(doc)
 
             page_token = results.get('nextPageToken')

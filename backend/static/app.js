@@ -69,6 +69,50 @@ class DriveConnectorAPI {
     return this._jsonOrThrow(res, 'Health check failed');
   }
 
+  async getAuthStatus() {
+    const res = await this.request('/api/auth/status');
+    return this._jsonOrThrow(res, 'Failed to check sign-in status');
+  }
+
+  async login(username, password) {
+    const res = await this.request('/api/auth/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username, password }),
+    });
+    const data = await this._jsonOrThrow(res, 'Sign-in failed');
+    if (data && data.access_token) this.setToken(data.access_token);
+    return data;
+  }
+
+  async register({ username, password, displayName = '' }) {
+    const res = await this.request('/api/auth/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username, password, display_name: displayName || undefined }),
+    });
+    const data = await this._jsonOrThrow(res, 'Could not create account');
+    if (data && data.access_token) this.setToken(data.access_token);
+    return data;
+  }
+
+  async logout() {
+    try {
+      await this.request('/api/auth/logout', { method: 'POST' });
+    } catch (_) {}
+    this.setToken(null);
+  }
+
+  async getMe() {
+    const res = await this.request('/api/auth/me');
+    return this._jsonOrThrow(res, 'Not signed in');
+  }
+
+  async getDriveInfo() {
+    const res = await this.request('/api/sync/drive-info');
+    return this._jsonOrThrow(res, 'Failed to fetch Drive account details');
+  }
+
   async listMedia(params = {}) {
     const clean = {};
     Object.entries(params).forEach(([k, v]) => {

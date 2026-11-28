@@ -159,30 +159,42 @@ async def init_admin_user():
     )
 
 
+async def _lookup_user_for_request(request: Request, username: str) -> Optional[Dict[str, Any]]:
+    """Resolve user from request.app.state.repository when available, else DB/global repo."""
+    app_state = getattr(getattr(request, "app", None), "state", None)
+    repo = getattr(app_state, "repository", None) if app_state else None
+    if repo is not None:
+        user = await repo.get_user_by_username(username)
+        if user:
+            return user
+    return await get_user_by_username(username)
+
+
 async def get_current_user(
     request: Request,
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(security),
 ) -> Dict[str, Any]:
-    """Enforce authentication via standard Authorization: Bearer header (or bypass if DISABLE_AUTH)."""
+    """Enforce authentication via Bearer header or httponly cookie (or bypass if DISABLE_AUTH)."""
     app_settings = getattr(getattr(request, "app", None), "state", None)
     current_settings = getattr(app_settings, "settings", settings) if app_settings else settings
 
-    if getattr(current_settings, "DISABLE_AUTH", False) and not credentials:
+    raw_token = credentials.credentials if credentials else request.cookies.get("access_token")
+    if getattr(current_settings, "DISABLE_AUTH", False) and not raw_token:
         return {"username": current_settings.ADMIN_USERNAME, "role": "admin"}
-    if not credentials:
+    if not raw_token:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Authentication required",
             headers={"WWW-Authenticate": "Bearer"},
         )
-    payload = decode_access_token(credentials.credentials)
+    payload = decode_access_token(raw_token)
     username = payload.get("sub")
     if not username:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token subject"
         )
 
-    user = await get_user_by_username(username)
+    user = await _lookup_user_for_request(request, username)
     if not user:
         if getattr(current_settings, "DISABLE_AUTH", False):
             return {"username": username, "role": "admin"}
@@ -190,6 +202,18 @@ async def get_current_user(
             status_code=status.HTTP_401_UNAUTHORIZED, detail="User no longer exists"
         )
     return user
+
+
+async def require_admin(
+    current_user: Dict[str, Any] = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Ensure the authenticated user has the admin role."""
+    if current_user.get("role") != "admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Administrator access required",
+        )
+    return current_user
 
 
 async def get_current_user_flexible(
@@ -225,9 +249,9 @@ async def get_current_user_flexible(
             status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token subject"
         )
 
-    user = await get_user_by_username(username)
+    user = await _lookup_user_for_request(request, username)
     if not user:
-        if getattr(settings, "DISABLE_AUTH", False):
+        if getattr(current_settings, "DISABLE_AUTH", False):
             return {"username": username, "role": "admin"}
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found")
     return user

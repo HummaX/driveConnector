@@ -55,6 +55,7 @@ class VideoModel(BaseModel):
     last_position_seconds: float = 0.0
     watched: bool = False
     folder_path: str = ""
+    owner_username: str = ""
     is_favorite: bool = False
     watch_later: bool = False
     created_at: datetime = Field(default_factory=datetime.utcnow)
@@ -73,7 +74,9 @@ class AbstractMediaRepository(ABC):
         ...
 
     @abstractmethod
-    async def get_by_drive_id(self, drive_file_id: str) -> Optional[Dict[str, Any]]:
+    async def get_by_drive_id(
+        self, drive_file_id: str, owner_username: Optional[str] = None
+    ) -> Optional[Dict[str, Any]]:
         """Retrieve video document by its Google Drive file ID."""
         ...
 
@@ -84,6 +87,8 @@ class AbstractMediaRepository(ABC):
         limit: int = 50,
         status: Optional[str] = None,
         search: Optional[str] = None,
+        owner_username: Optional[str] = None,
+        include_unowned: bool = False,
     ) -> Tuple[List[Dict[str, Any]], int]:
         """List videos with pagination and search filter, returning (items, total_count)."""
         ...
@@ -97,6 +102,7 @@ class AbstractMediaRepository(ABC):
         poster_url: Optional[str] = None,
         assigned_video_id: Optional[str] = None,
         folder_path: Optional[str] = None,
+        owner_username: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Atomically upsert a video from Google Drive."""
         ...
@@ -157,9 +163,13 @@ class InMemoryMediaRepository(AbstractMediaRepository):
             doc = self._videos.get(video_id)
             return dict(doc) if doc else None
 
-    async def get_by_drive_id(self, drive_file_id: str) -> Optional[Dict[str, Any]]:
+    async def get_by_drive_id(
+        self, drive_file_id: str, owner_username: Optional[str] = None
+    ) -> Optional[Dict[str, Any]]:
         async with self._lock:
-            vid = self._drive_index.get(drive_file_id)
+            vid = self._drive_index.get(f"{owner_username or ''}:{drive_file_id}")
+            if not vid and owner_username is None:
+                vid = self._drive_index.get(drive_file_id)
             if vid and vid in self._videos:
                 return dict(self._videos[vid])
             return None
@@ -170,9 +180,19 @@ class InMemoryMediaRepository(AbstractMediaRepository):
         limit: int = 50,
         status: Optional[str] = None,
         search: Optional[str] = None,
+        owner_username: Optional[str] = None,
+        include_unowned: bool = False,
     ) -> Tuple[List[Dict[str, Any]], int]:
         async with self._lock:
             items = list(self._videos.values())
+
+            if owner_username is not None:
+                items = [
+                    v
+                    for v in items
+                    if (v.get("owner_username") or "") == owner_username
+                    or (include_unowned and not (v.get("owner_username") or ""))
+                ]
 
             # Filter by status
             if status:
@@ -201,10 +221,14 @@ class InMemoryMediaRepository(AbstractMediaRepository):
         poster_url: Optional[str] = None,
         assigned_video_id: Optional[str] = None,
         folder_path: Optional[str] = None,
+        owner_username: Optional[str] = None,
     ) -> Dict[str, Any]:
         async with self._lock:
             now = datetime.utcnow()
-            vid = self._drive_index.get(drive_file_id)
+            idx_key = f"{owner_username or ''}:{drive_file_id}"
+            vid = self._drive_index.get(idx_key) or (
+                self._drive_index.get(drive_file_id) if owner_username is None else None
+            )
             if vid and vid in self._videos:
                 doc = self._videos[vid]
                 doc["title"] = title
@@ -222,6 +246,7 @@ class InMemoryMediaRepository(AbstractMediaRepository):
                 "title": title,
                 "source": "GDRIVE",
                 "drive_file_id": drive_file_id,
+                "owner_username": owner_username or "",
                 "file_size_bytes": file_size_bytes,
                 "status": "REMOTE_ONLY",
                 "duration_seconds": 0.0,
@@ -238,7 +263,7 @@ class InMemoryMediaRepository(AbstractMediaRepository):
                 "updated_at": now,
             }
             self._videos[new_vid] = new_doc
-            self._drive_index[drive_file_id] = new_vid
+            self._drive_index[idx_key] = new_vid
             return dict(new_doc)
 
     async def create_video(self, doc: Dict[str, Any]) -> Dict[str, Any]:
@@ -254,7 +279,8 @@ class InMemoryMediaRepository(AbstractMediaRepository):
 
             self._videos[vid] = doc_copy
             if doc_copy.get("drive_file_id"):
-                self._drive_index[doc_copy["drive_file_id"]] = vid
+                idx_key = f"{doc_copy.get('owner_username') or ''}:{doc_copy['drive_file_id']}"
+                self._drive_index[idx_key] = vid
             return dict(doc_copy)
 
     async def update_video(
@@ -272,8 +298,10 @@ class InMemoryMediaRepository(AbstractMediaRepository):
         async with self._lock:
             if video_id in self._videos:
                 doc = self._videos.pop(video_id)
-                if doc.get("drive_file_id") in self._drive_index:
-                    del self._drive_index[doc["drive_file_id"]]
+                did = doc.get("drive_file_id")
+                if did:
+                    self._drive_index.pop(f"{doc.get('owner_username') or ''}:{did}", None)
+                    self._drive_index.pop(did, None)
                 return True
             return False
 
@@ -327,8 +355,13 @@ class MongoMediaRepository(AbstractMediaRepository):
     async def get_by_id(self, video_id: str) -> Optional[Dict[str, Any]]:
         return await self.videos_col.find_one({"video_id": video_id}, {"_id": 0})
 
-    async def get_by_drive_id(self, drive_file_id: str) -> Optional[Dict[str, Any]]:
-        return await self.videos_col.find_one({"drive_file_id": drive_file_id}, {"_id": 0})
+    async def get_by_drive_id(
+        self, drive_file_id: str, owner_username: Optional[str] = None
+    ) -> Optional[Dict[str, Any]]:
+        query: Dict[str, Any] = {"drive_file_id": drive_file_id}
+        if owner_username is not None:
+            query["owner_username"] = owner_username
+        return await self.videos_col.find_one(query, {"_id": 0})
 
     async def list_videos(
         self,
@@ -336,8 +369,19 @@ class MongoMediaRepository(AbstractMediaRepository):
         limit: int = 50,
         status: Optional[str] = None,
         search: Optional[str] = None,
+        owner_username: Optional[str] = None,
+        include_unowned: bool = False,
     ) -> Tuple[List[Dict[str, Any]], int]:
         query: Dict[str, Any] = {}
+        if owner_username is not None:
+            if include_unowned:
+                query["$or"] = [
+                    {"owner_username": owner_username},
+                    {"owner_username": {"$in": ["", None]}},
+                    {"owner_username": {"$exists": False}},
+                ]
+            else:
+                query["owner_username"] = owner_username
         if status:
             query["status"] = status
         if search:
@@ -357,6 +401,7 @@ class MongoMediaRepository(AbstractMediaRepository):
         poster_url: Optional[str] = None,
         assigned_video_id: Optional[str] = None,
         folder_path: Optional[str] = None,
+        owner_username: Optional[str] = None,
     ) -> Dict[str, Any]:
         now = datetime.utcnow()
         video_id = assigned_video_id or str(uuid.uuid4())
@@ -374,6 +419,7 @@ class MongoMediaRepository(AbstractMediaRepository):
             "video_id": video_id,
             "source": "GDRIVE",
             "drive_file_id": drive_file_id,
+            "owner_username": owner_username or "",
             "status": "REMOTE_ONLY",
             "duration_seconds": 0.0,
             "last_position_seconds": 0.0,
@@ -383,12 +429,15 @@ class MongoMediaRepository(AbstractMediaRepository):
             "created_at": now,
         }
 
+        match_query: Dict[str, Any] = {"drive_file_id": drive_file_id}
+        if owner_username is not None:
+            match_query["owner_username"] = owner_username
         await self.videos_col.update_one(
-            {"drive_file_id": drive_file_id},
+            match_query,
             {"$set": set_fields, "$setOnInsert": set_on_insert},
             upsert=True,
         )
-        return await self.videos_col.find_one({"drive_file_id": drive_file_id}, {"_id": 0})
+        return await self.videos_col.find_one(match_query, {"_id": 0})
 
     async def create_video(self, doc: Dict[str, Any]) -> Dict[str, Any]:
         doc_copy = dict(doc)
@@ -513,13 +562,24 @@ class SQLiteMediaRepository(AbstractMediaRepository):
         async with self._lock:
             return await asyncio.to_thread(_op)
 
-    async def get_by_drive_id(self, drive_file_id: str) -> Optional[Dict[str, Any]]:
+    async def get_by_drive_id(
+        self, drive_file_id: str, owner_username: Optional[str] = None
+    ) -> Optional[Dict[str, Any]]:
         def _op() -> Optional[Dict[str, Any]]:
             with closing(self._connect()) as conn:
-                row = conn.execute(
+                if owner_username is None:
+                    row = conn.execute(
+                        "SELECT payload_json FROM videos WHERE drive_file_id = ?", (drive_file_id,)
+                    ).fetchone()
+                    return self._deserialize(row["payload_json"]) if row else None
+                rows = conn.execute(
                     "SELECT payload_json FROM videos WHERE drive_file_id = ?", (drive_file_id,)
-                ).fetchone()
-                return self._deserialize(row["payload_json"]) if row else None
+                ).fetchall()
+                for r in rows:
+                    doc = self._deserialize(r["payload_json"])
+                    if (doc.get("owner_username") or "") == owner_username:
+                        return doc
+                return None
 
         async with self._lock:
             return await asyncio.to_thread(_op)
@@ -530,6 +590,8 @@ class SQLiteMediaRepository(AbstractMediaRepository):
         limit: int = 50,
         status: Optional[str] = None,
         search: Optional[str] = None,
+        owner_username: Optional[str] = None,
+        include_unowned: bool = False,
     ) -> Tuple[List[Dict[str, Any]], int]:
         def _op() -> Tuple[List[Dict[str, Any]], int]:
             clauses: List[str] = []
@@ -544,16 +606,30 @@ class SQLiteMediaRepository(AbstractMediaRepository):
 
             where_sql = (" WHERE " + " AND ".join(clauses)) if clauses else ""
             with closing(self._connect()) as conn:
-                total_row = conn.execute(
-                    f"SELECT COUNT(*) AS cnt FROM videos{where_sql}", params
-                ).fetchone()
-                total = int(total_row["cnt"]) if total_row else 0
+                if owner_username is None:
+                    total_row = conn.execute(
+                        f"SELECT COUNT(*) AS cnt FROM videos{where_sql}", params
+                    ).fetchone()
+                    total = int(total_row["cnt"]) if total_row else 0
+                    rows = conn.execute(
+                        f"SELECT payload_json FROM videos{where_sql} ORDER BY created_at DESC LIMIT ? OFFSET ?",
+                        params + [limit, skip],
+                    ).fetchall()
+                    items = [self._deserialize(r["payload_json"]) for r in rows]
+                    return items, total
+
                 rows = conn.execute(
-                    f"SELECT payload_json FROM videos{where_sql} ORDER BY created_at DESC LIMIT ? OFFSET ?",
-                    params + [limit, skip],
+                    f"SELECT payload_json FROM videos{where_sql} ORDER BY created_at DESC",
+                    params,
                 ).fetchall()
-                items = [self._deserialize(r["payload_json"]) for r in rows]
-                return items, total
+                all_items = [self._deserialize(r["payload_json"]) for r in rows]
+                filtered = [
+                    v
+                    for v in all_items
+                    if (v.get("owner_username") or "") == owner_username
+                    or (include_unowned and not (v.get("owner_username") or ""))
+                ]
+                return filtered[skip : skip + limit], len(filtered)
 
         async with self._lock:
             return await asyncio.to_thread(_op)
@@ -566,18 +642,25 @@ class SQLiteMediaRepository(AbstractMediaRepository):
         poster_url: Optional[str] = None,
         assigned_video_id: Optional[str] = None,
         folder_path: Optional[str] = None,
+        owner_username: Optional[str] = None,
     ) -> Dict[str, Any]:
         now_iso = datetime.utcnow().isoformat()
 
         def _op() -> Dict[str, Any]:
             with closing(self._connect()) as conn:
                 with conn:
-                    row = conn.execute(
-                        "SELECT payload_json FROM videos WHERE drive_file_id = ?",
+                    rows = conn.execute(
+                        "SELECT video_id, payload_json FROM videos WHERE drive_file_id = ?",
                         (drive_file_id,),
-                    ).fetchone()
-                    if row:
-                        doc = self._deserialize(row["payload_json"])
+                    ).fetchall()
+                    matched_row = None
+                    for r in rows:
+                        d = self._deserialize(r["payload_json"])
+                        if owner_username is None or (d.get("owner_username") or "") == owner_username:
+                            matched_row = r
+                            break
+                    if matched_row:
+                        doc = self._deserialize(matched_row["payload_json"])
                         doc["title"] = title
                         doc["file_size_bytes"] = file_size_bytes
                         doc["updated_at"] = now_iso
@@ -589,9 +672,9 @@ class SQLiteMediaRepository(AbstractMediaRepository):
                             """
                             UPDATE videos
                             SET title = ?, updated_at = ?, payload_json = ?
-                            WHERE drive_file_id = ?
+                            WHERE video_id = ?
                             """,
-                            (title, now_iso, self._serialize(doc), drive_file_id),
+                            (title, now_iso, self._serialize(doc), doc["video_id"]),
                         )
                         return doc
 
@@ -601,6 +684,7 @@ class SQLiteMediaRepository(AbstractMediaRepository):
                         "title": title,
                         "source": "GDRIVE",
                         "drive_file_id": drive_file_id,
+                        "owner_username": owner_username or "",
                         "file_size_bytes": file_size_bytes,
                         "status": "REMOTE_ONLY",
                         "duration_seconds": 0.0,
@@ -616,21 +700,38 @@ class SQLiteMediaRepository(AbstractMediaRepository):
                         "created_at": now_iso,
                         "updated_at": now_iso,
                     }
-                    conn.execute(
-                        """
-                        INSERT INTO videos (video_id, drive_file_id, title, status, created_at, updated_at, payload_json)
-                        VALUES (?, ?, ?, ?, ?, ?, ?)
-                        """,
-                        (
-                            new_vid,
-                            drive_file_id,
-                            title,
-                            "REMOTE_ONLY",
-                            now_iso,
-                            now_iso,
-                            self._serialize(new_doc),
-                        ),
-                    )
+                    try:
+                        conn.execute(
+                            """
+                            INSERT INTO videos (video_id, drive_file_id, title, status, created_at, updated_at, payload_json)
+                            VALUES (?, ?, ?, ?, ?, ?, ?)
+                            """,
+                            (
+                                new_vid,
+                                drive_file_id,
+                                title,
+                                "REMOTE_ONLY",
+                                now_iso,
+                                now_iso,
+                                self._serialize(new_doc),
+                            ),
+                        )
+                    except sqlite3.IntegrityError:
+                        # Legacy unique constraint on drive_file_id: store with unique video_id without drive_file_id column collision
+                        conn.execute(
+                            """
+                            INSERT INTO videos (video_id, drive_file_id, title, status, created_at, updated_at, payload_json)
+                            VALUES (?, NULL, ?, ?, ?, ?, ?)
+                            """,
+                            (
+                                new_vid,
+                                title,
+                                "REMOTE_ONLY",
+                                now_iso,
+                                now_iso,
+                                self._serialize(new_doc),
+                            ),
+                        )
                     return new_doc
 
         async with self._lock:
@@ -820,14 +921,19 @@ def get_settings_collection() -> AsyncIOMotorCollection:
     return get_db()["settings"]
 
 
-async def get_drive_config_from_db() -> Optional[Dict[str, Any]]:
+async def get_drive_config_from_db(username: Optional[str] = None) -> Optional[Dict[str, Any]]:
     repo = get_repository()
+    if username:
+        cfg = await repo.get_setting(f"drive_config:{username}")
+        if cfg is not None or username != settings.ADMIN_USERNAME:
+            return cfg
     return await repo.get_setting("drive_config")
 
 
-async def save_drive_config_to_db(config: Dict[str, Any]) -> Dict[str, Any]:
+async def save_drive_config_to_db(config: Dict[str, Any], username: Optional[str] = None) -> Dict[str, Any]:
     repo = get_repository()
-    return await repo.save_setting("drive_config", config)
+    key = f"drive_config:{username}" if username else "drive_config"
+    return await repo.save_setting(key, config)
 
 
 async def init_db():

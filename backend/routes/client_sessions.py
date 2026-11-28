@@ -10,10 +10,12 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 try:
-    from backend.auth import get_current_user
+    from backend.auth import get_current_user, require_admin
+    from backend.config import settings as global_settings
     from backend.database import get_repository
 except ImportError:
-    from auth import get_current_user
+    from auth import get_current_user, require_admin
+    from config import settings as global_settings
     from database import get_repository
 
 router = APIRouter(
@@ -65,9 +67,19 @@ def _sanitize_client_id(raw: Optional[str]) -> str:
     return str(uuid.uuid4())
 
 
-def _resolve_requested_client_id(request: Request, body_id: Optional[str] = None, query_id: Optional[str] = None) -> str:
+def _resolve_requested_client_id(
+    request: Request,
+    body_id: Optional[str] = None,
+    query_id: Optional[str] = None,
+    current_user: Optional[Dict[str, Any]] = None,
+) -> str:
     hdr_id = request.headers.get("X-Client-Id")
-    return _sanitize_client_id(hdr_id or body_id or query_id)
+    base_id = _sanitize_client_id(hdr_id or body_id or query_id)
+    app_state = getattr(getattr(request, "app", None), "state", None)
+    current_settings = getattr(app_state, "settings", global_settings) if app_state else global_settings
+    if not getattr(current_settings, "DISABLE_AUTH", False) and current_user and current_user.get("username"):
+        return f"{current_user['username']}:{base_id}"
+    return base_id
 
 
 def _extract_client_ip(request: Request) -> str:
@@ -254,10 +266,13 @@ def _serialize_profile(profile: Dict[str, Any], include_continue: bool = True) -
 async def register_client_session(
     request: Request,
     payload: Optional[ClientSessionRegisterRequest] = None,
+    current_user: Dict[str, Any] = Depends(get_current_user),
 ) -> Dict[str, Any]:
     """Register/refresh this browser's profile, IP log, and per-browser Continue Watching state."""
     repo = _get_repo(request)
-    client_id = _resolve_requested_client_id(request, payload.client_id if payload else None)
+    client_id = _resolve_requested_client_id(
+        request, payload.client_id if payload else None, current_user=current_user
+    )
     async with _SESSION_LOCK:
         profile, is_new, ip_updated = await _load_or_create_profile(
             repo, client_id, request, meta=payload, count_visit=True
@@ -268,7 +283,7 @@ async def register_client_session(
     return res
 
 
-@router.get("/sessions")
+@router.get("/sessions", dependencies=[Depends(require_admin)])
 async def list_client_sessions(request: Request) -> Dict[str, Any]:
     """List known browsers and their logged IP histories."""
     repo = _get_repo(request)
@@ -287,10 +302,11 @@ async def list_client_sessions(request: Request) -> Dict[str, Any]:
 async def get_browser_continue_watching(
     request: Request,
     client_id: Optional[str] = Query(None),
+    current_user: Dict[str, Any] = Depends(get_current_user),
 ) -> Dict[str, Any]:
     """Return Continue Watching items isolated to the requesting browser."""
     repo = _get_repo(request)
-    resolved_id = _resolve_requested_client_id(request, query_id=client_id)
+    resolved_id = _resolve_requested_client_id(request, query_id=client_id, current_user=current_user)
     stored = await repo.get_setting(f"{_PROFILE_PREFIX}{resolved_id}")
     items = _active_continue_items(stored) if stored else []
     return {"client_id": resolved_id, "count": len(items), "items": items}
@@ -300,10 +316,13 @@ async def get_browser_continue_watching(
 async def save_browser_continue_watching(
     payload: ContinueWatchingItemRequest,
     request: Request,
+    current_user: Dict[str, Any] = Depends(get_current_user),
 ) -> Dict[str, Any]:
     """Upsert playback progress for this browser only."""
     repo = _get_repo(request)
-    resolved_id = _resolve_requested_client_id(request, body_id=payload.client_id)
+    resolved_id = _resolve_requested_client_id(
+        request, body_id=payload.client_id, current_user=current_user
+    )
     now_iso = datetime.now(timezone.utc).isoformat()
     is_finished = bool(
         payload.watched
@@ -345,10 +364,11 @@ async def save_browser_continue_watching(
 async def remove_browser_continue_watching(
     item_id: str,
     request: Request,
+    current_user: Dict[str, Any] = Depends(get_current_user),
 ) -> Dict[str, Any]:
     """Remove an item from this browser's Continue Watching list."""
     repo = _get_repo(request)
-    resolved_id = _resolve_requested_client_id(request)
+    resolved_id = _resolve_requested_client_id(request, current_user=current_user)
     if not item_id.strip():
         raise HTTPException(status_code=400, detail="Invalid item_id")
 
