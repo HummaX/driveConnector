@@ -133,16 +133,29 @@ function refreshIcons() {
 
 function showToast(message, type = 'info') {
   const box = document.getElementById('toast-container');
-  const colors = {
-    info: 'border-white/20 bg-[#111114]/95 text-neutral-100',
-    success: 'border-white/30 bg-[#18181b]/95 text-white',
-    error: 'border-white/40 bg-[#18181b]/95 text-white',
+  if (!box) return;
+  const styles = {
+    info: { cls: 'border-white/20 bg-[#111114]/95 text-neutral-100', icon: 'info' },
+    success: { cls: 'border-white/30 bg-[#18181b]/95 text-white', icon: 'check-circle-2' },
+    error: { cls: 'border-white/40 bg-[#18181b]/95 text-white', icon: 'alert-circle' },
   };
+  const cfg = styles[type] || styles.info;
   const el = document.createElement('div');
-  el.className = `pointer-events-auto px-4 py-2.5 rounded-xl border text-xs font-medium shadow-xl backdrop-blur-md transition ${colors[type] || colors.info}`;
-  el.textContent = message;
+  el.className = `pointer-events-auto dc-toast-enter flex items-center gap-2 px-4 py-2.5 rounded-xl border text-xs font-medium shadow-2xl backdrop-blur-xl ${cfg.cls}`;
+  const ico = document.createElement('i');
+  ico.setAttribute('data-lucide', cfg.icon);
+  ico.className = 'w-3.5 h-3.5 shrink-0';
+  const span = document.createElement('span');
+  span.textContent = message;
+  el.appendChild(ico);
+  el.appendChild(span);
   box.appendChild(el);
-  setTimeout(() => el.remove(), 4000);
+  refreshIcons();
+  setTimeout(() => {
+    el.classList.remove('dc-toast-enter');
+    el.classList.add('dc-toast-exit');
+    setTimeout(() => el.remove(), 260);
+  }, 3750);
 }
 
 // ==================== Custom Monochrome Dialogs & Click Ripple ====================
@@ -475,7 +488,54 @@ async function removePlaylist(plId) {
 }
 
 // ==================== Library Loading, Hero & Filtering ====================
+function renderLibrarySkeleton() {
+  const grid = document.getElementById('media-grid');
+  const empty = document.getElementById('empty-state');
+  const foldersGrid = document.getElementById('folders-grid');
+  if (!grid) return;
+  empty?.classList.add('hidden');
+  foldersGrid?.classList.add('hidden');
+  grid.classList.remove('hidden');
+  grid.className = 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5';
+  grid.innerHTML = Array.from({ length: 8 }, () => `
+    <div class="rounded-2xl bg-white/[0.03] border border-white/10 overflow-hidden flex flex-col">
+      <div class="aspect-video dc-skeleton"></div>
+      <div class="p-3.5 space-y-2.5">
+        <div class="h-3.5 w-3/4 rounded-md dc-skeleton"></div>
+        <div class="h-2.5 w-1/2 rounded-md dc-skeleton"></div>
+        <div class="pt-1 flex gap-1.5">
+          <div class="h-7 flex-1 rounded-lg dc-skeleton"></div>
+          <div class="h-7 w-7 rounded-lg dc-skeleton"></div>
+          <div class="h-7 w-7 rounded-lg dc-skeleton"></div>
+        </div>
+      </div>
+    </div>
+  `).join('');
+}
+
+function resetFiltersForAllMedia() {
+  state.statusFilter = 'all';
+  state.search = '';
+  state.activePlaylistId = null;
+  state.currentFolder = '';
+  state.page = 1;
+  if (state.viewMode === 'folders') {
+    state.viewMode = 'grid';
+    localStorage.setItem('dc_view_mode', 'grid');
+  }
+  document.querySelectorAll('.filter-pill').forEach((b) => {
+    b.className = b.dataset.filter === 'all'
+      ? 'filter-pill px-2.5 py-1 rounded-lg text-xs font-semibold bg-white/10 text-white transition'
+      : 'filter-pill px-2.5 py-1 rounded-lg text-xs font-medium text-slate-400 hover:text-white transition';
+  });
+  updateViewButtons();
+  renderPlaylistsBar();
+}
+
 async function loadLibrary() {
+  if (state.allItems.length === 0) {
+    renderLibrarySkeleton();
+  }
   try {
     const serverStatus = ['REMOTE_ONLY', 'LOCAL_READY', 'DOWNLOADING'].includes(state.statusFilter)
       ? state.statusFilter
@@ -491,6 +551,7 @@ async function loadLibrary() {
     state.totalPages = data.total_pages || 1;
     applyClientFiltersAndRender();
   } catch (err) {
+    renderLibrary();
     showToast(err.message || 'Failed to load library', 'error');
   }
 }
@@ -572,7 +633,7 @@ function buildSpotlightSlides(catalogMovies = [], catalogSeries = []) {
         posterUrl: m.poster || null,
         genres: m.genres || [],
         metaText: [m.release_info, m.imdb_rating ? `★ ${m.imdb_rating}` : ''].filter(Boolean).join(' • ') || 'Popular Movie',
-        overview: m.description || 'Explore this movie with live Torrentio sources streamed securely over WireGuard VPN.',
+        overview: m.description || 'Explore this movie and stream directly to your private library.',
       });
     }
     if (series[i]) {
@@ -586,7 +647,7 @@ function buildSpotlightSlides(catalogMovies = [], catalogSeries = []) {
         posterUrl: s.poster || null,
         genres: s.genres || [],
         metaText: [s.release_info, s.imdb_rating ? `★ ${s.imdb_rating}` : ''].filter(Boolean).join(' • ') || 'Popular Series',
-        overview: s.description || 'Browse seasons and episodes with live Torrentio sources over WireGuard VPN.',
+        overview: s.description || 'Browse seasons and episodes ready to stream to your private library.',
       });
     }
   }
@@ -764,11 +825,15 @@ function renderContinueWatching() {
     const libMatch = (state.allItems || []).find((v) => v.video_id === item.item_id);
     const poster = item.poster_url || (libMatch && libMatch.poster_url) || '';
     const displayTitle = formatDisplayTitle(item.title);
+    const cloudBadge = isCloudVideo(libMatch || item)
+      ? '<span title="Cloud video" class="absolute top-2 left-2 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-black/80 text-[10px] font-mono text-white border border-white/20"><i data-lucide="cloud" class="w-3 h-3"></i></span>'
+      : '';
     return `
       <div onclick="resumeContinueItem(${idx})" class="relative group shrink-0 w-60 rounded-xl bg-white/5 border border-white/10 hover:border-white/40 overflow-hidden cursor-pointer transition">
         <div class="relative aspect-video bg-neutral-900 flex items-center justify-center">
           ${poster ? `<img src="${escapeHtml(poster)}" alt="${escapeHtml(item.title)}" onerror="this.style.display='none'" class="w-full h-full object-cover" />` : `<i data-lucide="film" class="w-7 h-7 text-neutral-500"></i>`}
           <div class="absolute inset-0 bg-gradient-to-t from-black/85 via-transparent to-transparent"></div>
+          ${cloudBadge}
           <button type="button" onclick="removeContinueWatchingItem('${escapeHtml(item.item_id)}', event)" aria-label="Remove from Continue Watching" title="Remove" class="opacity-0 group-hover:opacity-100 absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-black/80 text-white border border-white/25 text-xs flex items-center justify-center transition">&times;</button>
           <span class="absolute bottom-2 left-2 px-1.5 py-0.5 rounded bg-black/80 text-[10px] font-mono text-white">Resume ${formatDuration(pos)}</span>
           <div class="absolute bottom-0 inset-x-0 h-1 bg-white/15"><div class="h-full bg-accent-fill" style="width:${pct}%"></div></div>
@@ -808,16 +873,30 @@ function selectFolder(folderPath) {
   applyClientFiltersAndRender();
 }
 
-function statusBadge(status) {
+function isCloudVideo(v) {
+  return Boolean(v && (v.source === 'GDRIVE' || v.status === 'REMOTE_ONLY' || v.drive_file_id));
+}
+
+function statusBadge(status, video = null) {
   const map = {
     LOCAL_READY: { text: 'LOCAL', cls: 'bg-black/80 text-white border-white/25' },
     READY: { text: 'LOCAL', cls: 'bg-black/80 text-white border-white/25' },
-    REMOTE_ONLY: { text: 'CLOUD', cls: 'bg-black/75 text-neutral-100 border-white/20' },
+    REMOTE_ONLY: { text: 'CLOUD', cls: 'bg-black/80 text-white border-white/30' },
     DOWNLOADING: { text: 'DOWNLOADING', cls: 'bg-black/75 text-neutral-200 border-white/25' },
     PROCESSING: { text: 'PROCESSING', cls: 'bg-black/75 text-neutral-200 border-white/25' },
     FAILED: { text: 'FAILED', cls: 'bg-black/85 text-neutral-300 border-white/25' },
   };
-  return map[status] || { text: status || 'MEDIA', cls: 'bg-black/75 text-neutral-200 border-white/20' };
+  const base = map[status] || { text: status || 'MEDIA', cls: 'bg-black/75 text-neutral-200 border-white/20' };
+  const fromCloud = isCloudVideo(video);
+  const isRemote = status === 'REMOTE_ONLY' || (fromCloud && status !== 'LOCAL_READY' && status !== 'READY');
+  return {
+    ...base,
+    fromCloud,
+    isRemote,
+    html: isRemote
+      ? `<i data-lucide="cloud" class="w-3 h-3 shrink-0"></i><span>${escapeHtml(base.text)}</span>`
+      : `<span>${escapeHtml(base.text)}</span>`,
+  };
 }
 
 function renderLibrary() {
@@ -902,15 +981,18 @@ function renderLibrary() {
 
   if (state.viewMode === 'list') {
     grid.className = 'flex flex-col gap-2.5';
-    grid.innerHTML = items.map((v) => {
-      const badge = statusBadge(v.status);
+    grid.innerHTML = items.map((v, idx) => {
+      const badge = statusBadge(v.status, v);
       const dur = formatDuration(v.duration_seconds);
       const pos = Number(v.last_position_seconds || 0);
       const pct = Number(v.duration_seconds || 0) > 0 ? Math.min(100, Math.round((pos / v.duration_seconds) * 100)) : 0;
       const checked = state.selectedIds.has(v.video_id);
       const displayTitle = formatDisplayTitle(v.title);
+      const syncedCloudPill = badge.fromCloud && !badge.isRemote
+        ? `<span title="Synced from Google Drive" class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] bg-white/10 text-neutral-100 border-white/20"><i data-lucide="cloud" class="w-3 h-3"></i><span>Cloud</span></span>`
+        : '';
       return `
-        <div data-video-card="${escapeHtml(v.video_id)}" class="flex items-center justify-between gap-4 p-3 rounded-xl bg-white/[0.03] hover:bg-white/[0.06] border ${checked ? 'border-white' : 'border-white/10'} transition">
+        <div data-video-card="${escapeHtml(v.video_id)}" style="animation-delay:${Math.min(idx, 10) * 20}ms" class="dc-card-enter flex items-center justify-between gap-4 p-3 rounded-xl bg-white/[0.03] hover:bg-white/[0.06] border ${checked ? 'border-white' : 'border-white/10'} transition">
           ${state.bulkMode ? `<input type="checkbox" ${checked ? 'checked' : ''} onchange="toggleSelectId('${escapeHtml(v.video_id)}')" class="w-4 h-4 accent-white" />` : ''}
           <div onclick="openPlayer('${escapeHtml(v.video_id)}')" class="flex items-center gap-3 min-w-0 flex-1 cursor-pointer">
             <div class="relative w-24 aspect-video rounded-lg bg-neutral-900 overflow-hidden shrink-0 flex items-center justify-center border border-white/10">
@@ -920,7 +1002,8 @@ function renderLibrary() {
             <div class="min-w-0">
               <h3 title="${escapeHtml(v.title)}" class="text-sm font-semibold text-white truncate">${escapeHtml(displayTitle)}</h3>
               <div class="flex flex-wrap items-center gap-2 text-[11px] text-neutral-400 font-mono mt-0.5">
-                <span class="px-1.5 py-0.5 rounded border text-[10px] ${badge.cls}">${badge.text}</span>
+                <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] ${badge.cls}">${badge.html}</span>
+                ${syncedCloudPill}
                 ${resolutionBadgeHtml(inferResolutionTag(v))}
                 <span>${formatBytes(v.file_size_bytes)}</span>
                 ${dur ? `<span>• ${dur}</span>` : ''}
@@ -940,23 +1023,29 @@ function renderLibrary() {
   } else {
     grid.className = 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5';
     grid.innerHTML = items.map((v, idx) => {
-      const badge = statusBadge(v.status);
+      const badge = statusBadge(v.status, v);
       const dur = formatDuration(v.duration_seconds);
       const pos = Number(v.last_position_seconds || 0);
       const pct = Number(v.duration_seconds || 0) > 0 ? Math.min(100, Math.round((pos / v.duration_seconds) * 100)) : 0;
       const checked = state.selectedIds.has(v.video_id);
       const displayTitle = formatDisplayTitle(v.title);
+      const syncedCloudIcon = badge.fromCloud && !badge.isRemote
+        ? `<span title="Synced with Google Drive" class="inline-flex items-center justify-center px-1.5 py-0.5 rounded-md border text-[10px] backdrop-blur-md bg-black/80 text-white border-white/25"><i data-lucide="cloud" class="w-3 h-3"></i></span>`
+        : '';
       return `
         <article data-video-card="${escapeHtml(v.video_id)}" style="animation-delay:${Math.min(idx, 10) * 24}ms" class="cinema-card dc-card-enter group rounded-2xl bg-white/[0.03] border ${checked ? 'border-white' : 'border-white/10'} hover:border-white/30 overflow-hidden flex flex-col transition shadow-lg">
           <div onclick="${state.bulkMode ? `toggleSelectId('${escapeHtml(v.video_id)}')` : `openPlayer('${escapeHtml(v.video_id)}')`}" class="relative aspect-video bg-neutral-900 overflow-hidden cursor-pointer flex items-center justify-center">
             ${v.poster_url ? `<img src="${escapeHtml(v.poster_url)}" alt="${escapeHtml(v.title)}" onerror="this.style.display='none'" class="card-poster w-full h-full object-cover transition duration-300" />` : `<i data-lucide="film" class="w-9 h-9 text-neutral-700"></i>`}
             <div class="card-overlay opacity-0 transition duration-200 absolute inset-0 bg-black/40 flex items-center justify-center">
-              <div class="btn-accent w-12 h-12 rounded-full flex items-center justify-center shadow-xl">
+              <div class="card-play-btn btn-accent w-12 h-12 rounded-full flex items-center justify-center shadow-xl">
                 <i data-lucide="play" class="w-5 h-5 ml-0.5"></i>
               </div>
             </div>
             ${state.bulkMode ? `<input type="checkbox" ${checked ? 'checked' : ''} onclick="event.stopPropagation();toggleSelectId('${escapeHtml(v.video_id)}')" class="absolute top-2.5 right-2.5 z-10 w-4 h-4 accent-white" />` : ''}
-            <span class="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-md border text-[10px] font-bold tracking-wide backdrop-blur-md ${badge.cls}">${badge.text}</span>
+            <div class="absolute top-2.5 left-2.5 flex items-center gap-1">
+              <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-bold tracking-wide backdrop-blur-md ${badge.cls}">${badge.html}</span>
+              ${syncedCloudIcon}
+            </div>
             ${resolutionBadgeHtml(inferResolutionTag(v), `absolute top-2.5 ${state.bulkMode ? 'right-9' : 'right-2.5'}`)}
             ${dur ? `<span class="absolute bottom-2 right-2 px-1.5 py-0.5 rounded bg-black/75 text-[10px] font-mono text-neutral-100">${dur}</span>` : ''}
             ${pct > 0 ? `<div class="absolute bottom-0 inset-x-0 h-1 bg-white/15"><div class="h-full bg-accent-fill" style="width:${pct}%"></div></div>` : ''}
@@ -2353,7 +2442,7 @@ function renderExploreGrid(items, errorMsg = null) {
   if (!grid || !statusEl) return;
 
   if (errorMsg && (!items || items.length === 0)) {
-    statusEl.textContent = `Could not reach Stremio catalog (${errorMsg}). Please try again shortly.`;
+    statusEl.textContent = `Could not reach catalog (${errorMsg}). Please try again shortly.`;
     grid.innerHTML = '';
     return;
   }
@@ -2367,7 +2456,7 @@ function renderExploreGrid(items, errorMsg = null) {
 
   statusEl.textContent = state.exploreSearch
     ? `Showing ${items.length} ${state.exploreType} results for "${state.exploreSearch}"`
-    : `Showing top ${items.length} ${state.exploreType === 'series' ? 'series' : 'movies'} — click any title to find VPN downloads`;
+    : `Showing top ${items.length} ${state.exploreType === 'series' ? 'series' : 'movies'} — click any title to view available sources`;
 
   grid.innerHTML = items.map((item, idx) => {
     const safeId = escapeHtml(item.id);
@@ -2405,9 +2494,26 @@ function renderExploreGrid(items, errorMsg = null) {
   });
 }
 
+function renderExploreSkeleton() {
+  const grid = document.getElementById('explore-grid');
+  if (!grid) return;
+  grid.innerHTML = Array.from({ length: 6 }, () => `
+    <div class="rounded-2xl bg-white/[0.03] border border-white/10 overflow-hidden flex flex-col">
+      <div class="aspect-[2/3] w-full dc-skeleton"></div>
+      <div class="p-2.5 space-y-1.5">
+        <div class="h-3 w-4/5 rounded dc-skeleton"></div>
+        <div class="h-2.5 w-1/2 rounded dc-skeleton"></div>
+      </div>
+    </div>
+  `).join('');
+}
+
 async function loadExploreCatalog() {
   const statusEl = document.getElementById('explore-status');
-  if (statusEl) statusEl.textContent = 'Loading Stremio catalog...';
+  if (statusEl) statusEl.textContent = 'Loading catalog...';
+  if (state.exploreItems.length === 0) {
+    renderExploreSkeleton();
+  }
   try {
     const res = await window.dcApi.getStremioCatalog({
       type: state.exploreType,
@@ -2519,8 +2625,8 @@ async function openExploreTitle(id, type, name) {
 function queueStremioDownloadByIndex(idx) {
   const s = (state.stremioStreams || [])[Number(idx)];
   if (!s || !s.infohash) return;
-  const baseLabel = state.exploreActiveTitle?.name || s.clean_name || 'Stremio';
-  const metaTag = [s.quality, s.audio].filter(Boolean).join(' · ') || s.name || 'Torrentio';
+  const baseLabel = state.exploreActiveTitle?.name || s.clean_name || 'Media';
+  const metaTag = [s.quality, s.audio].filter(Boolean).join(' · ') || s.name || 'HD Stream';
   const playLabel = `${baseLabel} (${metaTag})`;
   const rawFile = (s.behavior_hints && s.behavior_hints.filename) || s.release_title || '';
   queueStremioDownload({
@@ -2537,7 +2643,7 @@ function renderStremioStreams(data) {
   const streams = data.streams || [];
   state.stremioStreams = streams.slice(0, 30);
   if (streams.length === 0) {
-    box.innerHTML = '<p class="text-slate-400">No Torrentio streams found for this selection.</p>';
+    box.innerHTML = '<p class="text-slate-400">No streams found for this selection.</p>';
     return;
   }
   box.innerHTML = state.stremioStreams.map((s, idx) => {
@@ -2826,6 +2932,15 @@ document.addEventListener('DOMContentLoaded', async () => {
   attachButtonRipple();
   updateViewButtons();
   refreshIcons();
+
+  const stickyHeader = document.querySelector('header');
+  if (stickyHeader) {
+    const syncHeaderShadow = () => {
+      stickyHeader.classList.toggle('dc-header-scrolled', window.scrollY > 12);
+    };
+    syncHeaderShadow();
+    window.addEventListener('scroll', syncHeaderShadow, { passive: true });
+  }
 
   document.getElementById('auth-mode-login')?.addEventListener('click', () => setAuthGateMode('login'));
   document.getElementById('auth-mode-register')?.addEventListener('click', () => setAuthGateMode('register'));
@@ -3165,8 +3280,16 @@ document.addEventListener('DOMContentLoaded', async () => {
       document.getElementById('rclone-callback-input').value = '';
       renderSyncModalState(finishRes.config || { configured: true, folder_id: folderId || '' });
       const res = await window.dcApi.triggerSync(folderId);
-      showSyncFeedback(`Connected! Synced ${res.total_cataloged || 0} videos from Google Drive.`, true);
-      loadLibrary();
+      const count = Number(res.total_cataloged || 0);
+      showSyncFeedback(`Connected! Synced ${count} ${count === 1 ? 'video' : 'videos'} from Google Drive.`, true);
+      resetFiltersForAllMedia();
+      await loadLibrary();
+      if (count > 0) showToast(`Synced ${count} ${count === 1 ? 'video' : 'videos'} from Google Drive`, 'success');
+      window.dcApi.getDriveInfo().then((info) => {
+        if (info && info.connected && info.drive_account) {
+          renderDriveAccountDetails(info.drive_account, (info.config && info.config.folder_id) || '');
+        }
+      }).catch(() => {});
     } catch (err) {
       const msg = String(err?.message || '');
       if (msg.includes('No active Google Sign-In session') || msg.includes('expired') || msg.includes('exited')) {
@@ -3186,8 +3309,16 @@ document.addEventListener('DOMContentLoaded', async () => {
     try {
       const folderId = document.getElementById('sync-folder-id').value.trim() || null;
       const res = await window.dcApi.triggerSync(folderId);
-      showSyncFeedback(`Synced ${res.total_cataloged || 0} videos from Google Drive.`, true);
-      loadLibrary();
+      const count = Number(res.total_cataloged || 0);
+      showSyncFeedback(`Synced ${count} ${count === 1 ? 'video' : 'videos'} from Google Drive.`, true);
+      resetFiltersForAllMedia();
+      await loadLibrary();
+      if (count > 0) showToast(`Synced ${count} ${count === 1 ? 'video' : 'videos'} from Google Drive`, 'success');
+      window.dcApi.getDriveInfo().then((info) => {
+        if (info && info.connected && info.drive_account) {
+          renderDriveAccountDetails(info.drive_account, (info.config && info.config.folder_id) || '');
+        }
+      }).catch(() => {});
     } catch (err) {
       showSyncFeedback(err.message, false);
     } finally {
@@ -3222,7 +3353,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   document.getElementById('sync-disconnect-btn').addEventListener('click', async () => {
     const ok = await showConfirmDialog({
       title: 'Disconnect Google Drive',
-      message: 'Disconnect your Google Drive account from driveConnector?',
+      message: 'Disconnect your Google Drive account from Cloud Cinema?',
       confirmLabel: 'Disconnect',
     });
     if (!ok) return;
@@ -3245,7 +3376,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   const updateUrlTypeBadge = () => {
     if (!urlInputEl || !urlBadgeEl) return;
     const parsed = parseMagnetOrTorrentUrl(urlInputEl.value);
-    urlBadgeEl.textContent = parsed.isTorrent ? 'Torrent · VPN' : 'Direct URL';
+    urlBadgeEl.textContent = parsed.isTorrent ? 'Cloud Link' : 'Direct URL';
   };
   urlInputEl.addEventListener('input', updateUrlTypeBadge);
   document.getElementById('url-ingest-form').addEventListener('submit', async (e) => {

@@ -1,9 +1,17 @@
 """Automated verification for /api/sync routes and concurrency locking."""
 
 import asyncio
+import json
+from pathlib import Path
+import tempfile
 import unittest
 
+from fastapi.testclient import TestClient
+
+from backend.app import create_app
 from backend.auth import hash_password, rate_limiter
+from backend.config import Settings
+import backend.drive_catalog as drive_catalog
 from tests.fixtures import get_test_client
 
 
@@ -672,6 +680,176 @@ class ApiSyncTests(unittest.TestCase):
                 final_doc = client.get("/api/media/rclone_local_1").json()
                 self.assertEqual(final_doc["drive_file_id"], "rclone-drive-id-1")
                 self.assertEqual(final_doc["source"], "GDRIVE")
+
+    def test_sync_retries_on_403_rate_limit_exceeded(self):
+        """Transient Google Drive 403 rateLimitExceeded errors should retry and succeed."""
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock, patch
+        from googleapiclient.errors import HttpError
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = Settings(
+                STORAGE_ROOT=tmp,
+                JWT_SECRET="unit_secret",
+                GOOGLE_DRIVE_FOLDER_ID="",
+                DISABLE_AUTH=True,
+            )
+            calls = {"count": 0}
+
+            class _FakeExec:
+                def execute(self):
+                    calls["count"] += 1
+                    if calls["count"] <= 2:
+                        resp = SimpleNamespace(status=403, reason="Forbidden")
+                        body = json.dumps({
+                            "error": {
+                                "code": 403,
+                                "message": "Quota exceeded for quota metric 'Queries' and limit 'Previous quota: Requests per minute'.",
+                                "errors": [{"reason": "rateLimitExceeded"}],
+                            }
+                        }).encode("utf-8")
+                        raise HttpError(resp, body)
+                    return {
+                        "files": [{
+                            "id": "retry-vid-1",
+                            "name": "Recovered Cloud Movie.mp4",
+                            "size": "4096",
+                            "mimeType": "video/mp4",
+                        }],
+                        "nextPageToken": None,
+                    }
+
+            class _FakeFiles:
+                def list(self, **kwargs):
+                    return _FakeExec()
+
+            class _FakeDriveService:
+                def files(self):
+                    return _FakeFiles()
+
+            app = create_app(settings=cfg, drive_client=_FakeDriveService(), testing=True)
+            with patch("backend.drive_catalog.asyncio.sleep", new=AsyncMock()):
+                with TestClient(app) as client:
+                    asyncio.run(drive_catalog.save_drive_config({"clear_credentials": True}, username="admin"))
+                    asyncio.run(drive_catalog.save_drive_config({
+                        "auth_type": "rclone",
+                        "rclone_token": '{"refresh_token":"rt-retry"}',
+                    }, username="admin"))
+                    res = client.post("/api/sync/trigger", json={})
+                    self.assertEqual(res.status_code, 200, res.text)
+                    self.assertEqual(res.json()["total_cataloged"], 1)
+                    self.assertEqual(calls["count"], 3)
+
+                    media_res = client.get("/api/media?page=1&limit=24")
+                    self.assertEqual(media_res.status_code, 200)
+                    items = media_res.json()["items"]
+                    self.assertEqual(len(items), 1)
+                    self.assertEqual(items[0]["drive_file_id"], "retry-vid-1")
+                    self.assertEqual(items[0]["status"], "REMOTE_ONLY")
+                    self.assertEqual(items[0]["source"], "GDRIVE")
+
+    def test_sync_exhausted_403_rate_limit_returns_clean_error(self):
+        """Exhausted 403 rateLimitExceeded retries should return HTTP 429 with clean message."""
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock, patch
+        from googleapiclient.errors import HttpError
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = Settings(
+                STORAGE_ROOT=tmp,
+                JWT_SECRET="unit_secret",
+                GOOGLE_DRIVE_FOLDER_ID="",
+                DISABLE_AUTH=True,
+            )
+
+            class _AlwaysLimitedExec:
+                def execute(self):
+                    resp = SimpleNamespace(status=403, reason="Forbidden")
+                    body = json.dumps({
+                        "error": {
+                            "code": 403,
+                            "message": "Quota exceeded for quota metric 'Queries'.",
+                            "errors": [{"reason": "rateLimitExceeded"}],
+                        }
+                    }).encode("utf-8")
+                    raise HttpError(resp, body)
+
+            class _FakeFiles:
+                def list(self, **kwargs):
+                    return _AlwaysLimitedExec()
+
+            class _FakeDriveService:
+                def files(self):
+                    return _FakeFiles()
+
+            app = create_app(settings=cfg, drive_client=_FakeDriveService(), testing=True)
+            with patch("backend.drive_catalog.asyncio.sleep", new=AsyncMock()):
+                with TestClient(app) as client:
+                    asyncio.run(drive_catalog.save_drive_config({"clear_credentials": True}, username="admin"))
+                    asyncio.run(drive_catalog.save_drive_config({
+                        "auth_type": "rclone",
+                        "rclone_token": '{"refresh_token":"rt-limit"}',
+                    }, username="admin"))
+                    res = client.post("/api/sync/trigger", json={})
+                    self.assertEqual(res.status_code, 429, res.text)
+                    detail = res.json()["detail"]
+                    self.assertIn("rate limit", detail.lower())
+                    self.assertNotIn("<HttpError", detail)
+                    self.assertNotIn("drive.googleapis.com", detail)
+
+    def test_sqlite_per_user_drive_sync_visibility_and_legacy_claim(self):
+        """Admin should claim legacy unowned Drive videos and multi-user sync should isolate cleanly."""
+        from backend.database import SQLiteMediaRepository
+
+        async def _run():
+            with tempfile.TemporaryDirectory() as tmp:
+                repo = SQLiteMediaRepository(Path(tmp) / "test.db")
+                # Legacy unowned Drive video (no owner_username)
+                await repo.create_video({
+                    "video_id": "legacy-vid-1",
+                    "title": "Legacy Drive Video.mp4",
+                    "source": "GDRIVE",
+                    "drive_file_id": "shared-drive-file-1",
+                    "file_size_bytes": 1024,
+                    "status": "REMOTE_ONLY",
+                })
+
+                # Admin syncs same drive_file_id -> claims legacy video and sees it
+                claimed = await repo.upsert_drive_video(
+                    drive_file_id="shared-drive-file-1",
+                    title="Legacy Drive Video.mp4",
+                    file_size_bytes=2048,
+                    owner_username="admin",
+                )
+                self.assertEqual(claimed["video_id"], "legacy-vid-1")
+                self.assertEqual(claimed["owner_username"], "admin")
+
+                # Second user 'alice' syncs the same drive_file_id -> gets her own isolated item
+                alice_doc = await repo.upsert_drive_video(
+                    drive_file_id="shared-drive-file-1",
+                    title="Alice Drive Copy.mp4",
+                    file_size_bytes=2048,
+                    owner_username="alice",
+                )
+                self.assertNotEqual(alice_doc["video_id"], "legacy-vid-1")
+                self.assertEqual(alice_doc["owner_username"], "alice")
+
+                alice_items, alice_total = await repo.list_videos(owner_username="alice")
+                self.assertEqual(alice_total, 1)
+                self.assertEqual(alice_items[0]["drive_file_id"], "shared-drive-file-1")
+
+                # Re-syncing for alice updates her existing item without creating a duplicate
+                alice_doc2 = await repo.upsert_drive_video(
+                    drive_file_id="shared-drive-file-1",
+                    title="Alice Drive Copy Updated.mp4",
+                    file_size_bytes=4096,
+                    owner_username="alice",
+                )
+                self.assertEqual(alice_doc2["video_id"], alice_doc["video_id"])
+                _, alice_total2 = await repo.list_videos(owner_username="alice")
+                self.assertEqual(alice_total2, 1)
+
+        asyncio.run(_run())
 
 
 if __name__ == "__main__":

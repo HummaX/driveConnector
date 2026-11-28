@@ -4,6 +4,7 @@ from typing import Any, Dict, Optional
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
+from googleapiclient.errors import HttpError
 from pydantic import BaseModel
 
 try:
@@ -178,14 +179,17 @@ async def trigger_drive_sync(
     folder_id = payload.folder_id if payload else None
 
     # Retrieve or initialize DriveCatalogService from app state
+    drive_service = getattr(request.app.state, "drive_client", None)
+    repo = getattr(request.app.state, "repository", None) or get_repository()
     sync_service = getattr(request.app.state, "drive_sync_service", None)
     if sync_service is None:
-        drive_service = getattr(request.app.state, "drive_client", None)
-        repo = getattr(request.app.state, "repository", None) or get_repository()
         sync_service = drive_catalog.DriveCatalogService(
             drive_service=drive_service, repository=repo
         )
         request.app.state.drive_sync_service = sync_service
+    else:
+        sync_service.drive_service = drive_service
+        sync_service.repository = repo
 
     if sync_service.is_syncing:
         raise HTTPException(
@@ -213,11 +217,26 @@ async def trigger_drive_sync(
 
         result = await sync_service.trigger_sync(folder_id=folder_id, username=username)
         return result
+    except drive_catalog.DriveSyncRateLimitError as e:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=str(e),
+        ) from e
+    except HttpError as e:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=drive_catalog._format_drive_http_error(e),
+        ) from e
+    except ValueError as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(e),
+        ) from e
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Synchronization failed: {str(e)}",
-        )
+            detail=str(e),
+        ) from e
 
 
 @router.get("/folders")

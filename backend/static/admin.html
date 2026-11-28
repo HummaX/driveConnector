@@ -133,10 +133,12 @@
     .bg-accent-fill { background-color: var(--accent); }
     button {
       position: relative;
-      transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.2s ease, border-color 0.2s ease, opacity 0.2s ease;
+      transition: transform 0.26s cubic-bezier(0.16, 1, 0.3, 1), background-color 0.2s ease, border-color 0.2s ease, opacity 0.2s ease;
     }
     button:not(:disabled):hover { transform: translateY(-1px); }
-    button:not(:disabled):active { transform: scale(0.96); }
+    button:not(:disabled):active { transform: scale(0.965); }
+    :focus-visible { outline: 2px solid rgba(255, 255, 255, 0.55); outline-offset: 2px; }
+    html[data-theme="light"] :focus-visible { outline-color: rgba(9, 9, 11, 0.55); }
     .dc-ripple {
       position: absolute;
       border-radius: 9999px;
@@ -144,7 +146,7 @@
       opacity: 0.2;
       pointer-events: none;
       transform: scale(0);
-      animation: dcRippleAnim 0.45s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+      animation: dcRippleAnim 0.45s cubic-bezier(0.19, 1, 0.22, 1) forwards;
     }
     @keyframes dcRippleAnim { to { transform: scale(2.8); opacity: 0; } }
     @keyframes dcIconSpin {
@@ -152,18 +154,23 @@
       to { transform: rotate(0deg) scale(1); opacity: 1; }
     }
     @keyframes dcToastIn {
-      from { opacity: 0; transform: translateX(16px); }
-      to { opacity: 1; transform: translateX(0); }
+      from { opacity: 0; transform: translateY(-12px) scale(0.96); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    @keyframes dcModalSpring {
+      from { opacity: 0; transform: translateY(14px) scale(0.965); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
     }
     @keyframes dcProgressFlow {
       0%, 100% { opacity: 0.85; }
       50% { opacity: 1; }
     }
-    .dc-icon-spin { animation: dcIconSpin 0.55s cubic-bezier(0.22, 1, 0.36, 1); }
+    .dc-icon-spin { animation: dcIconSpin 0.55s cubic-bezier(0.16, 1, 0.3, 1); }
     .dc-progress-active { animation: dcProgressFlow 1.8s ease-in-out infinite; }
-    #toast-container > div { animation: dcToastIn 0.22s cubic-bezier(0.22, 1, 0.36, 1); }
+    #toast-container > div { animation: dcToastIn 0.26s cubic-bezier(0.16, 1, 0.3, 1); }
+    [id$="-modal"]:not(.hidden) > div { animation: dcModalSpring 0.28s cubic-bezier(0.16, 1, 0.3, 1); }
     @media (prefers-reduced-motion: reduce) {
-      button, .dc-ripple, .dc-icon-spin, .dc-progress-active, #toast-container > div {
+      button, .dc-ripple, .dc-icon-spin, .dc-progress-active, #toast-container > div, [id$="-modal"] > div {
         transition: none !important;
         animation: none !important;
         transform: none !important;

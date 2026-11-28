@@ -1,13 +1,13 @@
 import os
 import re
 import json
+import random
 import asyncio
 import httpx
 from pathlib import Path
 from typing import Optional, Dict, Any, List, Tuple
 from google.oauth2 import service_account
 from google.oauth2.credentials import Credentials
-from google_auth_oauthlib.flow import InstalledAppFlow
 from google.auth.transport.requests import Request
 from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
@@ -34,6 +34,99 @@ except ImportError:
     from providers.rclone_gdrive import RcloneGoogleCredentials
 
 SCOPES = ['https://www.googleapis.com/auth/drive']
+
+
+class DriveSyncRateLimitError(RuntimeError):
+    """Raised when Google Drive API rate/quota limits are exhausted after retries."""
+
+
+def _extract_http_error_info(err: HttpError) -> Tuple[int, str, str]:
+    status_code = int(getattr(getattr(err, "resp", None), "status", 0) or 0)
+    raw_content = ""
+    try:
+        content = getattr(err, "content", b"")
+        if isinstance(content, bytes):
+            raw_content = content.decode("utf-8", errors="ignore")
+        elif content:
+            raw_content = str(content)
+    except Exception:
+        raw_content = ""
+
+    detail_msg = ""
+    if raw_content:
+        try:
+            parsed = json.loads(raw_content)
+            detail_msg = str(parsed.get("error", {}).get("message") or "").strip()
+        except Exception:
+            detail_msg = raw_content.strip()
+    if not detail_msg:
+        detail_msg = str(err)
+    return status_code, detail_msg, raw_content
+
+
+def _is_retryable_drive_http_error(err: HttpError) -> bool:
+    status_code, detail_msg, raw_content = _extract_http_error_info(err)
+    if status_code in (429, 500, 502, 503, 504):
+        return True
+    if status_code == 403:
+        combined = f"{detail_msg} {raw_content}".lower()
+        return any(
+            marker in combined
+            for marker in (
+                "ratelimitexceeded",
+                "userratelimitexceeded",
+                "quotaexceeded",
+                "queries",
+                "requests per minute",
+                "backenderror",
+                "sharingratelimitexceeded",
+            )
+        )
+    return False
+
+
+def _format_drive_http_error(err: HttpError) -> str:
+    status_code, detail_msg, _ = _extract_http_error_info(err)
+    if _is_retryable_drive_http_error(err):
+        return "Google Drive is temporarily busy (rate limit reached). Please wait a moment and try again."
+    if status_code == 401:
+        return "Google Drive sign-in expired. Please reconnect your Google account."
+    if status_code == 404:
+        return "The selected Google Drive folder could not be found."
+    clean = detail_msg.strip()
+    if len(clean) > 220:
+        clean = clean[:217] + "..."
+    return f"Google Drive error ({status_code}): {clean}" if status_code else f"Google Drive error: {clean}"
+
+
+async def _execute_drive_call(call_fn, max_retries: int = 6, base_delay: float = 2.0):
+    """Execute a synchronous Google Drive API call with exponential backoff on rate limits."""
+    for attempt in range(max_retries + 1):
+        try:
+            return await asyncio.to_thread(call_fn)
+        except HttpError as err:
+            if not _is_retryable_drive_http_error(err) or attempt >= max_retries:
+                raise
+            retry_after = None
+            try:
+                resp_headers = getattr(err, "resp", None)
+                if resp_headers is not None:
+                    ra_val = resp_headers.get("retry-after") or resp_headers.get("Retry-After")
+                    if ra_val is not None:
+                        retry_after = float(ra_val)
+            except Exception:
+                retry_after = None
+            delay = (
+                max(0.5, min(30.0, retry_after))
+                if retry_after is not None
+                else min(30.0, base_delay * (2 ** attempt)) + random.uniform(0.0, 0.75)
+            )
+            await asyncio.sleep(delay)
+        except (TimeoutError, ConnectionError, OSError):
+            if attempt >= max_retries:
+                raise
+            delay = min(30.0, base_delay * (2 ** attempt)) + random.uniform(0.0, 0.75)
+            await asyncio.sleep(delay)
 
 # In-memory cached active configuration (global fallback + per-user isolation)
 _ACTIVE_DRIVE_CONFIG: Dict[str, Any] = {
@@ -527,7 +620,7 @@ async def fetch_drive_account_details(
         return None
 
     try:
-        about_data = await asyncio.to_thread(
+        about_data = await _execute_drive_call(
             lambda: service.about().get(
                 fields="user(displayName,emailAddress,photoLink),storageQuota(limit,usage,usageInDrive,usageInDriveTrash)"
             ).execute()
@@ -548,7 +641,7 @@ async def fetch_drive_account_details(
     target_folder = extract_drive_id(raw_folder)
     if target_folder and target_folder.lower() != "root":
         try:
-            fmeta = await asyncio.to_thread(
+            fmeta = await _execute_drive_call(
                 lambda: service.files().get(
                     fileId=target_folder,
                     fields="id,name",
@@ -605,7 +698,7 @@ async def test_drive_connection(
             # Google Drive API v3 does not permit unscoped listing across user storage with an API key.
             if target_folder and target_folder.lower() != "root":
                 try:
-                    folder_meta = await asyncio.to_thread(
+                    folder_meta = await _execute_drive_call(
                         lambda: service.files().get(
                             fileId=target_folder,
                             fields="id, name, mimeType",
@@ -637,7 +730,7 @@ async def test_drive_connection(
             # Service Account or OAuth credentials test
             if target_folder and target_folder.lower() != "root":
                 try:
-                    folder_meta = await asyncio.to_thread(
+                    folder_meta = await _execute_drive_call(
                         lambda: service.files().get(
                             fileId=target_folder,
                             fields="id, name, mimeType",
@@ -647,7 +740,7 @@ async def test_drive_connection(
                     folder_info = folder_meta.get("name")
                     folder_msg = f" Verified access to folder '{folder_info}'."
                 except Exception:
-                    folder_items = await asyncio.to_thread(
+                    folder_items = await _execute_drive_call(
                         lambda: service.files().list(
                             q=f"'{target_folder}' in parents and trashed = false",
                             pageSize=1,
@@ -659,7 +752,7 @@ async def test_drive_connection(
                     folder_msg = f" Target folder ID '{target_folder}' is accessible."
             else:
                 # Test general list access
-                results = await asyncio.to_thread(
+                results = await _execute_drive_call(
                     lambda: service.files().list(
                         pageSize=1,
                         fields="files(id, name)",
@@ -852,118 +945,124 @@ async def sync_drive_catalog(
     get_existing_fn = repo_override.get_by_drive_id if repo_override else get_video_by_drive_id
     upsert_fn = repo_override.upsert_drive_video if repo_override else upsert_drive_video
 
-    while folders_to_scan:
-        current_folder, current_path = folders_to_scan.pop(0)
+    try:
+        while folders_to_scan:
+            current_folder, current_path = folders_to_scan.pop(0)
 
-        # 1. Query videos inside current folder
-        query_parts = ["mimeType contains 'video/'", "trashed = false"]
-        if current_folder:
-            sanitized = re.sub(r"[^a-zA-Z0-9_-]", "", current_folder.strip())
-            if sanitized:
-                query_parts.append(f"'{sanitized}' in parents")
+            # 1. Query videos inside current folder
+            query_parts = ["mimeType contains 'video/'", "trashed = false"]
+            if current_folder:
+                sanitized = re.sub(r"[^a-zA-Z0-9_-]", "", current_folder.strip())
+                if sanitized:
+                    query_parts.append(f"'{sanitized}' in parents")
 
-        q_videos = " and ".join(query_parts)
-        page_token = None
+            q_videos = " and ".join(query_parts)
+            page_token = None
 
-        while True:
-            results = await asyncio.to_thread(
-                lambda: service.files().list(
-                    q=q_videos,
-                    pageSize=100,
-                    fields="nextPageToken, files(id, name, size, mimeType, thumbnailLink, hasThumbnail)",
-                    pageToken=page_token,
-                    supportsAllDrives=True,
-                    includeItemsFromAllDrives=True
-                ).execute()
-            )
+            while True:
+                results = await _execute_drive_call(
+                    lambda pt=page_token, qv=q_videos: service.files().list(
+                        q=qv,
+                        pageSize=100,
+                        fields="nextPageToken, files(id, name, size, mimeType, thumbnailLink, hasThumbnail)",
+                        pageToken=pt,
+                        supportsAllDrives=True,
+                        includeItemsFromAllDrives=True
+                    ).execute()
+                )
 
-            files = results.get('files', [])
-            for file in files:
-                file_id = file.get('id')
-                title = file.get('name', 'Untitled Video')
-                file_size = int(file.get('size', 0))
-                thumb_link = file.get('thumbnailLink')
+                files = results.get('files', [])
+                for file in files:
+                    file_id = file.get('id')
+                    title = file.get('name', 'Untitled Video')
+                    file_size = int(file.get('size', 0))
+                    thumb_link = file.get('thumbnailLink')
 
-                total_found += 1
+                    total_found += 1
 
-                # Consistent UUID preservation
-                if repo_override:
-                    existing_doc = await repo_override.get_by_drive_id(file_id, owner_username=username)
-                else:
-                    existing_doc = await get_video_by_drive_id(file_id, owner_username=username)
-                if existing_doc:
-                    video_id = existing_doc["video_id"]
-                else:
-                    import uuid
-                    video_id = str(uuid.uuid4())
+                    # Consistent UUID preservation
+                    if repo_override:
+                        existing_doc = await repo_override.get_by_drive_id(file_id, owner_username=username)
+                    else:
+                        existing_doc = await get_video_by_drive_id(file_id, owner_username=username)
+                    if existing_doc:
+                        video_id = existing_doc["video_id"]
+                    else:
+                        import uuid
+                        video_id = str(uuid.uuid4())
 
-                meta_dir = settings.get_video_metadata_dir(video_id)
-                poster_path = meta_dir / "poster.jpg"
-                poster_url = None
+                    meta_dir = settings.get_video_metadata_dir(video_id)
+                    poster_path = meta_dir / "poster.jpg"
+                    poster_url = None
 
-                if not poster_path.exists() and thumb_link:
-                    success = await download_drive_thumbnail(thumb_link, poster_path, auth_headers)
-                    if success:
+                    if not poster_path.exists() and thumb_link:
+                        success = await download_drive_thumbnail(thumb_link, poster_path, auth_headers)
+                        if success:
+                            poster_url = f"/metadata/{video_id}/poster.jpg"
+                    elif poster_path.exists():
                         poster_url = f"/metadata/{video_id}/poster.jpg"
-                elif poster_path.exists():
-                    poster_url = f"/metadata/{video_id}/poster.jpg"
 
-                # Atomic upsert
-                if repo_override:
-                    doc = await repo_override.upsert_drive_video(
-                        drive_file_id=file_id,
-                        title=title,
-                        file_size_bytes=file_size,
-                        poster_url=poster_url,
-                        assigned_video_id=video_id,
-                        folder_path=current_path,
-                        owner_username=username,
-                    )
-                else:
-                    doc = await upsert_drive_video(
-                        drive_file_id=file_id,
-                        title=title,
-                        file_size_bytes=file_size,
-                        poster_url=poster_url,
-                        assigned_video_id=video_id,
-                        folder_path=current_path,
-                        owner_username=username,
-                    )
-                synced_items.append(doc)
+                    # Atomic upsert
+                    if repo_override:
+                        doc = await repo_override.upsert_drive_video(
+                            drive_file_id=file_id,
+                            title=title,
+                            file_size_bytes=file_size,
+                            poster_url=poster_url,
+                            assigned_video_id=video_id,
+                            folder_path=current_path,
+                            owner_username=username,
+                        )
+                    else:
+                        doc = await upsert_drive_video(
+                            drive_file_id=file_id,
+                            title=title,
+                            file_size_bytes=file_size,
+                            poster_url=poster_url,
+                            assigned_video_id=video_id,
+                            folder_path=current_path,
+                            owner_username=username,
+                        )
+                    synced_items.append(doc)
 
-            page_token = results.get('nextPageToken')
-            if not page_token:
-                break
+                page_token = results.get('nextPageToken')
+                if not page_token:
+                    break
 
-        # 2. Check for child subfolders if scanning a target folder
-        if current_folder and len(visited_folders) < 100:
-            sanitized_parent = re.sub(r"[^a-zA-Z0-9_-]", "", current_folder.strip())
-            if sanitized_parent:
-                q_subfolders = f"mimeType = 'application/vnd.google-apps.folder' and '{sanitized_parent}' in parents and trashed = false"
-                sf_page_token = None
-                while True:
-                    sf_results = await asyncio.to_thread(
-                        lambda: service.files().list(
-                            q=q_subfolders,
-                            pageSize=50,
-                            fields="nextPageToken, files(id, name)",
-                            pageToken=sf_page_token,
-                            supportsAllDrives=True,
-                            includeItemsFromAllDrives=True
-                        ).execute()
-                    )
+            # 2. Check for child subfolders if scanning a target folder
+            if current_folder and len(visited_folders) < 100:
+                sanitized_parent = re.sub(r"[^a-zA-Z0-9_-]", "", current_folder.strip())
+                if sanitized_parent:
+                    q_subfolders = f"mimeType = 'application/vnd.google-apps.folder' and '{sanitized_parent}' in parents and trashed = false"
+                    sf_page_token = None
+                    while True:
+                        sf_results = await _execute_drive_call(
+                            lambda pt=sf_page_token, qs=q_subfolders: service.files().list(
+                                q=qs,
+                                pageSize=50,
+                                fields="nextPageToken, files(id, name)",
+                                pageToken=pt,
+                                supportsAllDrives=True,
+                                includeItemsFromAllDrives=True
+                            ).execute()
+                        )
 
-                    for sf in sf_results.get('files', []):
-                        sf_id = sf.get('id')
-                        sf_name = (sf.get('name') or 'Folder').strip().strip('/')
-                        if sf_id and sf_id not in visited_folders and len(visited_folders) < 100:
-                            visited_folders.add(sf_id)
-                            sub_path = f"{current_path}/{sf_name}" if current_path else sf_name
-                            folders_to_scan.append((sf_id, sub_path))
+                        for sf in sf_results.get('files', []):
+                            sf_id = sf.get('id')
+                            sf_name = (sf.get('name') or 'Folder').strip().strip('/')
+                            if sf_id and sf_id not in visited_folders and len(visited_folders) < 100:
+                                visited_folders.add(sf_id)
+                                sub_path = f"{current_path}/{sf_name}" if current_path else sf_name
+                                folders_to_scan.append((sf_id, sub_path))
 
-                    sf_page_token = sf_results.get('nextPageToken')
-                    if not sf_page_token or len(visited_folders) >= 100:
-                        break
+                        sf_page_token = sf_results.get('nextPageToken')
+                        if not sf_page_token or len(visited_folders) >= 100:
+                            break
+    except HttpError as http_err:
+        friendly = _format_drive_http_error(http_err)
+        if _is_retryable_drive_http_error(http_err):
+            raise DriveSyncRateLimitError(friendly) from http_err
+        raise RuntimeError(friendly) from http_err
 
     return {
         "status": "success",

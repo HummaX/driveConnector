@@ -170,6 +170,12 @@ class InMemoryMediaRepository(AbstractMediaRepository):
             vid = self._drive_index.get(f"{owner_username or ''}:{drive_file_id}")
             if not vid and owner_username is None:
                 vid = self._drive_index.get(drive_file_id)
+            if not vid and owner_username == settings.ADMIN_USERNAME:
+                legacy_vid = self._drive_index.get(f":{drive_file_id}") or self._drive_index.get(drive_file_id)
+                if legacy_vid and legacy_vid in self._videos:
+                    legacy_doc = self._videos[legacy_vid]
+                    if not (legacy_doc.get("owner_username") or ""):
+                        vid = legacy_vid
             if vid and vid in self._videos:
                 return dict(self._videos[vid])
             return None
@@ -229,11 +235,21 @@ class InMemoryMediaRepository(AbstractMediaRepository):
             vid = self._drive_index.get(idx_key) or (
                 self._drive_index.get(drive_file_id) if owner_username is None else None
             )
+            if not vid and owner_username == settings.ADMIN_USERNAME:
+                legacy_vid = self._drive_index.get(f":{drive_file_id}") or self._drive_index.get(drive_file_id)
+                if legacy_vid and legacy_vid in self._videos and not (self._videos[legacy_vid].get("owner_username") or ""):
+                    vid = legacy_vid
             if vid and vid in self._videos:
                 doc = self._videos[vid]
                 doc["title"] = title
                 doc["file_size_bytes"] = file_size_bytes
+                doc["source"] = doc.get("source") or "GDRIVE"
                 doc["updated_at"] = now
+                if owner_username and not (doc.get("owner_username") or ""):
+                    doc["owner_username"] = owner_username
+                    self._drive_index[idx_key] = vid
+                if doc.get("status") == "FAILED" and not doc.get("local_path"):
+                    doc["status"] = "REMOTE_ONLY"
                 if poster_url:
                     doc["poster_url"] = poster_url
                 if folder_path is not None:
@@ -361,7 +377,20 @@ class MongoMediaRepository(AbstractMediaRepository):
         query: Dict[str, Any] = {"drive_file_id": drive_file_id}
         if owner_username is not None:
             query["owner_username"] = owner_username
-        return await self.videos_col.find_one(query, {"_id": 0})
+        doc = await self.videos_col.find_one(query, {"_id": 0})
+        if doc is None and owner_username == settings.ADMIN_USERNAME:
+            doc = await self.videos_col.find_one(
+                {
+                    "drive_file_id": drive_file_id,
+                    "$or": [
+                        {"owner_username": ""},
+                        {"owner_username": None},
+                        {"owner_username": {"$exists": False}},
+                    ],
+                },
+                {"_id": 0},
+            )
+        return doc
 
     async def list_videos(
         self,
@@ -429,15 +458,38 @@ class MongoMediaRepository(AbstractMediaRepository):
             "created_at": now,
         }
 
-        match_query: Dict[str, Any] = {"drive_file_id": drive_file_id}
-        if owner_username is not None:
-            match_query["owner_username"] = owner_username
-        await self.videos_col.update_one(
-            match_query,
-            {"$set": set_fields, "$setOnInsert": set_on_insert},
-            upsert=True,
-        )
-        return await self.videos_col.find_one(match_query, {"_id": 0})
+        existing = await self.get_by_drive_id(drive_file_id, owner_username=owner_username)
+        if existing is not None:
+            if owner_username and not (existing.get("owner_username") or ""):
+                set_fields["owner_username"] = owner_username
+            if existing.get("status") == "FAILED" and not existing.get("local_path"):
+                set_fields["status"] = "REMOTE_ONLY"
+            set_fields.setdefault("source", existing.get("source") or "GDRIVE")
+            await self.videos_col.update_one(
+                {"video_id": existing["video_id"]},
+                {"$set": set_fields},
+            )
+            return await self.videos_col.find_one({"video_id": existing["video_id"]}, {"_id": 0})
+
+        new_doc = {**set_on_insert, **set_fields}
+        try:
+            await self.videos_col.insert_one(dict(new_doc))
+        except Exception:
+            # Fallback if a legacy single-field drive_file_id unique index exists
+            existing_any = await self.videos_col.find_one({"drive_file_id": drive_file_id}, {"_id": 0})
+            if existing_any and (
+                owner_username is None
+                or (existing_any.get("owner_username") or "") in ("", owner_username)
+            ):
+                if owner_username and not (existing_any.get("owner_username") or ""):
+                    set_fields["owner_username"] = owner_username
+                await self.videos_col.update_one(
+                    {"video_id": existing_any["video_id"]},
+                    {"$set": set_fields},
+                )
+                return await self.videos_col.find_one({"video_id": existing_any["video_id"]}, {"_id": 0})
+            raise
+        return await self.videos_col.find_one({"video_id": video_id}, {"_id": 0})
 
     async def create_video(self, doc: Dict[str, Any]) -> Dict[str, Any]:
         doc_copy = dict(doc)
@@ -567,18 +619,22 @@ class SQLiteMediaRepository(AbstractMediaRepository):
     ) -> Optional[Dict[str, Any]]:
         def _op() -> Optional[Dict[str, Any]]:
             with closing(self._connect()) as conn:
-                if owner_username is None:
-                    row = conn.execute(
-                        "SELECT payload_json FROM videos WHERE drive_file_id = ?", (drive_file_id,)
-                    ).fetchone()
-                    return self._deserialize(row["payload_json"]) if row else None
                 rows = conn.execute(
-                    "SELECT payload_json FROM videos WHERE drive_file_id = ?", (drive_file_id,)
+                    "SELECT payload_json FROM videos WHERE drive_file_id = ? OR json_extract(payload_json, '$.drive_file_id') = ?",
+                    (drive_file_id, drive_file_id),
                 ).fetchall()
+                if owner_username is None:
+                    return self._deserialize(rows[0]["payload_json"]) if rows else None
+                legacy_match: Optional[Dict[str, Any]] = None
                 for r in rows:
                     doc = self._deserialize(r["payload_json"])
-                    if (doc.get("owner_username") or "") == owner_username:
+                    doc_owner = doc.get("owner_username") or ""
+                    if doc_owner == owner_username:
                         return doc
+                    if not doc_owner and legacy_match is None:
+                        legacy_match = doc
+                if owner_username == settings.ADMIN_USERNAME and legacy_match is not None:
+                    return legacy_match
                 return None
 
         async with self._lock:
@@ -650,20 +706,31 @@ class SQLiteMediaRepository(AbstractMediaRepository):
             with closing(self._connect()) as conn:
                 with conn:
                     rows = conn.execute(
-                        "SELECT video_id, payload_json FROM videos WHERE drive_file_id = ?",
-                        (drive_file_id,),
+                        "SELECT video_id, payload_json FROM videos WHERE drive_file_id = ? OR json_extract(payload_json, '$.drive_file_id') = ?",
+                        (drive_file_id, drive_file_id),
                     ).fetchall()
                     matched_row = None
+                    legacy_row = None
                     for r in rows:
                         d = self._deserialize(r["payload_json"])
-                        if owner_username is None or (d.get("owner_username") or "") == owner_username:
+                        doc_owner = d.get("owner_username") or ""
+                        if owner_username is None or doc_owner == owner_username:
                             matched_row = r
                             break
+                        if not doc_owner and legacy_row is None:
+                            legacy_row = r
+                    if matched_row is None and owner_username == settings.ADMIN_USERNAME:
+                        matched_row = legacy_row
                     if matched_row:
                         doc = self._deserialize(matched_row["payload_json"])
                         doc["title"] = title
                         doc["file_size_bytes"] = file_size_bytes
+                        doc["source"] = doc.get("source") or "GDRIVE"
                         doc["updated_at"] = now_iso
+                        if owner_username and not (doc.get("owner_username") or ""):
+                            doc["owner_username"] = owner_username
+                        if doc.get("status") == "FAILED" and not doc.get("local_path"):
+                            doc["status"] = "REMOTE_ONLY"
                         if poster_url:
                             doc["poster_url"] = poster_url
                         if folder_path is not None:
@@ -671,10 +738,10 @@ class SQLiteMediaRepository(AbstractMediaRepository):
                         conn.execute(
                             """
                             UPDATE videos
-                            SET title = ?, updated_at = ?, payload_json = ?
+                            SET title = ?, status = ?, updated_at = ?, payload_json = ?
                             WHERE video_id = ?
                             """,
-                            (title, now_iso, self._serialize(doc), doc["video_id"]),
+                            (title, doc.get("status", "REMOTE_ONLY"), now_iso, self._serialize(doc), doc["video_id"]),
                         )
                         return doc
 
@@ -967,12 +1034,11 @@ async def init_db():
             indexes = await videos_col.index_information()
             for name, index in indexes.items():
                 if list(index.get("key", [])) == [("drive_file_id", 1)] and index.get("unique"):
-                    if index.get("partialFilterExpression") != expected_filter:
-                        raise RuntimeError(
-                            f"Incompatible unique Drive index {name}: drive_file_id must be unique only for strings"
-                        )
+                    await videos_col.drop_index(name)
             await videos_col.create_index(
-                "drive_file_id", unique=True, partialFilterExpression=expected_filter
+                [("owner_username", 1), ("drive_file_id", 1)],
+                unique=True,
+                partialFilterExpression=expected_filter,
             )
             await videos_col.create_index("status")
             await videos_col.create_index("created_at")
@@ -1006,9 +1072,11 @@ async def get_video(video_id: str) -> Optional[Dict[str, Any]]:
     return await repo.get_by_id(video_id)
 
 
-async def get_video_by_drive_id(drive_file_id: str) -> Optional[Dict[str, Any]]:
+async def get_video_by_drive_id(
+    drive_file_id: str, owner_username: Optional[str] = None
+) -> Optional[Dict[str, Any]]:
     repo = get_repository()
-    return await repo.get_by_drive_id(drive_file_id)
+    return await repo.get_by_drive_id(drive_file_id, owner_username=owner_username)
 
 
 async def upsert_drive_video(
@@ -1018,6 +1086,7 @@ async def upsert_drive_video(
     poster_url: Optional[str] = None,
     assigned_video_id: Optional[str] = None,
     folder_path: Optional[str] = None,
+    owner_username: Optional[str] = None,
 ) -> Dict[str, Any]:
     repo = get_repository()
     return await repo.upsert_drive_video(
@@ -1027,6 +1096,7 @@ async def upsert_drive_video(
         poster_url=poster_url,
         assigned_video_id=assigned_video_id,
         folder_path=folder_path,
+        owner_username=owner_username,
     )
 
 

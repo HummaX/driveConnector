@@ -153,6 +153,10 @@ class FrontendContractTests(unittest.TestCase):
             "function computeSpriteFrameCoords(",
             "function computeHoverWindow(",
             "function clampTooltipLeft(",
+            "function isCloudVideo(",
+            "function resetFiltersForAllMedia(",
+            'data-lucide="cloud"',
+            "dc-skeleton",
             "addEventListener('progress'",
         ):
             self.assertIn(token, self.ui_js)

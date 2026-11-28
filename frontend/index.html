@@ -34,6 +34,9 @@
       --accent-text: #09090b;
       --bg-base: #09090b;
       --surface-bg: #111114;
+      --ease-spring: cubic-bezier(0.16, 1, 0.3, 1);
+      --ease-smooth: cubic-bezier(0.22, 1, 0.36, 1);
+      --ease-out-expo: cubic-bezier(0.19, 1, 0.22, 1);
     }
     html[data-theme="light"] {
       color-scheme: light;
@@ -178,64 +181,107 @@
       background-color: #000000 !important;
     }
     .btn-accent { background-color: var(--accent-solid); color: var(--accent-text); }
-    .btn-accent:hover { opacity: 0.90; }
+    .btn-accent:hover { opacity: 0.92; }
     .text-accent { color: var(--accent); }
     .bg-accent-fill { background-color: var(--accent); }
-    /* Interactive Button, Click Ripple, Card Stagger, Drawer & Theme Motion */
+    /* Redefined Motion System: Springs, Skeletons, Spotlight & Card Physics */
+    :focus-visible {
+      outline: 2px solid rgba(255, 255, 255, 0.55);
+      outline-offset: 2px;
+    }
+    html[data-theme="light"] :focus-visible {
+      outline-color: rgba(9, 9, 11, 0.55);
+    }
+    header {
+      transition: background-color 0.3s var(--ease-smooth), border-color 0.3s var(--ease-smooth), box-shadow 0.3s var(--ease-smooth);
+    }
+    header.dc-header-scrolled {
+      box-shadow: 0 12px 32px -18px rgba(0, 0, 0, 0.8);
+      border-color: rgba(255, 255, 255, 0.16);
+    }
+    html[data-theme="light"] header.dc-header-scrolled {
+      box-shadow: 0 10px 28px -18px rgba(0, 0, 0, 0.18);
+    }
     button, .explore-card, .cinema-card {
       position: relative;
-      transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.2s ease, border-color 0.2s ease, opacity 0.2s ease, box-shadow 0.22s ease;
+      transition: transform 0.28s var(--ease-spring), background-color 0.22s ease, border-color 0.22s ease, opacity 0.22s ease, box-shadow 0.32s var(--ease-spring);
     }
     button:not(:disabled):hover {
       transform: translateY(-1px);
     }
     button:not(:disabled):active {
-      transform: scale(0.96);
+      transform: scale(0.965);
     }
     .explore-card:hover, .cinema-card:hover {
-      transform: translateY(-3px);
-      box-shadow: 0 14px 32px -12px rgba(0, 0, 0, 0.55);
+      transform: translateY(-4px);
+      border-color: rgba(255, 255, 255, 0.28);
+      box-shadow: 0 20px 40px -16px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.08);
+    }
+    html[data-theme="light"] .explore-card:hover,
+    html[data-theme="light"] .cinema-card:hover {
+      box-shadow: 0 18px 36px -18px rgba(0, 0, 0, 0.22), 0 0 0 1px rgba(0, 0, 0, 0.12);
     }
     .dc-ripple {
       position: absolute;
       border-radius: 9999px;
       background: currentColor;
-      opacity: 0.22;
+      opacity: 0.2;
       pointer-events: none;
       transform: scale(0);
-      animation: dcRippleAnim 0.48s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+      animation: dcRippleAnim 0.46s var(--ease-out-expo) forwards;
     }
     @keyframes dcRippleAnim {
       to { transform: scale(2.8); opacity: 0; }
     }
-    @keyframes dcModalIn {
-      from { opacity: 0; transform: translateY(10px) scale(0.975); }
+    @keyframes dcAuthCardIn {
+      from { opacity: 0; transform: translateY(18px) scale(0.96); filter: blur(4px); }
+      to { opacity: 1; transform: translateY(0) scale(1); filter: blur(0); }
+    }
+    @keyframes dcBackdropIn {
+      from { opacity: 0; }
+      to { opacity: 1; }
+    }
+    @keyframes dcModalSpring {
+      from { opacity: 0; transform: translateY(16px) scale(0.965); }
       to { opacity: 1; transform: translateY(0) scale(1); }
     }
-    @keyframes dcDrawerIn {
-      from { opacity: 0; transform: translateY(14px) scale(0.98); }
+    @keyframes dcDrawerSpring {
+      from { opacity: 0; transform: translateY(18px) scale(0.97); }
       to { opacity: 1; transform: translateY(0) scale(1); }
     }
     @keyframes dcToastIn {
-      from { opacity: 0; transform: translateX(16px); }
-      to { opacity: 1; transform: translateX(0); }
+      from { opacity: 0; transform: translateY(-14px) scale(0.96); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    @keyframes dcToastOut {
+      from { opacity: 1; transform: translateY(0) scale(1); }
+      to { opacity: 0; transform: translateY(-10px) scale(0.96); }
     }
     @keyframes dcCardIn {
-      from { opacity: 0; transform: translateY(10px); }
-      to { opacity: 1; transform: translateY(0); }
+      from { opacity: 0; transform: translateY(14px) scale(0.985); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
     }
     @keyframes dcSlideFade {
-      from { opacity: 0.35; transform: translateX(8px); }
-      to { opacity: 1; transform: translateX(0); }
+      from { opacity: 0; transform: translateX(12px); filter: blur(2px); }
+      to { opacity: 1; transform: translateX(0); filter: blur(0); }
+    }
+    @keyframes dcHeroKenBurns {
+      0% { transform: scale(1.04); }
+      50% { transform: scale(1.1); }
+      100% { transform: scale(1.04); }
+    }
+    @keyframes dcShimmer {
+      0% { background-position: -200% 0; }
+      100% { background-position: 200% 0; }
     }
     @keyframes dcIconSpin {
       from { transform: rotate(-135deg) scale(0.7); opacity: 0.45; }
       to { transform: rotate(0deg) scale(1); opacity: 1; }
     }
     @keyframes dcProgressFlow {
-      0% { opacity: 0.85; }
+      0% { opacity: 0.82; }
       50% { opacity: 1; }
-      100% { opacity: 0.85; }
+      100% { opacity: 0.82; }
     }
     @keyframes dcTorrentDropIn {
       0% { opacity: 0; transform: translateY(-22px) scale(0.72); }
@@ -255,32 +301,62 @@
       50% { transform: scale(1.06); }
     }
     @keyframes dcViewMorphIn {
-      from { opacity: 0; transform: translateY(8px) scale(0.985); }
+      from { opacity: 0; transform: translateY(10px) scale(0.98); }
       to { opacity: 1; transform: translateY(0) scale(1); }
     }
+    #auth-gate-view:not(.hidden) {
+      background-image: radial-gradient(circle at 50% 0%, rgba(255, 255, 255, 0.08), transparent 55%);
+      animation: dcBackdropIn 0.25s var(--ease-smooth);
+    }
+    #auth-gate-view:not(.hidden) > div {
+      animation: dcAuthCardIn 0.42s var(--ease-spring);
+    }
+    [id$="-modal"]:not(.hidden) {
+      animation: dcBackdropIn 0.2s var(--ease-smooth);
+    }
     [id$="-modal"]:not(.hidden) > div {
-      animation: dcModalIn 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+      animation: dcModalSpring 0.3s var(--ease-spring);
     }
-    #transfers-drawer:not(.hidden) {
-      animation: dcDrawerIn 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+    #transfers-drawer:not(.hidden),
+    #bulk-action-bar:not(.hidden),
+    #mini-player-dock:not(.hidden) {
+      animation: dcDrawerSpring 0.28s var(--ease-spring);
     }
-    #toast-container > div {
-      animation: dcToastIn 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+    .dc-toast-enter {
+      animation: dcToastIn 0.28s var(--ease-spring) both;
+    }
+    .dc-toast-exit {
+      animation: dcToastOut 0.24s var(--ease-smooth) forwards;
     }
     .dc-card-enter {
-      animation: dcCardIn 0.3s cubic-bezier(0.22, 1, 0.36, 1) both;
+      animation: dcCardIn 0.36s var(--ease-spring) both;
     }
     .dc-slide-enter {
-      animation: dcSlideFade 0.34s cubic-bezier(0.22, 1, 0.36, 1);
+      animation: dcSlideFade 0.38s var(--ease-spring);
+    }
+    #hero-backdrop {
+      animation: dcHeroKenBurns 20s ease-in-out infinite;
+    }
+    #hero-dots button {
+      transition: width 0.28s var(--ease-spring), background-color 0.22s ease, opacity 0.22s ease;
+    }
+    .dc-skeleton {
+      background: linear-gradient(90deg, rgba(255, 255, 255, 0.03) 25%, rgba(255, 255, 255, 0.09) 50%, rgba(255, 255, 255, 0.03) 75%);
+      background-size: 200% 100%;
+      animation: dcShimmer 1.45s ease-in-out infinite;
+    }
+    html[data-theme="light"] .dc-skeleton {
+      background: linear-gradient(90deg, rgba(0, 0, 0, 0.04) 25%, rgba(0, 0, 0, 0.1) 50%, rgba(0, 0, 0, 0.04) 75%);
+      background-size: 200% 100%;
     }
     .dc-icon-spin {
-      animation: dcIconSpin 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+      animation: dcIconSpin 0.55s var(--ease-spring);
     }
     .dc-progress-active {
       animation: dcProgressFlow 1.8s ease-in-out infinite;
     }
     .dc-torrent-drop-in {
-      animation: dcTorrentDropIn 0.48s cubic-bezier(0.22, 1, 0.36, 1) forwards, dcTorrentPulse 1.6s ease-in-out 0.48s infinite;
+      animation: dcTorrentDropIn 0.48s var(--ease-spring) forwards, dcTorrentPulse 1.6s ease-in-out 0.48s infinite;
     }
     .dc-ring-spinning {
       animation: dcRingRotate 1.25s linear infinite;
@@ -289,21 +365,33 @@
       animation: dcRingDash 1.4s ease-in-out infinite;
     }
     .dc-view-morph-in {
-      animation: dcViewMorphIn 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+      animation: dcViewMorphIn 0.3s var(--ease-spring) both;
     }
+    .card-poster {
+      transition: transform 0.55s var(--ease-spring), opacity 0.3s ease;
+    }
+    .card-overlay {
+      transition: opacity 0.28s var(--ease-smooth);
+    }
+    .card-play-btn {
+      transform: scale(0.84);
+      transition: transform 0.32s var(--ease-spring);
+    }
+    .cinema-card:hover .card-poster { transform: scale(1.06); }
+    .cinema-card:hover .card-overlay { opacity: 1; }
+    .cinema-card:hover .card-play-btn { transform: scale(1); }
     @media (prefers-reduced-motion: reduce) {
-      button, .explore-card, .cinema-card, [id$="-modal"] > div, #transfers-drawer, #toast-container > div, .dc-card-enter, .dc-slide-enter, .dc-ripple, .dc-icon-spin, .dc-progress-active, .dc-torrent-drop-in, .dc-ring-spinning, .dc-ring-arc-loading, .dc-view-morph-in {
+      button, header, .explore-card, .cinema-card, .card-poster, .card-overlay, .card-play-btn, #hero-backdrop, #hero-dots button, [id$="-modal"], [id$="-modal"] > div, #auth-gate-view, #auth-gate-view > div, #transfers-drawer, #bulk-action-bar, #mini-player-dock, .dc-toast-enter, .dc-toast-exit, .dc-card-enter, .dc-slide-enter, .dc-skeleton, .dc-ripple, .dc-icon-spin, .dc-progress-active, .dc-torrent-drop-in, .dc-ring-spinning, .dc-ring-arc-loading, .dc-view-morph-in {
         transition: none !important;
         animation: none !important;
         transform: none !important;
+        filter: none !important;
       }
     }
     ::-webkit-scrollbar { width: 8px; height: 8px; }
     ::-webkit-scrollbar-track { background: var(--bg-base); }
     ::-webkit-scrollbar-thumb { background: #3f3f46; border-radius: 9999px; }
     ::-webkit-scrollbar-thumb:hover { background: #71717a; }
-    .cinema-card:hover .card-poster { transform: scale(1.04); }
-    .cinema-card:hover .card-overlay { opacity: 1; }
     .no-scrollbar::-webkit-scrollbar { display: none; }
     .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
     #cinema-viewport.hud-hidden #cinema-hud { opacity: 0; pointer-events: none; }
