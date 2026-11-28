@@ -40,6 +40,12 @@ try:
     )
     from backend.providers.gdrive import GoogleDriveProvider
     from backend.providers.local import LocalFileSystemProvider
+    from backend.transfer_jobs import (
+        run_download_drive_job,
+        run_download_url_job,
+        run_extract_metadata_job,
+        run_upload_drive_job,
+    )
     from backend.streaming import (
         STREAM_BURST_CHUNK_SIZE_BYTES,
         STREAM_CHUNK_SIZE_BYTES,
@@ -70,6 +76,12 @@ except ImportError:
     )
     from providers.gdrive import GoogleDriveProvider
     from providers.local import LocalFileSystemProvider
+    from transfer_jobs import (  # type: ignore
+        run_download_drive_job,
+        run_download_url_job,
+        run_extract_metadata_job,
+        run_upload_drive_job,
+    )
     from streaming import (
         STREAM_BURST_CHUNK_SIZE_BYTES,
         STREAM_CHUNK_SIZE_BYTES,
@@ -133,6 +145,28 @@ def _get_transfers(request: Request) -> Dict[str, Dict[str, Any]]:
         transfers = {}
         request.app.state.transfers = transfers
     return transfers
+
+
+def _get_broker(request: Request) -> Any:
+    """Return the transfer broker, keeping its local mirror aligned with app state."""
+    broker = getattr(request.app.state, "transfer_broker", None)
+    if broker is None:
+        try:
+            from backend.redis_queue import TransferJobBroker
+        except ImportError:  # pragma: no cover
+            from redis_queue import TransferJobBroker  # type: ignore
+        broker = TransferJobBroker(transfers_mirror=_get_transfers(request))
+        request.app.state.transfer_broker = broker
+    broker.transfers_mirror = _get_transfers(request)
+    return broker
+
+
+def _must_run_locally(request: Request) -> bool:
+    """Injected providers/clients (tests, embedded use) can't be rebuilt inside a worker."""
+    injected = getattr(request.app.state, "storage_provider", None)
+    if injected is not None and not isinstance(injected, LocalFileSystemProvider):
+        return True
+    return getattr(request.app.state, "drive_client", None) is not None
 
 
 def _ensure_ssd_reserve_available(app_settings: Any, incoming_bytes: int = 0) -> None:
@@ -645,119 +679,21 @@ async def ingest_external_url(
         "updated_at": datetime.utcnow().isoformat(),
     }
 
-    async def _run_url_download():
-        dest_path = app_settings.videos_dir / f"{video_id}{ext}"
-        part_path = app_settings.videos_dir / f"{video_id}.{uuid.uuid4().hex}.part"
-        try:
-            current_url = url
-            async with httpx.AsyncClient(
-                timeout=httpx.Timeout(30.0, read=120.0),
-                follow_redirects=False,
-            ) as client:
-                for _hop in range(5):
-                    await asyncio.to_thread(validate_external_url, current_url)
-                    req = client.build_request("GET", current_url)
-                    resp = await client.send(req, stream=True)
-                    if resp.status_code in (301, 302, 303, 307, 308) and resp.headers.get("location"):
-                        next_url = urljoin(current_url, resp.headers["location"])
-                        await resp.aclose()
-                        current_url = next_url
-                        continue
-
-                    try:
-                        if resp.status_code not in (200, 206):
-                            raise RuntimeError(f"Upstream returned HTTP {resp.status_code}")
-
-                        total_bytes = int(resp.headers.get("content-length") or 0)
-                        downloaded = 0
-                        last_time = time.monotonic()
-                        last_bytes = 0
-                        transfers[video_id]["stage"] = "Downloading from URL"
-                        transfers[video_id]["total_bytes"] = total_bytes
-
-                        def _open_part():
-                            part_path.parent.mkdir(parents=True, exist_ok=True)
-                            return open(part_path, "wb")
-
-                        fh = await asyncio.to_thread(_open_part)
-                        try:
-                            async for chunk in resp.aiter_bytes(chunk_size=1024 * 1024):
-                                await asyncio.to_thread(fh.write, chunk)
-                                downloaded += len(chunk)
-                                now = time.monotonic()
-                                dt = now - last_time
-                                if dt >= 0.35 or (total_bytes > 0 and downloaded >= total_bytes):
-                                    speed_bps = (downloaded - last_bytes) / dt if dt > 0 else 0.0
-                                    speed_mbs = round(speed_bps / (1024 * 1024), 2)
-                                    eta_sec = (
-                                        int((total_bytes - downloaded) / speed_bps)
-                                        if speed_bps > 0 and total_bytes > downloaded
-                                        else 0
-                                    )
-                                    pct = round((downloaded / total_bytes) * 100, 1) if total_bytes > 0 else 0.0
-                                    transfers[video_id].update({
-                                        "downloaded_bytes": downloaded,
-                                        "total_bytes": total_bytes,
-                                        "speed_bytes_sec": int(speed_bps),
-                                        "speed_mbs": speed_mbs,
-                                        "eta_seconds": eta_sec,
-                                        "percentage": min(100.0, pct),
-                                        "updated_at": datetime.utcnow().isoformat(),
-                                    })
-                                    last_time = now
-                                    last_bytes = downloaded
-                        finally:
-                            await asyncio.to_thread(fh.close)
-                    finally:
-                        await resp.aclose()
-                    break
-                else:
-                    raise RuntimeError("Too many redirects while fetching external URL.")
-
-            await asyncio.to_thread(os.replace, str(part_path), str(dest_path))
-            final_size = dest_path.stat().st_size
-            await repo.update_video(
-                video_id,
-                {
-                    "status": "PROCESSING",
-                    "local_path": str(dest_path),
-                    "file_size_bytes": final_size,
-                },
-            )
-            transfers[video_id].update({
-                "status": "PROCESSING",
-                "stage": "Probing streams & generating media assets",
-                "downloaded_bytes": final_size,
-                "total_bytes": final_size,
-                "speed_bytes_sec": 0,
-                "speed_mbs": 0.0,
-                "eta_seconds": 0,
-                "percentage": 10.0,
-            })
-            await _extract_and_save_metadata(
-                repo, app_settings, video_id, dest_path, transfer_entry=transfers[video_id]
-            )
-            await repo.update_video(video_id, {"status": "LOCAL_READY"})
-            transfers[video_id].update({"status": "LOCAL_READY", "stage": "Ready to stream", "percentage": 100.0})
-        except Exception as exc:
-            logger.error("External URL download failed for %s: %s", video_id, exc)
-            if part_path.exists():
-                try:
-                    part_path.unlink()
-                except Exception:
-                    pass
-            await repo.update_video(video_id, {"status": "FAILED"})
-            transfers[video_id].update({
-                "status": "FAILED",
-                "stage": "Download failed",
-                "speed_bytes_sec": 0,
-                "speed_mbs": 0.0,
-                "eta_seconds": 0,
-                "error": str(exc),
-                "updated_at": datetime.utcnow().isoformat(),
-            })
-
-    asyncio.create_task(_run_url_download())
+    broker = _get_broker(request)
+    await broker.set_transfer(video_id, transfers[video_id])
+    url_job_payload = {
+        "video_id": video_id,
+        "url": url,
+        "dest_path": str(app_settings.videos_dir / f"{video_id}{ext}"),
+        "title": title,
+        "owner_username": current_user["username"],
+    }
+    await broker.enqueue_job(
+        "download_url",
+        url_job_payload,
+        local_runner=lambda: run_download_url_job(repo, app_settings, broker, url_job_payload),
+        force_local=_must_run_locally(request),
+    )
     return {"status": "queued", "video": created}
 
 
@@ -777,14 +713,40 @@ async def get_active_transfers(
         pass
     app_settings = _get_settings(request)
     is_admin = _is_admin_user(current_user, app_settings)
-    uname = current_user["username"]
-    transfers = _get_transfers(request)
-    visible = [
-        t
-        for t in transfers.values()
-        if (t.get("owner_username") == uname) or (is_admin and not t.get("owner_username"))
-    ]
+    broker = _get_broker(request)
+    visible = await broker.list_transfers(current_user["username"], is_admin)
     return {"transfers": visible}
+
+
+@router.get("/transfers/stream")
+async def stream_transfers(
+    request: Request,
+    once: bool = Query(False),
+    current_user: Dict[str, Any] = Depends(get_current_user_flexible),
+) -> StreamingResponse:
+    """Server-Sent Events stream of the current user's live transfer progress."""
+    app_settings = _get_settings(request)
+    is_admin = _is_admin_user(current_user, app_settings)
+    broker = _get_broker(request)
+
+    async def _refresh() -> None:
+        try:
+            from backend.routes.stremio import refresh_stremio_transfers
+        except ImportError:  # pragma: no cover
+            from routes.stremio import refresh_stremio_transfers  # type: ignore
+        await refresh_stremio_transfers(request)
+
+    return StreamingResponse(
+        broker.iter_sse_events(
+            current_user["username"], is_admin, extra_refresh_fn=_refresh, once=once
+        ),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 @router.post("/transfers/clear-finished")
@@ -795,22 +757,9 @@ async def clear_finished_transfers(
     """Remove finished, failed, or stopped transfer cards for the current user."""
     app_settings = _get_settings(request)
     is_admin = _is_admin_user(current_user, app_settings)
-    uname = current_user["username"]
-    transfers = _get_transfers(request)
-    removable = [
-        vid
-        for vid, entry in list(transfers.items())
-        if entry.get("status") in {"LOCAL_READY", "FAILED", "STOPPED", "CANCELLED"}
-        and ((entry.get("owner_username") == uname) or (is_admin and not entry.get("owner_username")))
-    ]
-    for vid in removable:
-        transfers.pop(vid, None)
-    visible = [
-        t
-        for t in transfers.values()
-        if (t.get("owner_username") == uname) or (is_admin and not t.get("owner_username"))
-    ]
-    return {"cleared": len(removable), "transfers": visible}
+    broker = _get_broker(request)
+    cleared, visible = await broker.clear_finished(current_user["username"], is_admin)
+    return {"cleared": cleared, "transfers": visible}
 
 
 def _ensure_transfer_owner(request: Request, video_id: str, current_user: Dict[str, Any]) -> None:
@@ -957,13 +906,21 @@ async def upload_local_media(
     ).model_dump()
     created = await repo.create_video(doc)
 
-    async def _post_upload():
-        await _extract_and_save_metadata(
-            repo, app_settings, video_id, dest_path, transfer_entry=transfers[video_id]
-        )
-        transfers[video_id].update({"status": "LOCAL_READY", "stage": "Ready to stream", "percentage": 100.0})
-
-    asyncio.create_task(_post_upload())
+    broker = _get_broker(request)
+    await broker.set_transfer(video_id, transfers[video_id])
+    meta_job_payload = {
+        "video_id": video_id,
+        "local_path": str(dest_path),
+        "owner_username": current_user["username"],
+        "title": Path(raw_name).stem,
+        "source": "UPLOAD",
+    }
+    await broker.enqueue_job(
+        "extract_metadata",
+        meta_job_payload,
+        local_runner=lambda: run_extract_metadata_job(repo, app_settings, broker, meta_job_payload),
+        force_local=_must_run_locally(request),
+    )
     return {"status": "uploaded", "video": created}
 
 
@@ -1060,83 +1017,27 @@ async def upload_local_video_to_drive(
         "updated_at": datetime.utcnow().isoformat(),
     }
 
-    async def _run_drive_upload() -> None:
-        last_t = time.monotonic()
-        last_b = 0
-
-        def _on_progress(sent: int, total: int) -> None:
-            nonlocal last_t, last_b
-            now = time.monotonic()
-            dt = now - last_t
-            if dt >= 0.35 or sent >= total:
-                bps = (sent - last_b) / dt if dt > 0 else 0.0
-                pct = round((sent / total) * 100.0, 1) if total > 0 else 100.0
-                eta = int((total - sent) / bps) if bps > 0 and total > sent else 0
-                transfers[transfer_key].update({
-                    "downloaded_bytes": sent,
-                    "total_bytes": total,
-                    "speed_bytes_sec": int(bps),
-                    "speed_mbs": round(bps / (1024 * 1024), 2) if bps > 0 else 0.0,
-                    "eta_seconds": eta,
-                    "percentage": min(100.0, pct),
-                    "stage": "Uploading to Google Drive...",
-                    "updated_at": datetime.utcnow().isoformat(),
-                })
-                last_t = now
-                last_b = sent
-
-        def _on_status(stage_text: str) -> None:
-            transfers[transfer_key].update({
-                "stage": stage_text,
-                "speed_bytes_sec": 0,
-                "speed_mbs": 0.0,
-                "updated_at": datetime.utcnow().isoformat(),
-            })
-
-        try:
-            upload_kwargs: Dict[str, Any] = {
-                "filename": upload_name,
-                "folder_id": target_folder,
-                "progress_cb": _on_progress,
-            }
-            if "status_cb" in inspect.signature(provider.upload_file).parameters:
-                upload_kwargs["status_cb"] = _on_status
-            res = await provider.upload_file(local_path, **upload_kwargs)
-            drive_id = str(res.get("id") or "").strip()
-            updates: Dict[str, Any] = {"source": "GDRIVE"}
-            if drive_id:
-                updates["drive_file_id"] = drive_id
-            if delete_local and local_path.is_file():
-                try:
-                    local_path.unlink()
-                    updates["local_path"] = None
-                    updates["status"] = "REMOTE_ONLY"
-                except OSError:
-                    pass
-            await repo.update_video(clean_id, updates)
-            transfers[transfer_key].update({
-                "status": "LOCAL_READY",
-                "stage": "Uploaded to Google Drive",
-                "downloaded_bytes": file_size,
-                "total_bytes": file_size,
-                "speed_bytes_sec": 0,
-                "speed_mbs": 0.0,
-                "eta_seconds": 0,
-                "percentage": 100.0,
-                "updated_at": datetime.utcnow().isoformat(),
-            })
-        except Exception as exc:
-            transfers[transfer_key].update({
-                "status": "FAILED",
-                "stage": "Drive upload failed",
-                "speed_bytes_sec": 0,
-                "speed_mbs": 0.0,
-                "eta_seconds": 0,
-                "error": str(exc),
-                "updated_at": datetime.utcnow().isoformat(),
-            })
-
-    asyncio.create_task(_run_drive_upload())
+    broker = _get_broker(request)
+    await broker.set_transfer(transfer_key, transfers[transfer_key])
+    upload_job_payload = {
+        "video_id": clean_id,
+        "transfer_id": transfer_key,
+        "owner_username": username,
+        "local_path": str(local_path),
+        "file_size_bytes": file_size,
+        "upload_name": upload_name,
+        "folder_id": target_folder,
+        "delete_local": delete_local,
+        "title": raw_title,
+    }
+    await broker.enqueue_job(
+        "upload_drive",
+        upload_job_payload,
+        local_runner=lambda: run_upload_drive_job(
+            repo, app_settings, broker, upload_job_payload, provider_override=provider
+        ),
+        force_local=_must_run_locally(request),
+    )
     return {
         "status": "uploading",
         "video_id": clean_id,
@@ -1441,81 +1342,24 @@ async def download_cloud_media_to_local(
         "updated_at": datetime.utcnow().isoformat(),
     }
 
-    async def _run_drive_dl():
-        part_path = app_settings.videos_dir / f"{clean_id}.{uuid.uuid4().hex}.part"
-        last_time = time.monotonic()
-        last_bytes = 0
-        try:
-            def _progress(done: int, total: int):
-                nonlocal last_time, last_bytes
-                now = time.monotonic()
-                dt = now - last_time
-                if dt >= 0.35 or (total > 0 and done >= total):
-                    speed_bps = (done - last_bytes) / dt if dt > 0 else 0.0
-                    speed_mbs = round(speed_bps / (1024 * 1024), 2)
-                    eta_sec = (
-                        int((total - done) / speed_bps)
-                        if speed_bps > 0 and total > done
-                        else 0
-                    )
-                    pct = round((done / total) * 100, 1) if total > 0 else 0.0
-                    transfers[clean_id].update({
-                        "downloaded_bytes": done,
-                        "total_bytes": total,
-                        "speed_bytes_sec": int(speed_bps),
-                        "speed_mbs": speed_mbs,
-                        "eta_seconds": eta_sec,
-                        "percentage": min(100.0, pct),
-                        "updated_at": datetime.utcnow().isoformat(),
-                    })
-                    last_time = now
-                    last_bytes = done
-
-            written = await provider.download_file(drive_file_id, part_path, progress_cb=_progress)
-            await asyncio.to_thread(os.replace, str(part_path), str(dest_path))
-
-            await repo.update_video(
-                clean_id,
-                {
-                    "status": "PROCESSING",
-                    "local_path": str(dest_path),
-                    "file_size_bytes": written,
-                },
-            )
-            transfers[clean_id].update({
-                "status": "PROCESSING",
-                "stage": "Probing streams & generating media assets",
-                "downloaded_bytes": written,
-                "total_bytes": written,
-                "speed_bytes_sec": 0,
-                "speed_mbs": 0.0,
-                "eta_seconds": 0,
-                "percentage": 10.0,
-            })
-            await _extract_and_save_metadata(
-                repo, app_settings, clean_id, dest_path, transfer_entry=transfers[clean_id]
-            )
-            await repo.update_video(clean_id, {"status": "LOCAL_READY"})
-            transfers[clean_id].update({"status": "LOCAL_READY", "stage": "Ready to stream", "percentage": 100.0})
-        except Exception as exc:
-            logger.error("Cloud download failed for %s: %s", clean_id, exc)
-            if part_path.exists():
-                try:
-                    part_path.unlink()
-                except Exception:
-                    pass
-            await repo.update_video(clean_id, {"status": "REMOTE_ONLY"})
-            transfers[clean_id].update({
-                "status": "FAILED",
-                "stage": "Download failed",
-                "speed_bytes_sec": 0,
-                "speed_mbs": 0.0,
-                "eta_seconds": 0,
-                "error": str(exc),
-                "updated_at": datetime.utcnow().isoformat(),
-            })
-
-    asyncio.create_task(_run_drive_dl())
+    broker = _get_broker(request)
+    await broker.set_transfer(clean_id, transfers[clean_id])
+    download_job_payload = {
+        "video_id": clean_id,
+        "owner_username": current_user["username"],
+        "drive_file_id": drive_file_id,
+        "dest_path": str(dest_path),
+        "title": title,
+        "file_size_bytes": int(video.get("file_size_bytes") or 0),
+    }
+    await broker.enqueue_job(
+        "download_drive",
+        download_job_payload,
+        local_runner=lambda: run_download_drive_job(
+            repo, app_settings, broker, download_job_payload, provider_override=provider
+        ),
+        force_local=_must_run_locally(request),
+    )
     return {"status": "queued", "video_id": clean_id}
 
 

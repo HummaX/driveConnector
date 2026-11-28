@@ -1,0 +1,445 @@
+"""Transfer job executors shared by the Redis worker and the in-process fallback.
+
+Every runner publishes live progress through ``TransferJobBroker`` so connected
+browsers receive Server-Sent Events regardless of which process does the work.
+"""
+
+import asyncio
+from datetime import datetime
+import logging
+import os
+from pathlib import Path
+import time
+from typing import Any, Dict, Optional
+from urllib.parse import urljoin
+import uuid
+
+import httpx
+
+try:
+    import backend.drive_catalog as drive_catalog
+    from backend.downloader import validate_external_url
+    from backend.providers.gdrive import GoogleDriveProvider
+except ImportError:  # pragma: no cover - script-style imports
+    import drive_catalog  # type: ignore
+    from downloader import validate_external_url  # type: ignore
+    from providers.gdrive import GoogleDriveProvider  # type: ignore
+
+logger = logging.getLogger("driveconnector.jobs")
+
+MEDIA_EXTENSIONS = {".mp4", ".mkv", ".webm", ".mov", ".avi", ".m4v", ".ts"}
+
+
+class LiveTransfer(dict):
+    """Transfer dict that publishes a snapshot through the broker on every update."""
+
+    def __init__(self, broker: Any, transfer_id: str, initial: Optional[Dict[str, Any]] = None):
+        super().__init__(initial or {})
+        self._broker = broker
+        self._transfer_id = transfer_id
+
+    def update(self, *args: Any, **kwargs: Any) -> None:  # type: ignore[override]
+        super().update(*args, **kwargs)
+        self["updated_at"] = datetime.utcnow().isoformat()
+        self._broker.schedule_publish(self._transfer_id, dict(self))
+
+    def __setitem__(self, key: Any, value: Any) -> None:
+        super().__setitem__(key, value)
+
+
+async def _live_entry(broker: Any, transfer_id: str, fallback: Dict[str, Any]) -> LiveTransfer:
+    current = await broker.get_transfer(transfer_id)
+    return LiveTransfer(broker, transfer_id, current or fallback)
+
+
+async def build_cloud_provider(
+    app_settings: Any, username: Optional[str], drive_client: Any = None
+) -> Optional[GoogleDriveProvider]:
+    """Create the user's Google Drive provider without needing an HTTP request."""
+    cfg = await drive_catalog.get_drive_config(username=username)
+    auth_type = str(cfg.get("auth_type") or "").strip().lower()
+    api_key = (cfg.get("api_key") or ("" if username else app_settings.GOOGLE_API_KEY) or "").strip() or None
+    sa_json = cfg.get("service_account_json") or None
+    oauth_token = cfg.get("oauth_token") or None
+    rclone_token = cfg.get("rclone_token") or None
+    rclone_cfg_path = drive_catalog.rclone_config_path_for_user(username)
+
+    cred_path = Path(app_settings.GOOGLE_CREDENTIALS_FILE)
+    credentials_file = cred_path if (not username and cred_path.is_file()) else None
+
+    if drive_client is None and not (api_key or sa_json or oauth_token or rclone_token or credentials_file):
+        return None
+
+    if auth_type == "rclone" and rclone_token:
+        return GoogleDriveProvider(
+            rclone_token=rclone_token, rclone_config_path=rclone_cfg_path, drive_service=drive_client
+        )
+    if auth_type == "oauth" and oauth_token:
+        return GoogleDriveProvider(oauth_token=oauth_token, drive_service=drive_client)
+    if auth_type == "service_account" and (sa_json or credentials_file):
+        return GoogleDriveProvider(
+            credentials_json=sa_json, credentials_file=credentials_file, drive_service=drive_client
+        )
+    if auth_type == "api_key" and api_key:
+        return GoogleDriveProvider(api_key=api_key, drive_service=drive_client)
+    return GoogleDriveProvider(
+        api_key=api_key,
+        credentials_json=sa_json,
+        credentials_file=credentials_file,
+        oauth_token=oauth_token,
+        rclone_token=rclone_token,
+        rclone_config_path=rclone_cfg_path,
+        drive_service=drive_client,
+    )
+
+
+def _idle_progress(**extra: Any) -> Dict[str, Any]:
+    base = {
+        "speed_bytes_sec": 0,
+        "speed_mbs": 0.0,
+        "eta_seconds": 0,
+        "updated_at": datetime.utcnow().isoformat(),
+    }
+    base.update(extra)
+    return base
+
+
+class _ProgressTracker:
+    """Throttled speed/ETA tracker producing transfer update dictionaries."""
+
+    def __init__(self) -> None:
+        self.last_t = time.monotonic()
+        self.last_b = 0
+
+    def sample(self, done: int, total: int, stage: Optional[str] = None) -> Optional[Dict[str, Any]]:
+        now = time.monotonic()
+        dt = now - self.last_t
+        if dt < 0.35 and not (total > 0 and done >= total):
+            return None
+        bps = (done - self.last_b) / dt if dt > 0 else 0.0
+        pct = round((done / total) * 100.0, 1) if total > 0 else 0.0
+        eta = int((total - done) / bps) if bps > 0 and total > done else 0
+        self.last_t = now
+        self.last_b = done
+        update: Dict[str, Any] = {
+            "downloaded_bytes": done,
+            "total_bytes": total,
+            "speed_bytes_sec": int(bps),
+            "speed_mbs": round(bps / (1024 * 1024), 2) if bps > 0 else 0.0,
+            "eta_seconds": eta,
+            "percentage": min(100.0, pct),
+            "updated_at": datetime.utcnow().isoformat(),
+        }
+        if stage:
+            update["stage"] = stage
+        return update
+
+
+def _find_local_media(app_settings: Any, video: Dict[str, Any], video_id: str) -> Optional[Path]:
+    if video.get("local_path"):
+        cand = Path(video["local_path"])
+        if cand.is_file():
+            return cand
+    for ext in MEDIA_EXTENSIONS:
+        cand = app_settings.videos_dir / f"{video_id}{ext}"
+        if cand.is_file():
+            return cand
+    return None
+
+
+# ---------------------------------------------------------------------- extract metadata
+async def run_extract_metadata_job(
+    repo: Any,
+    app_settings: Any,
+    broker: Any,
+    payload: Dict[str, Any],
+) -> None:
+    """Probe media, build posters/tracks/sprites and mark the transfer ready."""
+    try:
+        from backend.routes.media import _extract_and_save_metadata
+    except ImportError:  # pragma: no cover
+        from routes.media import _extract_and_save_metadata  # type: ignore
+
+    video_id = payload["video_id"]
+    transfer_id = payload.get("transfer_id") or video_id
+    local_path = Path(payload["local_path"])
+    entry = await _live_entry(
+        broker,
+        transfer_id,
+        {
+            "video_id": transfer_id,
+            "owner_username": payload.get("owner_username"),
+            "title": payload.get("title") or local_path.stem,
+            "source": payload.get("source") or "UPLOAD",
+            "status": "PROCESSING",
+        },
+    )
+    entry.update({"status": "PROCESSING", "stage": "Probing streams & generating media assets"})
+    try:
+        await _extract_and_save_metadata(repo, app_settings, video_id, local_path, transfer_entry=entry)
+        await repo.update_video(video_id, {"status": "LOCAL_READY"})
+        entry.update({"status": "LOCAL_READY", "stage": "Ready to stream", "percentage": 100.0})
+    except Exception as exc:  # noqa: BLE001
+        logger.error("Metadata job failed for %s: %s", video_id, exc)
+        entry.update({"status": "FAILED", "stage": "Processing failed", "error": str(exc)})
+        raise
+
+
+# ---------------------------------------------------------------------- Drive download
+async def run_download_drive_job(
+    repo: Any,
+    app_settings: Any,
+    broker: Any,
+    payload: Dict[str, Any],
+    provider_override: Any = None,
+) -> None:
+    video_id = payload["video_id"]
+    username = payload.get("owner_username") or None
+    drive_file_id = payload["drive_file_id"]
+    dest_path = Path(payload["dest_path"])
+    entry = await _live_entry(
+        broker,
+        video_id,
+        {
+            "video_id": video_id,
+            "owner_username": username,
+            "title": payload.get("title") or video_id,
+            "source": "GDRIVE",
+            "status": "DOWNLOADING",
+            "stage": "Downloading from Google Drive",
+            "total_bytes": int(payload.get("file_size_bytes") or 0),
+        },
+    )
+    part_path = dest_path.parent / f"{video_id}.{uuid.uuid4().hex}.part"
+    tracker = _ProgressTracker()
+    entry.update({"status": "DOWNLOADING", "error": None})
+    try:
+        provider = provider_override or await build_cloud_provider(app_settings, username)
+        if provider is None:
+            raise RuntimeError("Google Drive credentials are not configured.")
+
+        def _progress(done: int, total: int) -> None:
+            upd = tracker.sample(done, total)
+            if upd:
+                entry.update(upd)
+
+        written = await provider.download_file(drive_file_id, part_path, progress_cb=_progress)
+        await asyncio.to_thread(os.replace, str(part_path), str(dest_path))
+        await repo.update_video(
+            video_id,
+            {"status": "PROCESSING", "local_path": str(dest_path), "file_size_bytes": written},
+        )
+        entry.update(
+            {
+                "status": "PROCESSING",
+                "stage": "Probing streams & generating media assets",
+                "downloaded_bytes": written,
+                "total_bytes": written,
+                "percentage": 10.0,
+                **_idle_progress(),
+            }
+        )
+        try:
+            from backend.routes.media import _extract_and_save_metadata
+        except ImportError:  # pragma: no cover
+            from routes.media import _extract_and_save_metadata  # type: ignore
+        await _extract_and_save_metadata(repo, app_settings, video_id, dest_path, transfer_entry=entry)
+        await repo.update_video(video_id, {"status": "LOCAL_READY"})
+        entry.update({"status": "LOCAL_READY", "stage": "Ready to stream", "percentage": 100.0})
+    except Exception as exc:  # noqa: BLE001
+        logger.error("Cloud download failed for %s: %s", video_id, exc)
+        try:
+            if part_path.exists():
+                part_path.unlink()
+        except OSError:
+            pass
+        await repo.update_video(video_id, {"status": "REMOTE_ONLY"})
+        entry.update(_idle_progress(status="FAILED", stage="Download failed", error=str(exc)))
+        raise
+
+
+# ---------------------------------------------------------------------- Drive upload
+async def run_upload_drive_job(
+    repo: Any,
+    app_settings: Any,
+    broker: Any,
+    payload: Dict[str, Any],
+    provider_override: Any = None,
+) -> None:
+    import inspect
+
+    video_id = payload["video_id"]
+    transfer_id = payload["transfer_id"]
+    username = payload.get("owner_username") or None
+    local_path = Path(payload["local_path"])
+    file_size = int(payload.get("file_size_bytes") or (local_path.stat().st_size if local_path.exists() else 0))
+    entry = await _live_entry(
+        broker,
+        transfer_id,
+        {
+            "video_id": transfer_id,
+            "owner_username": username,
+            "title": f"Drive Upload · {payload.get('title') or video_id}",
+            "source": "GDRIVE_UPLOAD",
+            "status": "DOWNLOADING",
+            "stage": "Starting Google Drive upload...",
+            "total_bytes": file_size,
+        },
+    )
+    tracker = _ProgressTracker()
+    entry.update({"status": "DOWNLOADING", "error": None})
+    try:
+        provider = provider_override or await build_cloud_provider(app_settings, username)
+        if provider is None or not hasattr(provider, "upload_file"):
+            raise RuntimeError("Google Drive is not configured.")
+
+        def _on_progress(sent: int, total: int) -> None:
+            upd = tracker.sample(sent, total, stage="Uploading to Google Drive...")
+            if upd:
+                entry.update(upd)
+
+        def _on_status(stage_text: str) -> None:
+            entry.update(_idle_progress(stage=stage_text))
+
+        kwargs: Dict[str, Any] = {
+            "filename": payload["upload_name"],
+            "folder_id": payload.get("folder_id"),
+            "progress_cb": _on_progress,
+        }
+        if "status_cb" in inspect.signature(provider.upload_file).parameters:
+            kwargs["status_cb"] = _on_status
+        res = await provider.upload_file(local_path, **kwargs)
+        drive_id = str(res.get("id") or "").strip()
+        updates: Dict[str, Any] = {"source": "GDRIVE"}
+        if drive_id:
+            updates["drive_file_id"] = drive_id
+        if payload.get("delete_local") and local_path.is_file():
+            try:
+                local_path.unlink()
+                updates["local_path"] = None
+                updates["status"] = "REMOTE_ONLY"
+            except OSError:
+                pass
+        await repo.update_video(video_id, updates)
+        entry.update(
+            _idle_progress(
+                status="LOCAL_READY",
+                stage="Uploaded to Google Drive",
+                downloaded_bytes=file_size,
+                total_bytes=file_size,
+                percentage=100.0,
+            )
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.error("Drive upload failed for %s: %s", video_id, exc)
+        entry.update(_idle_progress(status="FAILED", stage="Drive upload failed", error=str(exc)))
+        raise
+
+
+# ---------------------------------------------------------------------- URL download
+async def run_download_url_job(
+    repo: Any,
+    app_settings: Any,
+    broker: Any,
+    payload: Dict[str, Any],
+) -> None:
+    video_id = payload["video_id"]
+    url = payload["url"]
+    dest_path = Path(payload["dest_path"])
+    entry = await _live_entry(
+        broker,
+        video_id,
+        {
+            "video_id": video_id,
+            "owner_username": payload.get("owner_username"),
+            "title": payload.get("title") or video_id,
+            "source": "URL",
+            "status": "DOWNLOADING",
+            "stage": "Connecting to URL",
+        },
+    )
+    part_path = dest_path.parent / f"{video_id}.{uuid.uuid4().hex}.part"
+    entry.update({"status": "DOWNLOADING", "error": None})
+    try:
+        current_url = url
+        async with httpx.AsyncClient(
+            timeout=httpx.Timeout(30.0, read=120.0), follow_redirects=False
+        ) as client:
+            for _hop in range(5):
+                await asyncio.to_thread(validate_external_url, current_url)
+                req = client.build_request("GET", current_url)
+                resp = await client.send(req, stream=True)
+                if resp.status_code in (301, 302, 303, 307, 308) and resp.headers.get("location"):
+                    next_url = urljoin(current_url, resp.headers["location"])
+                    await resp.aclose()
+                    current_url = next_url
+                    continue
+                try:
+                    if resp.status_code not in (200, 206):
+                        raise RuntimeError(f"Upstream returned HTTP {resp.status_code}")
+                    total_bytes = int(resp.headers.get("content-length") or 0)
+                    downloaded = 0
+                    tracker = _ProgressTracker()
+                    entry.update({"stage": "Downloading from URL", "total_bytes": total_bytes})
+
+                    def _open_part():
+                        part_path.parent.mkdir(parents=True, exist_ok=True)
+                        return open(part_path, "wb")
+
+                    fh = await asyncio.to_thread(_open_part)
+                    try:
+                        async for chunk in resp.aiter_bytes(chunk_size=1024 * 1024):
+                            await asyncio.to_thread(fh.write, chunk)
+                            downloaded += len(chunk)
+                            upd = tracker.sample(downloaded, total_bytes)
+                            if upd:
+                                entry.update(upd)
+                    finally:
+                        await asyncio.to_thread(fh.close)
+                finally:
+                    await resp.aclose()
+                break
+            else:
+                raise RuntimeError("Too many redirects while fetching external URL.")
+
+        await asyncio.to_thread(os.replace, str(part_path), str(dest_path))
+        final_size = dest_path.stat().st_size
+        await repo.update_video(
+            video_id,
+            {"status": "PROCESSING", "local_path": str(dest_path), "file_size_bytes": final_size},
+        )
+        entry.update(
+            {
+                "status": "PROCESSING",
+                "stage": "Probing streams & generating media assets",
+                "downloaded_bytes": final_size,
+                "total_bytes": final_size,
+                "percentage": 10.0,
+                **_idle_progress(),
+            }
+        )
+        try:
+            from backend.routes.media import _extract_and_save_metadata
+        except ImportError:  # pragma: no cover
+            from routes.media import _extract_and_save_metadata  # type: ignore
+        await _extract_and_save_metadata(repo, app_settings, video_id, dest_path, transfer_entry=entry)
+        await repo.update_video(video_id, {"status": "LOCAL_READY"})
+        entry.update({"status": "LOCAL_READY", "stage": "Ready to stream", "percentage": 100.0})
+    except Exception as exc:  # noqa: BLE001
+        logger.error("External URL download failed for %s: %s", video_id, exc)
+        try:
+            if part_path.exists():
+                part_path.unlink()
+        except OSError:
+            pass
+        await repo.update_video(video_id, {"status": "FAILED"})
+        entry.update(_idle_progress(status="FAILED", stage="Download failed", error=str(exc)))
+        raise
+
+
+JOB_RUNNERS = {
+    "extract_metadata": run_extract_metadata_job,
+    "download_drive": run_download_drive_job,
+    "upload_drive": run_upload_drive_job,
+    "download_url": run_download_url_job,
+}

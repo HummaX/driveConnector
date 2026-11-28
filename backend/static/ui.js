@@ -47,6 +47,8 @@ const state = {
   authRequired: false,
   booted: false,
   transfersTimer: null,
+  transfersStream: null,
+  transfersStreamFailed: false,
   progressTimer: null,
   hudTimer: null,
   upNextTimer: null,
@@ -1991,7 +1993,7 @@ async function pauseTransferById(videoId) {
 async function resumeTransferById(videoId) {
   try {
     await window.dcApi.resumeTransfer(videoId);
-    if (!state.transfersTimer) state.transfersTimer = setInterval(pollTransfers, 1500);
+    startTransfersLive();
     await pollTransfers();
   } catch (err) {
     showToast(err.message || 'Failed to resume transfer', 'error');
@@ -2021,7 +2023,7 @@ async function retryTransferById(videoId) {
       poster_url: entry.poster_url || undefined,
       sources: Array.isArray(entry.sources) ? entry.sources : [],
     });
-    if (!state.transfersTimer) state.transfersTimer = setInterval(pollTransfers, 1500);
+    startTransfersLive();
     await pollTransfers();
     loadLibrary();
   } catch (err) {
@@ -2173,34 +2175,74 @@ function renderTransfersCombined() {
   renderFocusedTorrentModal();
 }
 
+function applyServerTransfers(serverList) {
+  let newlyReadyTitle = null;
+  serverList.forEach((t) => {
+    if (t.status === 'DOWNLOADING' || t.status === 'PROCESSING' || t.status === 'PAUSED') {
+      _activeTransferIds.add(t.video_id);
+    } else if (t.status === 'LOCAL_READY' && _activeTransferIds.has(t.video_id)) {
+      _activeTransferIds.delete(t.video_id);
+      newlyReadyTitle = t.title || 'Media';
+    }
+  });
+  lastServerTransfers = serverList;
+  renderTransfersCombined();
+  if (newlyReadyTitle) {
+    showToast(`Ready to play: "${newlyReadyTitle}"`, 'success');
+    loadLibrary();
+  }
+  const activeCount = [...state.localTransfers, ...lastServerTransfers].filter(
+    (t) => t.status === 'DOWNLOADING' || t.status === 'PROCESSING' || t.status === 'PAUSED'
+  ).length;
+  if (activeCount === 0 && state.transfersTimer) {
+    clearInterval(state.transfersTimer);
+    state.transfersTimer = null;
+    loadLibrary();
+  }
+}
+
 async function pollTransfers() {
   try {
     const data = await window.dcApi.getActiveTransfers();
-    const serverList = data.transfers || [];
-    let newlyReadyTitle = null;
-    serverList.forEach((t) => {
-      if (t.status === 'DOWNLOADING' || t.status === 'PROCESSING' || t.status === 'PAUSED') {
-        _activeTransferIds.add(t.video_id);
-      } else if (t.status === 'LOCAL_READY' && _activeTransferIds.has(t.video_id)) {
-        _activeTransferIds.delete(t.video_id);
-        newlyReadyTitle = t.title || 'Media';
-      }
-    });
-    lastServerTransfers = serverList;
-    renderTransfersCombined();
-    if (newlyReadyTitle) {
-      showToast(`Ready to play: "${newlyReadyTitle}"`, 'success');
-      loadLibrary();
-    }
-    const activeCount = [...state.localTransfers, ...lastServerTransfers].filter(
-      (t) => t.status === 'DOWNLOADING' || t.status === 'PROCESSING' || t.status === 'PAUSED'
-    ).length;
-    if (activeCount === 0 && state.transfersTimer) {
-      clearInterval(state.transfersTimer);
-      state.transfersTimer = null;
-      loadLibrary();
-    }
+    applyServerTransfers(data.transfers || []);
   } catch (_) {}
+}
+
+// Live transfer updates over Server-Sent Events (falls back to polling if unavailable)
+function startTransfersLive() {
+  if (state.transfersStream) return;
+  if (typeof EventSource !== 'function' || state.transfersStreamFailed) {
+    if (!state.transfersTimer) state.transfersTimer = setInterval(pollTransfers, 1500);
+    return;
+  }
+  const tokenQs = window.dcApi.token ? '?token=' + encodeURIComponent(window.dcApi.token) : '';
+  const es = new EventSource('/api/media/transfers/stream' + tokenQs);
+  state.transfersStream = es;
+  const handle = (ev) => {
+    try {
+      applyServerTransfers(JSON.parse(ev.data).transfers || []);
+    } catch (_) {}
+  };
+  es.addEventListener('snapshot', handle);
+  es.addEventListener('transfers', handle);
+  es.onerror = () => {
+    es.close();
+    state.transfersStream = null;
+    state.transfersStreamFailed = true;
+    if (!state.transfersTimer) state.transfersTimer = setInterval(pollTransfers, 1500);
+  };
+}
+
+function stopTransfersLive() {
+  if (state.transfersStream) {
+    state.transfersStream.close();
+    state.transfersStream = null;
+  }
+  if (state.transfersTimer) {
+    clearInterval(state.transfersTimer);
+    state.transfersTimer = null;
+  }
+  state.transfersStreamFailed = false;
 }
 
 function openTransfersDrawer() {
@@ -2210,7 +2252,7 @@ function openTransfersDrawer() {
   document.getElementById('transfers-drawer').classList.remove('hidden');
   refreshIcons();
   pollTransfers();
-  if (!state.transfersTimer) state.transfersTimer = setInterval(pollTransfers, 1500);
+  startTransfersLive();
 }
 
 function openPlaylistModal(videoIds = []) {
@@ -2398,7 +2440,7 @@ async function launchTorrentDownloadWithAnimation({
       renderTransfersCombined();
       refreshIcons();
       pollTransfers();
-      if (!state.transfersTimer) state.transfersTimer = setInterval(pollTransfers, 1500);
+      startTransfersLive();
       loadLibrary();
     }, reducedMotion ? 50 : 220);
   } catch (err) {
@@ -2785,6 +2827,7 @@ function startAuthenticatedAppBoot() {
   loadExploreCatalog();
   loadSpotlightCatalog();
   pollTransfers();
+  startTransfersLive();
 }
 
 // ==================== Google Drive Modal ====================
@@ -2981,6 +3024,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   });
 
   document.getElementById('logout-btn')?.addEventListener('click', async () => {
+    stopTransfersLive();
     await window.dcApi.logout();
     state.currentUser = null;
     state.items = [];

@@ -32,6 +32,7 @@ from backend.hls_manager import HLSSessionManager
 from backend.metadata import resolve_metadata_asset
 from backend.providers.base import StorageProvider
 from backend.providers.local import LocalFileSystemProvider
+from backend.redis_queue import TransferJobBroker
 from backend.routes.auth import router as auth_router
 from backend.routes.client_sessions import router as client_sessions_router
 from backend.routes.health import router as health_router
@@ -80,6 +81,10 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         auto_sync_task = None
+        try:
+            await app.state.transfer_broker.connect()
+        except Exception as e:
+            logger.info(f"Transfer broker notice: {e}")
         if not testing and db is None:
             try:
                 await init_db()
@@ -190,6 +195,10 @@ def create_app(
                 await close_db()
             except Exception:
                 pass
+        try:
+            await app.state.transfer_broker.close()
+        except Exception:
+            pass
 
     app = FastAPI(
         title="driveConnector Media Server",
@@ -204,6 +213,11 @@ def create_app(
     app.state.storage_provider = provider
     app.state.cloud_provider = None
     app.state.transfers = {}
+    app.state.transfer_broker = TransferJobBroker(
+        redis_url="" if testing else getattr(app_settings, "REDIS_URL", ""),
+        transfers_mirror=app.state.transfers,
+        local_concurrency=getattr(app_settings, "REDIS_WORKER_CONCURRENCY", 4),
+    )
     app.state.hls_manager = HLSSessionManager(
         app_settings.hls_ram_dir,
         idle_timeout_seconds=getattr(app_settings, "HLS_SESSION_IDLE_SECONDS", 120),
@@ -259,11 +273,23 @@ def create_app(
 
     # Mount static assets and root index
     static_dir = Path(__file__).resolve().parent / "static"
+
+    # Prefer the compiled Vite + React + TypeScript SPA when it has been built
+    spa_candidates = [
+        Path("/app/frontend_dist"),
+        Path(__file__).resolve().parents[1] / "frontend" / "dist",
+    ]
+    spa_dir = next((p for p in spa_candidates if (p / "index.html").is_file()), None)
+    if spa_dir is not None and (spa_dir / "assets").is_dir():
+        app.mount("/assets", StaticFiles(directory=str(spa_dir / "assets")), name="spa-assets")
+
     if static_dir.exists():
         app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
 
         @app.get("/", include_in_schema=False)
         async def serve_index():
+            if spa_dir is not None:
+                return FileResponse(spa_dir / "index.html", media_type="text/html")
             index_path = static_dir / "index.html"
             if index_path.is_file():
                 return FileResponse(index_path, media_type="text/html")

@@ -44,10 +44,28 @@ services:
     networks:
       - media_net
 
+  redis:
+    image: redis:7-alpine
+    container_name: media_redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      # Localhost only; the queue is never exposed publicly
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - ${STORAGE_DIR:-/mnt/storage}/redis:/data
+    networks:
+      - media_net
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
   backend:
     build: &backend_build
-      context: ./backend
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: backend/Dockerfile
     container_name: media_backend
     restart: unless-stopped
     init: true
@@ -59,6 +77,8 @@ services:
     environment: &backend_environment
       - MONGODB_URL=mongodb://${MONGO_INITDB_ROOT_USERNAME:?Configure the existing database username}:${MONGO_INITDB_ROOT_PASSWORD:?Configure the existing database password}@mongodb:27017/${MONGO_INITDB_DATABASE:-media_db}?authSource=admin
       - DATABASE_NAME=${MONGO_INITDB_DATABASE:-media_db}
+      - REDIS_URL=${REDIS_URL:-redis://redis:6379/0}
+      - REDIS_WORKER_CONCURRENCY=${REDIS_WORKER_CONCURRENCY:-4}
       - ENABLE_EXTERNAL_URLS=${ENABLE_EXTERNAL_URLS:-false}
       - PYTHONDONTWRITEBYTECODE=1
       - MEDIA_WORKER_CONCURRENCY=${MEDIA_WORKER_CONCURRENCY:-4}
@@ -102,6 +122,29 @@ services:
       - ./frontend:/frontend:ro
     depends_on:
       mongodb:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - media_net
+
+  redis-worker:
+    build: *backend_build
+    container_name: media_redis_worker
+    restart: unless-stopped
+    init: true
+    cpus: ${WORKER_CPUS:-6}
+    mem_limit: ${WORKER_MEM_LIMIT:-8g}
+    working_dir: /app
+    command: ["python", "-m", "backend.redis_worker"]
+    environment: *backend_environment
+    volumes:
+      - ${STORAGE_DIR:-/mnt/storage}:${STORAGE_DIR:-/mnt/storage}
+      - ./backend:/app/backend:ro
+    depends_on:
+      mongodb:
+        condition: service_healthy
+      redis:
         condition: service_healthy
     networks:
       - media_net

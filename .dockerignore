@@ -1,0 +1,23 @@
+# Build context is the repository root (see docker-compose.yml).
+.git/
+.env
+.env.*
+**/node_modules/
+**/dist/
+**/__pycache__/
+**/*.py[cod]
+.pytest_cache/
+.venv/
+storage/
+storage_test/
+gluetun/
+qbittorrent/
+stremio-cache/
+tests/
+**/credentials.json
+**/credentials*.json
+**/client_secret*.json
+**/service-account*.json
+**/service_account*.json
+**/token.json
+**/token*.json

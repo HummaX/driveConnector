@@ -78,6 +78,10 @@ class Settings(BaseSettings):
     # Ingestion Mock Toggle
     ENABLE_DRIVE_MOCK: bool = False
 
+    # Redis durable job queue & live transfer events (empty URL = in-process fallback)
+    REDIS_URL: str = ""
+    REDIS_WORKER_CONCURRENCY: int = 4
+
     # VPN-Isolated Stremio / qBittorrent, RAM-Backed HLS & Animated WebP Sprites
     QBITTORRENT_URL: str = ""
     QBITTORRENT_DOWNLOAD_DIR: str = "/downloads"

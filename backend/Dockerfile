@@ -1,4 +1,14 @@
-# Non-root OCI-compliant container for driveConnector backend
+# Non-root OCI-compliant multi-stage image for driveConnector (React SPA + FastAPI backend)
+
+# ---- Stage 1: build the Vite + React + TypeScript frontend ----
+FROM node:20-alpine AS frontend-builder
+WORKDIR /frontend
+COPY frontend/package.json frontend/package-lock.json* ./
+RUN npm install --no-audit --no-fund
+COPY frontend/ ./
+RUN npm run build
+
+# ---- Stage 2: Python runtime ----
 FROM python:3.11-slim
 
 # Install system dependencies: FFmpeg, curl, ca-certificates, tini, rclone
@@ -17,11 +27,14 @@ RUN groupadd -g 10001 appuser && \
 WORKDIR /app
 
 # Install dependencies
-COPY requirements.txt ./
+COPY backend/requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 
 # Copy source as backend package so `backend.*` imports resolve cleanly
-COPY . ./backend/
+COPY backend/ ./backend/
+
+# Compiled SPA served by FastAPI at /
+COPY --from=frontend-builder /frontend/dist ./frontend_dist/
 
 # Permissions
 RUN mkdir -p /app/storage/videos /app/storage/metadata /app/storage/config /app/storage/temp && \

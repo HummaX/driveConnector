@@ -141,6 +141,9 @@ async def health_check(request: Request) -> Any:
     except Exception:
         pass
 
+    broker = getattr(request.app.state, "transfer_broker", None)
+    use_redis = bool(getattr(broker, "use_redis", False))
+
     return {
         "status": "healthy",
         "version": "2.1.0",
@@ -149,6 +152,7 @@ async def health_check(request: Request) -> Any:
         "database": db_status,
         "db_backend": db_backend,
         "media_count": media_count,
+        "queue": {"backend": "redis" if use_redis else "memory", "redis_connected": use_redis},
         "storage_path": str(storage_dir),
         "storage": storage_stats,
         "system": system_stats,
