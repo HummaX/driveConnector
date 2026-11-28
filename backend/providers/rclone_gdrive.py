@@ -173,7 +173,7 @@ class RcloneGoogleCredentials(GoogleCredentials):
 class RcloneAuthManager:
     """Manages interactive in-UI `rclone authorize drive` OAuth sessions without a Google Cloud account."""
 
-    SESSION_TTL_SECONDS = 600.0
+    SESSION_TTL_SECONDS = 900.0
 
     def __init__(self, rclone_bin: Optional[str] = None):
         self._rclone_bin = rclone_bin
@@ -202,6 +202,23 @@ class RcloneAuthManager:
     async def cancel_auth(self) -> None:
         async with self._lock:
             await self._terminate_session_unlocked()
+
+    async def get_status(self) -> Dict[str, Any]:
+        async with self._lock:
+            sess = self._session
+            if not sess:
+                return {"active": False, "session_id": None, "auth_url": None, "expires_in_seconds": 0}
+            elapsed = time.monotonic() - float(sess["created_at"])
+            proc = sess.get("proc")
+            if elapsed > self.SESSION_TTL_SECONDS or not proc or proc.returncode is not None:
+                await self._terminate_session_unlocked()
+                return {"active": False, "session_id": None, "auth_url": None, "expires_in_seconds": 0}
+            return {
+                "active": True,
+                "session_id": sess["session_id"],
+                "auth_url": sess.get("auth_url"),
+                "expires_in_seconds": max(0, int(self.SESSION_TTL_SECONDS - elapsed)),
+            }
 
     async def start_auth(self) -> Dict[str, Any]:
         async with self._lock:
@@ -268,6 +285,7 @@ class RcloneAuthManager:
             session_id = uuid.uuid4().hex
             self._session = {
                 "session_id": session_id,
+                "auth_url": google_url,
                 "proc": proc,
                 "port": port,
                 "state": state_val,
@@ -336,26 +354,45 @@ class RcloneAuthManager:
             }
 
             loopback_url = f"http://127.0.0.1:{sess['port']}/"
-            async with httpx.AsyncClient(follow_redirects=False, timeout=20.0) as client:
-                await client.get(loopback_url, params=forward_params)
+            loopback_err: Optional[str] = None
+            try:
+                async with httpx.AsyncClient(follow_redirects=False, timeout=20.0) as client:
+                    await client.get(loopback_url, params=forward_params)
+            except httpx.HTTPError as exc:
+                # rclone may close the loopback HTTP socket immediately after receiving the code
+                loopback_err = str(exc)
+
+            async def _read_remaining() -> None:
+                if proc.stdout is None:
+                    return
+                while True:
+                    raw_line = await proc.stdout.readline()
+                    if not raw_line:
+                        break
+                    sess["output_lines"].append(raw_line.decode("utf-8", errors="replace"))
 
             try:
-                await asyncio.wait_for(proc.wait(), timeout=25.0)
-                if proc.stdout is not None:
-                    async def _read_remaining() -> None:
-                        while True:
-                            raw_line = await proc.stdout.readline()
-                            if not raw_line:
-                                break
-                            sess["output_lines"].append(raw_line.decode("utf-8", errors="replace"))
-
-                    await asyncio.wait_for(_read_remaining(), timeout=5.0)
+                await asyncio.wait_for(asyncio.gather(proc.wait(), _read_remaining()), timeout=25.0)
             except asyncio.TimeoutError:
                 await self._terminate_session_unlocked()
-                raise RuntimeError("Timed out waiting for rclone to exchange the Google authorization code.")
+                hint = f" ({loopback_err})" if loopback_err else ""
+                raise RuntimeError(
+                    f"Timed out waiting for rclone to exchange the Google authorization code{hint}."
+                )
 
             full_output = "".join(sess["output_lines"])
             self._session = None
 
-        tok = extract_rclone_token_json(full_output)
+        try:
+            tok = extract_rclone_token_json(full_output)
+        except ValueError as exc:
+            err_lines = [
+                ln.strip()
+                for ln in full_output.splitlines()
+                if any(k in ln.lower() for k in ("error", "failed", "fatal", "notice"))
+                and "access_token" not in ln
+                and "refresh_token" not in ln
+            ]
+            detail = f" ({err_lines[-1][:200]})" if err_lines else ""
+            raise ValueError(f"{exc}{detail}") from exc
         return {"token_dict": tok, "token_json": json.dumps(tok)}

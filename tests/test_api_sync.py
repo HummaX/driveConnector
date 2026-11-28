@@ -413,6 +413,12 @@ class ApiSyncTests(unittest.TestCase):
                 self.assertTrue(start_data["auth_url"].startswith("https://accounts.google.com/"))
                 sid = start_data["session_id"]
 
+                status_active = self.client.get("/api/sync/rclone/status")
+                self.assertEqual(status_active.status_code, 200)
+                self.assertTrue(status_active.json()["active"])
+                self.assertEqual(status_active.json()["session_id"], sid)
+                self.assertEqual(status_active.json()["auth_url"], start_data["auth_url"])
+
                 # Mismatched state is rejected
                 bad_state = self.client.post(
                     "/api/sync/rclone/finish",
@@ -451,6 +457,10 @@ class ApiSyncTests(unittest.TestCase):
                 self.assertEqual(get_cfg.status_code, 200)
                 self.assertNotIn("rclone-secret-ref-999", get_cfg.text)
                 self.assertTrue(get_cfg.json()["has_rclone_token"])
+
+                status_done = self.client.get("/api/sync/rclone/status")
+                self.assertEqual(status_done.status_code, 200)
+                self.assertFalse(status_done.json()["active"])
 
                 # Cancel endpoint works cleanly
                 cancel_res = self.client.post("/api/sync/rclone/cancel")

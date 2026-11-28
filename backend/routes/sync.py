@@ -218,6 +218,13 @@ async def get_sync_status(request: Request) -> Dict[str, Any]:
     }
 
 
+@router.get("/rclone/status")
+async def get_rclone_google_auth_status(request: Request) -> Dict[str, Any]:
+    """Return whether an in-UI rclone Google Sign-In session is currently active."""
+    mgr = _get_rclone_auth_manager(request)
+    return await mgr.get_status()
+
+
 @router.post("/rclone/start")
 async def start_rclone_google_auth(request: Request) -> Dict[str, Any]:
     """Start an interactive rclone Google Drive sign-in session from the server UI."""

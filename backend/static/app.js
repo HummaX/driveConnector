@@ -226,6 +226,11 @@ class DriveConnectorAPI {
     return this._jsonOrThrow(res, 'Failed to fetch sync status');
   }
 
+  async getRcloneAuthStatus() {
+    const res = await this.request('/api/sync/rclone/status');
+    return this._jsonOrThrow(res, 'Failed to check Google Sign-In status');
+  }
+
   async startRcloneAuth() {
     const res = await this.request('/api/sync/rclone/start', { method: 'POST' });
     return this._jsonOrThrow(res, 'Failed to start Google Sign-In');
