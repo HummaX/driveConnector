@@ -788,115 +788,107 @@
     </div>
   </div>
 
-  <!-- ==================== Multi-Folder Drive Sync Modal ==================== -->
+  <!-- ==================== Google Drive Modal ==================== -->
   <div id="sync-modal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-    <div class="w-full max-w-xl rounded-2xl bg-[#0d121f] border border-white/15 shadow-2xl overflow-hidden max-h-[92vh] flex flex-col">
+    <div class="w-full max-w-md rounded-2xl bg-[#0d121f] border border-white/15 shadow-2xl overflow-hidden max-h-[92vh] flex flex-col">
       <div class="px-5 py-4 border-b border-white/10 flex items-center justify-between">
         <div class="flex items-center gap-2">
           <i data-lucide="cloud" class="w-4 h-4 text-accent"></i>
-          <h2 class="text-sm font-semibold text-white">Google Drive Multi-Folder Sync</h2>
+          <h2 class="text-sm font-semibold text-white">Google Drive</h2>
         </div>
-        <button id="sync-close-btn" type="button" aria-label="Close Drive sync modal" class="p-1.5 rounded-lg hover:bg-white/10 text-slate-400 hover:text-white">
+        <button id="sync-close-btn" type="button" aria-label="Close Google Drive modal" class="p-1.5 rounded-lg hover:bg-white/10 text-slate-400 hover:text-white">
           <i data-lucide="x" class="w-4 h-4"></i>
         </button>
       </div>
 
       <div class="p-5 space-y-4 overflow-y-auto">
-        <div id="sync-current-badge" class="p-3 rounded-xl bg-white/5 border border-white/10 text-xs text-slate-300">Checking current Drive configuration...</div>
+        <!-- Disconnected View -->
+        <div id="sync-disconnected-view" class="space-y-4">
+          <div class="p-4 rounded-2xl bg-white/[0.03] border border-white/10 text-center space-y-2.5">
+            <div class="w-11 h-11 mx-auto rounded-2xl bg-white/10 border border-white/15 flex items-center justify-center text-accent">
+              <i data-lucide="cloud" class="w-5 h-5"></i>
+            </div>
+            <div class="space-y-1">
+              <h3 class="text-sm font-semibold text-white">Connect your Google Drive</h3>
+              <p class="text-xs text-neutral-300 leading-relaxed">
+                Sync, stream, download, and upload videos straight to your Gmail Drive.
+              </p>
+            </div>
+          </div>
 
-        <div class="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1 rounded-xl bg-white/5 border border-white/10">
-          <button id="auth-tab-rclone" type="button" class="py-1.5 rounded-lg text-xs font-semibold bg-white/10 text-accent transition">Google Sign-In</button>
-          <button id="auth-tab-apikey" type="button" class="py-1.5 rounded-lg text-xs font-semibold text-slate-400 hover:text-white transition">API Key</button>
-          <button id="auth-tab-sa" type="button" class="py-1.5 rounded-lg text-xs font-semibold text-slate-400 hover:text-white transition">Service Account</button>
-          <button id="auth-tab-oauth" type="button" class="py-1.5 rounded-lg text-xs font-semibold text-slate-400 hover:text-white transition">Gmail OAuth</button>
-        </div>
-
-        <div id="sync-rclone-group" class="space-y-3 p-3.5 rounded-xl bg-white/[0.03] border border-white/10">
-          <p class="text-[11px] text-neutral-300 leading-relaxed">
-            No Google Cloud account or API keys required. Enables Drive sync, streaming, downloads, and uploads directly from your Gmail.
-          </p>
-          <button id="rclone-start-btn" type="button" class="btn-accent w-full py-2 rounded-xl text-xs font-semibold transition">
-            1. Start Google Sign-In
+          <button id="rclone-start-btn" type="button" class="btn-accent w-full py-2.5 rounded-xl text-xs font-semibold transition">
+            Sign in with Google
           </button>
-          <div id="rclone-step2-box" class="hidden space-y-2.5 pt-1 border-t border-white/10">
-            <a id="rclone-auth-link" href="#" target="_blank" rel="noopener noreferrer" class="btn-accent block w-full py-2 rounded-xl text-xs font-semibold text-center transition">
-              2. Open Google Sign-In
-            </a>
-            <p class="text-[11px] text-neutral-400 leading-relaxed">
-              Sign in with Gmail and click Allow. When the page redirects to <span class="font-mono text-neutral-200">127.0.0.1:53682</span> ("This site can't be reached"), copy the full URL from your address bar and paste it below.
-            </p>
-            <textarea id="rclone-callback-input" rows="2" placeholder="Paste http://127.0.0.1:53682/?state=...&code=... here" class="w-full px-3 py-2 rounded-xl bg-black/40 border border-white/10 text-xs font-mono text-white placeholder-slate-600 focus:outline-none"></textarea>
-            <button id="rclone-finish-btn" type="button" class="w-full py-2 rounded-xl text-xs font-semibold bg-white/10 hover:bg-white/15 text-white border border-white/15 transition">
-              3. Complete Sign-In &amp; Sync
+
+          <div id="rclone-step2-box" class="hidden space-y-3 p-3.5 rounded-2xl bg-white/[0.03] border border-white/10">
+            <div class="space-y-1.5">
+              <p class="text-[11px] font-medium text-neutral-200">1. Choose your Gmail and click Allow:</p>
+              <a id="rclone-auth-link" href="#" target="_blank" rel="noopener noreferrer" class="btn-accent block w-full py-2 rounded-xl text-xs font-semibold text-center transition">
+                Open Google Sign-In
+              </a>
+            </div>
+            <div class="space-y-1.5 pt-2 border-t border-white/10">
+              <p class="text-[11px] text-neutral-300 leading-relaxed">
+                2. Copy the link from the <span class="font-mono text-white">127.0.0.1</span> page address bar and paste it below:
+              </p>
+              <textarea id="rclone-callback-input" rows="2" placeholder="Paste http://127.0.0.1:53682/?state=...&code=..." class="w-full px-3 py-2 rounded-xl bg-black/40 border border-white/10 text-xs font-mono text-white placeholder-slate-600 focus:outline-none"></textarea>
+            </div>
+            <button id="rclone-finish-btn" type="button" class="btn-accent w-full py-2.5 rounded-xl text-xs font-semibold transition">
+              Connect &amp; Sync Drive
             </button>
           </div>
         </div>
 
-        <div id="sync-apikey-group" class="hidden space-y-1.5">
-          <label for="sync-api-key" class="block text-xs font-medium text-slate-300">Google Drive API Key</label>
-          <input id="sync-api-key" type="password" placeholder="AIzaSy..." class="w-full px-3 py-2 rounded-xl bg-black/40 border border-white/10 text-xs text-white placeholder-slate-600 focus:outline-none" />
-        </div>
-
-        <div id="sync-sa-group" class="hidden space-y-1.5">
-          <div class="flex items-center justify-between">
-            <label for="sync-sa-json" class="block text-xs font-medium text-slate-300">Service Account JSON</label>
-            <label class="text-[11px] text-accent cursor-pointer">
-              <span>Upload .json</span>
-              <input id="sync-sa-file" type="file" accept=".json,application/json" class="hidden" />
-            </label>
-          </div>
-          <textarea id="sync-sa-json" rows="3" placeholder='{"type": "service_account", ...}' class="w-full px-3 py-2 rounded-xl bg-black/40 border border-white/10 text-xs font-mono text-white placeholder-slate-600 focus:outline-none"></textarea>
-        </div>
-
-        <div id="sync-oauth-group" class="hidden space-y-1.5">
-          <div class="flex items-center justify-between">
-            <label for="sync-oauth-json" class="block text-xs font-medium text-slate-300">Personal Gmail OAuth Token JSON (Upload + Download)</label>
-            <label class="text-[11px] text-accent cursor-pointer">
-              <span>Upload .json</span>
-              <input id="sync-oauth-file" type="file" accept=".json,application/json" class="hidden" />
-            </label>
-          </div>
-          <textarea id="sync-oauth-json" rows="3" placeholder='{"token": "...", "refresh_token": "...", "client_id": "...", "client_secret": "..."}' class="w-full px-3 py-2 rounded-xl bg-black/40 border border-white/10 text-xs font-mono text-white placeholder-slate-600 focus:outline-none"></textarea>
-          <p class="text-[11px] text-neutral-400">Run <span class="font-mono text-neutral-200">python scripts/gdrive_oauth_login.py client_secret.json</span> once on your PC to generate the token for personal Gmail uploads.</p>
-        </div>
-
-        <div class="space-y-1.5">
-          <label for="sync-folder-id" class="block text-xs font-medium text-slate-300">Primary Folder Link or ID</label>
-          <input id="sync-folder-id" type="text" placeholder="https://drive.google.com/drive/folders/..." class="w-full px-3 py-2 rounded-xl bg-black/40 border border-white/10 text-xs text-white placeholder-slate-600 focus:outline-none" />
-        </div>
-
-        <!-- Multi-Folder Sources + Auto-Sync Schedule -->
-        <div class="pt-2 border-t border-white/10 space-y-2.5">
-          <div class="flex items-center justify-between">
-            <span class="text-xs font-semibold text-slate-200">Saved Drive Folders</span>
-            <div class="flex items-center gap-2 text-xs">
-              <span class="text-slate-400">Auto-Sync:</span>
-              <select id="sync-schedule-select" class="px-2 py-1 rounded-lg bg-black/40 border border-white/10 text-xs text-slate-200">
-                <option value="0" class="bg-slate-900">Manual</option>
-                <option value="15" class="bg-slate-900">Every 15m</option>
-                <option value="30" class="bg-slate-900">Every 30m</option>
-                <option value="60" class="bg-slate-900">Hourly</option>
-                <option value="360" class="bg-slate-900">Every 6h</option>
-              </select>
+        <!-- Connected View -->
+        <div id="sync-connected-view" class="hidden space-y-4">
+          <div class="p-4 rounded-2xl bg-white/[0.04] border border-white/15 flex items-start gap-3">
+            <div class="w-9 h-9 rounded-xl bg-white/10 border border-white/15 flex items-center justify-center text-white shrink-0">
+              <i data-lucide="check-circle-2" class="w-4 h-4"></i>
+            </div>
+            <div class="min-w-0 space-y-0.5">
+              <h3 class="text-sm font-semibold text-white">Google Drive Connected</h3>
+              <p id="sync-current-badge" class="text-xs text-neutral-300 leading-relaxed">Entire My Drive · Ready to sync, download &amp; upload</p>
             </div>
           </div>
-          <div id="sync-folders-list" class="space-y-1.5 max-h-28 overflow-y-auto"></div>
-          <div class="flex gap-2">
-            <input id="sync-add-folder-name" type="text" placeholder="Label (e.g. Movies)" class="w-1/3 px-2.5 py-1.5 rounded-lg bg-black/40 border border-white/10 text-xs text-white" />
-            <input id="sync-add-folder-id" type="text" placeholder="Folder URL or ID" class="flex-1 px-2.5 py-1.5 rounded-lg bg-black/40 border border-white/10 text-xs text-white" />
-            <button id="sync-add-folder-btn" type="button" class="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-xs font-semibold text-white">Add</button>
+
+          <button id="sync-trigger-btn" type="button" class="btn-accent w-full py-2.5 rounded-xl text-xs font-semibold transition">
+            Sync Videos Now
+          </button>
+
+          <div class="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-white/[0.03] border border-white/10 text-xs">
+            <span class="font-medium text-neutral-200">Auto-Sync</span>
+            <select id="sync-schedule-select" aria-label="Auto-Sync schedule" class="px-2.5 py-1 rounded-lg bg-black/40 border border-white/10 text-xs text-slate-200 focus:outline-none">
+              <option value="0" class="bg-slate-900">Off</option>
+              <option value="15" class="bg-slate-900">Every 15m</option>
+              <option value="30" class="bg-slate-900">Every 30m</option>
+              <option value="60" class="bg-slate-900">Hourly</option>
+              <option value="360" class="bg-slate-900">Every 6h</option>
+            </select>
+          </div>
+
+          <div class="grid grid-cols-2 gap-2">
+            <button id="sync-reconnect-btn" type="button" class="py-2 rounded-xl text-xs font-medium bg-white/5 hover:bg-white/10 text-neutral-200 border border-white/10 transition">
+              Switch Account
+            </button>
+            <button id="sync-disconnect-btn" type="button" class="py-2 rounded-xl text-xs font-medium bg-white/5 hover:bg-white/10 text-neutral-200 border border-white/10 transition">
+              Disconnect
+            </button>
           </div>
         </div>
+
+        <!-- Optional Folder Settings -->
+        <details id="sync-folder-details" class="rounded-xl bg-white/[0.02] border border-white/10 px-3.5 py-2.5">
+          <summary class="text-xs font-medium text-neutral-300 cursor-pointer select-none">Folder Settings (Optional)</summary>
+          <div class="pt-3 space-y-2">
+            <label for="sync-folder-id" class="block text-[11px] text-neutral-400">Limit to a specific Google Drive folder</label>
+            <div class="flex gap-2">
+              <input id="sync-folder-id" type="text" placeholder="Leave blank for entire My Drive" class="flex-1 px-3 py-1.5 rounded-xl bg-black/40 border border-white/10 text-xs text-white placeholder-slate-600 focus:outline-none" />
+              <button id="sync-save-btn" type="button" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-white/10 hover:bg-white/15 text-white border border-white/10 transition">Save</button>
+            </div>
+          </div>
+        </details>
 
         <div id="sync-feedback" class="hidden p-3 rounded-xl text-xs"></div>
-
-        <div class="flex flex-wrap items-center justify-between gap-2 pt-2">
-          <button id="sync-test-btn" type="button" class="px-3.5 py-2 rounded-xl text-xs font-medium bg-white/5 hover:bg-white/10 text-slate-200 border border-white/10 transition">Test Connection</button>
-          <div class="flex items-center gap-2">
-            <button id="sync-save-btn" type="button" class="px-3.5 py-2 rounded-xl text-xs font-medium bg-white/10 hover:bg-white/15 text-white border border-white/10 transition">Save</button>
-            <button id="sync-trigger-btn" type="button" class="btn-accent px-4 py-2 rounded-xl text-xs font-semibold transition">Save &amp; Sync Library</button>
-          </div>
-        </div>
       </div>
     </div>
   </div>
