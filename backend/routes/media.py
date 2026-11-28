@@ -2,6 +2,7 @@
 
 import asyncio
 from datetime import datetime
+import inspect
 import logging
 import math
 import os
@@ -988,13 +989,23 @@ async def upload_local_video_to_drive(
                 last_t = now
                 last_b = sent
 
+        def _on_status(stage_text: str) -> None:
+            transfers[transfer_key].update({
+                "stage": stage_text,
+                "speed_bytes_sec": 0,
+                "speed_mbs": 0.0,
+                "updated_at": datetime.utcnow().isoformat(),
+            })
+
         try:
-            res = await provider.upload_file(
-                local_path,
-                filename=upload_name,
-                folder_id=target_folder,
-                progress_cb=_on_progress,
-            )
+            upload_kwargs: Dict[str, Any] = {
+                "filename": upload_name,
+                "folder_id": target_folder,
+                "progress_cb": _on_progress,
+            }
+            if "status_cb" in inspect.signature(provider.upload_file).parameters:
+                upload_kwargs["status_cb"] = _on_status
+            res = await provider.upload_file(local_path, **upload_kwargs)
             drive_id = str(res.get("id") or "").strip()
             updates: Dict[str, Any] = {"source": "GDRIVE"}
             if drive_id:

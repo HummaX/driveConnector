@@ -203,7 +203,91 @@ class ApiSyncTests(unittest.TestCase):
             prov2._token_expiry = 9999999999.0
             with self.assertRaises(RuntimeError) as ctx:
                 asyncio.run(prov2.upload_file(vid_path))
-            self.assertIn("Gmail OAuth", str(ctx.exception))
+            self.assertIn("Google Sign-In", str(ctx.exception))
+
+    def test_gdrive_provider_retries_on_403_queries_rate_limit(self):
+        import asyncio
+        import inspect
+        from pathlib import Path
+        import tempfile
+        from backend.providers.gdrive import GoogleDriveProvider
+
+        self.assertEqual(
+            inspect.signature(GoogleDriveProvider.upload_file).parameters["chunk_size"].default,
+            64 * 1024 * 1024,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            vid_path = Path(tmp) / "rate_test.mp4"
+            vid_path.write_bytes(b"Z" * 120)
+
+            class _FakeResp:
+                def __init__(self, status_code, headers=None, text="", data=None):
+                    self.status_code = status_code
+                    self.headers = headers or {}
+                    self.text = text
+                    self._data = data or {}
+
+                def json(self):
+                    return self._data
+
+            rate_err_json = (
+                '{"error":{"code":403,"message":"Quota exceeded for quota metric \'Queries\' '
+                'and limit \'Previous quota: Requests per minute\' of service \'drive.googleapis.com\'."}}'
+            )
+
+            class _FlakyRateClient:
+                is_closed = False
+
+                def __init__(self):
+                    self.put_attempts = 0
+
+                async def post(self, url, headers=None, json=None):
+                    return _FakeResp(200, headers={"Location": "https://upload.example.test/s2"})
+
+                async def put(self, url, headers=None, content=b""):
+                    self.put_attempts += 1
+                    if self.put_attempts <= 2:
+                        return _FakeResp(403, text=rate_err_json)
+                    return _FakeResp(200, text='{"id":"drv-retry-ok"}', data={"id": "drv-retry-ok"})
+
+            stages = []
+            client = _FlakyRateClient()
+            prov = GoogleDriveProvider(oauth_token='{"refresh_token":"r1"}', httpx_client=client)
+            prov._access_token = "tok"
+            prov._token_expiry = 9999999999.0
+
+            res = asyncio.run(
+                prov.upload_file(
+                    vid_path,
+                    chunk_size=120,
+                    retry_base_delay=0.001,
+                    status_cb=lambda s: stages.append(s),
+                )
+            )
+            self.assertEqual(res["id"], "drv-retry-ok")
+            self.assertEqual(client.put_attempts, 3)
+            self.assertTrue(any("rate limit" in s.lower() for s in stages))
+
+            class _AlwaysRateLimitedClient:
+                is_closed = False
+
+                async def post(self, url, headers=None, json=None):
+                    return _FakeResp(200, headers={"Location": "https://upload.example.test/s3"})
+
+                async def put(self, url, headers=None, content=b""):
+                    return _FakeResp(403, text=rate_err_json)
+
+            prov_fail = GoogleDriveProvider(
+                oauth_token='{"refresh_token":"r1"}',
+                httpx_client=_AlwaysRateLimitedClient(),
+            )
+            prov_fail._access_token = "tok"
+            prov_fail._token_expiry = 9999999999.0
+            with self.assertRaises(RuntimeError) as ctx:
+                asyncio.run(prov_fail.upload_file(vid_path, chunk_size=120, max_retries=2, retry_base_delay=0.001))
+            self.assertIn("Quota exceeded for quota metric 'Queries'", str(ctx.exception))
+            self.assertNotIn('"error":', str(ctx.exception))
 
     def test_upload_local_video_to_drive_endpoint(self):
         import asyncio

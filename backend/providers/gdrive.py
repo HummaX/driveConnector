@@ -6,6 +6,8 @@ import json
 import logging
 import mimetypes
 from pathlib import Path
+import random
+import re
 import time
 from typing import Any, AsyncIterator, Callable, Dict, Optional, Union
 
@@ -22,6 +24,56 @@ logger = logging.getLogger(__name__)
 
 DRIVE_SCOPES = ["https://www.googleapis.com/auth/drive"]
 DRIVE_READONLY_SCOPES = ["https://www.googleapis.com/auth/drive.readonly"]
+
+_RETRYABLE_403_MARKERS = (
+    "rateLimitExceeded",
+    "userRateLimitExceeded",
+    "quotaExceeded",
+    "Quota exceeded",
+    "Queries",
+    "backendError",
+    "sharingRateLimitExceeded",
+)
+
+
+def _is_retryable_drive_error(status_code: int, body_text: str) -> bool:
+    """Return True for transient Google Drive 403 rate-limit, 429, or 5xx responses."""
+    if status_code in (429, 500, 502, 503, 504):
+        return True
+    if status_code == 403 and "storageQuotaExceeded" not in (body_text or ""):
+        return any(marker in (body_text or "") for marker in _RETRYABLE_403_MARKERS)
+    return False
+
+
+def _extract_drive_error_message(body_text: str) -> str:
+    """Extract a concise human-readable message from a Google Drive JSON error body."""
+    raw = (body_text or "").strip()
+    if not raw:
+        return "Unknown Google Drive error"
+    try:
+        parsed = json.loads(raw)
+        if isinstance(parsed, dict):
+            msg = (parsed.get("error") or {}).get("message")
+            if msg:
+                return str(msg).strip()
+    except Exception:
+        pass
+    return raw[:300]
+
+
+def _compute_backoff_delay(
+    attempt: int, base_delay: float, retry_after_header: Optional[str] = None
+) -> float:
+    """Compute bounded exponential backoff with jitter (respecting Retry-After when numeric)."""
+    if retry_after_header:
+        try:
+            ra = float(str(retry_after_header).strip())
+            if ra > 0:
+                return min(60.0, max(base_delay, ra))
+        except ValueError:
+            pass
+    exp = min(60.0, float(base_delay) * (2 ** attempt))
+    return exp * (0.85 + 0.3 * random.random())
 
 
 class GoogleDriveProvider:
@@ -56,7 +108,7 @@ class GoogleDriveProvider:
     async def _get_client(self) -> httpx.AsyncClient:
         if self._http_client is None or self._http_client.is_closed:
             self._http_client = httpx.AsyncClient(
-                timeout=httpx.Timeout(30.0, read=120.0),
+                timeout=httpx.Timeout(30.0, read=180.0, write=180.0),
                 follow_redirects=True,
                 limits=httpx.Limits(max_connections=100, max_keepalive_connections=20),
             )
@@ -274,9 +326,12 @@ class GoogleDriveProvider:
         folder_id: Optional[str] = None,
         mime_type: Optional[str] = None,
         progress_cb: Optional[Callable[[int, int], None]] = None,
-        chunk_size: int = 8 * 1024 * 1024,
+        chunk_size: int = 64 * 1024 * 1024,
+        status_cb: Optional[Callable[[str], None]] = None,
+        max_retries: int = 8,
+        retry_base_delay: float = 2.0,
     ) -> Dict[str, Any]:
-        """Stream a local file to Google Drive via Resumable Upload API."""
+        """Stream a local file to Google Drive via Resumable Upload API with rate-limit retries."""
         path_obj = Path(src_path).resolve()
         if not path_obj.is_file():
             raise FileNotFoundError(f"Local file not found: {path_obj}")
@@ -284,7 +339,7 @@ class GoogleDriveProvider:
         token = await self._ensure_access_token()
         if not token:
             raise PermissionError(
-                "Uploading to Google Drive requires a Personal Gmail OAuth Token or a Workspace Service Account."
+                "Uploading to Google Drive requires Google Sign-In or Gmail OAuth."
             )
 
         total_size = path_obj.stat().st_size
@@ -297,20 +352,57 @@ class GoogleDriveProvider:
 
         client = await self._get_client()
         init_url = f"{self.DRIVE_UPLOAD_BASE}/files?uploadType=resumable&supportsAllDrives=true"
-        init_headers = {
-            "Authorization": f"Bearer {token}",
-            "Content-Type": "application/json; charset=UTF-8",
-            "X-Upload-Content-Type": resolved_mime,
-            "X-Upload-Content-Length": str(total_size),
-        }
-        init_resp = await client.post(init_url, headers=init_headers, json=meta_body)
-        if init_resp.status_code == 403 and "storageQuotaExceeded" in (init_resp.text or ""):
-            raise RuntimeError(
-                "Google Service Accounts have 0 GB storage on personal Gmail. "
-                "Switch to the 'Gmail OAuth' tab in Drive Sync to upload to your personal Google Drive."
-            )
+
+        init_resp = None
+        refreshed_auth = False
+        for attempt in range(max_retries + 1):
+            init_headers = {
+                "Authorization": f"Bearer {token}",
+                "Content-Type": "application/json; charset=UTF-8",
+                "X-Upload-Content-Type": resolved_mime,
+                "X-Upload-Content-Length": str(total_size),
+            }
+            try:
+                init_resp = await client.post(init_url, headers=init_headers, json=meta_body)
+            except httpx.TransportError as exc:
+                if attempt < max_retries:
+                    delay = _compute_backoff_delay(attempt, retry_base_delay)
+                    if status_cb:
+                        status_cb(f"Network hiccup — retrying in {max(1, int(round(delay)))}s...")
+                    await asyncio.sleep(delay)
+                    continue
+                raise RuntimeError(f"Drive resumable upload init failed: {exc}") from exc
+
+            if init_resp.status_code == 401 and not refreshed_auth:
+                refreshed_auth = True
+                self._access_token = None
+                token = await self._ensure_access_token() or token
+                continue
+
+            if init_resp.status_code == 403 and "storageQuotaExceeded" in (init_resp.text or ""):
+                raise RuntimeError(
+                    "Google Service Accounts have 0 GB storage on personal Gmail. "
+                    "Use Google Sign-In or Gmail OAuth in Drive Sync to upload to your personal Google Drive."
+                )
+
+            if _is_retryable_drive_error(init_resp.status_code, init_resp.text or "") and attempt < max_retries:
+                delay = _compute_backoff_delay(
+                    attempt,
+                    retry_base_delay,
+                    init_resp.headers.get("Retry-After") if hasattr(init_resp, "headers") else None,
+                )
+                if status_cb:
+                    status_cb(f"Google Drive rate limit — retrying in {max(1, int(round(delay)))}s...")
+                await asyncio.sleep(delay)
+                continue
+            break
+
+        assert init_resp is not None
         if init_resp.status_code >= 400:
-            raise RuntimeError(f"Drive resumable upload init failed ({init_resp.status_code}): {init_resp.text[:300]}")
+            raise RuntimeError(
+                f"Drive resumable upload init failed ({init_resp.status_code}): "
+                f"{_extract_drive_error_message(init_resp.text or '')}"
+            )
 
         upload_url = init_resp.headers.get("location") or init_resp.headers.get("Location")
         if not upload_url:
@@ -325,10 +417,13 @@ class GoogleDriveProvider:
             if put_resp.status_code == 403 and "storageQuotaExceeded" in (put_resp.text or ""):
                 raise RuntimeError(
                     "Google Service Accounts have 0 GB storage on personal Gmail. "
-                    "Switch to the 'Gmail OAuth' tab in Drive Sync to upload to your personal Google Drive."
+                    "Use Google Sign-In or Gmail OAuth in Drive Sync to upload to your personal Google Drive."
                 )
             if put_resp.status_code not in (200, 201):
-                raise RuntimeError(f"Drive upload failed ({put_resp.status_code}): {put_resp.text[:300]}")
+                raise RuntimeError(
+                    f"Drive upload failed ({put_resp.status_code}): "
+                    f"{_extract_drive_error_message(put_resp.text or '')}"
+                )
             if progress_cb:
                 progress_cb(0, 0)
             return put_resp.json()
@@ -338,6 +433,7 @@ class GoogleDriveProvider:
         fh = await asyncio.to_thread(open, path_obj, "rb")
         try:
             while offset < total_size:
+                await asyncio.to_thread(fh.seek, offset)
                 chunk = await asyncio.to_thread(fh.read, chunk_size)
                 if not chunk:
                     break
@@ -347,19 +443,74 @@ class GoogleDriveProvider:
                     "Content-Range": f"bytes {offset}-{end_byte}/{total_size}",
                     "Content-Type": resolved_mime,
                 }
-                put_resp = await client.put(upload_url, headers=put_headers, content=chunk)
-                if put_resp.status_code == 403 and "storageQuotaExceeded" in (put_resp.text or ""):
-                    raise RuntimeError(
-                        "Google Service Accounts have 0 GB storage on personal Gmail. "
-                        "Switch to the 'Gmail OAuth' tab in Drive Sync to upload to your personal Google Drive."
-                    )
+
+                put_resp = None
+                had_retry = False
+                for attempt in range(max_retries + 1):
+                    try:
+                        put_resp = await client.put(upload_url, headers=put_headers, content=chunk)
+                    except httpx.TransportError as exc:
+                        if attempt < max_retries:
+                            had_retry = True
+                            delay = _compute_backoff_delay(attempt, retry_base_delay)
+                            if status_cb:
+                                status_cb(
+                                    f"Network hiccup — retrying in {max(1, int(round(delay)))}s ({attempt + 1}/{max_retries})..."
+                                )
+                            await asyncio.sleep(delay)
+                            continue
+                        raise RuntimeError(f"Drive chunk upload failed: {exc}") from exc
+
+                    if put_resp.status_code == 403 and "storageQuotaExceeded" in (put_resp.text or ""):
+                        raise RuntimeError(
+                            "Google Service Accounts have 0 GB storage on personal Gmail. "
+                            "Use Google Sign-In or Gmail OAuth in Drive Sync to upload to your personal Google Drive."
+                        )
+
+                    if _is_retryable_drive_error(put_resp.status_code, put_resp.text or "") and attempt < max_retries:
+                        had_retry = True
+                        delay = _compute_backoff_delay(
+                            attempt,
+                            retry_base_delay,
+                            put_resp.headers.get("Retry-After") if hasattr(put_resp, "headers") else None,
+                        )
+                        if status_cb:
+                            status_cb(
+                                f"Google Drive rate limit — retrying in {max(1, int(round(delay)))}s ({attempt + 1}/{max_retries})..."
+                            )
+                        await asyncio.sleep(delay)
+                        continue
+                    break
+
+                assert put_resp is not None
+                if had_retry and status_cb and put_resp.status_code in (200, 201, 308):
+                    status_cb("Uploading to Google Drive...")
+
                 if put_resp.status_code in (200, 201):
                     final_data = put_resp.json() if put_resp.text else {}
-                elif put_resp.status_code != 308:
-                    raise RuntimeError(f"Drive chunk upload failed ({put_resp.status_code}): {put_resp.text[:300]}")
-                offset += len(chunk)
-                if progress_cb:
-                    progress_cb(offset, total_size)
+                    offset = total_size
+                    if progress_cb:
+                        progress_cb(offset, total_size)
+                    break
+                if put_resp.status_code == 308:
+                    range_hdr = (
+                        put_resp.headers.get("range") or put_resp.headers.get("Range")
+                        if hasattr(put_resp, "headers")
+                        else None
+                    )
+                    m_range = re.search(r"bytes=0-(\d+)", str(range_hdr or ""))
+                    if m_range:
+                        offset = max(offset + 1, int(m_range.group(1)) + 1)
+                    else:
+                        offset += len(chunk)
+                    if progress_cb:
+                        progress_cb(offset, total_size)
+                    continue
+
+                raise RuntimeError(
+                    f"Drive chunk upload failed ({put_resp.status_code}): "
+                    f"{_extract_drive_error_message(put_resp.text or '')}"
+                )
         finally:
             await asyncio.to_thread(fh.close)
 
