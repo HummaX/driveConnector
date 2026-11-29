@@ -1,0 +1,253 @@
+"""Tests for Argon2id, refresh token rotation, signed media URLs, ABR HLS, tenant isolation, and observability."""
+
+import asyncio
+import json
+import logging
+from pathlib import Path
+import tempfile
+import unittest
+
+from fastapi.testclient import TestClient
+
+from backend.app import create_app
+from backend.auth import (
+    create_signed_media_params,
+    hash_password,
+    password_needs_rehash,
+    rate_limiter,
+    verify_password,
+    verify_signed_media_params,
+)
+from backend.config import Settings
+from backend.database import InMemoryMediaRepository, VideoModel
+from backend.hls_manager import (
+    build_hls_ffmpeg_command,
+    detect_hw_video_encoder,
+    is_direct_play_compatible,
+)
+from backend.observability import JsonLogFormatter
+
+
+class SecurityAndObservabilityTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.cfg = Settings(
+            STORAGE_ROOT=self.tmp.name,
+            JWT_SECRET="unit-test-secret-key-at-least-32-chars",
+            DISABLE_AUTH=False,
+        )
+        self.repo = InMemoryMediaRepository()
+        rate_limiter.reset("testclient")
+        rate_limiter.reset("127.0.0.1")
+
+        asyncio.run(
+            self.repo.save_user({
+                "username": "alice",
+                "display_name": "Alice",
+                "password_hash": hash_password("alice_secret_pw"),
+                "role": "user",
+            })
+        )
+        asyncio.run(
+            self.repo.save_user({
+                "username": "bob",
+                "display_name": "Bob",
+                "password_hash": hash_password("bob_secret_pw"),
+                "role": "user",
+            })
+        )
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_argon2id_hashing_and_legacy_bcrypt_upgrade_on_login(self):
+        import bcrypt
+
+        hashed = hash_password("supersecret123")
+        self.assertTrue(hashed.startswith("$argon2id$"), f"Expected Argon2id hash, got {hashed[:15]}")
+        self.assertTrue(verify_password("supersecret123", hashed))
+        self.assertFalse(verify_password("wrong", hashed))
+        self.assertFalse(password_needs_rehash(hashed))
+
+        legacy_bcrypt = bcrypt.hashpw(b"legacy_pw_123", bcrypt.gensalt(rounds=4)).decode("utf-8")
+        self.assertTrue(verify_password("legacy_pw_123", legacy_bcrypt))
+        self.assertTrue(password_needs_rehash(legacy_bcrypt))
+
+        asyncio.run(
+            self.repo.save_user({
+                "username": "legacy",
+                "password_hash": legacy_bcrypt,
+                "role": "user",
+            })
+        )
+        app = create_app(settings=self.cfg, db=self.repo, testing=True)
+        with TestClient(app) as client:
+            resp = client.post(
+                "/api/auth/token",
+                json={"username": "legacy", "password": "legacy_pw_123"},
+            )
+            self.assertEqual(resp.status_code, 200)
+            upgraded_user = asyncio.run(self.repo.get_user_by_username("legacy"))
+            self.assertTrue(upgraded_user["password_hash"].startswith("$argon2id$"))
+
+    def test_rotating_refresh_token_and_replay_protection(self):
+        app = create_app(settings=self.cfg, db=self.repo, testing=True)
+        with TestClient(app) as client:
+            login_resp = client.post(
+                "/api/auth/token",
+                json={"username": "alice", "password": "alice_secret_pw"},
+            )
+            self.assertEqual(login_resp.status_code, 200)
+            old_refresh = client.cookies.get("refresh_token")
+            self.assertTrue(old_refresh)
+
+            # First rotation succeeds and sets a new refresh cookie
+            refresh_resp = client.post("/api/auth/refresh")
+            self.assertEqual(refresh_resp.status_code, 200)
+            self.assertIn("access_token", refresh_resp.json())
+            new_refresh = client.cookies.get("refresh_token")
+            self.assertTrue(new_refresh)
+            self.assertNotEqual(new_refresh, old_refresh)
+
+            # Replaying the old refresh token fails with 401
+            with TestClient(app) as replay_client:
+                replay_resp = replay_client.post(
+                    "/api/auth/refresh",
+                    cookies={"refresh_token": old_refresh},
+                )
+                self.assertEqual(replay_resp.status_code, 401)
+
+    def test_signed_media_urls_and_strict_metadata_tenant_scoping(self):
+        vid_file = self.cfg.videos_dir / "alice-vid-1.mp4"
+        vid_file.write_bytes(b"0123456789ABCDEF" * 64)
+        poster_dir = self.cfg.metadata_dir / "alice-vid-1"
+        poster_dir.mkdir(parents=True, exist_ok=True)
+        (poster_dir / "poster.jpg").write_bytes(b"\xff\xd8\xff\xe0FAKEJPEGDATA")
+
+        asyncio.run(
+            self.repo.create_video(
+                VideoModel(
+                    video_id="alice-vid-1",
+                    title="Alice Private Clip",
+                    source="LOCAL",
+                    local_path=str(vid_file),
+                    poster_url="/metadata/alice-vid-1/poster.jpg",
+                    file_size_bytes=vid_file.stat().st_size,
+                    status="LOCAL_READY",
+                    owner_username="alice",
+                ).model_dump()
+            )
+        )
+
+        # Direct HMAC helper validation
+        sig_params = create_signed_media_params("alice-vid-1", "alice", ttl_seconds=120)
+        self.assertTrue(
+            verify_signed_media_params("alice-vid-1", "alice", sig_params["exp"], sig_params["sig"])
+        )
+        self.assertFalse(
+            verify_signed_media_params("other-vid-9", "alice", sig_params["exp"], sig_params["sig"])
+        )
+        self.assertFalse(
+            verify_signed_media_params("alice-vid-1", "alice", "1000000000", sig_params["sig"])
+        )
+
+        app = create_app(settings=self.cfg, db=self.repo, testing=True)
+        with TestClient(app) as client:
+            alice_tok = client.post(
+                "/api/auth/token",
+                json={"username": "alice", "password": "alice_secret_pw"},
+            ).json()["access_token"]
+            bob_tok = client.post(
+                "/api/auth/token",
+                json={"username": "bob", "password": "bob_secret_pw"},
+            ).json()["access_token"]
+
+            # Bob cannot fetch Alice's poster or issue signed URLs for Alice's video
+            bob_meta = client.get(
+                "/metadata/alice-vid-1/poster.jpg",
+                headers={"Authorization": f"Bearer {bob_tok}"},
+            )
+            self.assertEqual(bob_meta.status_code, 404)
+
+            bob_sign = client.post(
+                "/api/media/alice-vid-1/signed-urls",
+                headers={"Authorization": f"Bearer {bob_tok}"},
+            )
+            self.assertEqual(bob_sign.status_code, 404)
+
+            # Alice issues short-lived signed URLs, then streams WITHOUT any Authorization header or cookies
+            alice_sign = client.post(
+                "/api/media/alice-vid-1/signed-urls",
+                headers={"Authorization": f"Bearer {alice_tok}"},
+            )
+            self.assertEqual(alice_sign.status_code, 200)
+            signed_stream = alice_sign.json()["stream_url"]
+            signed_poster = alice_sign.json()["poster_url"]
+            self.assertNotIn(alice_tok, signed_stream)
+
+            with TestClient(app) as anon_client:
+                s_resp = anon_client.get(signed_stream, headers={"Range": "bytes=0-15"})
+                self.assertEqual(s_resp.status_code, 206)
+                self.assertEqual(s_resp.content, b"0123456789ABCDEF")
+
+                p_resp = anon_client.get(signed_poster)
+                self.assertEqual(p_resp.status_code, 200)
+
+                # Tampering query signature fails with 401
+                tampered = anon_client.get(signed_stream + "tamper")
+                self.assertEqual(tampered.status_code, 401)
+
+    def test_abr_hls_command_and_direct_play_compatibility(self):
+        self.assertTrue(is_direct_play_compatible({"local_path": "movie.mp4", "codec": "h264"}))
+        self.assertFalse(is_direct_play_compatible({"local_path": "movie.mkv", "codec": "h264"}))
+        self.assertFalse(is_direct_play_compatible({"local_path": "movie.mp4", "codec": "hevc"}))
+
+        encoder = detect_hw_video_encoder("nonexistent-ffmpeg")
+        self.assertEqual(encoder, "libx264")
+
+        copy_cmd = build_hls_ffmpeg_command("/tmp/in.mp4", Path("/tmp/hls"), quality="source")
+        self.assertIn("-c:v", copy_cmd)
+        self.assertIn("copy", copy_cmd)
+
+        abr_cmd = build_hls_ffmpeg_command(
+            "/tmp/in.mkv", Path("/tmp/hls"), quality="720p", hw_encoder="libx264"
+        )
+        self.assertIn("scale=-2:720", abr_cmd)
+        self.assertIn("libx264", abr_cmd)
+        self.assertIn("2500k", abr_cmd)
+
+    def test_probes_prometheus_metrics_and_json_logging(self):
+        fmt = JsonLogFormatter()
+        record = logging.LogRecord(
+            name="driveconnector.test",
+            level=logging.INFO,
+            pathname=__file__,
+            lineno=1,
+            msg="hello",
+            args=(),
+            exc_info=None,
+        )
+        record.request_id = "req-123"
+        parsed = json.loads(fmt.format(record))
+        self.assertEqual(parsed["message"], "hello")
+        self.assertEqual(parsed["request_id"], "req-123")
+
+        app = create_app(settings=self.cfg, db=self.repo, testing=True)
+        with TestClient(app) as client:
+            live = client.get("/api/health/live")
+            self.assertEqual(live.status_code, 200)
+            self.assertEqual(live.json()["status"], "alive")
+
+            ready = client.get("/api/health/ready")
+            self.assertEqual(ready.status_code, 200)
+            self.assertEqual(ready.json()["status"], "ready")
+            self.assertTrue(ready.json()["checks"]["database"])
+
+            metrics = client.get("/api/metrics")
+            self.assertEqual(metrics.status_code, 200)
+            self.assertIn("http_requests_total", metrics.text)
+            self.assertIn("drive_rate_limit_events_total", metrics.text)
+
+
+if __name__ == "__main__":
+    unittest.main()

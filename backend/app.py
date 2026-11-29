@@ -10,13 +10,14 @@ import logging
 from pathlib import Path
 import time
 from typing import Any, Optional
+import uuid
 
 from fastapi import Depends, FastAPI, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from backend.auth import get_current_user_flexible
+from backend.auth import get_current_user_flexible, rate_limiter, refresh_token_store
 from backend.config import Settings, settings as global_settings
 from backend.database import (
     AbstractMediaRepository,
@@ -30,6 +31,7 @@ from backend.database import (
 import backend.drive_catalog as drive_catalog
 from backend.hls_manager import HLSSessionManager
 from backend.metadata import resolve_metadata_asset
+from backend.observability import configure_logging, init_sentry_if_configured, metrics_registry
 from backend.providers.base import StorageProvider
 from backend.providers.local import LocalFileSystemProvider
 from backend.redis_queue import TransferJobBroker
@@ -54,6 +56,15 @@ def create_app(
 ) -> FastAPI:
     """Instantiate and configure FastAPI application with modular routers and DI."""
     app_settings = settings or global_settings
+    if not testing:
+        configure_logging(
+            getattr(app_settings, "LOG_LEVEL", "INFO"),
+            getattr(app_settings, "LOG_FORMAT", "text"),
+        )
+        init_sentry_if_configured(
+            getattr(app_settings, "SENTRY_DSN", ""),
+            getattr(app_settings, "ENVIRONMENT", "production"),
+        )
 
     # 1. Initialize and attach persistence repository immediately to state
     if db is not None:
@@ -83,6 +94,9 @@ def create_app(
         auto_sync_task = None
         try:
             await app.state.transfer_broker.connect()
+            if app.state.transfer_broker.use_redis and app.state.transfer_broker.redis is not None:
+                rate_limiter.attach_redis(app.state.transfer_broker.redis)
+                refresh_token_store.attach_redis(app.state.transfer_broker.redis)
         except Exception as e:
             logger.info(f"Transfer broker notice: {e}")
         if not testing and db is None:
@@ -241,12 +255,58 @@ def create_app(
         allow_headers=["*"],
     )
 
-    # Ensure HTML/JS entrypoints always revalidate so UI updates never serve stale cached JS
+    # Security (CSRF for cookie-only mutations), Observability & Static Revalidation Middleware
     @app.middleware("http")
-    async def static_revalidation_headers(request: Request, call_next):
+    async def observability_and_security_middleware(request: Request, call_next):
+        req_id = request.headers.get("X-Request-ID") or uuid.uuid4().hex[:12]
+        start_ts = time.perf_counter()
+
+        # CSRF double-submit verification for browser cookie-only API mutations
+        if (
+            getattr(app_settings, "CSRF_ENFORCE_COOKIE_AUTH", True)
+            and request.method in ("POST", "PUT", "PATCH", "DELETE")
+            and request.url.path.startswith("/api/")
+            and not request.url.path.startswith("/api/auth/")
+            and not request.headers.get("authorization")
+            and "access_token" in request.cookies
+            and "csrf_token" in request.cookies
+        ):
+            cookie_csrf = request.cookies.get("csrf_token", "")
+            header_csrf = request.headers.get("X-CSRF-Token", "")
+            if not cookie_csrf or header_csrf != cookie_csrf:
+                return JSONResponse(
+                    {"detail": "CSRF validation failed"},
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    headers={"X-Request-ID": req_id},
+                )
+
         response = await call_next(request)
+        elapsed = time.perf_counter() - start_ts
+
         if request.url.path in ("/", "/admin") or request.url.path.startswith("/static/"):
             response.headers.setdefault("Cache-Control", "no-cache")
+        response.headers.setdefault("X-Request-ID", req_id)
+
+        try:
+            metrics_registry.record_http_request(
+                request.method, request.url.path, response.status_code, elapsed
+            )
+            metrics_registry.set_gauges(
+                active_transfers=len(getattr(app.state, "transfers", {}) or {}),
+                active_hls=len(getattr(getattr(app.state, "hls_manager", None), "sessions", {}) or {}),
+            )
+            logger.info(
+                "http_request",
+                extra={
+                    "request_id": req_id,
+                    "method": request.method,
+                    "path": request.url.path,
+                    "status_code": response.status_code,
+                    "duration_ms": round(elapsed * 1000.0, 2),
+                },
+            )
+        except Exception:
+            pass
         return response
 
     # Register modular API routers
@@ -258,14 +318,31 @@ def create_app(
     app.include_router(sync_router)
     app.include_router(stremio_router)
 
-    # Serve protected metadata assets (posters, hover previews, VTT, sprites)
+    # Serve protected metadata assets (posters, hover previews, VTT, sprites) with tenant scoping
     @app.api_route(
         "/metadata/{video_id}/{asset_path:path}",
         methods=["GET", "HEAD"],
         include_in_schema=False,
-        dependencies=[Depends(get_current_user_flexible)],
     )
-    async def serve_metadata_asset(video_id: str, asset_path: str, request: Request):
+    async def serve_metadata_asset(
+        video_id: str,
+        asset_path: str,
+        request: Request,
+        current_user: dict = Depends(get_current_user_flexible),
+    ):
+        active_repo = getattr(request.app.state, "repository", None) or get_repository()
+        video = await active_repo.get_by_id(video_id)
+        if video is not None:
+            owner = (video.get("owner_username") or "").strip()
+            is_admin = bool(
+                current_user.get("role") == "admin"
+                or current_user.get("username") == getattr(app_settings, "ADMIN_USERNAME", "admin")
+            )
+            if owner and owner != current_user.get("username"):
+                return JSONResponse({"detail": "Metadata asset not found"}, status_code=404)
+            if not owner and not is_admin:
+                return JSONResponse({"detail": "Metadata asset not found"}, status_code=404)
+
         target = resolve_metadata_asset(video_id, asset_path, storage_dir=app_settings.storage_dir)
         if not target.is_file():
             return JSONResponse({"detail": "Metadata asset not found"}, status_code=404)

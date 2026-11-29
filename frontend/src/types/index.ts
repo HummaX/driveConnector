@@ -34,8 +34,20 @@ export interface VideoItem {
   vtt_url?: string | null;
   audio_tracks?: AudioTrack[];
   subtitle_tracks?: SubtitleTrack[];
+  direct_play_compatible?: boolean;
   created_at?: string;
   updated_at?: string;
+}
+
+export interface SignedMediaUrls {
+  video_id: string;
+  expires_in: number;
+  direct_play_compatible: boolean;
+  stream_url: string;
+  poster_url: string | null;
+  vtt_url: string;
+  audio_urls: Record<string, string>;
+  subtitle_urls: Record<string, string>;
 }
 
 export interface TransferItem {

@@ -5,6 +5,7 @@ import {
   DriveAccountInfo,
   DriveConfig,
   PlaylistItem,
+  SignedMediaUrls,
   TransferItem,
   UserSession,
   VideoItem,
@@ -12,6 +13,13 @@ import {
 
 const TOKEN_KEY = 'dc_access_token';
 const CLIENT_ID_KEY = 'dc_client_id';
+let _refreshInFlight: Promise<boolean> | null = null;
+
+function readCookie(name: string): string | null {
+  if (typeof document === 'undefined') return null;
+  const match = document.cookie.match(new RegExp(`(?:^|; )${name}=([^;]*)`));
+  return match ? decodeURIComponent(match[1]) : null;
+}
 
 export function getAuthToken(): string | null {
   return localStorage.getItem(TOKEN_KEY);
@@ -38,10 +46,42 @@ export function getClientId(): string {
   return cid;
 }
 
-async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+async function trySilentRefresh(): Promise<boolean> {
+  if (_refreshInFlight) return _refreshInFlight;
+  _refreshInFlight = (async () => {
+    try {
+      const resp = await fetch('/api/auth/refresh', {
+        method: 'POST',
+        headers: { Accept: 'application/json', 'X-Client-Id': getClientId() },
+      });
+      if (!resp.ok) return false;
+      const data = await resp.json();
+      if (data && data.access_token) {
+        setAuthToken(data.access_token);
+        return true;
+      }
+      return false;
+    } catch {
+      return false;
+    } finally {
+      _refreshInFlight = null;
+    }
+  })();
+  return _refreshInFlight;
+}
+
+async function request<T>(path: string, options: RequestInit = {}, _retried = false): Promise<T> {
   const headers = new Headers(options.headers || {});
   headers.set('Accept', 'application/json');
   headers.set('X-Client-Id', getClientId());
+
+  const method = (options.method || 'GET').toUpperCase();
+  if (method !== 'GET' && method !== 'HEAD') {
+    const csrf = readCookie('csrf_token');
+    if (csrf && !headers.has('X-CSRF-Token')) {
+      headers.set('X-CSRF-Token', csrf);
+    }
+  }
 
   const token = getAuthToken();
   if (token) {
@@ -56,8 +96,18 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     headers,
   });
 
-  if (response.status === 401) {
-    if (token && !path.includes('/api/auth/token') && !path.includes('/api/auth/register')) {
+  if (
+    response.status === 401 &&
+    !_retried &&
+    !path.includes('/api/auth/token') &&
+    !path.includes('/api/auth/register') &&
+    !path.includes('/api/auth/refresh')
+  ) {
+    const refreshed = await trySilentRefresh();
+    if (refreshed) {
+      return request<T>(path, options, true);
+    }
+    if (token) {
       setAuthToken(null);
       window.dispatchEvent(new CustomEvent('dc-unauthorized'));
     }
@@ -446,7 +496,37 @@ export const api = {
     });
   },
 
-  // -------------------- Asset & Stream URLs --------------------
+  // -------------------- Asset & Signed Stream URLs --------------------
+  async getSignedMediaUrls(videoId: string): Promise<SignedMediaUrls> {
+    return await request<SignedMediaUrls>(`/api/media/${encodeURIComponent(videoId)}/signed-urls`, {
+      method: 'POST',
+    });
+  },
+
+  async startLocalHls(
+    videoId: string,
+    opts: { startSeconds?: number; quality?: string } = {}
+  ): Promise<{
+    session_id: string;
+    playlist_url: string;
+    quality: string;
+    direct_play_compatible: boolean;
+    hw_encoder: string;
+    duration_seconds: number;
+  }> {
+    return await request(`/api/media/${encodeURIComponent(videoId)}/hls/start`, {
+      method: 'POST',
+      body: JSON.stringify({
+        start_seconds: opts.startSeconds || 0,
+        quality: opts.quality || 'source',
+      }),
+    });
+  },
+
+  async stopHlsSession(sessionId: string): Promise<void> {
+    await request(`/api/hls/${encodeURIComponent(sessionId)}/stop`, { method: 'POST' });
+  },
+
   getStreamUrl(videoId: string): string {
     return `/api/media/${encodeURIComponent(videoId)}/stream`;
   },

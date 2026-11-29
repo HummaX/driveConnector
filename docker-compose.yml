@@ -79,6 +79,8 @@ services:
       - DATABASE_NAME=${MONGO_INITDB_DATABASE:-media_db}
       - REDIS_URL=${REDIS_URL:-redis://redis:6379/0}
       - REDIS_WORKER_CONCURRENCY=${REDIS_WORKER_CONCURRENCY:-4}
+      - LOG_FORMAT=${LOG_FORMAT:-json}
+      - SENTRY_DSN=${SENTRY_DSN:-}
       - ENABLE_EXTERNAL_URLS=${ENABLE_EXTERNAL_URLS:-false}
       - PYTHONDONTWRITEBYTECODE=1
       - MEDIA_WORKER_CONCURRENCY=${MEDIA_WORKER_CONCURRENCY:-4}
@@ -262,6 +264,45 @@ services:
       - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
     depends_on:
       - backend
+    networks:
+      - media_net
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: media_caddy
+    profiles: ["caddy"]
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      - DOMAIN=${DOMAIN:-:80}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ${STORAGE_DIR:-/mnt/storage}/caddy/data:/data
+      - ${STORAGE_DIR:-/mnt/storage}/caddy/config:/config
+    depends_on:
+      - backend
+    networks:
+      - media_net
+
+  mongo-backup:
+    image: mongo:7.0
+    container_name: media_mongo_backup
+    profiles: ["backup"]
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "-c", "while true; do /backup_mongo.sh; sleep 86400; done"]
+    environment:
+      - MONGODB_URL=mongodb://${MONGO_INITDB_ROOT_USERNAME:?Configure the existing database username}:${MONGO_INITDB_ROOT_PASSWORD:?Configure the existing database password}@mongodb:27017/${MONGO_INITDB_DATABASE:-media_db}?authSource=admin
+      - STORAGE_DIR=${STORAGE_DIR:-/mnt/storage}
+      - BACKUP_RETENTION_DAYS=${BACKUP_RETENTION_DAYS:-7}
+    volumes:
+      - ./scripts/backup_mongo.sh:/backup_mongo.sh:ro
+      - ${STORAGE_DIR:-/mnt/storage}/backups:/mnt/storage/backups
+    depends_on:
+      mongodb:
+        condition: service_healthy
     networks:
       - media_net
 

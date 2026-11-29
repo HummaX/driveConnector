@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Film, SlidersHorizontal, UploadCloud } from 'lucide-react';
 import { api } from './api/client';
 import {
@@ -33,11 +34,10 @@ export const App: React.FC = () => {
   const [authMessage, setAuthMessage] = useState<string | null>(null);
   const [user, setUser] = useState<UserSession | null>(null);
 
-  // Library State
-  const [allVideos, setAllVideos] = useState<VideoItem[]>([]);
-  const [loadingLibrary, setLoadingLibrary] = useState(true);
+  const queryClient = useQueryClient();
+
+  // Library State & Filters
   const [page, setPage] = useState(1);
-  const [totalPages, setTotalPages] = useState(1);
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<FilterType>('all');
   const [sortBy, setSortBy] = useState<SortType>('newest');
@@ -48,11 +48,104 @@ export const App: React.FC = () => {
   const [currentFolder, setCurrentFolder] = useState('');
 
   // Playlists, Continue Watching, Spotlight
-  const [playlists, setPlaylists] = useState<PlaylistItem[]>([]);
   const [activePlaylistId, setActivePlaylistId] = useState<string | null>(null);
   const [continueWatching, setContinueWatching] = useState<ContinueWatchingItem[]>([]);
   const [catalogMovies, setCatalogMovies] = useState<CatalogItem[]>([]);
   const [externalCatalogTitle, setExternalCatalogTitle] = useState<CatalogItem | null>(null);
+
+  const serverStatusParam = ['REMOTE_ONLY', 'LOCAL_READY', 'DOWNLOADING'].includes(statusFilter)
+    ? statusFilter
+    : undefined;
+  const mediaQueryKey = ['media', user?.username || '', page, serverStatusParam || 'all', searchQuery] as const;
+
+  const { data: mediaData, isLoading: loadingLibrary } = useQuery({
+    queryKey: mediaQueryKey,
+    enabled: Boolean(user),
+    queryFn: () =>
+      api.listMedia({
+        page,
+        limit: 24,
+        status: serverStatusParam,
+        search: searchQuery || undefined,
+      }),
+  });
+
+  const { data: playlists = [] } = useQuery<PlaylistItem[]>({
+    queryKey: ['playlists', user?.username || ''],
+    enabled: Boolean(user),
+    queryFn: () => api.getPlaylists(),
+  });
+
+  const allVideos = mediaData?.items || [];
+  const totalPages = mediaData?.total_pages || 1;
+
+  const loadLibrary = useCallback(async () => {
+    await queryClient.invalidateQueries({ queryKey: ['media'] });
+  }, [queryClient]);
+
+  const loadPlaylists = useCallback(async () => {
+    await queryClient.invalidateQueries({ queryKey: ['playlists'] });
+  }, [queryClient]);
+
+  const flagMutation = useMutation({
+    mutationFn: ({
+      videoId,
+      field,
+      val,
+    }: {
+      videoId: string;
+      field: 'is_favorite' | 'watch_later';
+      val: boolean;
+    }) => api.setMediaFlags(videoId, { [field]: val }),
+    onMutate: async ({ videoId, field, val }) => {
+      await queryClient.cancelQueries({ queryKey: mediaQueryKey });
+      const prev = queryClient.getQueryData<typeof mediaData>(mediaQueryKey);
+      if (prev) {
+        queryClient.setQueryData(mediaQueryKey, {
+          ...prev,
+          items: prev.items.map((v) => (v.video_id === videoId ? { ...v, [field]: val } : v)),
+        });
+      }
+      return { prev };
+    },
+    onError: (err, _vars, ctx) => {
+      if (ctx?.prev) queryClient.setQueryData(mediaQueryKey, ctx.prev);
+      showToast(err instanceof Error ? err.message : 'Failed to update', 'error');
+    },
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: ['media'] });
+    },
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: (videoId: string) => api.deleteMedia(videoId),
+    onMutate: async (videoId) => {
+      await queryClient.cancelQueries({ queryKey: mediaQueryKey });
+      const prev = queryClient.getQueryData<typeof mediaData>(mediaQueryKey);
+      if (prev) {
+        queryClient.setQueryData(mediaQueryKey, {
+          ...prev,
+          items: prev.items.filter((v) => v.video_id !== videoId),
+        });
+      }
+      return { prev };
+    },
+    onError: (err, _vid, ctx) => {
+      if (ctx?.prev) queryClient.setQueryData(mediaQueryKey, ctx.prev);
+      showToast(err instanceof Error ? err.message : 'Delete failed', 'error');
+    },
+    onSuccess: (_res, videoId) => {
+      setSelectedIds((prev) => {
+        const next = new Set(prev);
+        next.delete(videoId);
+        return next;
+      });
+      showToast('Video removed', 'success');
+    },
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: ['media'] });
+    },
+  });
 
   // Bulk Select
   const [bulkMode, setBulkMode] = useState(false);
@@ -124,37 +217,6 @@ export const App: React.FC = () => {
     }
   };
 
-  // Fetch Library
-  const loadLibrary = useCallback(async () => {
-    setLoadingLibrary(true);
-    try {
-      const serverStatus = ['REMOTE_ONLY', 'LOCAL_READY', 'DOWNLOADING'].includes(statusFilter)
-        ? statusFilter
-        : undefined;
-      const data = await api.listMedia({
-        page,
-        limit: 24,
-        status: serverStatus,
-        search: searchQuery || undefined,
-      });
-      setAllVideos(data.items || []);
-      setTotalPages(data.total_pages || 1);
-    } catch (err: unknown) {
-      showToast(err instanceof Error ? err.message : 'Failed to load library', 'error');
-    } finally {
-      setLoadingLibrary(false);
-    }
-  }, [page, statusFilter, searchQuery, showToast]);
-
-  const loadPlaylists = useCallback(async () => {
-    try {
-      const list = await api.getPlaylists();
-      setPlaylists(list);
-    } catch {
-      // ignore
-    }
-  }, []);
-
   const initSession = useCallback(async () => {
     try {
       const res = await api.registerClientSession({
@@ -225,13 +287,11 @@ export const App: React.FC = () => {
     };
   }, []);
 
-  // Initial authenticated data fetch
+  // Initial session registration once signed in
   useEffect(() => {
     if (!user) return;
     initSession();
-    loadPlaylists();
-    loadLibrary();
-  }, [user, initSession, loadPlaylists, loadLibrary]);
+  }, [user, initSession]);
 
   // Global keyboard shortcuts (Ctrl+K, /)
   useEffect(() => {
@@ -411,13 +471,8 @@ export const App: React.FC = () => {
     }
   };
 
-  const handleToggleFlag = async (videoId: string, field: 'is_favorite' | 'watch_later', val: boolean) => {
-    try {
-      const updated = await api.setMediaFlags(videoId, { [field]: val });
-      setAllVideos((prev) => prev.map((v) => (v.video_id === videoId ? updated : v)));
-    } catch (err: unknown) {
-      showToast(err instanceof Error ? err.message : 'Failed to update', 'error');
-    }
+  const handleToggleFlag = (videoId: string, field: 'is_favorite' | 'watch_later', val: boolean) => {
+    flagMutation.mutate({ videoId, field, val });
   };
 
   const handleDownloadLocal = async (videoId: string) => {
@@ -449,18 +504,7 @@ export const App: React.FC = () => {
       confirmLabel: 'Delete',
     });
     if (!ok) return;
-    try {
-      await api.deleteMedia(videoId);
-      setAllVideos((prev) => prev.filter((v) => v.video_id !== videoId));
-      setSelectedIds((prev) => {
-        const next = new Set(prev);
-        next.delete(videoId);
-        return next;
-      });
-      showToast('Video removed', 'success');
-    } catch (err: unknown) {
-      showToast(err instanceof Error ? err.message : 'Delete failed', 'error');
-    }
+    deleteMutation.mutate(videoId);
   };
 
   const handleScanLocal = async () => {
@@ -576,9 +620,8 @@ export const App: React.FC = () => {
         onLogout={async () => {
           await api.logout();
           setUser(null);
-          setAllVideos([]);
-          setPlaylists([]);
           setContinueWatching([]);
+          queryClient.clear();
         }}
       />
 
@@ -849,7 +892,11 @@ export const App: React.FC = () => {
             loadLibrary();
           }}
           onVideoUpdated={(updated) => {
-            setAllVideos((prev) => prev.map((v) => (v.video_id === updated.video_id ? updated : v)));
+            queryClient.setQueryData<typeof mediaData>(mediaQueryKey, (prev) =>
+              prev
+                ? { ...prev, items: prev.items.map((v) => (v.video_id === updated.video_id ? updated : v)) }
+                : prev
+            );
           }}
           onDownloadLocal={handleDownloadLocal}
           onNotify={showToast}

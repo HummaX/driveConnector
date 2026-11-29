@@ -437,9 +437,29 @@ async def run_download_url_job(
         raise
 
 
+async def run_sync_drive_job(
+    repo: Any,
+    app_settings: Any,
+    broker: Any,
+    payload: Dict[str, Any],
+) -> None:
+    try:
+        from backend.drive_catalog import sync_drive_catalog
+    except ImportError:  # pragma: no cover
+        from drive_catalog import sync_drive_catalog  # type: ignore
+
+    await sync_drive_catalog(
+        folder_id=payload.get("folder_id"),
+        repo_override=repo,
+        root_label=str(payload.get("root_label") or ""),
+        username=payload.get("owner_username") or None,
+    )
+
+
 JOB_RUNNERS = {
     "extract_metadata": run_extract_metadata_job,
     "download_drive": run_download_drive_job,
     "upload_drive": run_upload_drive_job,
     "download_url": run_download_url_job,
+    "sync_drive": run_sync_drive_job,
 }

@@ -1,16 +1,38 @@
-"""Authentication, JWT token lifecycle, and password hashing for driveConnector."""
+"""Authentication, Argon2id/bcrypt password hashing, refresh rotation, Redis rate limiting, and signed media URLs."""
 
 from collections import defaultdict
 from datetime import datetime, timedelta
+import hashlib
+import hmac
 import os
+import secrets
 import time
 from typing import Any, Dict, List, Optional
+import uuid
 
 import bcrypt
 from fastapi import Depends, HTTPException, Query, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 import jwt
 from pydantic import BaseModel
+
+try:
+    from argon2 import PasswordHasher, Type as Argon2Type
+    from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
+
+    _ARGON2_HASHER: Optional[PasswordHasher] = PasswordHasher(
+        time_cost=2,
+        memory_cost=65536,
+        parallelism=2,
+        hash_len=32,
+        salt_len=16,
+        type=Argon2Type.ID,
+    )
+except ImportError:  # pragma: no cover
+    _ARGON2_HASHER = None
+    InvalidHashError = ValueError  # type: ignore[assignment,misc]
+    VerificationError = ValueError  # type: ignore[assignment,misc]
+    VerifyMismatchError = ValueError  # type: ignore[assignment,misc]
 
 try:
     from config import settings
@@ -43,42 +65,149 @@ class TokenResponse(BaseModel):
 
 
 class LoginRateLimiter:
-    """Sliding-window IP rate limiter against brute-force attacks."""
+    """Sliding-window IP/route rate limiter with optional Redis backing."""
 
     def __init__(self, max_attempts: int = 10, window_seconds: int = 300):
         self.max_attempts = max_attempts
         self.window_seconds = window_seconds
         self._attempts: Dict[str, List[float]] = defaultdict(list)
+        self._redis: Any = None
+
+    def attach_redis(self, redis_client: Any) -> None:
+        self._redis = redis_client
 
     def is_allowed(self, client_ip: str) -> bool:
         now = time.time()
         window_start = now - self.window_seconds
-        # Clean older entries
         self._attempts[client_ip] = [t for t in self._attempts[client_ip] if t > window_start]
         return len(self._attempts[client_ip]) < self.max_attempts
 
-    def record_attempt(self, client_ip: str):
+    def record_attempt(self, client_ip: str) -> None:
         self._attempts[client_ip].append(time.time())
 
-    def reset(self, client_ip: str):
+    def reset(self, client_ip: str) -> None:
         if client_ip in self._attempts:
             del self._attempts[client_ip]
+
+    async def is_allowed_async(self, client_ip: str, bucket: str = "login") -> bool:
+        if self._redis is not None:
+            key = f"dc:rl:{bucket}:{client_ip}"
+            try:
+                count_raw = await self._redis.get(key)
+                if count_raw is not None and int(count_raw) >= self.max_attempts:
+                    return False
+                return True
+            except Exception:
+                pass
+        return self.is_allowed(f"{bucket}:{client_ip}" if bucket != "login" else client_ip)
+
+    async def record_attempt_async(self, client_ip: str, bucket: str = "login") -> None:
+        self.record_attempt(f"{bucket}:{client_ip}" if bucket != "login" else client_ip)
+        if self._redis is not None:
+            key = f"dc:rl:{bucket}:{client_ip}"
+            try:
+                cnt = await self._redis.incr(key)
+                if cnt == 1:
+                    await self._redis.expire(key, self.window_seconds)
+            except Exception:
+                pass
+
+    async def reset_async(self, client_ip: str, bucket: str = "login") -> None:
+        self.reset(f"{bucket}:{client_ip}" if bucket != "login" else client_ip)
+        if self._redis is not None:
+            key = f"dc:rl:{bucket}:{client_ip}"
+            try:
+                await self._redis.delete(key)
+            except Exception:
+                pass
 
 
 rate_limiter = LoginRateLimiter()
 
 
+class RefreshTokenStore:
+    """Tracks active refresh token JTIs in Redis (with in-memory fallback) for rotation & revocation."""
+
+    def __init__(self) -> None:
+        self._redis: Any = None
+        self._active: Dict[str, float] = {}
+
+    def attach_redis(self, redis_client: Any) -> None:
+        self._redis = redis_client
+
+    async def issue(self, jti: str, username: str, ttl_seconds: int) -> None:
+        exp_ts = time.time() + max(60, ttl_seconds)
+        self._active[jti] = exp_ts
+        if self._redis is not None:
+            try:
+                await self._redis.set(f"dc:refresh:{jti}", username, ex=max(60, ttl_seconds))
+            except Exception:
+                pass
+
+    async def consume(self, jti: str) -> bool:
+        """Atomically consume a refresh token JTI; returns False if missing, expired, or already rotated."""
+        if not jti:
+            return False
+        if self._redis is not None:
+            key = f"dc:refresh:{jti}"
+            try:
+                pipe = self._redis.pipeline()
+                pipe.get(key)
+                pipe.delete(key)
+                val, _ = await pipe.execute()
+                self._active.pop(jti, None)
+                return bool(val)
+            except Exception:
+                pass
+        exp_ts = self._active.pop(jti, None)
+        return bool(exp_ts and exp_ts >= time.time())
+
+    async def revoke(self, jti: str) -> None:
+        self._active.pop(jti, None)
+        if self._redis is not None and jti:
+            try:
+                await self._redis.delete(f"dc:refresh:{jti}")
+            except Exception:
+                pass
+
+
+refresh_token_store = RefreshTokenStore()
+
+
 def hash_password(password: str) -> str:
-    """Hash plain password using bcrypt."""
+    """Hash plain password using Argon2id (falling back to bcrypt if argon2-cffi is unavailable)."""
+    if _ARGON2_HASHER is not None:
+        return _ARGON2_HASHER.hash(password)
     salt = bcrypt.gensalt(rounds=12)
     return bcrypt.hashpw(password.encode("utf-8"), salt).decode("utf-8")
 
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:
-    """Verify a password without allowing malformed stored hashes to crash login."""
+    """Verify Argon2id or legacy bcrypt password hashes safely."""
+    if not hashed_password or not isinstance(hashed_password, str):
+        return False
+    if hashed_password.startswith("$argon2"):
+        if _ARGON2_HASHER is None:
+            return False
+        try:
+            return bool(_ARGON2_HASHER.verify(hashed_password, plain_password))
+        except (VerifyMismatchError, VerificationError, InvalidHashError, ValueError, TypeError):
+            return False
     try:
         return bcrypt.checkpw(plain_password.encode("utf-8"), hashed_password.encode("utf-8"))
     except (ValueError, TypeError, AttributeError):
+        return False
+
+
+def password_needs_rehash(hashed_password: str) -> bool:
+    """Return True when a stored hash uses legacy bcrypt or outdated Argon2 parameters."""
+    if not hashed_password or _ARGON2_HASHER is None:
+        return False
+    if not hashed_password.startswith("$argon2id$"):
+        return True
+    try:
+        return bool(_ARGON2_HASHER.check_needs_rehash(hashed_password))
+    except Exception:
         return False
 
 
@@ -88,8 +217,43 @@ def create_access_token(data: Dict[str, Any], expires_delta: Optional[timedelta]
     expire = datetime.utcnow() + (
         expires_delta or timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
     )
-    to_encode.update({"exp": expire, "iat": datetime.utcnow()})
+    to_encode.update({"exp": expire, "iat": datetime.utcnow(), "typ": "access"})
     return jwt.encode(to_encode, settings.JWT_SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
+
+
+def create_refresh_token(username: str, role: str, expires_days: Optional[int] = None) -> tuple[str, str, int]:
+    """Create a rotating JWT refresh token and return (token_str, jti, ttl_seconds)."""
+    days = int(expires_days or getattr(settings, "REFRESH_TOKEN_EXPIRE_DAYS", 30))
+    ttl_seconds = max(300, days * 86400)
+    jti = uuid.uuid4().hex
+    now = datetime.utcnow()
+    payload = {
+        "sub": username,
+        "role": role,
+        "typ": "refresh",
+        "jti": jti,
+        "iat": now,
+        "exp": now + timedelta(seconds=ttl_seconds),
+    }
+    token = jwt.encode(payload, settings.JWT_SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
+    return token, jti, ttl_seconds
+
+
+def decode_refresh_token(token: str) -> Dict[str, Any]:
+    """Decode and validate a refresh JWT."""
+    try:
+        payload = jwt.decode(token, settings.JWT_SECRET_KEY, algorithms=[settings.JWT_ALGORITHM])
+    except jwt.PyJWTError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired refresh token",
+        ) from exc
+    if payload.get("typ") != "refresh" or not payload.get("sub") or not payload.get("jti"):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid refresh token",
+        )
+    return payload
 
 
 def decode_access_token(token: str) -> Dict[str, Any]:
@@ -105,6 +269,49 @@ def decode_access_token(token: str) -> Dict[str, Any]:
         )
 
 
+def _media_sig_digest(video_id: str, username: str, exp: str, scope: str = "media") -> str:
+    msg = f"{video_id}:{username}:{scope}:{exp}".encode("utf-8")
+    return hmac.new(settings.JWT_SECRET_KEY.encode("utf-8"), msg, hashlib.sha256).hexdigest()
+
+
+def create_signed_media_params(
+    video_id: str,
+    username: str,
+    scope: str = "media",
+    ttl_seconds: Optional[int] = None,
+) -> Dict[str, str]:
+    """Generate short-lived HMAC signature parameters scoped to one media item and user."""
+    ttl = max(30, int(ttl_seconds or getattr(settings, "SIGNED_MEDIA_URL_TTL_SECONDS", 900)))
+    exp = str(int(time.time()) + ttl)
+    sig = _media_sig_digest(video_id, username, exp, scope=scope)
+    return {"u": username, "exp": exp, "sig": sig}
+
+
+def verify_signed_media_params(
+    video_id: str,
+    username: Optional[str],
+    exp: Optional[str],
+    sig: Optional[str],
+    scope: str = "media",
+) -> bool:
+    """Verify a short-lived HMAC media signature strictly for the target video_id & user."""
+    if not video_id or not username or not exp or not sig:
+        return False
+    try:
+        exp_ts = int(exp)
+    except (TypeError, ValueError):
+        return False
+    if exp_ts < int(time.time()):
+        return False
+    expected = _media_sig_digest(video_id, username, str(exp_ts), scope=scope)
+    return hmac.compare_digest(expected, str(sig))
+
+
+def generate_csrf_token() -> str:
+    """Generate an opaque random CSRF token for double-submit cookie validation."""
+    return secrets.token_urlsafe(24)
+
+
 async def get_user_by_username(username: str) -> Optional[Dict[str, Any]]:
     """Look up an existing user; a database failure must never authenticate anyone."""
     try:
@@ -116,6 +323,7 @@ async def get_user_by_username(username: str) -> Optional[Dict[str, Any]]:
         if "Database not initialized" in str(exc):
             try:
                 from backend.database import get_repository
+
                 repo = get_repository()
                 return await repo.get_user_by_username(username)
             except Exception:
@@ -127,12 +335,7 @@ async def get_user_by_username(username: str) -> Optional[Dict[str, Any]]:
 
 
 async def init_admin_user():
-    """Seed an administrator only for an empty, explicitly configured installation.
-
-    Existing account documents and password hashes are never changed. In particular,
-    a temporarily missing configured username must not create a second privileged
-    account in a database that already contains users.
-    """
+    """Seed an administrator only for an empty, explicitly configured installation."""
     col = get_db()["users"]
     admin = await col.find_one({"username": settings.ADMIN_USERNAME})
     if admin:
@@ -220,8 +423,28 @@ async def get_current_user_flexible(
     request: Request,
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(security),
     token: Optional[str] = Query(None),
+    sig: Optional[str] = Query(None),
+    exp: Optional[str] = Query(None),
+    u: Optional[str] = Query(None),
 ) -> Dict[str, Any]:
-    """Flexible auth for video streams and media assets."""
+    """Flexible auth for video streams & media assets (supports short-lived HMAC signed URLs)."""
+    app_settings = getattr(getattr(request, "app", None), "state", None)
+    current_settings = getattr(app_settings, "settings", settings) if app_settings else settings
+
+    # 1. Check short-lived HMAC signed media URL first (never leaks session JWT in URLs)
+    video_id_param = request.path_params.get("video_id")
+    if sig and exp and u and video_id_param:
+        if verify_signed_media_params(str(video_id_param), u, exp, sig, scope="media"):
+            user = await _lookup_user_for_request(request, u)
+            if user:
+                return user
+            if getattr(current_settings, "DISABLE_AUTH", False):
+                return {"username": u, "role": "admin"}
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired signed media URL",
+        )
+
     raw_token = None
     if credentials:
         raw_token = credentials.credentials
@@ -229,9 +452,6 @@ async def get_current_user_flexible(
         raw_token = token
     elif "access_token" in request.cookies:
         raw_token = request.cookies["access_token"]
-
-    app_settings = getattr(getattr(request, "app", None), "state", None)
-    current_settings = getattr(app_settings, "settings", settings) if app_settings else settings
 
     if not raw_token:
         if getattr(current_settings, "DISABLE_AUTH", False):

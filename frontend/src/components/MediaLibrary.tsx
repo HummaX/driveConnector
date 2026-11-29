@@ -1,4 +1,5 @@
 import React from 'react';
+import { motion } from 'framer-motion';
 import {
   Clapperboard,
   Film,
@@ -393,7 +394,9 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
           </div>
         </div>
       ) : (
-        <div
+        <motion.div
+          layout
+          transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
           className={
             viewMode === 'list'
               ? 'flex flex-col gap-2.5'
@@ -416,7 +419,7 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
               onDelete={onDelete}
             />
           ))}
-        </div>
+        </motion.div>
       )}
 
       {/* Pagination */}

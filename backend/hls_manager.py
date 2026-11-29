@@ -7,6 +7,7 @@ import logging
 from pathlib import Path
 import re
 import shutil
+import subprocess
 import time
 from typing import Any, Dict, List, Optional
 import uuid
@@ -18,6 +19,110 @@ logger = logging.getLogger("driveconnector.hls")
 INFOHASH_RE = re.compile(r"^[a-fA-F0-9]{32,40}$")
 SESSION_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{8,64}$")
 HLS_FILE_RE = re.compile(r"^(playlist\.m3u8|init\.mp4|seg_\d{4,6}\.m4s)$")
+
+ABR_PROFILES: Dict[str, Dict[str, Any]] = {
+    "source": {"label": "Original", "height": None, "video_bitrate": None, "maxrate": None, "bufsize": None},
+    "1080p": {"label": "1080p HD", "height": 1080, "video_bitrate": "5000k", "maxrate": "6500k", "bufsize": "10000k"},
+    "720p": {"label": "720p", "height": 720, "video_bitrate": "2500k", "maxrate": "3200k", "bufsize": "5000k"},
+    "480p": {"label": "480p", "height": 480, "video_bitrate": "1200k", "maxrate": "1600k", "bufsize": "2400k"},
+}
+
+_HW_ENCODER_CACHE: Optional[str] = None
+
+
+def detect_hw_video_encoder(ffmpeg_bin: Optional[str] = None) -> str:
+    """Detect fastest available H.264 hardware encoder (NVENC/VAAPI/QSV) or fallback to libx264."""
+    global _HW_ENCODER_CACHE
+    if ffmpeg_bin is None and _HW_ENCODER_CACHE is not None:
+        return _HW_ENCODER_CACHE
+    bin_path = ffmpeg_bin or shutil.which("ffmpeg")
+    chosen = "libx264"
+    if bin_path:
+        try:
+            proc = subprocess.run(
+                [bin_path, "-hide_banner", "-encoders"],
+                capture_output=True,
+                text=True,
+                timeout=3,
+            )
+            out = (proc.stdout or "") + "\n" + (proc.stderr or "")
+            if "h264_nvenc" in out:
+                chosen = "h264_nvenc"
+            elif "h264_vaapi" in out and Path("/dev/dri/renderD128").exists():
+                chosen = "h264_vaapi"
+            elif "h264_qsv" in out and Path("/dev/dri/renderD128").exists():
+                chosen = "h264_qsv"
+        except Exception:
+            chosen = "libx264"
+    if ffmpeg_bin is None:
+        _HW_ENCODER_CACHE = chosen
+    return chosen
+
+
+def is_direct_play_compatible(video: Dict[str, Any]) -> bool:
+    """Return True when browser can natively Direct Play via 206 Byte-Range without HLS transcoding."""
+    raw_name = str(video.get("local_path") or video.get("title") or "").lower()
+    if raw_name.endswith((".mkv", ".avi", ".ts", ".flv", ".wmv")):
+        return False
+    codec = str(video.get("codec") or "").lower()
+    if any(bad in codec for bad in ("hevc", "h265", "dts", "ac3", "eac3", "truehd")):
+        return False
+    return True
+
+
+def build_hls_ffmpeg_command(
+    source_url: str,
+    session_dir: Path,
+    start_sec: float = 0.0,
+    ffmpeg_bin: Optional[str] = None,
+    quality: str = "source",
+    hw_encoder: Optional[str] = None,
+) -> List[str]:
+    """Build FFmpeg command producing 5-second fMP4 HLS chunks in RAM (Direct copy or ABR transcode)."""
+    bin_path = ffmpeg_bin or shutil.which("ffmpeg") or "ffmpeg"
+    offset = max(0.0, float(start_sec or 0.0))
+    profile_key = quality if quality in ABR_PROFILES else "source"
+    profile = ABR_PROFILES[profile_key]
+
+    if profile_key == "source" or not profile.get("height"):
+        video_args: List[str] = ["-c:v", "copy", "-tag:v", "hvc1"]
+    else:
+        encoder = hw_encoder or detect_hw_video_encoder(bin_path)
+        height = int(profile["height"])
+        video_args = [
+            "-vf", f"scale=-2:{height}",
+            "-c:v", encoder,
+        ]
+        if encoder == "libx264":
+            video_args.extend(["-preset", "veryfast", "-tune", "zerolatency"])
+        video_args.extend([
+            "-b:v", str(profile["video_bitrate"]),
+            "-maxrate", str(profile["maxrate"]),
+            "-bufsize", str(profile["bufsize"]),
+            "-g", "120",
+            "-keyint_min", "120",
+        ])
+
+    return [
+        bin_path,
+        "-y",
+        "-ss", f"{offset:.3f}",
+        "-i", str(source_url),
+        "-map", "0:v:0",
+        "-map", "0:a:0",
+        *video_args,
+        "-c:a", "aac",
+        "-b:a", "192k",
+        "-ac", "2",
+        "-f", "hls",
+        "-hls_time", "5",
+        "-hls_list_size", "12",
+        "-hls_flags", "delete_segments",
+        "-hls_segment_type", "fmp4",
+        "-hls_fmp4_init_filename", "init.mp4",
+        "-hls_segment_filename", str(Path(session_dir) / "seg_%04d.m4s"),
+        str(Path(session_dir) / "playlist.m3u8"),
+    ]
 
 
 def validate_infohash(infohash: str) -> str:
@@ -48,38 +153,6 @@ def validate_hls_filename(filename: str) -> str:
             detail="Invalid HLS segment filename.",
         )
     return clean
-
-
-def build_hls_ffmpeg_command(
-    source_url: str,
-    session_dir: Path,
-    start_sec: float = 0.0,
-    ffmpeg_bin: Optional[str] = None,
-) -> List[str]:
-    """Build FFmpeg command producing 5-second fMP4 HLS chunks in RAM with -c:v copy."""
-    bin_path = ffmpeg_bin or shutil.which("ffmpeg") or "ffmpeg"
-    offset = max(0.0, float(start_sec or 0.0))
-    return [
-        bin_path,
-        "-y",
-        "-ss", f"{offset:.3f}",
-        "-i", str(source_url),
-        "-map", "0:v:0",
-        "-map", "0:a:0",
-        "-c:v", "copy",
-        "-tag:v", "hvc1",
-        "-c:a", "aac",
-        "-b:a", "192k",
-        "-ac", "2",
-        "-f", "hls",
-        "-hls_time", "5",
-        "-hls_list_size", "12",
-        "-hls_flags", "delete_segments",
-        "-hls_segment_type", "fmp4",
-        "-hls_fmp4_init_filename", "init.mp4",
-        "-hls_segment_filename", str(Path(session_dir) / "seg_%04d.m4s"),
-        str(Path(session_dir) / "playlist.m3u8"),
-    ]
 
 
 async def probe_source_duration(source_url: str) -> float:
@@ -148,6 +221,7 @@ class HLSSession:
     session_dir: Path
     stream_offset_sec: float = 0.0
     duration_seconds: float = 0.0
+    quality: str = "source"
     process: Optional[Any] = None
     last_activity: float = field(default_factory=time.monotonic)
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
@@ -175,7 +249,12 @@ class HLSSessionManager:
         start_sec: float,
         wait_timeout: float = 12.0,
     ) -> None:
-        cmd = build_hls_ffmpeg_command(session.source_url, session.session_dir, start_sec=start_sec)
+        cmd = build_hls_ffmpeg_command(
+            session.source_url,
+            session.session_dir,
+            start_sec=start_sec,
+            quality=getattr(session, "quality", "source"),
+        )
         try:
             proc = await asyncio.create_subprocess_exec(
                 *cmd,
@@ -206,6 +285,7 @@ class HLSSessionManager:
         start_sec: float = 0.0,
         known_duration: float = 0.0,
         wait_timeout: float = 12.0,
+        quality: str = "source",
     ) -> HLSSession:
         while len(self.sessions) >= self.max_sessions:
             oldest = min(self.sessions.values(), key=lambda s: s.last_activity)
@@ -226,6 +306,7 @@ class HLSSessionManager:
             session_dir=session_dir,
             stream_offset_sec=max(0.0, float(start_sec or 0.0)),
             duration_seconds=duration,
+            quality=quality if quality in ABR_PROFILES else "source",
         )
         self.sessions[session_id] = session
         await self._spawn_ffmpeg(session, session.stream_offset_sec, wait_timeout=wait_timeout)

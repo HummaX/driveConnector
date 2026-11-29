@@ -19,11 +19,12 @@ import httpx
 from pydantic import BaseModel
 
 try:
-    from backend.auth import get_current_user, get_current_user_flexible, require_admin
+    from backend.auth import create_signed_media_params, get_current_user, get_current_user_flexible, require_admin
     from backend.config import settings as global_settings
     from backend.database import VideoModel, get_repository
     from backend.downloader import get_media_extension, validate_external_url
     import backend.drive_catalog as drive_catalog
+    from backend.hls_manager import ABR_PROFILES, detect_hw_video_encoder, is_direct_play_compatible
     from backend.metadata import (
         extract_audio_tracks,
         extract_single_audio_track,
@@ -55,11 +56,12 @@ try:
         select_byte_range,
     )
 except ImportError:
-    from auth import get_current_user, get_current_user_flexible
+    from auth import create_signed_media_params, get_current_user, get_current_user_flexible, require_admin
     from config import settings as global_settings
     from database import VideoModel, get_repository
     from downloader import get_media_extension, validate_external_url
     import drive_catalog
+    from hls_manager import ABR_PROFILES, detect_hw_video_encoder, is_direct_play_compatible
     from metadata import (
         extract_audio_tracks,
         extract_single_audio_track,
@@ -1180,7 +1182,9 @@ async def get_media_detail(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Media item with ID '{clean_id}' was not found.",
         )
-    return item
+    enriched = dict(item)
+    enriched["direct_play_compatible"] = is_direct_play_compatible(enriched)
+    return enriched
 
 
 @router.delete("/{video_id}")
@@ -1771,3 +1775,109 @@ async def get_sprites_image(video_id: str, request: Request) -> Response:
     if not sprites_path.is_file():
         raise HTTPException(status_code=404, detail="Sprites not found")
     return FileResponse(sprites_path, media_type="image/jpeg")
+
+
+class LocalHlsStartRequest(BaseModel):
+    start_seconds: float = 0.0
+    quality: str = "source"
+
+
+@router.post("/{video_id}/signed-urls")
+async def create_signed_media_urls(
+    video_id: str,
+    request: Request,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Issue short-lived HMAC-signed URLs for video stream, poster, audio, and subtitles."""
+    clean_id = validate_video_id(video_id)
+    app_settings = _get_settings(request)
+    repo = getattr(request.app.state, "repository", None) or get_repository()
+    video = await repo.get_by_id(clean_id)
+    if not video or not _video_belongs_to_user(video, current_user, app_settings):
+        raise HTTPException(status_code=404, detail=f"Video '{clean_id}' not found.")
+
+    ttl = int(getattr(app_settings, "SIGNED_MEDIA_URL_TTL_SECONDS", 900))
+    sig_params = create_signed_media_params(
+        clean_id, current_user["username"], scope="media", ttl_seconds=ttl
+    )
+    qs = f"u={sig_params['u']}&exp={sig_params['exp']}&sig={sig_params['sig']}"
+
+    audio_urls: Dict[str, str] = {}
+    for track in video.get("audio_tracks") or []:
+        idx = track.get("index")
+        if idx is not None:
+            audio_urls[str(idx)] = f"/api/media/{clean_id}/audio/{idx}?{qs}"
+
+    subtitle_urls: Dict[str, str] = {}
+    for sub in video.get("subtitle_tracks") or []:
+        idx = sub.get("index")
+        if idx is not None:
+            subtitle_urls[str(idx)] = f"/api/media/{clean_id}/subtitles/{idx}?{qs}"
+
+    return {
+        "video_id": clean_id,
+        "expires_in": ttl,
+        "direct_play_compatible": is_direct_play_compatible(video),
+        "stream_url": f"/api/media/{clean_id}/stream?{qs}",
+        "poster_url": f"/metadata/{clean_id}/poster.jpg?{qs}" if video.get("poster_url") else None,
+        "vtt_url": f"/api/media/{clean_id}/thumbnails.vtt?{qs}",
+        "audio_urls": audio_urls,
+        "subtitle_urls": subtitle_urls,
+    }
+
+
+@router.post("/{video_id}/hls/start")
+async def start_local_abr_hls(
+    video_id: str,
+    request: Request,
+    payload: Optional[LocalHlsStartRequest] = None,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Start an adaptive-bitrate fMP4 HLS session in RAM for local video files."""
+    clean_id = validate_video_id(video_id)
+    app_settings = _get_settings(request)
+    repo = getattr(request.app.state, "repository", None) or get_repository()
+    video = await repo.get_by_id(clean_id)
+    if not video or not _video_belongs_to_user(video, current_user, app_settings):
+        raise HTTPException(status_code=404, detail=f"Video '{clean_id}' not found.")
+
+    req_quality = (payload.quality if payload else "source").strip().lower()
+    quality = req_quality if req_quality in ABR_PROFILES else "source"
+    start_sec = max(0.0, float(payload.start_seconds if payload else 0.0))
+
+    local_path: Optional[Path] = None
+    if video.get("local_path"):
+        try:
+            cand = validate_storage_path(video["local_path"], storage_dir=app_settings.storage_dir)
+            if cand.is_file():
+                local_path = cand
+        except HTTPException:
+            local_path = None
+    if local_path is None:
+        for ext in MEDIA_EXTENSIONS:
+            cand = app_settings.videos_dir / f"{clean_id}{ext}"
+            if cand.is_file():
+                local_path = cand
+                break
+    if local_path is None or not local_path.is_file():
+        raise HTTPException(status_code=400, detail="Local video file required for HLS quality switching.")
+
+    hls_mgr = getattr(request.app.state, "hls_manager", None)
+    if hls_mgr is None:
+        raise HTTPException(status_code=503, detail="HLS manager unavailable.")
+
+    session = await hls_mgr.start_session(
+        source_url=str(local_path),
+        media_key=clean_id,
+        start_sec=start_sec,
+        known_duration=float(video.get("duration_seconds") or 0.0),
+        quality=quality,
+    )
+    return {
+        "session_id": session.session_id,
+        "playlist_url": f"/api/hls/{session.session_id}/playlist.m3u8",
+        "quality": session.quality,
+        "direct_play_compatible": is_direct_play_compatible(video),
+        "hw_encoder": detect_hw_video_encoder() if quality != "source" else "copy",
+        "duration_seconds": session.duration_seconds,
+    }

@@ -10,15 +10,18 @@ import time
 from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Depends, Request
+from fastapi.responses import JSONResponse, PlainTextResponse
 
 try:
     from backend.auth import require_admin
     from backend.config import settings as global_settings
     from backend.database import get_repository
+    from backend.observability import metrics_registry
 except ImportError:
     from auth import require_admin
     from config import settings as global_settings
     from database import get_repository
+    from observability import metrics_registry
 
 router = APIRouter(prefix="/api", tags=["health"])
 
@@ -252,3 +255,55 @@ async def get_storage_breakdown(request: Request) -> Dict[str, Any]:
     else:
         measured["db_backend"] = repo_cls
     return measured
+
+
+@router.get("/health/live")
+async def liveness_probe() -> Dict[str, str]:
+    """Lightweight container liveness probe."""
+    return {"status": "alive"}
+
+
+@router.get("/health/ready")
+async def readiness_probe(request: Request) -> Any:
+    """Readiness probe checking DB repository, storage path writability, and Redis queue."""
+    app_settings = getattr(request.app.state, "settings", None) or global_settings
+    repo = getattr(request.app.state, "repository", None) or get_repository()
+    db_ok = repo is not None
+    if db_ok:
+        try:
+            await repo.list_videos(skip=0, limit=1)
+        except Exception:
+            db_ok = False
+
+    storage_ok = False
+    try:
+        storage_dir = app_settings.storage_dir
+        storage_dir.mkdir(parents=True, exist_ok=True)
+        storage_ok = storage_dir.is_dir()
+    except Exception:
+        storage_ok = False
+
+    broker = getattr(request.app.state, "transfer_broker", None)
+    redis_ok = True
+    if getattr(broker, "redis_url", ""):
+        redis_ok = bool(getattr(broker, "use_redis", False))
+
+    ready = db_ok and storage_ok
+    payload = {
+        "status": "ready" if ready else "degraded",
+        "checks": {
+            "database": db_ok,
+            "storage": storage_ok,
+            "redis": redis_ok,
+        },
+    }
+    return JSONResponse(payload, status_code=200 if ready else 503)
+
+
+@router.get("/metrics", include_in_schema=False)
+async def prometheus_metrics() -> PlainTextResponse:
+    """Expose Prometheus text exposition format metrics."""
+    return PlainTextResponse(
+        content=metrics_registry.render_prometheus(),
+        media_type="text/plain; version=0.0.4; charset=utf-8",
+    )

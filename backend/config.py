@@ -37,9 +37,16 @@ class Settings(BaseSettings):
     JWT_SECRET_KEY: str = "development-secret-key-at-least-32-characters-long"
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24 * 7  # 7 days
+    REFRESH_TOKEN_EXPIRE_DAYS: int = 30
+    SIGNED_MEDIA_URL_TTL_SECONDS: int = 900
+    CSRF_ENFORCE_COOKIE_AUTH: bool = True
     ADMIN_USERNAME: str = "admin"
     ADMIN_DEFAULT_PASSWORD: str = "admin123"
     ENABLE_EXTERNAL_URLS: bool = False
+
+    # Observability
+    LOG_FORMAT: str = "text"
+    SENTRY_DSN: str = ""
 
     # Process & Worker Governance Hints
     MAX_CONCURRENT_FFMPEG: int = 4

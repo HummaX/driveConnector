@@ -1,31 +1,38 @@
-"""Authentication and session management routes."""
+"""Authentication, session management, rotating refresh tokens, and Argon2id upgrade routes."""
 
 from datetime import datetime
 import re
 from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
-from fastapi.security import OAuth2PasswordRequestForm
 from pydantic import BaseModel
 
 try:
     from backend.auth import (
-        UserLogin,
         create_access_token,
+        create_refresh_token,
+        decode_refresh_token,
+        generate_csrf_token,
         get_current_user,
         hash_password,
+        password_needs_rehash,
         rate_limiter,
+        refresh_token_store,
         verify_password,
     )
     from backend.config import settings
     from backend.database import get_repository
 except ImportError:
     from auth import (
-        UserLogin,
         create_access_token,
+        create_refresh_token,
+        decode_refresh_token,
+        generate_csrf_token,
         get_current_user,
         hash_password,
+        password_needs_rehash,
         rate_limiter,
+        refresh_token_store,
         verify_password,
     )
     from config import settings
@@ -48,6 +55,63 @@ class UserRegister(BaseModel):
     display_name: Optional[str] = None
 
 
+def _is_https_request(request: Request) -> bool:
+    proto = request.headers.get("x-forwarded-proto") or request.url.scheme or "http"
+    return proto.split(",")[0].strip().lower() == "https"
+
+
+async def _issue_session_cookies(
+    request: Request,
+    response: Response,
+    username: str,
+    role: str,
+    display_name: str,
+) -> Dict[str, Any]:
+    app_state = getattr(getattr(request, "app", None), "state", None)
+    current_settings = getattr(app_state, "settings", settings) if app_state else settings
+    is_secure = _is_https_request(request)
+
+    expires_in = current_settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60
+    access_token = create_access_token(data={"sub": username, "role": role})
+    refresh_token, jti, refresh_ttl = create_refresh_token(username, role)
+    await refresh_token_store.issue(jti, username, refresh_ttl)
+
+    csrf_token = generate_csrf_token()
+    response.set_cookie(
+        key="access_token",
+        value=access_token,
+        max_age=expires_in,
+        httponly=True,
+        secure=is_secure,
+        samesite="lax",
+    )
+    response.set_cookie(
+        key="refresh_token",
+        value=refresh_token,
+        max_age=refresh_ttl,
+        httponly=True,
+        secure=is_secure,
+        samesite="lax",
+        path="/api/auth",
+    )
+    response.set_cookie(
+        key="csrf_token",
+        value=csrf_token,
+        max_age=refresh_ttl,
+        httponly=False,
+        secure=is_secure,
+        samesite="lax",
+    )
+    return {
+        "access_token": access_token,
+        "token_type": "bearer",
+        "expires_in": expires_in,
+        "username": username,
+        "role": role,
+        "display_name": display_name,
+    }
+
+
 @router.get("/status")
 async def get_auth_status(request: Request) -> Dict[str, Any]:
     """Return whether user login is required on this server."""
@@ -62,9 +126,9 @@ async def register_user(
     request: Request,
     response: Response,
 ) -> Dict[str, Any]:
-    """Create a new personal user account and issue a session token."""
+    """Create a new personal user account and issue a rotating session."""
     client_ip = request.client.host if request.client else "unknown"
-    if not rate_limiter.is_allowed(client_ip):
+    if not await rate_limiter.is_allowed_async(client_ip):
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail="Too many attempts. Please try again later.",
@@ -87,7 +151,7 @@ async def register_user(
     repo = getattr(request.app.state, "repository", None) or get_repository()
     existing = await repo.get_user_by_username(username)
     if existing:
-        rate_limiter.record_attempt(client_ip)
+        await rate_limiter.record_attempt_async(client_ip)
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="An account with that username already exists.",
@@ -101,27 +165,8 @@ async def register_user(
         "created_at": datetime.utcnow().isoformat(),
     }
     await repo.save_user(user_doc)
-    rate_limiter.reset(client_ip)
-
-    app_state = getattr(getattr(request, "app", None), "state", None)
-    current_settings = getattr(app_state, "settings", settings) if app_state else settings
-    expires_in = current_settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60
-    access_token = create_access_token(data={"sub": username, "role": "user"})
-    response.set_cookie(
-        key="access_token",
-        value=access_token,
-        max_age=expires_in,
-        httponly=True,
-        samesite="lax",
-    )
-    return {
-        "access_token": access_token,
-        "token_type": "bearer",
-        "expires_in": expires_in,
-        "username": username,
-        "role": "user",
-        "display_name": display_name,
-    }
+    await rate_limiter.reset_async(client_ip)
+    return await _issue_session_cookies(request, response, username, "user", display_name)
 
 
 @router.post("/token")
@@ -129,16 +174,15 @@ async def login_for_access_token(
     request: Request,
     response: Response,
 ) -> Dict[str, Any]:
-    """Authenticate credentials and issue JWT access token."""
+    """Authenticate credentials and issue JWT access + rotating refresh token cookies."""
     client_ip = request.client.host if request.client else "unknown"
 
-    if not rate_limiter.is_allowed(client_ip):
+    if not await rate_limiter.is_allowed_async(client_ip):
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail="Too many failed login attempts. Please try again later.",
         )
 
-    # Extract credentials from JSON or Form body
     username = None
     password = None
 
@@ -175,48 +219,74 @@ async def login_for_access_token(
     if not user and clean_username.lower() != clean_username:
         user = await repo.get_user_by_username(clean_username.lower())
 
-    if not user or not verify_password(password, user.get("password_hash", "")):
-        rate_limiter.record_attempt(client_ip)
+    stored_hash = user.get("password_hash", "") if user else ""
+    if not user or not verify_password(password, stored_hash):
+        await rate_limiter.record_attempt_async(client_ip)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect username or password",
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    rate_limiter.reset(client_ip)
+    await rate_limiter.reset_async(client_ip)
+
+    # Transparently upgrade legacy bcrypt hashes to Argon2id on login
+    if password_needs_rehash(stored_hash):
+        try:
+            upgraded = dict(user)
+            upgraded["password_hash"] = hash_password(password)
+            await repo.save_user(upgraded)
+        except Exception:
+            pass
 
     actual_username = user.get("username") or clean_username
     user_role = user.get("role", "admin")
     display_name = user.get("display_name") or actual_username
 
-    expires_in = settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60
-    access_token = create_access_token(
-        data={"sub": actual_username, "role": user_role}
-    )
+    return await _issue_session_cookies(request, response, actual_username, user_role, display_name)
 
-    # Set HTTP-only cookie for media streaming players
-    response.set_cookie(
-        key="access_token",
-        value=access_token,
-        max_age=expires_in,
-        httponly=True,
-        samesite="lax",
-    )
 
-    return {
-        "access_token": access_token,
-        "token_type": "bearer",
-        "expires_in": expires_in,
-        "username": actual_username,
-        "role": user_role,
-        "display_name": display_name,
-    }
+@router.post("/refresh")
+async def refresh_session(request: Request, response: Response) -> Dict[str, Any]:
+    """Rotate HttpOnly refresh token cookie and issue a fresh short-lived access token."""
+    raw_refresh = request.cookies.get("refresh_token")
+    if not raw_refresh:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Refresh token missing",
+        )
+    payload = decode_refresh_token(raw_refresh)
+    jti = str(payload.get("jti") or "")
+    username = str(payload.get("sub") or "")
+    if not await refresh_token_store.consume(jti):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Refresh token was already used or revoked",
+        )
+
+    repo = getattr(request.app.state, "repository", None) or get_repository()
+    user = await repo.get_user_by_username(username)
+    if not user:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found")
+
+    role = user.get("role", "user")
+    display_name = user.get("display_name") or username
+    return await _issue_session_cookies(request, response, username, role, display_name)
 
 
 @router.post("/logout")
-async def logout_user(response: Response) -> Dict[str, Any]:
-    """Clear the authentication cookie and sign out."""
+async def logout_user(request: Request, response: Response) -> Dict[str, Any]:
+    """Revoke refresh token, clear session cookies, and sign out."""
+    raw_refresh = request.cookies.get("refresh_token")
+    if raw_refresh:
+        try:
+            payload = decode_refresh_token(raw_refresh)
+            await refresh_token_store.revoke(str(payload.get("jti") or ""))
+        except Exception:
+            pass
     response.delete_cookie("access_token")
+    response.delete_cookie("refresh_token", path="/api/auth")
+    response.delete_cookie("csrf_token")
     return {"logged_out": True}
 
 

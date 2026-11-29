@@ -7,9 +7,13 @@
     "dev": "vite",
     "build": "tsc && vite build && node copy-dist.js",
     "typecheck": "tsc --noEmit",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "generate:api-types": "npx openapi-typescript http://127.0.0.1:8000/openapi.json -o src/types/openapi.generated.ts",
+    "test:e2e": "npx playwright test"
   },
   "dependencies": {
+    "@tanstack/react-query": "^5.108.4",
+    "framer-motion": "^14.14.0",
     "hls.js": "^1.5.17",
     "lucide-react": "^0.359.0",
     "react": "^18.2.0",

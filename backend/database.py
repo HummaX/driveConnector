@@ -1042,6 +1042,9 @@ async def init_db():
             )
             await videos_col.create_index("status")
             await videos_col.create_index("created_at")
+            await videos_col.create_index("owner_username")
+            await videos_col.create_index([("owner_username", 1), ("status", 1)])
+            await videos_col.create_index([("owner_username", 1), ("created_at", -1)])
             users_col = db["users"]
             await users_col.create_index("username", unique=True)
         except Exception as e:

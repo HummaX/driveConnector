@@ -88,6 +88,11 @@ def _is_retryable_drive_http_error(err: HttpError) -> bool:
 def _format_drive_http_error(err: HttpError) -> str:
     status_code, detail_msg, _ = _extract_http_error_info(err)
     if _is_retryable_drive_http_error(err):
+        try:
+            from backend.observability import metrics_registry
+            metrics_registry.inc_drive_rate_limit()
+        except Exception:
+            pass
         return "Google Drive is temporarily busy (rate limit reached). Please wait a moment and try again."
     if status_code == 401:
         return "Google Drive sign-in expired. Please reconnect your Google account."

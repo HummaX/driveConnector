@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import Hls from 'hls.js';
 import {
   BookmarkPlus,
   Captions,
@@ -14,7 +15,7 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
-import { VideoItem } from '../types';
+import { SignedMediaUrls, VideoItem } from '../types';
 import { api } from '../api/client';
 import { formatBytes, formatDisplayTitle, formatDuration, isCloudVideo } from '../utils/format';
 
@@ -44,7 +45,12 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
   const videoRef = useRef<HTMLVideoElement>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const hlsRef = useRef<Hls | null>(null);
 
+  const [signedUrls, setSignedUrls] = useState<SignedMediaUrls | null>(null);
+  const [quality, setQuality] = useState<string>('direct');
+  const [hlsSessionId, setHlsSessionId] = useState<string | null>(null);
+  const [hlsPlaylistUrl, setHlsPlaylistUrl] = useState<string | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [isBuffering, setIsBuffering] = useState(true);
   const [currentTime, setCurrentTime] = useState(0);
@@ -104,7 +110,91 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
   useEffect(() => {
     setActiveVideo(video);
     resumeAppliedRef.current = false;
+    setQuality(video.direct_play_compatible === false ? 'source' : 'direct');
+    setHlsPlaylistUrl(null);
+    setHlsSessionId(null);
+
+    let active = true;
+    api
+      .getSignedMediaUrls(video.video_id)
+      .then((urls) => {
+        if (active) setSignedUrls(urls);
+      })
+      .catch(() => {
+        if (active) setSignedUrls(null);
+      });
+    return () => {
+      active = false;
+    };
   }, [video]);
+
+  // Manage HLS session lifecycle when transcode quality is selected
+  const stopCurrentHls = useCallback(async (sid: string | null) => {
+    if (hlsRef.current) {
+      hlsRef.current.destroy();
+      hlsRef.current = null;
+    }
+    if (sid) {
+      await api.stopHlsSession(sid).catch(() => {});
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      stopCurrentHls(hlsSessionId);
+    };
+  }, [hlsSessionId, stopCurrentHls]);
+
+  const handleQualityChange = async (nextQuality: string) => {
+    const vid = videoRef.current;
+    const resumeAt = vid ? Math.floor(vid.currentTime || 0) : 0;
+    await stopCurrentHls(hlsSessionId);
+    setHlsSessionId(null);
+
+    if (nextQuality === 'direct') {
+      setHlsPlaylistUrl(null);
+      setQuality('direct');
+      return;
+    }
+
+    setQuality(nextQuality);
+    setIsBuffering(true);
+    try {
+      const hls = await api.startLocalHls(activeVideo.video_id, {
+        startSeconds: resumeAt,
+        quality: nextQuality,
+      });
+      setHlsSessionId(hls.session_id);
+      setHlsPlaylistUrl(hls.playlist_url);
+    } catch (err: unknown) {
+      onNotify?.(err instanceof Error ? err.message : 'Quality switch unavailable, using Direct Play', 'error');
+      setQuality('direct');
+      setHlsPlaylistUrl(null);
+      setIsBuffering(false);
+    }
+  };
+
+  useEffect(() => {
+    const vid = videoRef.current;
+    if (!vid || !hlsPlaylistUrl) return;
+    if (Hls.isSupported()) {
+      const hls = new Hls({ enableWorker: true, lowLatencyMode: false, backBufferLength: 90 });
+      hlsRef.current = hls;
+      hls.loadSource(hlsPlaylistUrl);
+      hls.attachMedia(vid);
+      hls.on(Hls.Events.MANIFEST_PARSED, () => {
+        vid.play().catch(() => {});
+      });
+      return () => {
+        hls.destroy();
+        hlsRef.current = null;
+      };
+    }
+    if (vid.canPlayType('application/vnd.apple.mpegurl')) {
+      vid.src = hlsPlaylistUrl;
+      vid.play().catch(() => {});
+    }
+  }, [hlsPlaylistUrl]);
 
   // Periodic watch progress save + save on close
   useEffect(() => {
@@ -166,7 +256,8 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
       return;
     }
     vid.muted = true;
-    aud.src = api.getAudioUrl(activeVideo.video_id, trackIndex);
+    const signedAudio = signedUrls?.audio_urls?.[String(trackIndex)];
+    aud.src = signedAudio || api.getAudioUrl(activeVideo.video_id, trackIndex);
     aud.currentTime = vid.currentTime || 0;
     aud.playbackRate = vid.playbackRate || 1;
     aud.muted = isMuted;
@@ -287,14 +378,14 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
       return localSubs[idx]?.url || null;
     }
     if (activeSubVal.startsWith('server:')) {
-      const idx = Number(activeSubVal.split(':')[1]);
-      return api.getSubtitleUrl(activeVideo.video_id, idx);
+      const idx = activeSubVal.split(':')[1];
+      return signedUrls?.subtitle_urls?.[idx] || api.getSubtitleUrl(activeVideo.video_id, Number(idx));
     }
     return null;
-  }, [activeSubVal, localSubs, activeVideo.video_id]);
+  }, [activeSubVal, localSubs, signedUrls, activeVideo.video_id]);
 
   const effectivePct = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
-  const streamUrl = api.getStreamUrl(activeVideo.video_id);
+  const streamUrl = signedUrls?.stream_url || api.getStreamUrl(activeVideo.video_id);
   const startOffset = resumeSeconds > 0 ? resumeSeconds : Number(activeVideo.last_position_seconds || 0);
 
   return (
@@ -347,7 +438,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
         >
           <video
             ref={videoRef}
-            src={streamUrl}
+            src={hlsPlaylistUrl ? undefined : streamUrl}
             className="w-full h-full object-contain"
             playsInline
             autoPlay
@@ -501,6 +592,23 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
         <div className="px-5 py-3 bg-[#090c14] border-t border-white/10 space-y-2.5 overflow-y-auto">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
+              <select
+                aria-label="Stream quality"
+                value={quality}
+                onChange={(e) => handleQualityChange(e.target.value)}
+                className="h-8 px-2.5 rounded-lg text-xs bg-white/5 border border-white/10 text-neutral-200"
+              >
+                <option value="direct">Direct Play</option>
+                {activeVideo.status !== 'REMOTE_ONLY' && (
+                  <>
+                    <option value="source">Stream Copy</option>
+                    <option value="1080p">1080p</option>
+                    <option value="720p">720p</option>
+                    <option value="480p">480p</option>
+                  </>
+                )}
+              </select>
+
               <select
                 aria-label="Playback speed"
                 value={playbackRate}
