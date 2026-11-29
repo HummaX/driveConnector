@@ -1,75 +1,93 @@
 import React from 'react';
-import { Play, Clock } from 'lucide-react';
+import { Cloud, Film, History, X } from 'lucide-react';
 import { ContinueWatchingItem, VideoItem } from '../types';
+import { formatDisplayTitle, formatDuration, isCloudVideo } from '../utils/format';
 
 interface ContinueWatchingProps {
   items: ContinueWatchingItem[];
-  onPlay: (video: VideoItem, resumeSeconds?: number) => void;
+  libraryVideos: VideoItem[];
+  onResume: (item: ContinueWatchingItem) => void;
+  onRemove: (itemId: string) => void;
 }
 
-export const ContinueWatching: React.FC<ContinueWatchingProps> = ({ items, onPlay }) => {
+export const ContinueWatching: React.FC<ContinueWatchingProps> = ({
+  items,
+  libraryVideos,
+  onResume,
+  onRemove,
+}) => {
   if (!items || items.length === 0) return null;
 
   return (
-    <section className="mb-8">
-      <div className="flex items-center justify-between mb-3.5">
-        <h2 className="text-sm font-bold tracking-tight text-neutral-200 uppercase tracking-wider flex items-center gap-2">
-          <Clock className="w-4 h-4 text-neutral-400" />
-          Continue Watching
+    <section className="space-y-3">
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="text-xs font-semibold uppercase tracking-wider text-neutral-300 flex items-center gap-2">
+          <History className="w-4 h-4 text-accent" />
+          <span>Continue Watching</span>
         </h2>
+        <span className="px-2 py-0.5 rounded-md bg-white/5 border border-white/10 text-[10px] font-mono text-neutral-400">
+          This Browser
+        </span>
       </div>
 
-      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3.5 overflow-x-auto pb-2">
-        {items.map((item) => {
-          const video = item.video || {
-            id: item.video_id,
-            title: 'Untitled Video',
-            filename: item.video_id,
-          };
-          const posterUrl = video.has_poster ? `/metadata/${video.id}/poster.webp` : null;
-          const pct = Math.min(100, Math.max(0, item.percentage || 0));
+      <div className="flex gap-4 overflow-x-auto pb-2 no-scrollbar">
+        {items.slice(0, 12).map((item) => {
+          const dur = Number(item.duration_seconds || 0);
+          const pos = Number(item.position_seconds || 0);
+          const pct = dur > 0 ? Math.min(100, Math.round((pos / dur) * 100)) : 25;
+          const match = libraryVideos.find((v) => v.video_id === item.item_id);
+          const poster = item.poster_url || match?.poster_url || null;
+          const fromCloud = isCloudVideo(match || item);
+          const displayTitle = formatDisplayTitle(item.title);
 
           return (
             <div
-              key={item.video_id}
-              onClick={() => onPlay(video, item.position_seconds)}
-              className="group relative rounded-2xl overflow-hidden bg-neutral-900 border border-neutral-800 hover:border-neutral-700 cursor-pointer transition shadow-md hover:shadow-xl"
+              key={item.item_id}
+              onClick={() => onResume(item)}
+              className="cinema-card group relative shrink-0 w-60 rounded-xl bg-white/5 border border-white/10 hover:border-white/40 overflow-hidden cursor-pointer"
             >
-              {/* Thumbnail Container */}
-              <div className="aspect-video w-full bg-neutral-950 relative overflow-hidden flex items-center justify-center">
-                {posterUrl ? (
-                  <img
-                    src={posterUrl}
-                    alt={video.title}
-                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                    loading="lazy"
-                  />
+              <div className="relative aspect-video bg-neutral-900 flex items-center justify-center">
+                {poster ? (
+                  <img src={poster} alt={displayTitle} className="card-poster w-full h-full object-cover" />
                 ) : (
-                  <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-neutral-900 to-neutral-950 text-neutral-600">
-                    <Play className="w-8 h-8 opacity-40" />
-                  </div>
+                  <Film className="w-7 h-7 text-neutral-500" />
+                )}
+                <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-transparent to-transparent" />
+
+                {fromCloud && (
+                  <span
+                    title="Cloud video"
+                    className="dc-poster-overlay-pill absolute top-2 left-2 inline-flex items-center px-1.5 py-0.5 rounded bg-black/80 text-[10px] text-white border border-white/20"
+                  >
+                    <Cloud className="w-3 h-3" />
+                  </span>
                 )}
 
-                {/* Hover Play Button */}
-                <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-                  <div className="w-10 h-10 rounded-full bg-white text-neutral-950 flex items-center justify-center shadow-lg">
-                    <Play className="w-4 h-4 fill-neutral-950 ml-0.5" />
-                  </div>
-                </div>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onRemove(item.item_id);
+                  }}
+                  aria-label="Remove from Continue Watching"
+                  title="Remove"
+                  className="dc-poster-overlay-pill opacity-0 group-hover:opacity-100 absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-black/80 text-white border border-white/25 flex items-center justify-center transition"
+                >
+                  <X className="w-3 h-3" />
+                </button>
 
-                {/* Progress Bar */}
-                <div className="absolute bottom-0 left-0 right-0 h-1 bg-neutral-800">
-                  <div className="h-full bg-white transition-all" style={{ width: `${pct}%` }} />
+                <span className="dc-poster-overlay-pill absolute bottom-2 left-2 px-1.5 py-0.5 rounded bg-black/80 text-[10px] font-mono text-white">
+                  Resume {formatDuration(pos) || '0:00'}
+                </span>
+
+                <div className="absolute bottom-0 inset-x-0 h-1 bg-white/15">
+                  <div className="h-full bg-accent-fill" style={{ width: `${pct}%` }} />
                 </div>
               </div>
 
-              {/* Title & info */}
-              <div className="p-3">
-                <h3 className="text-xs font-semibold text-neutral-200 truncate group-hover:text-white transition">
-                  {video.title || video.filename}
-                </h3>
-                <p className="text-[10px] text-neutral-500 mt-0.5 truncate">
-                  {pct > 0 ? `${Math.round(pct)}% watched` : 'Just started'}
+              <div className="p-2.5">
+                <p title={item.title} className="text-xs font-medium text-white truncate">
+                  {displayTitle}
                 </p>
               </div>
             </div>

@@ -1,13 +1,17 @@
 import {
-  VideoItem,
-  TransferItem,
-  DriveConfig,
-  UserSession,
+  CatalogItem,
+  CatalogStream,
   ContinueWatchingItem,
-  SystemHealth
+  DriveAccountInfo,
+  DriveConfig,
+  PlaylistItem,
+  TransferItem,
+  UserSession,
+  VideoItem,
 } from '../types';
 
-const TOKEN_KEY = 'dc_auth_token';
+const TOKEN_KEY = 'dc_access_token';
+const CLIENT_ID_KEY = 'dc_client_id';
 
 export function getAuthToken(): string | null {
   return localStorage.getItem(TOKEN_KEY);
@@ -21,8 +25,24 @@ export function setAuthToken(token: string | null): void {
   }
 }
 
+export function getClientId(): string {
+  let cid = localStorage.getItem(CLIENT_ID_KEY);
+  if (!cid || !/^[A-Za-z0-9_-]{8,64}$/.test(cid)) {
+    if (window.crypto && typeof window.crypto.randomUUID === 'function') {
+      cid = window.crypto.randomUUID();
+    } else {
+      cid = 'dc-' + Math.random().toString(16).slice(2, 10) + Date.now().toString(16);
+    }
+    localStorage.setItem(CLIENT_ID_KEY, cid);
+  }
+  return cid;
+}
+
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const headers = new Headers(options.headers || {});
+  headers.set('Accept', 'application/json');
+  headers.set('X-Client-Id', getClientId());
+
   const token = getAuthToken();
   if (token) {
     headers.set('Authorization', `Bearer ${token}`);
@@ -37,31 +57,27 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   });
 
   if (response.status === 401) {
-    // If unauthorized, clear token if it was an authenticated request
-    if (token && !path.includes('/api/auth/login') && !path.includes('/api/auth/register')) {
+    if (token && !path.includes('/api/auth/token') && !path.includes('/api/auth/register')) {
       setAuthToken(null);
-      window.dispatchEvent(new CustomEvent('dc:auth-expired'));
+      window.dispatchEvent(new CustomEvent('dc-unauthorized'));
     }
   }
 
   if (!response.ok) {
-    let errorDetail = `Request failed: ${response.statusText}`;
+    let errorDetail = response.statusText || 'Request failed';
     try {
       const errJson = await response.json();
       if (errJson && typeof errJson.detail === 'string') {
         errorDetail = errJson.detail;
       } else if (errJson && typeof errJson.message === 'string') {
         errorDetail = errJson.message;
-      } else if (errJson) {
-        errorDetail = JSON.stringify(errJson);
       }
     } catch {
-      // not json
+      // non-json error response
     }
     throw new Error(errorDetail);
   }
 
-  // Handle 204 or empty response
   if (response.status === 204) {
     return {} as T;
   }
@@ -74,224 +90,376 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
 }
 
 export const api = {
-  // Auth
-  async getCurrentUser(): Promise<UserSession | null> {
-    try {
-      const data = await request<UserSession>('/api/auth/me');
-      return data;
-    } catch {
-      return null;
-    }
+  // -------------------- Auth --------------------
+  async getAuthStatus(): Promise<{ auth_required: boolean }> {
+    return await request<{ auth_required: boolean }>('/api/auth/status');
+  },
+
+  async getMe(): Promise<UserSession> {
+    return await request<UserSession>('/api/auth/me');
   },
 
   async login(username: string, password: string): Promise<UserSession> {
-    const formData = new URLSearchParams();
-    formData.append('username', username);
-    formData.append('password', password);
-
-    const res = await fetch('/api/auth/token', {
+    const data = await request<{ access_token?: string }>('/api/auth/token', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: formData.toString(),
+      body: JSON.stringify({ username, password }),
     });
-
-    if (!res.ok) {
-      let err = 'Login failed';
-      try {
-        const j = await res.json();
-        err = j.detail || err;
-      } catch {
-        // fallback
-      }
-      throw new Error(err);
-    }
-
-    const data = await res.json();
-    if (data.access_token) {
+    if (data && data.access_token) {
       setAuthToken(data.access_token);
     }
-    return await api.getCurrentUser() || {
-      id: 'me',
-      username,
-      display_name: username,
-      role: 'user',
-      is_admin: false,
-      token: data.access_token,
-    };
+    return await api.getMe();
   },
 
-  async register(username: string, password: string, displayName?: string): Promise<UserSession> {
-    const res = await request<{ access_token?: string; user?: UserSession }>('/api/auth/register', {
+  async register(payload: { username: string; password: string; displayName?: string }): Promise<UserSession> {
+    const data = await request<{ access_token?: string }>('/api/auth/register', {
       method: 'POST',
       body: JSON.stringify({
-        username,
-        password,
-        display_name: displayName || username,
+        username: payload.username,
+        password: payload.password,
+        display_name: payload.displayName || undefined,
       }),
     });
-    if (res.access_token) {
-      setAuthToken(res.access_token);
+    if (data && data.access_token) {
+      setAuthToken(data.access_token);
     }
-    return (await api.getCurrentUser()) || (res.user as UserSession);
+    return await api.getMe();
   },
 
-  logout(): void {
-    setAuthToken(null);
+  async logout(): Promise<void> {
     try {
-      fetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
+      await request('/api/auth/logout', { method: 'POST' });
     } catch {
-      // ignore
+      // ignore network error during sign out
     }
+    setAuthToken(null);
   },
 
-  // Media Library
-  async getVideos(params?: {
-    search?: string;
-    filter?: string;
-    sort?: string;
-    order?: 'asc' | 'desc';
-  }): Promise<VideoItem[]> {
-    const query = new URLSearchParams();
-    if (params?.search) query.set('search', params.search);
-    if (params?.filter && params.filter !== 'all') query.set('category', params.filter);
-    if (params?.sort) query.set('sort_by', params.sort);
-    if (params?.order) query.set('order', params.order);
-
-    const url = `/api/media${query.toString() ? `?${query.toString()}` : ''}`;
-    const res = await request<{ items?: VideoItem[]; videos?: VideoItem[] } | VideoItem[]>(url);
-    if (Array.isArray(res)) return res;
-    return res.items || res.videos || [];
+  // -------------------- Media Library --------------------
+  async listMedia(params: { page?: number; limit?: number; status?: string; search?: string } = {}): Promise<{
+    items: VideoItem[];
+    page: number;
+    limit: number;
+    total: number;
+    total_pages: number;
+  }> {
+    const qs = new URLSearchParams();
+    if (params.page) qs.set('page', String(params.page));
+    if (params.limit) qs.set('limit', String(params.limit));
+    if (params.status) qs.set('status', params.status);
+    if (params.search && params.search.trim()) qs.set('search', params.search.trim());
+    const query = qs.toString();
+    return await request(`/api/media${query ? `?${query}` : ''}`);
   },
 
-  async getVideo(id: string): Promise<VideoItem> {
-    return await request<VideoItem>(`/api/media/${id}`);
+  async getMedia(videoId: string): Promise<VideoItem> {
+    return await request<VideoItem>(`/api/media/${encodeURIComponent(videoId)}`);
   },
 
-  async toggleFavorite(id: string, favorite: boolean): Promise<VideoItem> {
-    return await request<VideoItem>(`/api/media/${id}/favorite`, {
+  async deleteMedia(videoId: string): Promise<void> {
+    await request(`/api/media/${encodeURIComponent(videoId)}`, { method: 'DELETE' });
+  },
+
+  async setMediaFlags(
+    videoId: string,
+    flags: { is_favorite?: boolean; watch_later?: boolean; watched?: boolean; folder_path?: string }
+  ): Promise<VideoItem> {
+    return await request<VideoItem>(`/api/media/${encodeURIComponent(videoId)}/flags`, {
       method: 'POST',
-      body: JSON.stringify({ favorite }),
+      body: JSON.stringify(flags),
     });
   },
 
-  async deleteVideo(id: string): Promise<void> {
-    await request(`/api/media/${id}`, { method: 'DELETE' });
+  async bulkAction(action: string, videoIds: string[]): Promise<{ updated?: number; deleted?: number }> {
+    return await request('/api/media/bulk', {
+      method: 'POST',
+      body: JSON.stringify({ action, video_ids: videoIds }),
+    });
   },
 
-  async reextractMetadata(id: string): Promise<void> {
-    await request(`/api/media/${id}/metadata/extract`, { method: 'POST' });
+  async saveProgress(
+    videoId: string,
+    payload: { positionSeconds: number; durationSeconds?: number | null; watched?: boolean | null }
+  ): Promise<void> {
+    const body: Record<string, unknown> = { position_seconds: payload.positionSeconds };
+    if (payload.durationSeconds !== undefined && payload.durationSeconds !== null) {
+      body.duration_seconds = payload.durationSeconds;
+    }
+    if (payload.watched !== undefined && payload.watched !== null) {
+      body.watched = payload.watched;
+    }
+    await request(`/api/media/${encodeURIComponent(videoId)}/progress`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
   },
 
-  // File Uploads
-  async uploadFile(file: File, onProgress?: (pct: number) => void): Promise<{ transfer_id: string }> {
-    const formData = new FormData();
-    formData.append('file', file);
+  async downloadToLocal(videoId: string): Promise<{ status: string }> {
+    return await request(`/api/media/${encodeURIComponent(videoId)}/download`, { method: 'POST' });
+  },
 
+  async uploadToDrive(videoId: string, opts: { folderId?: string; deleteLocal?: boolean } = {}): Promise<{ status: string; transfer_id?: string }> {
+    const payload: Record<string, unknown> = { delete_local: Boolean(opts.deleteLocal) };
+    if (opts.folderId) payload.folder_id = opts.folderId;
+    return await request(`/api/media/${encodeURIComponent(videoId)}/upload-drive`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async probeMedia(videoId: string): Promise<VideoItem> {
+    return await request<VideoItem>(`/api/media/${encodeURIComponent(videoId)}/probe`, { method: 'POST' });
+  },
+
+  async scanLocal(): Promise<{ added_count: number }> {
+    return await request('/api/media/scan-local', { method: 'POST' });
+  },
+
+  async ingestUrl(url: string, title?: string | null): Promise<{ status: string; video?: VideoItem }> {
+    const payload: Record<string, unknown> = { url };
+    if (title) payload.title = title;
+    return await request('/api/media/ingest-url', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  uploadFile(
+    file: File,
+    folderPath = '',
+    onProgress?: (stats: { loaded: number; total: number; speedBps: number }) => void
+  ): Promise<{ status: string; video?: VideoItem }> {
     return new Promise((resolve, reject) => {
+      const form = new FormData();
+      form.append('file', file);
+      form.append('folder_path', folderPath || '');
       const xhr = new XMLHttpRequest();
       xhr.open('POST', '/api/media/upload');
-
       const token = getAuthToken();
-      if (token) {
-        xhr.setRequestHeader('Authorization', `Bearer ${token}`);
-      }
+      if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+      xhr.setRequestHeader('X-Client-Id', getClientId());
 
-      if (xhr.upload && onProgress) {
-        xhr.upload.onprogress = (e) => {
-          if (e.lengthComputable) {
-            onProgress(Math.round((e.loaded / e.total) * 100));
-          }
-        };
-      }
-
+      let lastTime = performance.now();
+      let lastLoaded = 0;
+      xhr.upload.onprogress = (ev) => {
+        if (!ev.lengthComputable || !onProgress) return;
+        const now = performance.now();
+        const dt = (now - lastTime) / 1000;
+        const bps = dt > 0.15 ? (ev.loaded - lastLoaded) / dt : 0;
+        if (dt > 0.15) {
+          lastTime = now;
+          lastLoaded = ev.loaded;
+        }
+        onProgress({ loaded: ev.loaded, total: ev.total, speedBps: bps });
+      };
       xhr.onload = () => {
-        if (xhr.status >= 200 && xhr.status < 300) {
-          try {
-            resolve(JSON.parse(xhr.responseText));
-          } catch {
-            resolve({ transfer_id: 'upload-' + Date.now() });
-          }
-        } else {
-          reject(new Error(xhr.responseText || 'Upload failed'));
+        try {
+          const data = JSON.parse(xhr.responseText || '{}');
+          if (xhr.status >= 200 && xhr.status < 300) resolve(data);
+          else reject(new Error(data.detail || 'Upload failed'));
+        } catch (err) {
+          reject(err);
         }
       };
-
       xhr.onerror = () => reject(new Error('Network error during upload'));
-      xhr.send(formData);
+      xhr.send(form);
     });
   },
 
-  // Remote URL / Community Source Download
-  async downloadUrl(url: string): Promise<{ transfer_id: string; title?: string }> {
-    return await request<{ transfer_id: string; title?: string }>('/api/media/download-url', {
-      method: 'POST',
-      body: JSON.stringify({ url }),
-    });
-  },
-
-  // Transfers
+  // -------------------- Transfers --------------------
   async getActiveTransfers(): Promise<TransferItem[]> {
-    const res = await request<{ transfers?: TransferItem[]; items?: TransferItem[] } | TransferItem[]>(
-      '/api/media/transfers/active'
-    );
-    if (Array.isArray(res)) return res;
-    return res.transfers || res.items || [];
+    const res = await request<{ transfers: TransferItem[] }>('/api/media/transfers/active');
+    return res.transfers || [];
   },
 
-  async clearFinishedTransfers(): Promise<{ cleared: number }> {
-    return await request<{ cleared: number }>('/api/media/transfers/clear-finished', {
+  async pauseTransfer(videoId: string): Promise<void> {
+    await request(`/api/media/transfers/${encodeURIComponent(videoId)}/pause`, { method: 'POST' });
+  },
+
+  async resumeTransfer(videoId: string): Promise<void> {
+    await request(`/api/media/transfers/${encodeURIComponent(videoId)}/resume`, { method: 'POST' });
+  },
+
+  async cancelTransfer(videoId: string): Promise<void> {
+    await request(`/api/media/transfers/${encodeURIComponent(videoId)}`, { method: 'DELETE' });
+  },
+
+  async clearFinishedTransfers(): Promise<TransferItem[]> {
+    const res = await request<{ transfers: TransferItem[] }>('/api/media/transfers/clear-finished', {
       method: 'POST',
+    });
+    return res.transfers || [];
+  },
+
+  // -------------------- Google Drive --------------------
+  async getSyncConfig(): Promise<DriveConfig> {
+    return await request<DriveConfig>('/api/sync/config');
+  },
+
+  async updateSyncConfig(payload: { folder_id?: string; clear_credentials?: boolean }): Promise<DriveConfig> {
+    return await request<DriveConfig>('/api/sync/config', {
+      method: 'POST',
+      body: JSON.stringify(payload),
     });
   },
 
-  // Cloud Drive Sync
-  async getDriveStatus(): Promise<DriveConfig> {
-    return await request<DriveConfig>('/api/sync/drive/status');
+  async getDriveInfo(): Promise<{ connected: boolean; drive_account: DriveAccountInfo | null; config: DriveConfig }> {
+    return await request('/api/sync/drive-info');
   },
 
-  async saveDriveConfig(config: Partial<DriveConfig>): Promise<DriveConfig> {
-    return await request<DriveConfig>('/api/sync/drive/config', {
+  async triggerSync(folderId?: string | null): Promise<{ status: string; total_cataloged: number }> {
+    return await request('/api/sync/trigger', {
       method: 'POST',
-      body: JSON.stringify(config),
+      body: JSON.stringify({ folder_id: folderId || null }),
     });
   },
 
-  async triggerDriveSync(): Promise<{ status: string; message: string }> {
-    return await request<{ status: string; message: string }>('/api/sync/drive/trigger', {
+  async setSyncSchedule(intervalMinutes: number): Promise<{ auto_sync_interval_minutes: number }> {
+    return await request('/api/sync/schedule', {
       method: 'POST',
+      body: JSON.stringify({ interval_minutes: intervalMinutes }),
     });
   },
 
-  // Continue Watching & Playback Sessions
+  async getRcloneAuthStatus(): Promise<{ active: boolean; auth_url?: string | null; session_id?: string | null }> {
+    return await request('/api/sync/rclone/status');
+  },
+
+  async startRcloneAuth(): Promise<{ auth_url: string; session_id?: string | null }> {
+    return await request('/api/sync/rclone/start', { method: 'POST' });
+  },
+
+  async finishRcloneAuth(payload: {
+    callbackUrl: string;
+    sessionId?: string | null;
+    folderId?: string | null;
+  }): Promise<{ connected: boolean; config: DriveConfig }> {
+    const body: Record<string, unknown> = { callback_url: payload.callbackUrl };
+    if (payload.sessionId) body.session_id = payload.sessionId;
+    if (payload.folderId) body.folder_id = payload.folderId;
+    return await request('/api/sync/rclone/finish', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  },
+
+  // -------------------- Playlists --------------------
+  async getPlaylists(): Promise<PlaylistItem[]> {
+    const res = await request<{ playlists: PlaylistItem[] }>('/api/playlists');
+    return res.playlists || [];
+  },
+
+  async createPlaylist(name: string, videoIds: string[] = []): Promise<PlaylistItem> {
+    const res = await request<{ playlist: PlaylistItem }>('/api/playlists', {
+      method: 'POST',
+      body: JSON.stringify({ name, video_ids: videoIds }),
+    });
+    return res.playlist;
+  },
+
+  async deletePlaylist(playlistId: string): Promise<void> {
+    await request(`/api/playlists/${encodeURIComponent(playlistId)}`, { method: 'DELETE' });
+  },
+
+  async updatePlaylistItems(playlistId: string, videoIds: string[], mode: 'add' | 'remove' = 'add'): Promise<void> {
+    await request(`/api/playlists/${encodeURIComponent(playlistId)}/items`, {
+      method: 'POST',
+      body: JSON.stringify({ video_ids: videoIds, mode }),
+    });
+  },
+
+  // -------------------- Client Session & Continue Watching --------------------
+  async registerClientSession(meta: Record<string, unknown> = {}): Promise<{
+    browser_name?: string;
+    continue_watching?: ContinueWatchingItem[];
+  }> {
+    return await request('/api/client/session', {
+      method: 'POST',
+      body: JSON.stringify({ client_id: getClientId(), ...meta }),
+    });
+  },
+
   async getContinueWatching(): Promise<ContinueWatchingItem[]> {
-    try {
-      const res = await request<{ items?: ContinueWatchingItem[] } | ContinueWatchingItem[]>(
-        '/api/sessions/continue-watching'
-      );
-      if (Array.isArray(res)) return res;
-      return res.items || [];
-    } catch {
-      return [];
-    }
+    const res = await request<{ items: ContinueWatchingItem[] }>('/api/client/continue-watching');
+    return res.items || [];
   },
 
-  async updateProgress(videoId: string, positionSeconds: number, durationSeconds: number): Promise<void> {
-    try {
-      await request('/api/sessions/progress', {
-        method: 'POST',
-        body: JSON.stringify({
-          video_id: videoId,
-          position_seconds: Math.floor(positionSeconds),
-          duration_seconds: Math.floor(durationSeconds),
-        }),
-      });
-    } catch {
-      // silent background progress update
-    }
+  async saveContinueWatching(payload: {
+    item_id: string;
+    title: string;
+    position_seconds: number;
+    duration_seconds: number;
+    poster_url?: string | null;
+    source_type?: string;
+  }): Promise<void> {
+    await request('/api/client/continue-watching', {
+      method: 'POST',
+      body: JSON.stringify({ client_id: getClientId(), ...payload }),
+    });
   },
 
-  // Health
-  async getHealth(): Promise<SystemHealth> {
-    return await request<SystemHealth>('/api/health');
+  async removeContinueWatching(itemId: string): Promise<ContinueWatchingItem[]> {
+    const res = await request<{ items: ContinueWatchingItem[] }>(
+      `/api/client/continue-watching/${encodeURIComponent(itemId)}`,
+      { method: 'DELETE' }
+    );
+    return res.items || [];
+  },
+
+  // -------------------- Discover Catalog & Streams --------------------
+  async getCatalog(params: { type?: 'movie' | 'series'; search?: string; limit?: number } = {}): Promise<{
+    items: CatalogItem[];
+    error?: string | null;
+  }> {
+    const qs = new URLSearchParams({
+      type: params.type || 'movie',
+      limit: String(params.limit || 24),
+    });
+    if (params.search && params.search.trim()) qs.set('search', params.search.trim());
+    return await request(`/api/stremio/catalog?${qs.toString()}`);
+  },
+
+  async getCatalogMeta(type: 'movie' | 'series', id: string): Promise<{
+    videos?: Array<{ id: string; season: number; episode: number; title?: string; name?: string }>;
+  }> {
+    return await request(`/api/stremio/meta/${encodeURIComponent(type)}/${encodeURIComponent(id)}`);
+  },
+
+  async getCatalogStreams(params: { type: 'movie' | 'series'; id: string }): Promise<{
+    streams: CatalogStream[];
+    vpn_required?: boolean;
+  }> {
+    const qs = new URLSearchParams({ type: params.type, id: params.id });
+    return await request(`/api/stremio/streams?${qs.toString()}`);
+  },
+
+  async downloadCatalogStream(payload: {
+    infohash: string;
+    file_idx?: number;
+    title?: string;
+    filename?: string;
+    poster_url?: string;
+    sources?: string[];
+  }): Promise<{ status: string; video?: VideoItem; video_id?: string }> {
+    return await request('/api/stremio/download', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  // -------------------- Asset & Stream URLs --------------------
+  getStreamUrl(videoId: string): string {
+    return `/api/media/${encodeURIComponent(videoId)}/stream`;
+  },
+
+  getAudioUrl(videoId: string, trackIndex: number): string {
+    return `/api/media/${encodeURIComponent(videoId)}/audio/${encodeURIComponent(String(trackIndex))}`;
+  },
+
+  getSubtitleUrl(videoId: string, trackIndex: number): string {
+    return `/api/media/${encodeURIComponent(videoId)}/subtitles/${encodeURIComponent(String(trackIndex))}`;
+  },
+
+  getThumbnailsVttUrl(videoId: string): string {
+    return `/api/media/${encodeURIComponent(videoId)}/thumbnails.vtt`;
   },
 };

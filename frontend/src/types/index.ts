@@ -1,82 +1,147 @@
-export interface VideoItem {
-  id: string;
-  filename: string;
-  title: string;
-  duration?: number;
-  size?: number;
-  drive_file_id?: string | null;
-  drive_source?: boolean;
-  favorite?: boolean;
-  created_at?: string;
-  width?: number;
-  height?: number;
+export interface AudioTrack {
+  index: number;
+  language?: string;
+  title?: string;
   codec?: string;
-  has_poster?: boolean;
-  has_sprite?: boolean;
-  resume_position?: number;
-  resolution_label?: string;
+  channels?: number;
 }
 
-export type TransferStatus = 'pending' | 'processing' | 'completed' | 'failed' | 'cancelled';
+export interface SubtitleTrack {
+  index: number;
+  language?: string;
+  title?: string;
+  url?: string;
+}
+
+export interface VideoItem {
+  video_id: string;
+  title: string;
+  source?: string;
+  status: 'REMOTE_ONLY' | 'LOCAL_READY' | 'READY' | 'DOWNLOADING' | 'PROCESSING' | 'FAILED' | string;
+  drive_file_id?: string | null;
+  owner_username?: string;
+  file_size_bytes?: number;
+  duration_seconds?: number;
+  last_position_seconds?: number;
+  watched?: boolean;
+  is_favorite?: boolean;
+  watch_later?: boolean;
+  folder_path?: string;
+  poster_url?: string | null;
+  resolution_tag?: string | null;
+  width?: number | null;
+  height?: number | null;
+  vtt_url?: string | null;
+  audio_tracks?: AudioTrack[];
+  subtitle_tracks?: SubtitleTrack[];
+  created_at?: string;
+  updated_at?: string;
+}
 
 export interface TransferItem {
-  id: string;
-  type: 'download' | 'upload' | 'metadata' | 'drive';
-  status: TransferStatus;
-  progress: number;
-  speed?: string | number;
-  eta?: string | number;
-  filename: string;
+  video_id: string;
+  id?: string;
   title?: string;
-  bytes_transferred?: number;
+  source?: string;
+  status: 'DOWNLOADING' | 'PROCESSING' | 'UPLOADING' | 'PAUSED' | 'LOCAL_READY' | 'FAILED' | 'CANCELLED' | string;
+  stage?: string;
+  percentage?: number;
+  downloaded_bytes?: number;
   total_bytes?: number;
+  speed_bytes_sec?: number;
+  speed_mbs?: number;
+  eta_seconds?: number;
+  peers?: number;
   error?: string | null;
-  created_at?: string;
-  completed_at?: string;
+  updated_at?: string;
 }
 
-export interface DriveFolder {
-  id: string;
-  name: string;
-  is_primary?: boolean;
+export interface DriveAccountInfo {
+  display_name?: string;
+  email?: string;
+  photo_url?: string;
+  storage_limit_bytes?: number | null;
+  storage_used_bytes?: number;
+  storage_free_bytes?: number | null;
+  folder_name?: string;
 }
 
 export interface DriveConfig {
-  connected: boolean;
-  account_email?: string;
-  account_name?: string;
-  primary_folder_id?: string;
-  folders?: DriveFolder[];
+  configured: boolean;
+  auth_type?: string;
+  folder_id?: string;
   auto_sync_interval_minutes?: number;
-  last_sync_time?: string;
-  last_sync_error?: string | null;
-  in_progress?: boolean;
+  drive_account?: DriveAccountInfo | null;
+  status?: string;
+  last_error?: string | null;
 }
 
 export interface UserSession {
-  id: string;
   username: string;
-  display_name: string;
-  role: 'admin' | 'user';
-  is_admin: boolean;
-  token?: string;
+  display_name?: string;
+  role: 'admin' | 'user' | string;
+}
+
+export interface PlaylistItem {
+  playlist_id: string;
+  name: string;
+  video_ids: string[];
 }
 
 export interface ContinueWatchingItem {
-  video_id: string;
-  video: VideoItem;
+  item_id: string;
+  title: string;
+  poster_url?: string | null;
   position_seconds: number;
   duration_seconds: number;
-  percentage: number;
-  updated_at: string;
+  source_type?: string;
+  imdb_id?: string;
+  media_type?: string;
+  drive_file_id?: string | null;
+  source?: string;
+  status?: string;
 }
 
-export interface SystemHealth {
-  status: string;
-  version?: string;
-  storage_free_bytes?: number;
-  storage_total_bytes?: number;
-  redis_connected?: boolean;
-  queue_mode?: string;
-  active_transfers_count?: number;
+export interface CatalogItem {
+  id: string;
+  type: 'movie' | 'series';
+  name: string;
+  poster?: string | null;
+  release_info?: string;
+  imdb_rating?: string;
+  genres?: string[];
+  description?: string;
+}
+
+export interface CatalogEpisode {
+  id: string;
+  season: number;
+  episode: number;
+  title?: string;
+}
+
+export interface CatalogStream {
+  infohash?: string;
+  file_idx?: number;
+  name?: string;
+  title?: string;
+  clean_name?: string;
+  release_title?: string;
+  quality?: string;
+  video_codec?: string;
+  hdr?: string;
+  audio?: string;
+  seeds?: number;
+  size?: string;
+  provider?: string;
+  sources?: string[];
+  behavior_hints?: {
+    filename?: string;
+  };
+}
+
+export interface ToastMessage {
+  id: string;
+  type: 'info' | 'success' | 'error';
+  message: string;
 }

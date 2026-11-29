@@ -2,71 +2,101 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { TransferItem } from '../types';
 import { api, getAuthToken } from '../api/client';
 
-export function useTransfersSSE() {
+const ACTIVE_STATUSES = new Set(['DOWNLOADING', 'PROCESSING', 'UPLOADING', 'PAUSED']);
+
+interface UseTransfersSSEOptions {
+  enabled: boolean;
+  onTransferReady?: (title: string) => void;
+}
+
+export function useTransfersSSE({ enabled, onTransferReady }: UseTransfersSSEOptions) {
   const [transfers, setTransfers] = useState<TransferItem[]>([]);
   const [isLive, setIsLive] = useState<boolean>(false);
-  const esRef = useRef<EventSource | null>(null);
-  const reconnectTimeoutRef = useRef<number | null>(null);
-  const pollIntervalRef = useRef<number | null>(null);
 
-  // Normalize map or array from SSE snapshot into TransferItem[]
-  const handleSnapshot = useCallback((data: unknown) => {
-    if (!data) return;
-    let list: TransferItem[] = [];
-    if (Array.isArray(data)) {
-      list = data as TransferItem[];
-    } else if (typeof data === 'object') {
-      list = Object.values(data as Record<string, TransferItem>);
-    }
-    // Sort active first, then recent
-    list.sort((a, b) => {
-      const aActive = a.status === 'processing' || a.status === 'pending';
-      const bActive = b.status === 'processing' || b.status === 'pending';
+  const esRef = useRef<EventSource | null>(null);
+  const reconnectTimerRef = useRef<number | null>(null);
+  const pollTimerRef = useRef<number | null>(null);
+  const activeIdsRef = useRef<Set<string>>(new Set());
+  const onReadyRef = useRef(onTransferReady);
+  onReadyRef.current = onTransferReady;
+
+  const applyServerList = useCallback((list: TransferItem[]) => {
+    const items = Array.isArray(list) ? list : [];
+    let readyTitle: string | null = null;
+
+    items.forEach((t) => {
+      const tid = t.video_id || t.id || '';
+      if (!tid) return;
+      if (ACTIVE_STATUSES.has(t.status)) {
+        activeIdsRef.current.add(tid);
+      } else if (t.status === 'LOCAL_READY' && activeIdsRef.current.has(tid)) {
+        activeIdsRef.current.delete(tid);
+        readyTitle = t.title || 'Media';
+      }
+    });
+
+    items.sort((a, b) => {
+      const aActive = ACTIVE_STATUSES.has(a.status);
+      const bActive = ACTIVE_STATUSES.has(b.status);
       if (aActive && !bActive) return -1;
       if (!aActive && bActive) return 1;
-      return (b.created_at || '').localeCompare(a.created_at || '');
+      return String(b.updated_at || '').localeCompare(String(a.updated_at || ''));
     });
-    setTransfers(list);
+
+    setTransfers(items);
+
+    if (readyTitle && onReadyRef.current) {
+      onReadyRef.current(readyTitle);
+    }
   }, []);
 
-  const handleUpdate = useCallback((item: TransferItem) => {
-    if (!item || !item.id) return;
-    setTransfers((prev) => {
-      const idx = prev.findIndex((t) => t.id === item.id);
-      if (idx >= 0) {
-        const next = [...prev];
-        next[idx] = { ...next[idx], ...item };
-        return next;
-      }
-      return [item, ...prev];
-    });
+  const stopPolling = useCallback(() => {
+    if (pollTimerRef.current !== null) {
+      window.clearInterval(pollTimerRef.current);
+      pollTimerRef.current = null;
+    }
   }, []);
 
   const startPollingFallback = useCallback(() => {
-    if (pollIntervalRef.current) return;
-    const fetchActive = async () => {
+    if (pollTimerRef.current !== null) return;
+    const fetchOnce = async () => {
       try {
         const list = await api.getActiveTransfers();
-        handleSnapshot(list);
+        applyServerList(list);
       } catch {
-        // ignore
+        // ignore transient poll failures
       }
     };
-    fetchActive();
-    pollIntervalRef.current = window.setInterval(fetchActive, 2500);
-  }, [handleSnapshot]);
+    fetchOnce();
+    pollTimerRef.current = window.setInterval(fetchOnce, 2500);
+  }, [applyServerList]);
 
-  const stopPollingFallback = useCallback(() => {
-    if (pollIntervalRef.current) {
-      clearInterval(pollIntervalRef.current);
-      pollIntervalRef.current = null;
-    }
-  }, []);
-
-  const connectSSE = useCallback(() => {
+  const disconnect = useCallback(() => {
     if (esRef.current) {
       esRef.current.close();
       esRef.current = null;
+    }
+    if (reconnectTimerRef.current !== null) {
+      window.clearTimeout(reconnectTimerRef.current);
+      reconnectTimerRef.current = null;
+    }
+    stopPolling();
+    setIsLive(false);
+  }, [stopPolling]);
+
+  const connectSSE = useCallback(() => {
+    if (!enabled) return;
+    if (esRef.current) {
+      esRef.current.close();
+      esRef.current = null;
+    }
+
+    // Also do an immediate REST fetch so initial drawer open isn't blank
+    api.getActiveTransfers().then(applyServerList).catch(() => {});
+
+    if (typeof EventSource !== 'function') {
+      startPollingFallback();
+      return;
     }
 
     const token = getAuthToken();
@@ -78,91 +108,76 @@ export function useTransfersSSE() {
       const es = new EventSource(sseUrl);
       esRef.current = es;
 
-      es.onopen = () => {
-        setIsLive(true);
-        stopPollingFallback();
+      const handleEvent = (ev: MessageEvent) => {
+        try {
+          const payload = JSON.parse(ev.data || '{}');
+          if (Array.isArray(payload)) {
+            applyServerList(payload);
+          } else {
+            applyServerList(payload.transfers || []);
+          }
+          setIsLive(true);
+          stopPolling();
+        } catch {
+          // ignore malformed JSON
+        }
       };
 
-      es.addEventListener('snapshot', (e: MessageEvent) => {
-        try {
-          const parsed = JSON.parse(e.data);
-          handleSnapshot(parsed);
-        } catch {
-          // ignore
-        }
-      });
+      es.onopen = () => {
+        setIsLive(true);
+        stopPolling();
+      };
 
-      es.addEventListener('progress', (e: MessageEvent) => {
-        try {
-          const item = JSON.parse(e.data) as TransferItem;
-          handleUpdate(item);
-        } catch {
-          // ignore
-        }
-      });
+      es.addEventListener('snapshot', handleEvent);
+      es.addEventListener('transfers', handleEvent);
 
-      es.addEventListener('complete', (e: MessageEvent) => {
-        try {
-          const item = JSON.parse(e.data) as TransferItem;
-          handleUpdate({ ...item, status: 'completed', progress: 100 });
-        } catch {
-          // ignore
-        }
-      });
-
-      es.addEventListener('error', () => {
+      es.onerror = () => {
         setIsLive(false);
         if (esRef.current) {
           esRef.current.close();
           esRef.current = null;
         }
-        // Start fallback polling while attempting reconnect
         startPollingFallback();
-        if (!reconnectTimeoutRef.current) {
-          reconnectTimeoutRef.current = window.setTimeout(() => {
-            reconnectTimeoutRef.current = null;
+        if (reconnectTimerRef.current === null && enabled) {
+          reconnectTimerRef.current = window.setTimeout(() => {
+            reconnectTimerRef.current = null;
             connectSSE();
           }, 5000);
         }
-      });
+      };
     } catch {
       setIsLive(false);
       startPollingFallback();
     }
-  }, [handleSnapshot, handleUpdate, startPollingFallback, stopPollingFallback]);
+  }, [enabled, applyServerList, startPollingFallback, stopPolling]);
 
   useEffect(() => {
+    if (!enabled) {
+      disconnect();
+      setTransfers([]);
+      activeIdsRef.current.clear();
+      return;
+    }
     connectSSE();
-    return () => {
-      if (esRef.current) {
-        esRef.current.close();
-        esRef.current = null;
-      }
-      if (reconnectTimeoutRef.current) {
-        clearTimeout(reconnectTimeoutRef.current);
-      }
-      stopPollingFallback();
-    };
-  }, [connectSSE, stopPollingFallback]);
+    return () => disconnect();
+  }, [enabled, connectSSE, disconnect]);
 
-  const clearCompleted = useCallback(async () => {
+  const clearFinished = useCallback(async () => {
     try {
-      await api.clearFinishedTransfers();
-      setTransfers((prev) => prev.filter((t) => t.status === 'processing' || t.status === 'pending'));
+      const remaining = await api.clearFinishedTransfers();
+      applyServerList(remaining);
     } catch {
       // ignore
     }
-  }, []);
+  }, [applyServerList]);
 
-  const activeCount = transfers.filter(
-    (t) => t.status === 'processing' || t.status === 'pending'
-  ).length;
+  const activeCount = transfers.filter((t) => ACTIVE_STATUSES.has(t.status)).length;
 
   return {
     transfers,
     activeCount,
     isLive,
-    clearCompleted,
+    clearFinished,
     refresh: connectSSE,
   };
 }

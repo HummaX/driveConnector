@@ -1,220 +1,804 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Film, SlidersHorizontal, UploadCloud } from 'lucide-react';
+import { api } from './api/client';
+import {
+  CatalogItem,
+  ContinueWatchingItem,
+  PlaylistItem,
+  ToastMessage,
+  TransferItem,
+  UserSession,
+  VideoItem,
+} from './types';
+import { useTheme } from './hooks/useTheme';
+import { useTransfersSSE } from './hooks/useTransfersSSE';
+import { AuthGate } from './components/AuthGate';
 import { Navbar } from './components/Navbar';
 import { HeroSpotlight } from './components/HeroSpotlight';
 import { ContinueWatching } from './components/ContinueWatching';
-import { MediaLibrary } from './components/MediaLibrary';
+import { FilterType, MediaLibrary, SortType, ViewMode } from './components/MediaLibrary';
 import { DriveModal } from './components/DriveModal';
 import { SourcesModal } from './components/SourcesModal';
 import { TransfersDrawer } from './components/TransfersDrawer';
 import { VideoPlayerModal } from './components/VideoPlayerModal';
-import { AuthGate } from './components/AuthGate';
-import { ToastContainer, ToastMessage, ConfirmModal } from './components/Dialogs';
-import { useTransfersSSE } from './hooks/useTransfersSSE';
-import { useTheme } from './hooks/useTheme';
-import { api } from './api/client';
-import { VideoItem, ContinueWatchingItem, UserSession } from './types';
+import { DiscoverSection } from './components/DiscoverSection';
+import { CommandPalette, ConfirmModal, PlaylistModal, ToastContainer } from './components/Dialogs';
 
 export const App: React.FC = () => {
   const { theme, toggleTheme } = useTheme();
-  const { transfers, activeCount, isLive, clearCompleted, refresh: refreshTransfers } = useTransfersSSE();
 
-  // User state
+  // Auth & Boot State
+  const [bootChecked, setBootChecked] = useState(false);
+  const [authRequired, setAuthRequired] = useState(true);
+  const [authMessage, setAuthMessage] = useState<string | null>(null);
   const [user, setUser] = useState<UserSession | null>(null);
 
-  // Library state
-  const [videos, setVideos] = useState<VideoItem[]>([]);
+  // Library State
+  const [allVideos, setAllVideos] = useState<VideoItem[]>([]);
+  const [loadingLibrary, setLoadingLibrary] = useState(true);
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState<FilterType>('all');
+  const [sortBy, setSortBy] = useState<SortType>('newest');
+  const [viewMode, setViewMode] = useState<ViewMode>(() => {
+    const saved = localStorage.getItem('dc_view_mode');
+    return saved === 'list' || saved === 'folders' ? saved : 'grid';
+  });
+  const [currentFolder, setCurrentFolder] = useState('');
+
+  // Playlists, Continue Watching, Spotlight
+  const [playlists, setPlaylists] = useState<PlaylistItem[]>([]);
+  const [activePlaylistId, setActivePlaylistId] = useState<string | null>(null);
   const [continueWatching, setContinueWatching] = useState<ContinueWatchingItem[]>([]);
+  const [catalogMovies, setCatalogMovies] = useState<CatalogItem[]>([]);
+  const [externalCatalogTitle, setExternalCatalogTitle] = useState<CatalogItem | null>(null);
 
-  // Filters & sorting
-  const [searchQuery, setSearchQuery] = useState<string>('');
-  const [selectedFilter, setSelectedFilter] = useState<'all' | 'cloud' | 'local' | 'favorites'>('all');
-  const [sortBy, setSortBy] = useState<'created_at' | 'title' | 'size' | 'duration'>('created_at');
-  const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
-  const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
+  // Bulk Select
+  const [bulkMode, setBulkMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
 
-  // Modals & Panels
-  const [isDriveOpen, setIsDriveOpen] = useState<boolean>(false);
-  const [isSourcesOpen, setIsSourcesOpen] = useState<boolean>(false);
+  // Modals & Drawers
+  const [isDriveOpen, setIsDriveOpen] = useState(false);
+  const [isSourcesOpen, setIsSourcesOpen] = useState(false);
   const [sourcesTab, setSourcesTab] = useState<'url' | 'upload'>('url');
-  const [isTransfersOpen, setIsTransfersOpen] = useState<boolean>(false);
-  const [isAuthOpen, setIsAuthOpen] = useState<boolean>(false);
-
-  // Active Video Player
+  const [isTransfersOpen, setIsTransfersOpen] = useState(false);
+  const [isPlaylistModalOpen, setIsPlaylistModalOpen] = useState(false);
+  const [pendingPlaylistVideoIds, setPendingPlaylistVideoIds] = useState<string[]>([]);
+  const [isCmdOpen, setIsCmdOpen] = useState(false);
   const [activePlayerVideo, setActivePlayerVideo] = useState<VideoItem | null>(null);
-  const [activeResumeSeconds, setActiveResumeSeconds] = useState<number>(0);
+  const [activeResumeSeconds, setActiveResumeSeconds] = useState(0);
 
-  // Confirm delete dialog
-  const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null);
+  // Global Drag & Drop
+  const [draggingFiles, setDraggingFiles] = useState(false);
+  const dragDepthRef = useRef(0);
+  const hiddenFileInputRef = useRef<HTMLInputElement>(null);
+
+  // Local browser upload transfers
+  const [localTransfers, setLocalTransfers] = useState<TransferItem[]>([]);
 
   // Toasts
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
-
   const showToast = useCallback((message: string, type: 'info' | 'success' | 'error' = 'info') => {
-    const id = 'toast-' + Date.now() + '-' + Math.random().toString(36).substring(2, 6);
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     setToasts((prev) => [...prev, { id, message, type }]);
-    setTimeout(() => {
+    window.setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 4000);
+    }, 3800);
   }, []);
-
   const dismissToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
-  // Initial data loading
-  const loadData = useCallback(async () => {
+  // Custom Confirm Dialog Promise Bridge
+  const [confirmState, setConfirmState] = useState<{
+    isOpen: boolean;
+    title: string;
+    message: string;
+    confirmLabel: string;
+  }>({ isOpen: false, title: '', message: '', confirmLabel: 'Confirm' });
+  const confirmResolverRef = useRef<((accepted: boolean) => void) | null>(null);
+
+  const requestConfirm = useCallback(
+    (opts: { title: string; message: string; confirmLabel?: string }): Promise<boolean> => {
+      return new Promise((resolve) => {
+        if (confirmResolverRef.current) confirmResolverRef.current(false);
+        confirmResolverRef.current = resolve;
+        setConfirmState({
+          isOpen: true,
+          title: opts.title,
+          message: opts.message,
+          confirmLabel: opts.confirmLabel || 'Confirm',
+        });
+      });
+    },
+    []
+  );
+
+  const resolveConfirm = (accepted: boolean) => {
+    setConfirmState((prev) => ({ ...prev, isOpen: false }));
+    if (confirmResolverRef.current) {
+      const fn = confirmResolverRef.current;
+      confirmResolverRef.current = null;
+      fn(accepted);
+    }
+  };
+
+  // Fetch Library
+  const loadLibrary = useCallback(async () => {
+    setLoadingLibrary(true);
     try {
-      const [u, vList, cw] = await Promise.all([
-        api.getCurrentUser(),
-        api.getVideos(),
-        api.getContinueWatching(),
-      ]);
-      setUser(u);
-      setVideos(vList);
-      setContinueWatching(cw);
+      const serverStatus = ['REMOTE_ONLY', 'LOCAL_READY', 'DOWNLOADING'].includes(statusFilter)
+        ? statusFilter
+        : undefined;
+      const data = await api.listMedia({
+        page,
+        limit: 24,
+        status: serverStatus,
+        search: searchQuery || undefined,
+      });
+      setAllVideos(data.items || []);
+      setTotalPages(data.total_pages || 1);
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Failed to load library', 'error');
+    } finally {
+      setLoadingLibrary(false);
+    }
+  }, [page, statusFilter, searchQuery, showToast]);
+
+  const loadPlaylists = useCallback(async () => {
+    try {
+      const list = await api.getPlaylists();
+      setPlaylists(list);
     } catch {
-      // fallback
+      // ignore
     }
   }, []);
 
+  const initSession = useCallback(async () => {
+    try {
+      const res = await api.registerClientSession({
+        language: navigator.language || '',
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || '',
+        platform: navigator.platform || '',
+        screen: `${window.screen?.width || 0}x${window.screen?.height || 0}`,
+      });
+      setContinueWatching(Array.isArray(res.continue_watching) ? res.continue_watching : []);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  // SSE Live Transfers (enabled once signed in)
+  const { transfers, activeCount, isLive, clearFinished, refresh: refreshTransfers } = useTransfersSSE({
+    enabled: Boolean(user),
+    onTransferReady: useCallback(
+      (title: string) => {
+        showToast(`Ready to play: "${title}"`, 'success');
+        loadLibrary();
+      },
+      [showToast, loadLibrary]
+    ),
+  });
+
+  // Auth Bootstrap
   useEffect(() => {
-    loadData();
+    let active = true;
+    const boot = async () => {
+      let required = true;
+      try {
+        const st = await api.getAuthStatus();
+        required = Boolean(st?.auth_required);
+      } catch {
+        required = true;
+      }
+      if (!active) return;
+      setAuthRequired(required);
 
-    const handleAuthExpired = () => {
-      setUser(null);
-      showToast('Session expired. Please sign in again.', 'info');
+      try {
+        const me = await api.getMe();
+        if (!active) return;
+        setUser(me);
+      } catch {
+        if (!active) return;
+        if (!required) {
+          setUser({ username: 'admin', role: 'admin', display_name: 'Admin' });
+        } else {
+          setUser(null);
+        }
+      } finally {
+        if (active) setBootChecked(true);
+      }
     };
-    window.addEventListener('dc:auth-expired', handleAuthExpired);
-    return () => window.removeEventListener('dc:auth-expired', handleAuthExpired);
-  }, [loadData, showToast]);
+    boot();
 
-  // Video Actions
-  const handlePlay = (video: VideoItem, resumeSec: number = 0) => {
-    setActivePlayerVideo(video);
-    setActiveResumeSeconds(resumeSec);
-  };
+    const onUnauth = () => {
+      setUser((prev) => {
+        if (prev) setAuthMessage('Your session expired. Please sign in again.');
+        return null;
+      });
+    };
+    window.addEventListener('dc-unauthorized', onUnauth);
+    return () => {
+      active = false;
+      window.removeEventListener('dc-unauthorized', onUnauth);
+    };
+  }, []);
 
-  const handleToggleFavorite = async (id: string, fav: boolean) => {
+  // Initial authenticated data fetch
+  useEffect(() => {
+    if (!user) return;
+    initSession();
+    loadPlaylists();
+    loadLibrary();
+  }, [user, initSession, loadPlaylists, loadLibrary]);
+
+  // Global keyboard shortcuts (Ctrl+K, /)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setIsCmdOpen((o) => !o);
+        return;
+      }
+      const tag = (document.activeElement?.tagName || '').toUpperCase();
+      if (e.key === '/' && tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT') {
+        e.preventDefault();
+        setIsCmdOpen(true);
+      } else if (e.key === 'Escape') {
+        setIsCmdOpen(false);
+        setIsDriveOpen(false);
+        setIsSourcesOpen(false);
+        setIsPlaylistModalOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  // Direct Upload Handler (multi-file XHR + local transfer progress)
+  const handleUploadFiles = useCallback(
+    async (fileList: FileList | File[]) => {
+      const files = Array.from(fileList || []);
+      if (files.length === 0) return;
+      setIsTransfersOpen(true);
+
+      for (const file of files) {
+        const localId = `local-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`;
+        setLocalTransfers((prev) => [
+          {
+            video_id: localId,
+            title: file.name,
+            source: 'UPLOAD',
+            status: 'DOWNLOADING',
+            stage: 'Uploading file...',
+            percentage: 0,
+            downloaded_bytes: 0,
+            total_bytes: file.size,
+          },
+          ...prev,
+        ]);
+
+        try {
+          await api.uploadFile(file, currentFolder, ({ loaded, total, speedBps }) => {
+            const pct = total > 0 ? Math.min(100, (loaded / total) * 100) : 0;
+            const eta = speedBps > 0 && total > loaded ? Math.ceil((total - loaded) / speedBps) : 0;
+            setLocalTransfers((prev) =>
+              prev.map((t) =>
+                t.video_id === localId
+                  ? {
+                      ...t,
+                      percentage: pct,
+                      downloaded_bytes: loaded,
+                      total_bytes: total,
+                      speed_bytes_sec: speedBps,
+                      eta_seconds: eta,
+                    }
+                  : t
+              )
+            );
+          });
+          setLocalTransfers((prev) => prev.filter((t) => t.video_id !== localId));
+          showToast(`Uploaded "${file.name}"`, 'success');
+          loadLibrary();
+          refreshTransfers();
+        } catch (err: unknown) {
+          const msg = err instanceof Error ? err.message : 'Upload failed';
+          setLocalTransfers((prev) =>
+            prev.map((t) =>
+              t.video_id === localId
+                ? { ...t, status: 'FAILED', stage: 'Upload failed', error: msg }
+                : t
+            )
+          );
+          showToast(msg, 'error');
+        }
+      }
+    },
+    [currentFolder, showToast, loadLibrary, refreshTransfers]
+  );
+
+  // Global Window Drag-and-Drop Overlay
+  useEffect(() => {
+    if (!user) return;
+    const onEnter = (e: DragEvent) => {
+      if (e.dataTransfer?.types?.includes('Files')) {
+        e.preventDefault();
+        dragDepthRef.current += 1;
+        setDraggingFiles(true);
+      }
+    };
+    const onLeave = (e: DragEvent) => {
+      if (e.dataTransfer?.types?.includes('Files')) {
+        e.preventDefault();
+        dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+        if (dragDepthRef.current === 0) setDraggingFiles(false);
+      }
+    };
+    const onOver = (e: DragEvent) => {
+      if (e.dataTransfer?.types?.includes('Files')) e.preventDefault();
+    };
+    const onDrop = (e: DragEvent) => {
+      if (e.dataTransfer?.files?.length) {
+        e.preventDefault();
+        dragDepthRef.current = 0;
+        setDraggingFiles(false);
+        handleUploadFiles(e.dataTransfer.files);
+      }
+    };
+    window.addEventListener('dragenter', onEnter);
+    window.addEventListener('dragleave', onLeave);
+    window.addEventListener('dragover', onOver);
+    window.addEventListener('drop', onDrop);
+    return () => {
+      window.removeEventListener('dragenter', onEnter);
+      window.removeEventListener('dragleave', onLeave);
+      window.removeEventListener('dragover', onOver);
+      window.removeEventListener('drop', onDrop);
+    };
+  }, [user, handleUploadFiles]);
+
+  // Client-Side Filtering + Sorting
+  const filteredVideos = useMemo(() => {
+    let list = [...allVideos];
+    if (statusFilter === 'favorites') list = list.filter((v) => v.is_favorite);
+    else if (statusFilter === 'watch_later') list = list.filter((v) => v.watch_later);
+    else if (statusFilter === 'unwatched') list = list.filter((v) => !v.watched);
+
+    if (activePlaylistId) {
+      const pl = playlists.find((p) => p.playlist_id === activePlaylistId);
+      const idSet = new Set(pl?.video_ids || []);
+      list = list.filter((v) => idSet.has(v.video_id));
+    }
+
+    if (currentFolder) {
+      list = list.filter((v) => {
+        const fp = (v.folder_path || '').trim();
+        return fp === currentFolder || fp.startsWith(`${currentFolder}/`);
+      });
+    }
+
+    if (sortBy === 'title') {
+      list.sort((a, b) => (a.title || '').localeCompare(b.title || ''));
+    } else if (sortBy === 'largest') {
+      list.sort((a, b) => Number(b.file_size_bytes || 0) - Number(a.file_size_bytes || 0));
+    }
+    return list;
+  }, [allVideos, statusFilter, activePlaylistId, playlists, currentFolder, sortBy]);
+
+  // Reset filters so synced videos show immediately
+  const resetFiltersForAllMedia = useCallback(() => {
+    setStatusFilter('all');
+    setSearchQuery('');
+    setActivePlaylistId(null);
+    setCurrentFolder('');
+    setPage(1);
+    if (viewMode === 'folders') {
+      setViewMode('grid');
+      localStorage.setItem('dc_view_mode', 'grid');
+    }
+  }, [viewMode]);
+
+  // Actions
+  const handlePlay = async (video: VideoItem, explicitResume = 0) => {
     try {
-      await api.toggleFavorite(id, fav);
-      setVideos((prev) =>
-        prev.map((v) => (v.id === id ? { ...v, favorite: fav } : v))
-      );
-      showToast(fav ? 'Added to favorites' : 'Removed from favorites', 'success');
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Failed to update favorite';
-      showToast(msg, 'error');
+      const fresh = await api.getMedia(video.video_id);
+      setActiveResumeSeconds(explicitResume || Number(fresh.last_position_seconds || 0));
+      setActivePlayerVideo(fresh);
+    } catch {
+      setActiveResumeSeconds(explicitResume || Number(video.last_position_seconds || 0));
+      setActivePlayerVideo(video);
     }
   };
 
-  const handleDeleteConfirm = async () => {
-    if (!deleteTargetId) return;
-    const target = deleteTargetId;
-    setDeleteTargetId(null);
+  const handleToggleFlag = async (videoId: string, field: 'is_favorite' | 'watch_later', val: boolean) => {
     try {
-      await api.deleteVideo(target);
-      setVideos((prev) => prev.filter((v) => v.id !== target));
-      setContinueWatching((prev) => prev.filter((c) => c.video_id !== target));
-      showToast('Video removed from library', 'success');
+      const updated = await api.setMediaFlags(videoId, { [field]: val });
+      setAllVideos((prev) => prev.map((v) => (v.video_id === videoId ? updated : v)));
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Failed to delete video';
-      showToast(msg, 'error');
+      showToast(err instanceof Error ? err.message : 'Failed to update', 'error');
     }
   };
 
-  const handleReextract = async (id: string) => {
+  const handleDownloadLocal = async (videoId: string) => {
     try {
-      await api.reextractMetadata(id);
-      showToast('Metadata extraction queued in background worker', 'info');
+      await api.downloadToLocal(videoId);
+      showToast('Local download queued', 'info');
+      setIsTransfersOpen(true);
       refreshTransfers();
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Failed to extract metadata';
-      showToast(msg, 'error');
+      showToast(err instanceof Error ? err.message : 'Failed to queue download', 'error');
     }
   };
 
-  // Hero Video: choose first favorite or latest video
-  const heroVideo = videos.find((v) => v.favorite) || videos[0] || null;
+  const handleUploadToDrive = async (videoId: string, title: string) => {
+    try {
+      await api.uploadToDrive(videoId);
+      showToast(`Uploading "${title}" to Google Drive`, 'info');
+      setIsTransfersOpen(true);
+      refreshTransfers();
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Failed to start upload', 'error');
+    }
+  };
+
+  const handleDeleteVideo = async (videoId: string, title: string) => {
+    const ok = await requestConfirm({
+      title: 'Delete Video',
+      message: `Remove "${title}" from your Cloud Cinema library?`,
+      confirmLabel: 'Delete',
+    });
+    if (!ok) return;
+    try {
+      await api.deleteMedia(videoId);
+      setAllVideos((prev) => prev.filter((v) => v.video_id !== videoId));
+      setSelectedIds((prev) => {
+        const next = new Set(prev);
+        next.delete(videoId);
+        return next;
+      });
+      showToast('Video removed', 'success');
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Delete failed', 'error');
+    }
+  };
+
+  const handleScanLocal = async () => {
+    try {
+      const res = await api.scanLocal();
+      showToast(`Scan complete (${res.added_count || 0} new)`, 'success');
+      loadLibrary();
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Scan failed', 'error');
+    }
+  };
+
+  const handleBulkAction = async (action: string) => {
+    const ids = Array.from(selectedIds);
+    if (ids.length === 0) return;
+    if (action === 'delete') {
+      const ok = await requestConfirm({
+        title: 'Delete Selected Videos',
+        message: `Delete ${ids.length} selected videos from your library?`,
+        confirmLabel: 'Delete All',
+      });
+      if (!ok) return;
+    }
+    try {
+      await api.bulkAction(action, ids);
+      showToast(`Updated ${ids.length} items`, 'success');
+      setSelectedIds(new Set());
+      if (action === 'download') {
+        setIsTransfersOpen(true);
+        refreshTransfers();
+      }
+      loadLibrary();
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Action failed', 'error');
+    }
+  };
+
+  const handleSavePlaylist = async (name: string) => {
+    const ids = pendingPlaylistVideoIds;
+    const existing = playlists.find((p) => p.name.toLowerCase() === name.toLowerCase());
+    if (existing && ids.length > 0) {
+      await api.updatePlaylistItems(existing.playlist_id, ids, 'add');
+      showToast(`Added ${ids.length} items to "${existing.name}"`, 'success');
+    } else {
+      await api.createPlaylist(name, ids);
+      showToast(`Saved playlist "${name}"`, 'success');
+    }
+    setPendingPlaylistVideoIds([]);
+    loadPlaylists();
+  };
+
+  if (!bootChecked) {
+    return <div className="min-h-screen bg-[#09090b]" />;
+  }
+
+  if (authRequired && !user) {
+    return (
+      <>
+        <AuthGate
+          initialError={authMessage}
+          onSuccess={(u) => {
+            setAuthMessage(null);
+            setUser(u);
+          }}
+        />
+        <ToastContainer toasts={toasts} onDismiss={dismissToast} />
+      </>
+    );
+  }
+
+  const isAdmin = Boolean(user && user.role === 'admin');
+  const combinedTransferCount = activeCount + localTransfers.filter((t) => t.status === 'DOWNLOADING').length;
 
   return (
-    <div className="min-h-screen bg-neutral-950 text-neutral-100 flex flex-col font-sans transition-colors">
-      {/* Navbar */}
+    <div className="min-h-screen flex flex-col pb-24 sm:pb-16">
+      <input
+        ref={hiddenFileInputRef}
+        type="file"
+        multiple
+        accept=".mp4,.mkv,.webm,.mov,.avi,.m4v,.ts,video/*"
+        className="hidden"
+        onChange={(e) => {
+          if (e.target.files?.length) handleUploadFiles(e.target.files);
+          e.target.value = '';
+        }}
+      />
+
+      {draggingFiles && (
+        <div className="fixed inset-0 z-[75] bg-black/80 backdrop-blur-md border-4 border-dashed border-white/60 flex flex-col items-center justify-center gap-3 pointer-events-none">
+          <div className="w-16 h-16 rounded-2xl bg-white/10 border border-white/30 flex items-center justify-center text-white">
+            <UploadCloud className="w-8 h-8" />
+          </div>
+          <p className="text-lg font-bold text-white">Drop video files to upload</p>
+          <p className="text-xs text-neutral-300">MP4, MKV, WebM, MOV, AVI, TS — streamed straight to your library</p>
+        </div>
+      )}
+
       <Navbar
         user={user}
+        authRequired={authRequired}
         theme={theme}
+        activeTransfersCount={combinedTransferCount}
+        isTransfersLive={isLive}
         onToggleTheme={toggleTheme}
         onOpenDrive={() => setIsDriveOpen(true)}
-        onOpenSources={() => {
+        onOpenUpload={() => hiddenFileInputRef.current?.click()}
+        onOpenUrl={() => {
           setSourcesTab('url');
           setIsSourcesOpen(true);
         }}
-        onOpenUpload={() => {
-          setSourcesTab('upload');
-          setIsSourcesOpen(true);
-        }}
+        onScanLocal={handleScanLocal}
         onOpenTransfers={() => setIsTransfersOpen(true)}
-        activeTransfersCount={activeCount}
-        isTransfersLive={isLive}
-        searchQuery={searchQuery}
-        onSearchChange={setSearchQuery}
-        onLogout={() => {
-          api.logout();
+        onLogout={async () => {
+          await api.logout();
           setUser(null);
-          showToast('Signed out', 'info');
+          setAllVideos([]);
+          setPlaylists([]);
+          setContinueWatching([]);
         }}
-        onOpenAuth={() => setIsAuthOpen(true)}
       />
 
-      {/* Main Content Area */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
-        {/* Hero Spotlight */}
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-7">
         <HeroSpotlight
-          video={heroVideo}
-          onPlay={handlePlay}
-          onToggleFavorite={handleToggleFavorite}
+          videos={allVideos}
+          catalogMovies={catalogMovies}
+          onPlayVideo={(v) => handlePlay(v)}
+          onSelectCatalog={(item) => setExternalCatalogTitle(item)}
+          onToggleFavorite={(id, val) => handleToggleFlag(id, 'is_favorite', val)}
           onConnectDrive={() => setIsDriveOpen(true)}
         />
 
-        {/* Continue Watching Section */}
-        <ContinueWatching items={continueWatching} onPlay={handlePlay} />
+        <ContinueWatching
+          items={continueWatching}
+          libraryVideos={allVideos}
+          onResume={(item) => {
+            const match = allVideos.find((v) => v.video_id === item.item_id);
+            if (match) {
+              handlePlay(match, item.position_seconds);
+            } else {
+              handlePlay(
+                {
+                  video_id: item.item_id,
+                  title: item.title,
+                  poster_url: item.poster_url,
+                  status: item.status || 'LOCAL_READY',
+                  source: item.source,
+                  drive_file_id: item.drive_file_id,
+                  duration_seconds: item.duration_seconds,
+                  last_position_seconds: item.position_seconds,
+                },
+                item.position_seconds
+              );
+            }
+          }}
+          onRemove={async (itemId) => {
+            try {
+              const items = await api.removeContinueWatching(itemId);
+              setContinueWatching(items);
+            } catch {
+              // ignore
+            }
+          }}
+        />
 
-        {/* Media Library */}
         <MediaLibrary
-          videos={videos}
+          videos={filteredVideos}
+          allLoadedVideos={allVideos}
+          loading={loadingLibrary}
+          isAdmin={isAdmin}
           searchQuery={searchQuery}
-          selectedFilter={selectedFilter}
-          onFilterChange={setSelectedFilter}
+          onSearchChange={(q) => {
+            setSearchQuery(q);
+            setPage(1);
+          }}
+          statusFilter={statusFilter}
+          onFilterChange={(f) => {
+            setStatusFilter(f);
+            setPage(1);
+          }}
           sortBy={sortBy}
           onSortChange={setSortBy}
-          sortOrder={sortOrder}
-          onToggleSortOrder={() => setSortOrder((o) => (o === 'asc' ? 'desc' : 'asc'))}
           viewMode={viewMode}
-          onViewModeChange={setViewMode}
-          onPlay={handlePlay}
-          onToggleFavorite={handleToggleFavorite}
-          onDelete={(id) => setDeleteTargetId(id)}
-          onReextract={handleReextract}
+          onViewModeChange={(vm) => {
+            setViewMode(vm);
+            localStorage.setItem('dc_view_mode', vm);
+            if (vm === 'folders') setCurrentFolder('');
+          }}
+          currentFolder={currentFolder}
+          onSelectFolder={setCurrentFolder}
+          playlists={playlists}
+          activePlaylistId={activePlaylistId}
+          onTogglePlaylist={(id) => setActivePlaylistId((prev) => (prev === id ? null : id))}
+          onDeletePlaylist={async (id) => {
+            try {
+              await api.deletePlaylist(id);
+              if (activePlaylistId === id) setActivePlaylistId(null);
+              loadPlaylists();
+            } catch (err: unknown) {
+              showToast(err instanceof Error ? err.message : 'Failed to delete playlist', 'error');
+            }
+          }}
+          onOpenNewPlaylist={() => {
+            setPendingPlaylistVideoIds([]);
+            setIsPlaylistModalOpen(true);
+          }}
+          bulkMode={bulkMode}
+          onToggleBulkMode={() => {
+            setBulkMode((prev) => {
+              if (prev) setSelectedIds(new Set());
+              return !prev;
+            });
+          }}
+          selectedIds={selectedIds}
+          onToggleSelectId={(vid) => {
+            setSelectedIds((prev) => {
+              const next = new Set(prev);
+              if (next.has(vid)) next.delete(vid);
+              else next.add(vid);
+              return next;
+            });
+          }}
+          page={page}
+          totalPages={totalPages}
+          onPageChange={setPage}
+          onPlay={(v) => handlePlay(v)}
+          onToggleFlag={handleToggleFlag}
+          onDownloadLocal={handleDownloadLocal}
+          onUploadToDrive={handleUploadToDrive}
+          onDelete={handleDeleteVideo}
+          onResetFilters={resetFiltersForAllMedia}
+          onConnectDrive={() => setIsDriveOpen(true)}
+          onScanLocal={handleScanLocal}
+        />
+
+        <DiscoverSection
+          externalSelectedTitle={externalCatalogTitle}
+          onClearExternalTitle={() => setExternalCatalogTitle(null)}
+          onCatalogLoaded={setCatalogMovies}
+          onStreamQueued={(title) => {
+            showToast(`Added "${title}" to downloads`, 'success');
+            setIsTransfersOpen(true);
+            refreshTransfers();
+            loadLibrary();
+          }}
+          onNotify={showToast}
+          user={user}
         />
       </main>
 
-      {/* Footer */}
-      <footer className="w-full border-t border-neutral-900 py-6 text-center text-xs text-neutral-500">
-        <div className="max-w-7xl mx-auto px-4 flex flex-col sm:flex-row items-center justify-between gap-2">
-          <span>driveConnector • Resilient Cloud & Local Media Engine</span>
-          <div className="flex items-center gap-4 text-[11px] text-neutral-500">
-            <span>Worker Queue: {isLive ? 'Redis (Real-Time)' : 'Local Pool'}</span>
-            <span>FastAPI 2.1</span>
+      {/* Monochrome Footer */}
+      <footer className="border-t border-white/10 bg-[#09090b]/80 mt-6">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 flex flex-wrap items-center justify-between gap-3 text-xs text-neutral-300">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <span className="inline-flex items-center gap-1.5 font-semibold text-white">
+              <Film className="w-3.5 h-3.5" />
+              <span>Cloud Cinema</span>
+            </span>
+            <span className="text-neutral-500">•</span>
+            <span className="text-[11px] text-neutral-400">Personal Cloud Media &amp; Drive</span>
           </div>
+          {isAdmin && (
+            <a
+              href="/admin"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-[11px] font-mono text-neutral-200 transition"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              <span>Admin Console</span>
+            </a>
+          )}
         </div>
       </footer>
+
+      {/* Bulk Floating Action Bar */}
+      {selectedIds.size > 0 && (
+        <div className="dc-drawer-spring dc-surface fixed bottom-20 sm:bottom-5 left-1/2 -translate-x-1/2 z-40 px-4 py-2.5 rounded-2xl bg-[#111114]/95 backdrop-blur-xl border border-white/20 shadow-2xl flex items-center gap-1.5 whitespace-nowrap max-w-[calc(100vw-1.5rem)] overflow-x-auto no-scrollbar text-xs">
+          <span className="font-semibold text-white mr-1 shrink-0">{selectedIds.size} selected</span>
+          <button
+            type="button"
+            onClick={() => handleBulkAction('favorite')}
+            className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/15 text-neutral-100 shrink-0"
+          >
+            Favorite
+          </button>
+          <button
+            type="button"
+            onClick={() => handleBulkAction('watch_later')}
+            className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/15 text-neutral-100 shrink-0"
+          >
+            Watch Later
+          </button>
+          <button
+            type="button"
+            onClick={() => handleBulkAction('download')}
+            className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/15 text-neutral-100 shrink-0"
+          >
+            Download
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setPendingPlaylistVideoIds(Array.from(selectedIds));
+              setIsPlaylistModalOpen(true);
+            }}
+            className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/15 text-neutral-100 shrink-0"
+          >
+            + Playlist
+          </button>
+          <button
+            type="button"
+            onClick={() => handleBulkAction('delete')}
+            className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-neutral-200 border border-white/15 shrink-0"
+          >
+            Delete
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setBulkMode(false);
+              setSelectedIds(new Set());
+            }}
+            className="px-2 py-1 rounded-lg text-neutral-400 hover:text-white shrink-0"
+          >
+            Cancel
+          </button>
+        </div>
+      )}
 
       {/* Modals & Drawers */}
       <DriveModal
         isOpen={isDriveOpen}
         onClose={() => setIsDriveOpen(false)}
-        onSyncTriggered={() => {
-          showToast('Drive catalog sync dispatched', 'success');
-          loadData();
+        onRequestConfirm={requestConfirm}
+        onSyncComplete={(count) => {
+          resetFiltersForAllMedia();
+          loadLibrary();
+          if (count > 0) {
+            showToast(`Synced ${count} ${count === 1 ? 'video' : 'videos'} from Google Drive`, 'success');
+          }
         }}
       />
 
@@ -222,10 +806,12 @@ export const App: React.FC = () => {
         isOpen={isSourcesOpen}
         defaultTab={sourcesTab}
         onClose={() => setIsSourcesOpen(false)}
-        onJobStarted={() => {
-          showToast('Job queued in worker', 'info');
-          refreshTransfers();
+        onFilesSelected={handleUploadFiles}
+        onJobQueued={(msg) => {
+          showToast(msg, 'success');
           setIsTransfersOpen(true);
+          refreshTransfers();
+          loadLibrary();
         }}
       />
 
@@ -233,8 +819,24 @@ export const App: React.FC = () => {
         isOpen={isTransfersOpen}
         onClose={() => setIsTransfersOpen(false)}
         transfers={transfers}
+        localTransfers={localTransfers}
         isLive={isLive}
-        onClearFinished={clearCompleted}
+        onClearFinished={async () => {
+          setLocalTransfers((prev) => prev.filter((t) => t.status === 'DOWNLOADING'));
+          await clearFinished();
+        }}
+        onPause={async (vid) => {
+          await api.pauseTransfer(vid).catch(() => {});
+          refreshTransfers();
+        }}
+        onResume={async (vid) => {
+          await api.resumeTransfer(vid).catch(() => {});
+          refreshTransfers();
+        }}
+        onCancel={async (vid) => {
+          await api.cancelTransfer(vid).catch(() => {});
+          refreshTransfers();
+        }}
       />
 
       {activePlayerVideo && (
@@ -243,29 +845,48 @@ export const App: React.FC = () => {
           resumeSeconds={activeResumeSeconds}
           onClose={() => {
             setActivePlayerVideo(null);
-            // Refresh continue watching on close
             api.getContinueWatching().then(setContinueWatching).catch(() => {});
+            loadLibrary();
           }}
+          onVideoUpdated={(updated) => {
+            setAllVideos((prev) => prev.map((v) => (v.video_id === updated.video_id ? updated : v)));
+          }}
+          onDownloadLocal={handleDownloadLocal}
+          onNotify={showToast}
         />
       )}
 
-      <AuthGate
-        isOpen={isAuthOpen}
-        onClose={() => setIsAuthOpen(false)}
-        onSuccess={(u) => {
-          setUser(u);
-          showToast(`Welcome back, ${u.display_name || u.username}`, 'success');
-          loadData();
+      <PlaylistModal
+        isOpen={isPlaylistModalOpen}
+        selectedCount={pendingPlaylistVideoIds.length}
+        onClose={() => {
+          setIsPlaylistModalOpen(false);
+          setPendingPlaylistVideoIds([]);
         }}
+        onSave={handleSavePlaylist}
+      />
+
+      <CommandPalette
+        isOpen={isCmdOpen}
+        videos={allVideos}
+        onClose={() => setIsCmdOpen(false)}
+        onPlayVideo={(v) => handlePlay(v)}
+        onOpenDrive={() => setIsDriveOpen(true)}
+        onOpenUpload={() => hiddenFileInputRef.current?.click()}
+        onOpenUrl={() => {
+          setSourcesTab('url');
+          setIsSourcesOpen(true);
+        }}
+        onOpenTransfers={() => setIsTransfersOpen(true)}
       />
 
       <ConfirmModal
-        isOpen={deleteTargetId !== null}
-        title="Delete Video"
-        message="Are you sure you want to remove this video from your library? If it is a cloud video, the reference in your catalog will be removed."
-        confirmLabel="Delete"
-        onConfirm={handleDeleteConfirm}
-        onCancel={() => setDeleteTargetId(null)}
+        isOpen={confirmState.isOpen}
+        title={confirmState.title}
+        message={confirmState.message}
+        confirmLabel={confirmState.confirmLabel}
+        onConfirm={() => resolveConfirm(true)}
+        onCancel={() => resolveConfirm(false)}
       />
 
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />

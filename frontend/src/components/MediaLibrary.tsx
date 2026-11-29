@@ -1,236 +1,448 @@
 import React from 'react';
 import {
+  Clapperboard,
+  Film,
+  Folder,
   LayoutGrid,
   List,
-  ArrowUpDown,
-  Filter,
-  Film,
-  Cloud,
-  HardDrive,
-  Star,
+  Plus,
+  Search,
 } from 'lucide-react';
-import { VideoItem } from '../types';
+import { PlaylistItem, VideoItem } from '../types';
 import { MediaCard } from './MediaCard';
+
+export type FilterType = 'all' | 'favorites' | 'watch_later' | 'unwatched' | 'REMOTE_ONLY' | 'LOCAL_READY';
+export type SortType = 'newest' | 'title' | 'largest';
+export type ViewMode = 'grid' | 'list' | 'folders';
 
 interface MediaLibraryProps {
   videos: VideoItem[];
+  allLoadedVideos: VideoItem[];
+  loading: boolean;
+  isAdmin: boolean;
   searchQuery: string;
-  selectedFilter: 'all' | 'cloud' | 'local' | 'favorites';
-  onFilterChange: (f: 'all' | 'cloud' | 'local' | 'favorites') => void;
-  sortBy: 'created_at' | 'title' | 'size' | 'duration';
-  onSortChange: (s: 'created_at' | 'title' | 'size' | 'duration') => void;
-  sortOrder: 'asc' | 'desc';
-  onToggleSortOrder: () => void;
-  viewMode: 'grid' | 'list';
-  onViewModeChange: (m: 'grid' | 'list') => void;
-  onPlay: (v: VideoItem) => void;
-  onToggleFavorite: (id: string, fav: boolean) => void;
-  onDelete: (id: string) => void;
-  onReextract: (id: string) => void;
+  onSearchChange: (q: string) => void;
+  statusFilter: FilterType;
+  onFilterChange: (f: FilterType) => void;
+  sortBy: SortType;
+  onSortChange: (s: SortType) => void;
+  viewMode: ViewMode;
+  onViewModeChange: (v: ViewMode) => void;
+  currentFolder: string;
+  onSelectFolder: (folder: string) => void;
+  playlists: PlaylistItem[];
+  activePlaylistId: string | null;
+  onTogglePlaylist: (id: string) => void;
+  onDeletePlaylist: (id: string) => void;
+  onOpenNewPlaylist: () => void;
+  bulkMode: boolean;
+  onToggleBulkMode: () => void;
+  selectedIds: Set<string>;
+  onToggleSelectId: (videoId: string) => void;
+  page: number;
+  totalPages: number;
+  onPageChange: (p: number) => void;
+  onPlay: (video: VideoItem) => void;
+  onToggleFlag: (videoId: string, field: 'is_favorite' | 'watch_later', val: boolean) => void;
+  onDownloadLocal: (videoId: string) => void;
+  onUploadToDrive: (videoId: string, title: string) => void;
+  onDelete: (videoId: string, title: string) => void;
+  onResetFilters: () => void;
+  onConnectDrive: () => void;
+  onScanLocal: () => void;
 }
+
+const FILTER_PILLS: Array<{ value: FilterType; label: string }> = [
+  { value: 'all', label: 'All' },
+  { value: 'favorites', label: 'Favorites' },
+  { value: 'watch_later', label: 'Watch Later' },
+  { value: 'unwatched', label: 'Unwatched' },
+  { value: 'REMOTE_ONLY', label: 'Cloud' },
+  { value: 'LOCAL_READY', label: 'Local' },
+];
 
 export const MediaLibrary: React.FC<MediaLibraryProps> = ({
   videos,
+  allLoadedVideos,
+  loading,
+  isAdmin,
   searchQuery,
-  selectedFilter,
+  onSearchChange,
+  statusFilter,
   onFilterChange,
   sortBy,
   onSortChange,
-  sortOrder,
-  onToggleSortOrder,
   viewMode,
   onViewModeChange,
+  currentFolder,
+  onSelectFolder,
+  playlists,
+  activePlaylistId,
+  onTogglePlaylist,
+  onDeletePlaylist,
+  onOpenNewPlaylist,
+  bulkMode,
+  onToggleBulkMode,
+  selectedIds,
+  onToggleSelectId,
+  page,
+  totalPages,
+  onPageChange,
   onPlay,
-  onToggleFavorite,
+  onToggleFlag,
+  onDownloadLocal,
+  onUploadToDrive,
   onDelete,
-  onReextract,
+  onResetFilters,
+  onConnectDrive,
+  onScanLocal,
 }) => {
-  // Filter videos client side for instant responsiveness
-  const filteredVideos = videos.filter((v) => {
-    if (selectedFilter === 'cloud' && !v.drive_source) return false;
-    if (selectedFilter === 'local' && v.drive_source) return false;
-    if (selectedFilter === 'favorites' && !v.favorite) return false;
-    if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase();
-      const matchTitle = (v.title || '').toLowerCase().includes(q);
-      const matchFile = (v.filename || '').toLowerCase().includes(q);
-      if (!matchTitle && !matchFile) return false;
-    }
-    return true;
-  });
+  const isFiltered = Boolean(searchQuery || statusFilter !== 'all' || activePlaylistId || currentFolder);
+  const folderParts = currentFolder ? currentFolder.split('/').filter(Boolean) : [];
 
-  // Sort videos
-  filteredVideos.sort((a, b) => {
-    let cmp = 0;
-    if (sortBy === 'title') {
-      cmp = (a.title || a.filename).localeCompare(b.title || b.filename);
-    } else if (sortBy === 'size') {
-      cmp = (a.size || 0) - (b.size || 0);
-    } else if (sortBy === 'duration') {
-      cmp = (a.duration || 0) - (b.duration || 0);
-    } else {
-      cmp = (a.created_at || '').localeCompare(b.created_at || '');
-    }
-    return sortOrder === 'asc' ? cmp : -cmp;
-  });
-
-  const cloudCount = videos.filter((v) => v.drive_source).length;
-  const localCount = videos.filter((v) => !v.drive_source).length;
-  const favCount = videos.filter((v) => v.favorite).length;
+  // Build folder summary groups for folders view
+  const folderGroups = React.useMemo(() => {
+    const map = new Map<string, { path: string; name: string; count: number; poster?: string | null }>();
+    allLoadedVideos.forEach((v) => {
+      const fp = (v.folder_path || '').trim() || 'Root Library';
+      const existing = map.get(fp);
+      if (!existing) {
+        map.set(fp, { path: v.folder_path || '', name: fp, count: 1, poster: v.poster_url });
+      } else {
+        existing.count += 1;
+        if (!existing.poster && v.poster_url) existing.poster = v.poster_url;
+      }
+    });
+    return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name));
+  }, [allLoadedVideos]);
 
   return (
-    <section>
-      {/* Control Bar: Filters, Sorting, Views */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
-        {/* Filter Pills */}
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0">
-          <button
-            onClick={() => onFilterChange('all')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition ${
-              selectedFilter === 'all'
-                ? 'bg-white text-neutral-950 shadow-sm'
-                : 'bg-neutral-900 text-neutral-400 hover:text-white border border-neutral-800'
-            }`}
-          >
-            <Film className="w-3.5 h-3.5" />
-            <span>All</span>
-            <span className="text-[10px] opacity-70">({videos.length})</span>
-          </button>
+    <section className="space-y-4">
+      {/* Playlists Bar */}
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-[11px] font-semibold uppercase tracking-wider text-neutral-400 mr-1">
+          Playlists:
+        </span>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {playlists.length === 0 ? (
+            <span className="text-xs text-neutral-500">None yet</span>
+          ) : (
+            playlists.map((pl) => {
+              const active = activePlaylistId === pl.playlist_id;
+              return (
+                <span
+                  key={pl.playlist_id}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs border ${
+                    active
+                      ? 'bg-white/15 border-white/30 text-white font-semibold'
+                      : 'bg-white/5 border-white/10 text-neutral-300'
+                  }`}
+                >
+                  <button type="button" onClick={() => onTogglePlaylist(pl.playlist_id)} className="hover:text-white">
+                    {pl.name} ({(pl.video_ids || []).length})
+                  </button>
+                  <button
+                    type="button"
+                    title="Delete playlist"
+                    onClick={() => onDeletePlaylist(pl.playlist_id)}
+                    className="text-neutral-400 hover:text-white ml-1"
+                  >
+                    &times;
+                  </button>
+                </span>
+              );
+            })
+          )}
+        </div>
+        <button
+          type="button"
+          onClick={onOpenNewPlaylist}
+          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium bg-white/5 hover:bg-white/10 text-neutral-300 border border-white/10 transition"
+        >
+          <Plus className="w-3 h-3" />
+          <span>New Playlist</span>
+        </button>
+      </div>
 
-          <button
-            onClick={() => onFilterChange('cloud')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition ${
-              selectedFilter === 'cloud'
-                ? 'bg-white text-neutral-950 shadow-sm'
-                : 'bg-neutral-900 text-neutral-400 hover:text-white border border-neutral-800'
-            }`}
-          >
-            <Cloud className="w-3.5 h-3.5" />
-            <span>Cloud</span>
-            <span className="text-[10px] opacity-70">({cloudCount})</span>
-          </button>
+      {/* Library Toolbar */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <h1 className="text-xl font-bold text-white tracking-tight inline-flex items-center gap-2">
+            <Clapperboard className="w-5 h-5 text-accent" />
+            <span>Media Library</span>
+          </h1>
+          <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-white/5 text-neutral-300 border border-white/10">
+            {videos.length} {videos.length === 1 ? 'item' : 'items'}
+          </span>
 
-          <button
-            onClick={() => onFilterChange('local')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition ${
-              selectedFilter === 'local'
-                ? 'bg-white text-neutral-950 shadow-sm'
-                : 'bg-neutral-900 text-neutral-400 hover:text-white border border-neutral-800'
-            }`}
-          >
-            <HardDrive className="w-3.5 h-3.5" />
-            <span>Local</span>
-            <span className="text-[10px] opacity-70">({localCount})</span>
-          </button>
-
-          <button
-            onClick={() => onFilterChange('favorites')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition ${
-              selectedFilter === 'favorites'
-                ? 'bg-white text-neutral-950 shadow-sm'
-                : 'bg-neutral-900 text-neutral-400 hover:text-white border border-neutral-800'
-            }`}
-          >
-            <Star className="w-3.5 h-3.5" />
-            <span>Favorites</span>
-            <span className="text-[10px] opacity-70">({favCount})</span>
-          </button>
+          {currentFolder && (
+            <div className="flex items-center gap-1 text-xs text-neutral-400 font-mono">
+              <button type="button" onClick={() => onSelectFolder('')} className="hover:text-white underline">
+                All
+              </button>
+              {folderParts.map((part, idx) => {
+                const target = folderParts.slice(0, idx + 1).join('/');
+                return (
+                  <React.Fragment key={target}>
+                    <span>/</span>
+                    <button type="button" onClick={() => onSelectFolder(target)} className="hover:text-white">
+                      {part}
+                    </button>
+                  </React.Fragment>
+                );
+              })}
+            </div>
+          )}
         </div>
 
-        {/* Sorting & View Toggle */}
-        <div className="flex items-center gap-2 self-end sm:self-auto">
-          {/* Sort Selector */}
-          <div className="flex items-center gap-1 bg-neutral-900 border border-neutral-800 rounded-xl px-2.5 py-1 text-xs">
-            <Filter className="w-3.5 h-3.5 text-neutral-500" />
-            <select
-              value={sortBy}
-              onChange={(e) => onSortChange(e.target.value as 'created_at' | 'title' | 'size' | 'duration')}
-              className="bg-transparent text-neutral-300 text-xs focus:outline-none cursor-pointer pr-1"
-            >
-              <option value="created_at" className="bg-neutral-900 text-neutral-200">
-                Date Added
-              </option>
-              <option value="title" className="bg-neutral-900 text-neutral-200">
-                Title
-              </option>
-              <option value="size" className="bg-neutral-900 text-neutral-200">
-                File Size
-              </option>
-              <option value="duration" className="bg-neutral-900 text-neutral-200">
-                Duration
-              </option>
-            </select>
-            <button
-              onClick={onToggleSortOrder}
-              className="p-1 rounded text-neutral-400 hover:text-white transition"
-              title={`Sort ${sortOrder === 'asc' ? 'Ascending' : 'Descending'}`}
-            >
-              <ArrowUpDown className="w-3 h-3" />
-            </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative">
+            <Search className="w-3.5 h-3.5 text-neutral-500 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => onSearchChange(e.target.value)}
+              placeholder="Search library..."
+              className="w-40 sm:w-48 pl-8 pr-3 py-1.5 rounded-xl bg-white/5 border border-white/10 text-xs text-white placeholder-neutral-500 focus:outline-none focus:border-white/40"
+            />
           </div>
 
-          {/* Grid / List Toggle */}
-          <div className="flex items-center bg-neutral-900 border border-neutral-800 rounded-xl p-0.5">
+          <div className="inline-flex flex-wrap items-center p-1 rounded-xl bg-white/5 border border-white/10">
+            {FILTER_PILLS.map((pill) => {
+              const active = statusFilter === pill.value;
+              return (
+                <button
+                  key={pill.value}
+                  type="button"
+                  onClick={() => onFilterChange(pill.value)}
+                  className={`px-2.5 py-1 rounded-lg text-xs transition ${
+                    active ? 'font-semibold bg-white/10 text-white' : 'font-medium text-neutral-400 hover:text-white'
+                  }`}
+                >
+                  {pill.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <select
+            aria-label="Sort media"
+            value={sortBy}
+            onChange={(e) => onSortChange(e.target.value as SortType)}
+            className="px-2.5 py-1.5 rounded-xl bg-white/5 border border-white/10 text-xs text-neutral-200 focus:outline-none"
+          >
+            <option value="newest">Newest</option>
+            <option value="title">Title A–Z</option>
+            <option value="largest">Largest</option>
+          </select>
+
+          <button
+            type="button"
+            aria-pressed={bulkMode}
+            onClick={onToggleBulkMode}
+            className={`px-2.5 py-1.5 rounded-xl text-xs font-medium border transition ${
+              bulkMode
+                ? 'bg-white text-black border-white font-semibold'
+                : 'bg-white/5 hover:bg-white/10 text-neutral-300 border-white/10'
+            }`}
+          >
+            Select
+          </button>
+
+          <div className="inline-flex items-center p-1 rounded-xl bg-white/5 border border-white/10">
             <button
+              type="button"
+              aria-label="Grid view"
+              aria-pressed={viewMode === 'grid'}
               onClick={() => onViewModeChange('grid')}
               className={`p-1.5 rounded-lg transition ${
-                viewMode === 'grid' ? 'bg-neutral-800 text-white shadow-sm' : 'text-neutral-500 hover:text-neutral-300'
+                viewMode === 'grid' ? 'bg-white/10 text-white' : 'text-neutral-400 hover:text-white'
               }`}
-              title="Grid View"
             >
               <LayoutGrid className="w-3.5 h-3.5" />
             </button>
             <button
+              type="button"
+              aria-label="List view"
+              aria-pressed={viewMode === 'list'}
               onClick={() => onViewModeChange('list')}
               className={`p-1.5 rounded-lg transition ${
-                viewMode === 'list' ? 'bg-neutral-800 text-white shadow-sm' : 'text-neutral-500 hover:text-neutral-300'
+                viewMode === 'list' ? 'bg-white/10 text-white' : 'text-neutral-400 hover:text-white'
               }`}
-              title="List View"
             >
               <List className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              aria-label="Folder view"
+              aria-pressed={viewMode === 'folders'}
+              onClick={() => onViewModeChange('folders')}
+              className={`p-1.5 rounded-lg transition ${
+                viewMode === 'folders' ? 'bg-white/10 text-white' : 'text-neutral-400 hover:text-white'
+              }`}
+            >
+              <Folder className="w-3.5 h-3.5" />
             </button>
           </div>
         </div>
       </div>
 
-      {/* Videos List / Grid */}
-      {filteredVideos.length === 0 ? (
-        <div className="py-20 text-center rounded-3xl border border-dashed border-neutral-800/80 bg-neutral-900/30">
-          <Film className="w-10 h-10 text-neutral-600 mx-auto mb-3" />
-          <h3 className="text-sm font-semibold text-neutral-300">No videos found</h3>
-          <p className="text-xs text-neutral-500 mt-1 max-w-sm mx-auto">
-            {searchQuery
-              ? `No media items matching "${searchQuery}". Try clearing search filter.`
-              : 'Add videos by syncing Google Drive, downloading URLs, or uploading files.'}
-          </p>
-        </div>
-      ) : viewMode === 'grid' ? (
-        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
-          {filteredVideos.map((video) => (
-            <MediaCard
-              key={video.id}
-              video={video}
-              viewMode="grid"
-              onPlay={onPlay}
-              onToggleFavorite={onToggleFavorite}
-              onDelete={onDelete}
-              onReextract={onReextract}
-            />
+      {/* Skeleton Loader */}
+      {loading && allLoadedVideos.length === 0 ? (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5">
+          {Array.from({ length: 8 }).map((_, idx) => (
+            <div key={idx} className="rounded-2xl bg-white/[0.03] border border-white/10 overflow-hidden flex flex-col">
+              <div className="aspect-video dc-skeleton" />
+              <div className="p-3.5 space-y-2.5">
+                <div className="h-3.5 w-3/4 rounded-md dc-skeleton" />
+                <div className="h-2.5 w-1/2 rounded-md dc-skeleton" />
+                <div className="pt-1 flex gap-1.5">
+                  <div className="h-7 flex-1 rounded-lg dc-skeleton" />
+                  <div className="h-7 w-7 rounded-lg dc-skeleton" />
+                  <div className="h-7 w-7 rounded-lg dc-skeleton" />
+                </div>
+              </div>
+            </div>
           ))}
+        </div>
+      ) : viewMode === 'folders' && !currentFolder ? (
+        folderGroups.length === 0 ? (
+          <div className="rounded-2xl border border-dashed border-white/15 bg-white/[0.02] p-12 text-center space-y-3">
+            <Film className="w-8 h-8 mx-auto text-neutral-500" />
+            <p className="text-sm font-semibold text-white">No folders yet</p>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            {folderGroups.map((f) => (
+              <button
+                key={f.name}
+                type="button"
+                onClick={() => {
+                  onSelectFolder(f.path);
+                  onViewModeChange('grid');
+                }}
+                className="cinema-card text-left rounded-2xl bg-white/[0.03] hover:bg-white/[0.07] border border-white/10 hover:border-white/25 overflow-hidden transition group"
+              >
+                <div className="aspect-video bg-neutral-900 relative flex items-center justify-center">
+                  {f.poster ? (
+                    <img
+                      src={f.poster}
+                      alt={f.name}
+                      className="w-full h-full object-cover opacity-70 group-hover:opacity-90 transition"
+                    />
+                  ) : (
+                    <Folder className="w-10 h-10 text-accent" />
+                  )}
+                  <span className="dc-poster-overlay-pill absolute bottom-2 right-2 px-2 py-0.5 rounded bg-black/75 text-[11px] font-mono text-white">
+                    {f.count} {f.count === 1 ? 'item' : 'items'}
+                  </span>
+                </div>
+                <div className="p-3 flex items-center gap-2">
+                  <Folder className="w-4 h-4 text-accent shrink-0" />
+                  <span className="text-sm font-semibold text-white truncate">{f.name}</span>
+                </div>
+              </button>
+            ))}
+          </div>
+        )
+      ) : videos.length === 0 ? (
+        <div className="rounded-2xl border border-dashed border-white/15 bg-white/[0.02] p-12 text-center space-y-4">
+          <div className="w-14 h-14 mx-auto rounded-2xl bg-white/5 border border-white/10 flex items-center justify-center text-accent">
+            <Film className="w-7 h-7" />
+          </div>
+          <div className="space-y-1 max-w-md mx-auto">
+            <h3 className="text-base font-semibold text-white">
+              {isFiltered
+                ? searchQuery
+                  ? `No results for "${searchQuery}"`
+                  : 'No media matches the active filter'
+                : 'No matching media found'}
+            </h3>
+            <p className="text-xs text-neutral-400 leading-relaxed">
+              {isFiltered
+                ? 'Clear your search query or reset filters to view the full library.'
+                : 'Connect your Google Drive, drop video files anywhere to upload, or add a video link to get started.'}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
+            {isFiltered && (
+              <button
+                type="button"
+                onClick={onResetFilters}
+                className="btn-accent px-4 py-2 rounded-xl text-xs font-semibold transition"
+              >
+                Clear Filters
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onConnectDrive}
+              className="btn-accent px-4 py-2 rounded-xl text-xs font-semibold transition"
+            >
+              Connect Google Drive
+            </button>
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={onScanLocal}
+                className="px-4 py-2 rounded-xl text-xs font-medium bg-white/5 hover:bg-white/10 text-neutral-200 border border-white/10 transition"
+              >
+                Scan Server Folder
+              </button>
+            )}
+          </div>
         </div>
       ) : (
-        <div className="flex flex-col gap-2.5">
-          {filteredVideos.map((video) => (
+        <div
+          className={
+            viewMode === 'list'
+              ? 'flex flex-col gap-2.5'
+              : 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5'
+          }
+        >
+          {videos.map((v, idx) => (
             <MediaCard
-              key={video.id}
-              video={video}
-              viewMode="list"
+              key={v.video_id}
+              video={v}
+              index={idx}
+              viewMode={viewMode === 'list' ? 'list' : 'grid'}
+              bulkMode={bulkMode}
+              selected={selectedIds.has(v.video_id)}
+              onToggleSelect={onToggleSelectId}
               onPlay={onPlay}
-              onToggleFavorite={onToggleFavorite}
+              onToggleFlag={onToggleFlag}
+              onDownloadLocal={onDownloadLocal}
+              onUploadToDrive={onUploadToDrive}
               onDelete={onDelete}
-              onReextract={onReextract}
             />
           ))}
+        </div>
+      )}
+
+      {/* Pagination */}
+      {totalPages > 1 && (
+        <div className="pt-4 flex items-center justify-between border-t border-white/10 text-xs text-neutral-400">
+          <span>
+            Page {page} of {totalPages}
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={page <= 1}
+              onClick={() => onPageChange(page - 1)}
+              className="px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-neutral-200 disabled:opacity-40 disabled:pointer-events-none transition"
+            >
+              Previous
+            </button>
+            <button
+              type="button"
+              disabled={page >= totalPages}
+              onClick={() => onPageChange(page + 1)}
+              className="px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-neutral-200 disabled:opacity-40 disabled:pointer-events-none transition"
+            >
+              Next
+            </button>
+          </div>
         </div>
       )}
     </section>

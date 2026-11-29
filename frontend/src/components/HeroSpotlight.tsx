@@ -1,131 +1,202 @@
-import React from 'react';
-import { Play, Star, Cloud, HardDrive, Clock } from 'lucide-react';
-import { VideoItem } from '../types';
+import React, { useEffect, useState } from 'react';
+import { ChevronLeft, ChevronRight, Cloud, Heart, Play } from 'lucide-react';
+import { CatalogItem, VideoItem } from '../types';
+import { formatBytes, formatDisplayTitle, inferResolutionTag, isCloudVideo } from '../utils/format';
 
 interface HeroSpotlightProps {
-  video: VideoItem | null;
-  onPlay: (v: VideoItem) => void;
-  onToggleFavorite: (id: string, fav: boolean) => void;
+  videos: VideoItem[];
+  catalogMovies: CatalogItem[];
+  onPlayVideo: (video: VideoItem) => void;
+  onSelectCatalog: (item: CatalogItem) => void;
+  onToggleFavorite: (videoId: string, nextValue: boolean) => void;
   onConnectDrive: () => void;
 }
 
-function formatDuration(seconds?: number): string {
-  if (!seconds || seconds <= 0) return '--:--';
-  const h = Math.floor(seconds / 3600);
-  const m = Math.floor((seconds % 3600) / 60);
-  const s = Math.floor(seconds % 60);
-  if (h > 0) {
-    return `${h}h ${m}m`;
-  }
-  return `${m}m ${s}s`;
-}
+type Slide =
+  | { kind: 'library'; video: VideoItem }
+  | { kind: 'catalog'; catalog: CatalogItem };
 
 export const HeroSpotlight: React.FC<HeroSpotlightProps> = ({
-  video,
-  onPlay,
+  videos,
+  catalogMovies,
+  onPlayVideo,
+  onSelectCatalog,
   onToggleFavorite,
   onConnectDrive,
 }) => {
-  if (!video) {
+  const [slideIdx, setSlideIdx] = useState(0);
+  const [paused, setPaused] = useState(false);
+
+  const libPool = videos.filter((v) => v.poster_url).slice(0, 3);
+  const fallbackLib = libPool.length ? libPool : videos.slice(0, 2);
+
+  const slides: Slide[] = [
+    ...fallbackLib.map((video): Slide => ({ kind: 'library', video })),
+    ...catalogMovies.slice(0, 4).map((catalog): Slide => ({ kind: 'catalog', catalog })),
+  ];
+
+  useEffect(() => {
+    if (slideIdx >= slides.length) setSlideIdx(0);
+  }, [slides.length, slideIdx]);
+
+  useEffect(() => {
+    if (slides.length <= 1 || paused) return;
+    const id = window.setInterval(() => {
+      setSlideIdx((prev) => (prev + 1) % slides.length);
+    }, 6500);
+    return () => window.clearInterval(id);
+  }, [slides.length, paused]);
+
+  if (slides.length === 0) {
     return (
-      <div className="relative rounded-3xl p-8 sm:p-12 overflow-hidden bg-neutral-900/60 border border-neutral-800/80 mb-8 flex flex-col items-center justify-center text-center shadow-xl">
-        <div className="w-14 h-14 rounded-2xl bg-neutral-800/80 border border-neutral-700/50 flex items-center justify-center mb-4 text-neutral-300">
-          <Cloud className="w-7 h-7" />
+      <section className="relative rounded-3xl overflow-hidden border border-white/15 bg-neutral-900/75 shadow-2xl p-6 sm:p-8 flex flex-col sm:flex-row sm:items-center justify-between gap-6">
+        <div className="space-y-2.5 max-w-xl">
+          <span className="inline-block px-2 py-0.5 rounded-md bg-white/10 text-accent text-[11px] font-mono font-semibold uppercase">
+            Cloud Cinema
+          </span>
+          <h2 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
+            Your Private Cinema Library
+          </h2>
+          <p className="text-xs sm:text-sm text-neutral-300 leading-relaxed">
+            Connect Google Drive, drag and drop videos anywhere, or add a video link to stream seamlessly on any screen.
+          </p>
+          <div className="pt-1">
+            <button
+              type="button"
+              onClick={onConnectDrive}
+              className="btn-accent inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-bold shadow-lg"
+            >
+              <Cloud className="w-4 h-4" />
+              <span>Connect Google Drive</span>
+            </button>
+          </div>
         </div>
-        <h2 className="text-xl sm:text-2xl font-bold text-neutral-100 mb-2">
-          Your Personal Cloud Streaming Hub
-        </h2>
-        <p className="text-xs sm:text-sm text-neutral-400 max-w-lg mb-6 leading-relaxed">
-          Connect your Google Drive or add direct streaming links to instantly organize and stream movies, shows, and videos in high-definition without storage limits.
-        </p>
-        <button
-          onClick={onConnectDrive}
-          className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold bg-white text-neutral-950 hover:bg-neutral-200 transition shadow-lg"
-        >
-          <Cloud className="w-4 h-4" />
-          Connect Cloud Drive
-        </button>
-      </div>
+      </section>
     );
   }
 
-  const posterUrl = video.has_poster ? `/metadata/${video.id}/poster.webp` : null;
+  const active = slides[slideIdx] || slides[0];
+  const isLib = active.kind === 'library';
+  const title = isLib ? formatDisplayTitle(active.video.title) : active.catalog.name;
+  const posterUrl = isLib ? active.video.poster_url : active.catalog.poster;
+  const badgeType = isLib ? 'LIBRARY' : active.catalog.type.toUpperCase();
+  const resTag = isLib ? inferResolutionTag(active.video) : '';
+  const overview = isLib
+    ? active.video.folder_path
+      ? `Folder: ${active.video.folder_path}`
+      : 'Instant progressive streaming from your personal media library.'
+    : active.catalog.description || 'Browse available sources and add straight to your personal library.';
+  const metaText = isLib
+    ? `${active.video.status === 'REMOTE_ONLY' ? 'CLOUD' : 'LOCAL'} • ${formatBytes(active.video.file_size_bytes)}${
+        resTag ? ` • ${resTag}` : ''
+      }`
+    : [active.catalog.release_info, active.catalog.imdb_rating ? `★ ${active.catalog.imdb_rating}` : '']
+        .filter(Boolean)
+        .join(' • ') || 'Featured Title';
 
   return (
-    <div className="relative rounded-3xl overflow-hidden border border-neutral-800/80 bg-neutral-900/80 mb-8 shadow-2xl">
-      {/* Background Poster / Vignette */}
+    <section
+      id="hero-spotlight"
+      onMouseEnter={() => setPaused(true)}
+      onMouseLeave={() => setPaused(false)}
+      className="relative rounded-3xl overflow-hidden border border-white/15 bg-neutral-900/75 shadow-2xl"
+    >
       {posterUrl && (
         <div
-          className="absolute inset-0 bg-cover bg-center opacity-25 scale-105 blur-sm transition-all duration-700"
+          className="absolute inset-0 bg-cover bg-center opacity-35 blur-[2px] dc-hero-kenburns transition-all duration-700"
           style={{ backgroundImage: `url(${posterUrl})` }}
         />
       )}
-      <div className="absolute inset-0 bg-gradient-to-t from-neutral-950 via-neutral-950/70 to-transparent" />
-      <div className="absolute inset-0 bg-gradient-to-r from-neutral-950/90 via-neutral-950/50 to-transparent" />
+      <div
+        id="hero-scrim"
+        className="absolute inset-0 bg-gradient-to-r from-[#09090b] via-[#09090b]/85 to-transparent"
+      />
 
-      {/* Content */}
-      <div className="relative p-6 sm:p-10 lg:p-12 flex flex-col justify-end min-h-[300px] sm:min-h-[360px] z-10">
-        {/* Badges */}
-        <div className="flex flex-wrap items-center gap-2 mb-3">
-          {video.drive_source ? (
-            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] font-semibold bg-white/10 text-neutral-200 border border-white/15 backdrop-blur-md">
-              <Cloud className="w-3 h-3 text-neutral-300" />
-              Cloud Storage
+      <div className="relative z-10 p-6 sm:p-8 flex flex-col md:flex-row md:items-center justify-between gap-6 min-h-[240px]">
+        <div className="max-w-2xl space-y-3">
+          <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono">
+            <span className="px-2 py-0.5 rounded-md bg-white/10 text-accent font-semibold uppercase">Spotlight</span>
+            <span className="px-2 py-0.5 rounded-md bg-white/10 text-white font-semibold uppercase">{badgeType}</span>
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white/10 text-neutral-200">
+              {isLib && isCloudVideo(active.video) && <Cloud className="w-3 h-3" />}
+              <span>{metaText}</span>
             </span>
-          ) : (
-            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] font-semibold bg-neutral-800/80 text-neutral-300 border border-neutral-700/60">
-              <HardDrive className="w-3 h-3 text-neutral-400" />
-              Local Storage
-            </span>
-          )}
+          </div>
 
-          {video.resolution_label && (
-            <span className="px-2 py-1 rounded-lg text-[10px] font-mono font-bold bg-neutral-800/80 text-neutral-300 border border-neutral-700/60">
-              {video.resolution_label}
-            </span>
-          )}
+          <h2 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight line-clamp-2">{title}</h2>
+          <p className="text-xs sm:text-sm text-neutral-300 line-clamp-3 leading-relaxed">{overview}</p>
 
-          {video.duration ? (
-            <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] text-neutral-400 bg-black/40 border border-neutral-800">
-              <Clock className="w-3 h-3" />
-              {formatDuration(video.duration)}
-            </span>
-          ) : null}
+          <div className="flex flex-wrap items-center gap-2.5 pt-1">
+            <button
+              type="button"
+              onClick={() => (isLib ? onPlayVideo(active.video) : onSelectCatalog(active.catalog))}
+              className="btn-accent inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-bold shadow-lg"
+            >
+              <Play className="w-4 h-4 fill-current" />
+              <span>{isLib ? 'Play Now' : 'View Sources'}</span>
+            </button>
+
+            {isLib && (
+              <button
+                type="button"
+                onClick={() => onToggleFavorite(active.video.video_id, !active.video.is_favorite)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs font-medium bg-white/10 hover:bg-white/15 text-white border border-white/15 transition"
+              >
+                <Heart className={`w-3.5 h-3.5 ${active.video.is_favorite ? 'fill-current' : ''}`} />
+                <span>{active.video.is_favorite ? 'Favorited' : 'Favorite'}</span>
+              </button>
+            )}
+          </div>
         </div>
 
-        {/* Title */}
-        <h1 className="text-xl sm:text-3xl lg:text-4xl font-extrabold text-white tracking-tight max-w-2xl mb-3 line-clamp-2">
-          {video.title || video.filename}
-        </h1>
+        <div className="flex md:flex-col items-end justify-between gap-4 shrink-0">
+          {posterUrl && (
+            <div className="hidden md:block w-28 aspect-[2/3] rounded-xl overflow-hidden border border-white/20 shadow-2xl bg-neutral-900">
+              <img src={posterUrl} alt={title} className="w-full h-full object-cover" />
+            </div>
+          )}
 
-        <p className="text-xs sm:text-sm text-neutral-400 max-w-xl line-clamp-2 mb-6 font-normal">
-          {video.filename}
-        </p>
-
-        {/* Actions */}
-        <div className="flex items-center gap-3">
-          <button
-            onClick={() => onPlay(video)}
-            className="inline-flex items-center gap-2 px-6 py-3 rounded-2xl text-xs sm:text-sm font-bold bg-white text-neutral-950 hover:bg-neutral-200 transition shadow-xl hover:scale-[1.02] active:scale-[0.98]"
-          >
-            <Play className="w-4 h-4 fill-neutral-950" />
-            Play Video
-          </button>
-
-          <button
-            onClick={() => onToggleFavorite(video.id, !video.favorite)}
-            className={`p-3 rounded-2xl border transition ${
-              video.favorite
-                ? 'bg-white/10 text-white border-white/30'
-                : 'bg-neutral-900/80 text-neutral-400 hover:text-white border-neutral-800 hover:bg-neutral-800'
-            }`}
-            title={video.favorite ? 'Remove Favorite' : 'Mark as Favorite'}
-            aria-label="Toggle Favorite"
-          >
-            <Star className={`w-4 h-4 ${video.favorite ? 'fill-white text-white' : ''}`} />
-          </button>
+          {slides.length > 1 && (
+            <div className="flex items-center gap-2">
+              <span className="text-[11px] font-mono text-neutral-300 mr-1">
+                {slideIdx + 1} / {slides.length}
+              </span>
+              <button
+                type="button"
+                aria-label="Previous spotlight slide"
+                onClick={() => setSlideIdx((prev) => (prev - 1 + slides.length) % slides.length)}
+                className="p-2 rounded-lg bg-white/10 hover:bg-white/20 text-white border border-white/15"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                aria-label="Next spotlight slide"
+                onClick={() => setSlideIdx((prev) => (prev + 1) % slides.length)}
+                className="p-2 rounded-lg bg-white/10 hover:bg-white/20 text-white border border-white/15"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </div>
+          )}
         </div>
       </div>
-    </div>
+
+      {slides.length > 1 && (
+        <div className="relative z-10 px-6 sm:px-8 pb-4 flex items-center gap-1.5">
+          {slides.map((_, idx) => (
+            <button
+              key={idx}
+              type="button"
+              aria-label={`Slide ${idx + 1}`}
+              onClick={() => setSlideIdx(idx)}
+              className={`h-1.5 rounded-full transition-all duration-300 ${
+                idx === slideIdx ? 'w-6 bg-white' : 'w-1.5 bg-white/30 hover:bg-white/55'
+              }`}
+            />
+          ))}
+        </div>
+      )}
+    </section>
   );
 };

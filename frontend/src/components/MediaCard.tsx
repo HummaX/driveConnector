@@ -1,126 +1,179 @@
-import React, { useState, useRef } from 'react';
+import React from 'react';
 import {
-  Play,
-  Star,
+  Clock,
   Cloud,
-  HardDrive,
-  MoreVertical,
+  CloudUpload,
   Download,
+  Film,
+  Heart,
+  Play,
   Trash2,
-  RefreshCw,
 } from 'lucide-react';
 import { VideoItem } from '../types';
+import {
+  formatBytes,
+  formatDisplayTitle,
+  formatDuration,
+  inferResolutionTag,
+  isCloudVideo,
+} from '../utils/format';
 
 interface MediaCardProps {
   video: VideoItem;
   viewMode: 'grid' | 'list';
-  onPlay: (v: VideoItem) => void;
-  onToggleFavorite: (id: string, fav: boolean) => void;
-  onDelete: (id: string) => void;
-  onReextract: (id: string) => void;
-}
-
-function formatDuration(seconds?: number): string {
-  if (!seconds || seconds <= 0) return '';
-  const h = Math.floor(seconds / 3600);
-  const m = Math.floor((seconds % 3600) / 60);
-  const s = Math.floor(seconds % 60);
-  if (h > 0) return `${h}h ${m}m`;
-  return `${m}:${s < 10 ? '0' : ''}${s}`;
-}
-
-function formatBytes(bytes?: number): string {
-  if (!bytes || bytes <= 0) return '';
-  const k = 1024;
-  const sizes = ['B', 'KB', 'MB', 'GB', 'TB'];
-  const i = Math.floor(Math.log(bytes) / Math.log(k));
-  return `${parseFloat((bytes / Math.pow(k, i)).toFixed(1))} ${sizes[i]}`;
+  bulkMode: boolean;
+  selected: boolean;
+  index: number;
+  onToggleSelect: (videoId: string) => void;
+  onPlay: (video: VideoItem) => void;
+  onToggleFlag: (videoId: string, field: 'is_favorite' | 'watch_later', val: boolean) => void;
+  onDownloadLocal: (videoId: string) => void;
+  onUploadToDrive: (videoId: string, title: string) => void;
+  onDelete: (videoId: string, title: string) => void;
 }
 
 export const MediaCard: React.FC<MediaCardProps> = ({
   video,
   viewMode,
+  bulkMode,
+  selected,
+  index,
+  onToggleSelect,
   onPlay,
-  onToggleFavorite,
+  onToggleFlag,
+  onDownloadLocal,
+  onUploadToDrive,
   onDelete,
-  onReextract,
 }) => {
-  const [showMenu, setShowMenu] = useState(false);
-  const [isHovered, setIsHovered] = useState(false);
-  const [spriteX, setSpriteX] = useState(0);
-  const cardRef = useRef<HTMLDivElement>(null);
+  const fromCloud = isCloudVideo(video);
+  const isRemoteOnly = video.status === 'REMOTE_ONLY';
+  const isLocalReady = video.status === 'LOCAL_READY' || video.status === 'READY';
+  const displayTitle = formatDisplayTitle(video.title);
+  const dur = formatDuration(video.duration_seconds);
+  const resTag = inferResolutionTag(video);
+  const pos = Number(video.last_position_seconds || 0);
+  const totalDur = Number(video.duration_seconds || 0);
+  const pct = totalDur > 0 ? Math.min(100, Math.round((pos / totalDur) * 100)) : 0;
 
-  const posterUrl = video.has_poster ? `/metadata/${video.id}/poster.webp` : null;
-  const spriteUrl = video.has_sprite ? `/metadata/${video.id}/sprite.webp` : null;
+  const badgeLabel =
+    video.status === 'LOCAL_READY' || video.status === 'READY'
+      ? 'LOCAL'
+      : video.status === 'REMOTE_ONLY'
+      ? 'CLOUD'
+      : video.status || 'MEDIA';
 
-  // Scrub thumbnail across sprite sheet when hovering over card image
-  const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (!video.has_sprite || !cardRef.current) return;
-    const rect = cardRef.current.getBoundingClientRect();
-    const x = Math.max(0, Math.min(rect.width, e.clientX - rect.left));
-    const pct = x / rect.width;
-    // Assuming standard 10x10 or 100-frame sprite grid
-    const frame = Math.floor(pct * 25);
-    setSpriteX(frame);
-  };
+  const delayMs = Math.min(index, 10) * 22;
 
   if (viewMode === 'list') {
     return (
-      <div className="flex items-center justify-between p-3 rounded-2xl bg-neutral-900 border border-neutral-800 hover:border-neutral-700 transition">
-        <div className="flex items-center gap-3.5 flex-1 min-w-0" onClick={() => onPlay(video)}>
-          <div className="w-20 h-12 rounded-xl bg-neutral-950 overflow-hidden shrink-0 relative cursor-pointer group">
-            {posterUrl ? (
-              <img src={posterUrl} alt={video.title} className="w-full h-full object-cover" loading="lazy" />
+      <div
+        style={{ animationDelay: `${delayMs}ms` }}
+        className={`dc-card-enter flex items-center justify-between gap-4 p-3 rounded-xl bg-white/[0.03] hover:bg-white/[0.06] border ${
+          selected ? 'border-white' : 'border-white/10'
+        } transition`}
+      >
+        {bulkMode && (
+          <input
+            type="checkbox"
+            checked={selected}
+            onChange={() => onToggleSelect(video.video_id)}
+            className="w-4 h-4 accent-white shrink-0"
+          />
+        )}
+
+        <div
+          onClick={() => (bulkMode ? onToggleSelect(video.video_id) : onPlay(video))}
+          className="flex items-center gap-3 min-w-0 flex-1 cursor-pointer"
+        >
+          <div className="relative w-24 aspect-video rounded-lg bg-neutral-900 overflow-hidden shrink-0 flex items-center justify-center border border-white/10">
+            {video.poster_url ? (
+              <img src={video.poster_url} alt={displayTitle} className="w-full h-full object-cover" />
             ) : (
-              <div className="w-full h-full flex items-center justify-center bg-neutral-950 text-neutral-600">
-                <Play className="w-4 h-4" />
+              <Film className="w-5 h-5 text-neutral-600" />
+            )}
+            {pct > 0 && (
+              <div className="absolute bottom-0 inset-x-0 h-1 bg-white/15">
+                <div className="h-full bg-accent-fill" style={{ width: `${pct}%` }} />
               </div>
             )}
-            <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition flex items-center justify-center">
-              <Play className="w-4 h-4 fill-white text-white" />
-            </div>
           </div>
 
-          <div className="flex-1 min-w-0 cursor-pointer">
-            <div className="flex items-center gap-2">
-              <h3 className="text-xs font-semibold text-neutral-200 truncate hover:text-white">
-                {video.title || video.filename}
-              </h3>
-              {video.drive_source && (
-                <span title="Cloud Video" className="shrink-0 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-medium bg-white/10 text-neutral-300">
-                  <Cloud className="w-3 h-3 text-neutral-300" />
+          <div className="min-w-0">
+            <h3 title={video.title} className="text-sm font-semibold text-white truncate">
+              {displayTitle}
+            </h3>
+            <div className="flex flex-wrap items-center gap-2 text-[11px] text-neutral-400 font-mono mt-0.5">
+              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] bg-black/80 text-white border-white/25">
+                {isRemoteOnly && <Cloud className="w-3 h-3 shrink-0" />}
+                <span>{badgeLabel}</span>
+              </span>
+              {fromCloud && !isRemoteOnly && (
+                <span
+                  title="Synced with Google Drive"
+                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] bg-white/10 text-neutral-100 border-white/20"
+                >
+                  <Cloud className="w-3 h-3" />
+                  <span>Cloud</span>
                 </span>
               )}
-            </div>
-            <div className="flex items-center gap-2 mt-0.5 text-[10px] text-neutral-500">
-              {video.duration ? <span>{formatDuration(video.duration)}</span> : null}
-              {video.size ? <span>• {formatBytes(video.size)}</span> : null}
-              {video.resolution_label ? <span>• {video.resolution_label}</span> : null}
+              {resTag && (
+                <span className="px-1.5 py-0.5 rounded border text-[10px] font-bold bg-white/10 text-white border-white/25">
+                  {resTag}
+                </span>
+              )}
+              <span>{formatBytes(video.file_size_bytes)}</span>
+              {dur && <span>• {dur}</span>}
             </div>
           </div>
         </div>
 
-        {/* Action icons */}
-        <div className="flex items-center gap-1.5 shrink-0 pl-2">
+        <div className="flex items-center gap-1.5 shrink-0">
           <button
-            onClick={() => onToggleFavorite(video.id, !video.favorite)}
-            className="p-2 rounded-lg text-neutral-400 hover:text-white hover:bg-neutral-800 transition"
-            title="Toggle Favorite"
+            type="button"
+            title="Favorite"
+            onClick={() => onToggleFlag(video.video_id, 'is_favorite', !video.is_favorite)}
+            className={`p-2 rounded-lg bg-white/5 hover:bg-white/10 border ${
+              video.is_favorite ? 'text-white border-white/40' : 'text-neutral-400 border-white/10'
+            }`}
           >
-            <Star className={`w-3.5 h-3.5 ${video.favorite ? 'fill-white text-white' : ''}`} />
+            <Heart className={`w-3.5 h-3.5 ${video.is_favorite ? 'fill-current' : ''}`} />
           </button>
-          <a
-            href={`/api/media/stream/${video.id}?download=1`}
-            download
-            className="p-2 rounded-lg text-neutral-400 hover:text-white hover:bg-neutral-800 transition"
-            title="Direct Download"
-          >
-            <Download className="w-3.5 h-3.5" />
-          </a>
+
           <button
-            onClick={() => onDelete(video.id)}
-            className="p-2 rounded-lg text-neutral-400 hover:text-white hover:bg-neutral-800 transition"
-            title="Delete Video"
+            type="button"
+            onClick={() => onPlay(video)}
+            className="btn-accent px-3 py-1.5 rounded-lg text-xs font-semibold transition"
+          >
+            Play
+          </button>
+
+          {isRemoteOnly && (
+            <button
+              type="button"
+              onClick={() => onDownloadLocal(video.video_id)}
+              title="Download locally"
+              className="p-2 rounded-lg bg-white/5 hover:bg-white/10 text-neutral-300 border border-white/10"
+            >
+              <Download className="w-3.5 h-3.5" />
+            </button>
+          )}
+
+          {isLocalReady && !video.drive_file_id && (
+            <button
+              type="button"
+              onClick={() => onUploadToDrive(video.video_id, displayTitle)}
+              title="Upload to Google Drive"
+              className="p-2 rounded-lg bg-white/5 hover:bg-white/10 text-neutral-300 border border-white/10"
+            >
+              <CloudUpload className="w-3.5 h-3.5" />
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => onDelete(video.video_id, displayTitle)}
+            title="Delete"
+            className="p-2 rounded-lg bg-white/5 hover:bg-white/15 text-neutral-300 hover:text-white border border-white/10"
           >
             <Trash2 className="w-3.5 h-3.5" />
           </button>
@@ -130,168 +183,155 @@ export const MediaCard: React.FC<MediaCardProps> = ({
   }
 
   return (
-    <div className="group relative rounded-2xl overflow-hidden bg-neutral-900 border border-neutral-800 hover:border-neutral-700 transition shadow-md hover:shadow-2xl flex flex-col">
-      {/* Poster / Thumbnail Container */}
+    <article
+      style={{ animationDelay: `${delayMs}ms` }}
+      className={`cinema-card dc-card-enter group rounded-2xl bg-white/[0.03] border ${
+        selected ? 'border-white' : 'border-white/10 hover:border-white/30'
+      } overflow-hidden flex flex-col shadow-lg`}
+    >
       <div
-        ref={cardRef}
-        onClick={() => onPlay(video)}
-        onMouseEnter={() => setIsHovered(true)}
-        onMouseLeave={() => setIsHovered(false)}
-        onMouseMove={handleMouseMove}
-        className="aspect-[16/10] w-full bg-neutral-950 relative overflow-hidden cursor-pointer select-none"
+        onClick={() => (bulkMode ? onToggleSelect(video.video_id) : onPlay(video))}
+        className="relative aspect-video bg-neutral-900 overflow-hidden cursor-pointer flex items-center justify-center"
       >
-        {posterUrl ? (
-          <img
-            src={posterUrl}
-            alt={video.title}
-            className={`w-full h-full object-cover transition-transform duration-300 ${
-              isHovered && !spriteUrl ? 'scale-105' : ''
-            }`}
-            loading="lazy"
-          />
+        {video.poster_url ? (
+          <img src={video.poster_url} alt={displayTitle} className="card-poster w-full h-full object-cover" />
         ) : (
-          <div className="w-full h-full flex flex-col items-center justify-center bg-gradient-to-br from-neutral-900 to-neutral-950 text-neutral-600 gap-2">
-            <Play className="w-8 h-8 opacity-30" />
-            <span className="text-[10px] text-neutral-600 font-mono uppercase tracking-wider">No Poster</span>
-          </div>
+          <Film className="w-9 h-9 text-neutral-700" />
         )}
 
-        {isHovered && spriteUrl && (
-          <div
-            className="absolute inset-0 bg-no-repeat bg-cover pointer-events-none"
-            style={{
-              backgroundImage: `url(${spriteUrl})`,
-              backgroundPosition: `-${(spriteX % 5) * 100}% -${Math.floor(spriteX / 5) * 100}%`,
-            }}
+        <div className="card-overlay opacity-0 absolute inset-0 bg-black/40 flex items-center justify-center">
+          <div className="card-play-btn btn-accent w-12 h-12 rounded-full flex items-center justify-center shadow-xl">
+            <Play className="w-5 h-5 ml-0.5 fill-current" />
+          </div>
+        </div>
+
+        {bulkMode && (
+          <input
+            type="checkbox"
+            checked={selected}
+            onClick={(e) => e.stopPropagation()}
+            onChange={() => onToggleSelect(video.video_id)}
+            className="absolute top-2.5 right-2.5 z-10 w-4 h-4 accent-white"
           />
         )}
 
-        {/* Cloud vs Local badge on top-left of card */}
-        <div className="absolute top-2.5 left-2.5 flex items-center gap-1.5 z-10 pointer-events-none">
-          {video.drive_source ? (
+        <div className="absolute top-2.5 left-2.5 flex items-center gap-1">
+          <span className="dc-poster-overlay-pill inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-bold tracking-wide backdrop-blur-md bg-black/80 text-white border-white/25">
+            {isRemoteOnly && <Cloud className="w-3 h-3 shrink-0" />}
+            <span>{badgeLabel}</span>
+          </span>
+          {fromCloud && !isRemoteOnly && (
             <span
-              title="Cloud Video (Google Drive)"
-              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-semibold bg-black/70 text-neutral-200 border border-white/20 backdrop-blur-md shadow-md"
+              title="Synced with Google Drive"
+              className="dc-poster-overlay-pill inline-flex items-center justify-center px-1.5 py-0.5 rounded-md border text-[10px] backdrop-blur-md bg-black/80 text-white border-white/25"
             >
-              <Cloud className="w-3 h-3 text-white" />
-              <span>Cloud</span>
-            </span>
-          ) : (
-            <span
-              title="Local Server Storage"
-              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-medium bg-black/60 text-neutral-300 border border-neutral-700/60 backdrop-blur-md"
-            >
-              <HardDrive className="w-3 h-3 text-neutral-400" />
-              <span>Local</span>
+              <Cloud className="w-3 h-3" />
             </span>
           )}
         </div>
 
-        {/* Favorite Star Button on top-right */}
-        <button
-          onClick={(e) => {
-            e.stopPropagation();
-            onToggleFavorite(video.id, !video.favorite);
-          }}
-          className={`absolute top-2.5 right-2.5 z-10 p-1.5 rounded-lg backdrop-blur-md transition ${
-            video.favorite
-              ? 'bg-white/20 text-white border border-white/40'
-              : 'bg-black/60 text-neutral-400 hover:text-white border border-white/10 opacity-0 group-hover:opacity-100'
-          }`}
-          title="Toggle Favorite"
-        >
-          <Star className={`w-3.5 h-3.5 ${video.favorite ? 'fill-white text-white' : ''}`} />
-        </button>
+        {resTag && (
+          <span
+            className={`dc-poster-overlay-pill absolute top-2.5 ${
+              bulkMode ? 'right-9' : 'right-2.5'
+            } px-1.5 py-0.5 rounded border text-[10px] font-mono font-bold tracking-wide backdrop-blur-md bg-black/80 text-white border-white/25`}
+          >
+            {resTag}
+          </span>
+        )}
 
-        {/* Duration badge on bottom-right */}
-        {video.duration ? (
-          <div className="absolute bottom-2 right-2 px-2 py-0.5 rounded-md text-[10px] font-mono font-medium bg-black/70 text-neutral-200 backdrop-blur-md border border-white/10">
-            {formatDuration(video.duration)}
-          </div>
-        ) : null}
+        {dur && (
+          <span className="dc-poster-overlay-pill absolute bottom-2 right-2 px-1.5 py-0.5 rounded bg-black/75 text-[10px] font-mono text-neutral-100">
+            {dur}
+          </span>
+        )}
 
-        {/* Play Overlay */}
-        <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-          <div className="w-12 h-12 rounded-full bg-white text-neutral-950 flex items-center justify-center shadow-2xl transform scale-90 group-hover:scale-100 transition-transform">
-            <Play className="w-5 h-5 fill-neutral-950 ml-0.5" />
+        {pct > 0 && (
+          <div className="absolute bottom-0 inset-x-0 h-1 bg-white/15">
+            <div className="h-full bg-accent-fill" style={{ width: `${pct}%` }} />
           </div>
-        </div>
+        )}
       </div>
 
-      {/* Card Body */}
-      <div className="p-3.5 flex flex-col flex-1 justify-between gap-2">
-        <div>
+      <div className="p-3.5 flex-1 flex flex-col justify-between gap-3">
+        <div className="min-w-0">
           <h3
+            title={video.title}
             onClick={() => onPlay(video)}
-            className="text-xs font-semibold text-neutral-200 line-clamp-1 hover:text-white cursor-pointer transition"
-            title={video.title || video.filename}
+            className="text-sm font-semibold text-white truncate cursor-pointer hover:text-accent transition"
           >
-            {video.title || video.filename}
+            {displayTitle}
           </h3>
-          <p className="text-[10px] text-neutral-500 line-clamp-1 mt-0.5" title={video.filename}>
-            {video.filename}
+          <p className="text-[11px] text-neutral-400 font-mono mt-1 truncate">
+            {formatBytes(video.file_size_bytes)}
+            {video.folder_path ? ` • ${video.folder_path}` : ''}
           </p>
         </div>
 
-        {/* Footer info & actions */}
-        <div className="flex items-center justify-between pt-1 border-t border-neutral-800/80 text-[10px] text-neutral-400">
-          <div className="flex items-center gap-1.5">
-            {video.size ? <span>{formatBytes(video.size)}</span> : null}
-            {video.resolution_label ? (
-              <span className="font-mono px-1 py-0.2 rounded bg-neutral-800 text-neutral-300">
-                {video.resolution_label}
-              </span>
-            ) : null}
-          </div>
+        <div className="flex items-center justify-between gap-1.5 pt-1 border-t border-white/5">
+          <button
+            type="button"
+            onClick={() => onPlay(video)}
+            className="flex-1 inline-flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-xs font-semibold bg-white/5 hover:bg-white/15 text-neutral-200 transition"
+          >
+            <Play className="w-3.5 h-3.5" />
+            <span>Stream</span>
+          </button>
 
-          <div className="relative">
+          <button
+            type="button"
+            title="Favorite"
+            onClick={() => onToggleFlag(video.video_id, 'is_favorite', !video.is_favorite)}
+            className={`p-1.5 rounded-lg bg-white/5 hover:bg-white/10 border transition ${
+              video.is_favorite ? 'text-white border-white/40' : 'text-neutral-400 border-white/10'
+            }`}
+          >
+            <Heart className={`w-3.5 h-3.5 ${video.is_favorite ? 'fill-current' : ''}`} />
+          </button>
+
+          <button
+            type="button"
+            title="Watch Later"
+            onClick={() => onToggleFlag(video.video_id, 'watch_later', !video.watch_later)}
+            className={`p-1.5 rounded-lg bg-white/5 hover:bg-white/10 border transition ${
+              video.watch_later ? 'text-white border-white/40' : 'text-neutral-400 border-white/10'
+            }`}
+          >
+            <Clock className="w-3.5 h-3.5" />
+          </button>
+
+          {isRemoteOnly && (
             <button
-              onClick={() => setShowMenu((prev) => !prev)}
-              className="p-1 rounded-lg text-neutral-400 hover:text-white hover:bg-neutral-800 transition"
-              title="More options"
+              type="button"
+              onClick={() => onDownloadLocal(video.video_id)}
+              title="Download locally"
+              className="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-neutral-300 border border-white/10 transition"
             >
-              <MoreVertical className="w-3.5 h-3.5" />
+              <Download className="w-3.5 h-3.5" />
             </button>
+          )}
 
-            {showMenu && (
-              <>
-                <div className="fixed inset-0 z-20" onClick={() => setShowMenu(false)} />
-                <div className="absolute right-0 bottom-full mb-1 z-30 w-36 py-1 rounded-xl bg-neutral-900 border border-neutral-800 shadow-2xl backdrop-blur-md">
-                  <a
-                    href={`/api/media/stream/${video.id}?download=1`}
-                    download
-                    onClick={() => setShowMenu(false)}
-                    className="flex items-center gap-2 px-3 py-1.5 text-xs text-neutral-300 hover:text-white hover:bg-neutral-800 transition"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    <span>Download</span>
-                  </a>
-                  <button
-                    onClick={() => {
-                      setShowMenu(false);
-                      onReextract(video.id);
-                    }}
-                    className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-neutral-300 hover:text-white hover:bg-neutral-800 transition"
-                  >
-                    <RefreshCw className="w-3.5 h-3.5" />
-                    <span>Refresh Metadata</span>
-                  </button>
-                  <button
-                    onClick={() => {
-                      setShowMenu(false);
-                      onDelete(video.id);
-                    }}
-                    className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-neutral-300 hover:text-white hover:bg-neutral-800 transition"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    <span>Delete</span>
-                  </button>
-                </div>
-              </>
-            )}
-          </div>
+          {isLocalReady && !video.drive_file_id && (
+            <button
+              type="button"
+              onClick={() => onUploadToDrive(video.video_id, displayTitle)}
+              title="Upload to Google Drive"
+              className="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-neutral-300 border border-white/10 transition"
+            >
+              <CloudUpload className="w-3.5 h-3.5" />
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => onDelete(video.video_id, displayTitle)}
+            title="Delete"
+            className="p-1.5 rounded-lg bg-white/5 hover:bg-white/15 text-neutral-400 hover:text-white border border-white/10 transition"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+          </button>
         </div>
       </div>
-    </div>
+    </article>
   );
 };
