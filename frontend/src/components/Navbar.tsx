@@ -62,11 +62,11 @@ export const Navbar: React.FC<NavbarProps> = ({
           scrolled ? 'dc-header-scrolled' : ''
         }`}
       >
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="py-3 flex flex-nowrap items-center justify-between gap-2">
-            <a href="/" className="group flex items-center gap-2.5 focus:outline-none min-w-0">
-              <div className="w-9 h-9 rounded-xl bg-white/5 border border-white/15 flex items-center justify-center shadow-lg transition-transform duration-300 group-hover:scale-105 shrink-0">
-                <svg viewBox="0 0 64 64" className="w-6 h-6 text-white" fill="none" aria-hidden="true">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8">
+          <div className="py-2.5 sm:py-3 flex flex-nowrap items-center justify-between gap-2">
+            <a href="/" className="group flex items-center gap-2 sm:gap-2.5 focus:outline-none min-w-0">
+              <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-white/5 border border-white/15 flex items-center justify-center shadow-lg transition-transform duration-300 group-hover:scale-105 shrink-0">
+                <svg viewBox="0 0 64 64" className="w-5 h-5 sm:w-6 sm:h-6 text-white" fill="none" aria-hidden="true">
                   <circle cx="32" cy="32" r="22" stroke="currentColor" strokeOpacity="0.22" strokeWidth="2.5" />
                   <path
                     d="M16.5 18.5A22 22 0 0 1 46.5 16"
@@ -87,7 +87,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                   <span className="text-sm sm:text-base font-bold tracking-tight text-white truncate">
                     Cloud Cinema
                   </span>
-                  <span className="text-[10px] font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded-md bg-white/10 text-accent border border-white/10 shrink-0">
+                  <span className="hidden xs:inline-block sm:inline-block text-[10px] font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded-md bg-white/10 text-accent border border-white/10 shrink-0">
                     Private
                   </span>
                 </div>
@@ -159,7 +159,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                 type="button"
                 onClick={onToggleTheme}
                 aria-label="Toggle dark or light mode"
-                className="inline-flex items-center gap-1.5 bg-white/5 hover:bg-white/10 border border-white/10 rounded-xl px-2 py-1.5 sm:px-2.5 sm:py-2 text-xs text-neutral-200 transition"
+                className="inline-flex items-center gap-1.5 min-h-[38px] bg-white/5 hover:bg-white/10 border border-white/10 rounded-xl px-2.5 py-2 text-xs text-neutral-200 transition"
               >
                 {theme === 'dark' ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
                 <span>{theme === 'dark' ? 'Light' : 'Dark'}</span>
@@ -169,7 +169,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                 <a
                   href="/admin"
                   title="Server Admin"
-                  className="inline-flex items-center gap-1.5 px-2 py-1.5 sm:px-2.5 sm:py-2 rounded-xl text-xs font-medium bg-white/5 hover:bg-white/10 text-neutral-200 border border-white/10 transition"
+                  className="inline-flex items-center gap-1.5 min-h-[38px] px-2.5 py-2 rounded-xl text-xs font-medium bg-white/5 hover:bg-white/10 text-neutral-200 border border-white/10 transition"
                 >
                   <SlidersHorizontal className="w-3.5 h-3.5" />
                   <span className="hidden sm:inline">Admin</span>
@@ -202,38 +202,48 @@ export const Navbar: React.FC<NavbarProps> = ({
       </header>
 
       {/* Mobile Bottom Bar */}
-      <nav className="sm:hidden fixed bottom-0 inset-x-0 z-40 dc-surface bg-[#07090f]/95 backdrop-blur-xl border-t border-white/10 px-2 py-2 flex items-center justify-around text-[10px] text-neutral-300">
+      <nav className="sm:hidden fixed bottom-0 inset-x-0 z-40 dc-surface bg-[#07090f]/95 backdrop-blur-xl border-t border-white/10 px-1 pt-1.5 pb-[calc(0.45rem+env(safe-area-inset-bottom))] grid grid-cols-5 items-center text-[11px] font-medium text-neutral-300">
         <button
           type="button"
           onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
-          className="flex flex-col items-center gap-0.5 px-2"
+          className="flex flex-col items-center justify-center gap-0.5 min-h-[48px] px-1 rounded-xl active:bg-white/10"
         >
-          <Film className="w-4 h-4" />
+          <Film className="w-5 h-5" />
           <span>Library</span>
         </button>
-        <button type="button" onClick={onOpenUpload} className="flex flex-col items-center gap-0.5 px-2">
-          <Upload className="w-4 h-4" />
+        <button
+          type="button"
+          onClick={onOpenUpload}
+          className="flex flex-col items-center justify-center gap-0.5 min-h-[48px] px-1 rounded-xl active:bg-white/10"
+        >
+          <Upload className="w-5 h-5" />
           <span>Upload</span>
         </button>
-        <button type="button" onClick={onOpenUrl} className="flex flex-col items-center gap-0.5 px-2">
-          <Link2 className="w-4 h-4" />
+        <button
+          type="button"
+          onClick={onOpenUrl}
+          className="flex flex-col items-center justify-center gap-0.5 min-h-[48px] px-1 rounded-xl active:bg-white/10"
+        >
+          <Link2 className="w-5 h-5" />
           <span>Link</span>
         </button>
-        {isAdmin && (
-          <button type="button" onClick={onScanLocal} className="flex flex-col items-center gap-0.5 px-2">
-            <FolderSearch className="w-4 h-4" />
-            <span>Scan</span>
-          </button>
-        )}
-        <button type="button" onClick={onOpenDrive} className="flex flex-col items-center gap-0.5 px-2">
-          <Cloud className="w-4 h-4" />
+        <button
+          type="button"
+          onClick={onOpenDrive}
+          className="flex flex-col items-center justify-center gap-0.5 min-h-[48px] px-1 rounded-xl active:bg-white/10"
+        >
+          <Cloud className="w-5 h-5" />
           <span>Drive</span>
         </button>
-        <button type="button" onClick={onOpenTransfers} className="relative flex flex-col items-center gap-0.5 px-2">
-          <Activity className="w-4 h-4" />
+        <button
+          type="button"
+          onClick={onOpenTransfers}
+          className="relative flex flex-col items-center justify-center gap-0.5 min-h-[48px] px-1 rounded-xl active:bg-white/10"
+        >
+          <Activity className="w-5 h-5" />
           <span>Transfers</span>
           {activeTransfersCount > 0 && (
-            <span className="absolute -top-1 right-1 px-1 rounded-full bg-white text-black text-[9px] font-bold">
+            <span className="absolute top-1 right-3 px-1.5 rounded-full bg-white text-black text-[10px] font-bold">
               {activeTransfersCount}
             </span>
           )}

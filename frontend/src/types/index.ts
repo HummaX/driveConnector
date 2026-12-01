@@ -44,6 +44,7 @@ export interface SignedMediaUrls {
   expires_in: number;
   direct_play_compatible: boolean;
   stream_url: string;
+  download_url?: string;
   poster_url: string | null;
   vtt_url: string;
   audio_urls: Record<string, string>;

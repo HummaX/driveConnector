@@ -7,10 +7,11 @@ import logging
 import math
 import os
 from pathlib import Path
+import re
 import shutil
 import time
 from typing import Any, AsyncIterator, Dict, List, Optional
-from urllib.parse import unquote, urljoin, urlparse
+from urllib.parse import quote, unquote, urljoin, urlparse
 import uuid
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile, status
@@ -1404,10 +1405,45 @@ async def probe_and_extract_tracks(
     return updated or video
 
 
+def _build_download_disposition(
+    video: Dict[str, Any],
+    local_path: Optional[Path] = None,
+    mime_type: str = "video/mp4",
+) -> str:
+    """Build an RFC 5987 safe Content-Disposition attachment header for device downloads."""
+    raw_name = str(video.get("title") or video.get("video_id") or "video").strip()
+    clean_name = re.sub(r'[\\/:*?"<>|\r\n]+', "_", raw_name).strip(" .") or "video"
+
+    valid_exts = (".mp4", ".mkv", ".webm", ".mov", ".m4v", ".avi", ".ts")
+    lower = clean_name.lower()
+    has_ext = any(lower.endswith(ext) for ext in valid_exts)
+    if not has_ext:
+        if local_path is not None and local_path.suffix.lower() in valid_exts:
+            ext = local_path.suffix.lower()
+        else:
+            mime_map = {
+                "video/x-matroska": ".mkv",
+                "video/webm": ".webm",
+                "video/quicktime": ".mov",
+                "video/x-msvideo": ".avi",
+                "video/mp2t": ".ts",
+                "video/x-m4v": ".m4v",
+            }
+            ext = mime_map.get((mime_type or "").lower().split(";")[0].strip(), ".mp4")
+        clean_name = f"{clean_name}{ext}"
+
+    ascii_fallback = (
+        clean_name.encode("ascii", "ignore").decode("ascii").replace('"', "_") or "video.mp4"
+    )
+    quoted_utf8 = quote(clean_name, safe="")
+    return f'attachment; filename="{ascii_fallback}"; filename*=UTF-8\'\'{quoted_utf8}'
+
+
 @router.api_route("/{video_id}/stream", methods=["GET", "HEAD"])
 async def stream_media(
     video_id: str,
     request: Request,
+    download: bool = Query(False),
     current_user: Dict[str, Any] = Depends(get_current_user_flexible),
 ) -> Response:
     """Stream media file using RFC 9110 HTTP Range progressive streaming.
@@ -1446,18 +1482,26 @@ async def stream_media(
     if local_path and local_path.is_file():
         file_size = local_path.stat().st_size
         mime_type = get_media_mime_type(local_path.name)
+        cache_control = "no-store" if download else "private, max-age=3600"
+        base_headers: Dict[str, str] = {
+            "Content-Type": mime_type,
+            "Accept-Ranges": "bytes",
+            "Cache-Control": cache_control,
+            "ETag": f'"{clean_id}-{file_size}"',
+            "X-Content-Type-Options": "nosniff",
+        }
+        if download:
+            base_headers["Content-Disposition"] = _build_download_disposition(
+                video, local_path=local_path, mime_type=mime_type
+            )
 
         if request.method == "HEAD":
             return PlainResponse(
                 content=b"",
                 status_code=status.HTTP_200_OK,
                 headers={
-                    "Content-Type": mime_type,
+                    **base_headers,
                     "Content-Length": str(file_size),
-                    "Accept-Ranges": "bytes",
-                    "Cache-Control": "private, max-age=3600",
-                    "ETag": f'"{clean_id}-{file_size}"',
-                    "X-Content-Type-Options": "nosniff",
                 },
             )
 
@@ -1470,7 +1514,7 @@ async def stream_media(
             return PlainResponse(
                 content=b"",
                 status_code=status.HTTP_200_OK,
-                headers={"Content-Type": mime_type, "Content-Length": "0"},
+                headers={**base_headers, "Content-Length": "0"},
             )
 
         try:
@@ -1488,12 +1532,8 @@ async def stream_media(
                 _async_file_reader(local_path, start=0, length=None),
                 status_code=status.HTTP_200_OK,
                 headers={
-                    "Content-Type": mime_type,
+                    **base_headers,
                     "Content-Length": str(file_size),
-                    "Accept-Ranges": "bytes",
-                    "Cache-Control": "private, max-age=3600",
-                    "ETag": f'"{clean_id}-{file_size}"',
-                    "X-Content-Type-Options": "nosniff",
                 },
             )
 
@@ -1503,13 +1543,9 @@ async def stream_media(
             _async_file_reader(local_path, start=start, length=content_length),
             status_code=status.HTTP_206_PARTIAL_CONTENT,
             headers={
-                "Content-Type": mime_type,
+                **base_headers,
                 "Content-Range": format_content_range(start, end, file_size),
                 "Content-Length": str(content_length),
-                "Accept-Ranges": "bytes",
-                "Cache-Control": "private, max-age=3600",
-                "ETag": f'"{clean_id}-{file_size}"',
-                "X-Content-Type-Options": "nosniff",
             },
         )
 
@@ -1522,17 +1558,26 @@ async def stream_media(
             meta = await storage_provider.get_metadata(drive_file_id)
             file_size = meta.size
             mime_type = meta.mime_type or "video/mp4"
+            cache_control = "no-store" if download else "private, max-age=3600"
+            cloud_base_headers: Dict[str, str] = {
+                "Content-Type": mime_type,
+                "Accept-Ranges": "bytes",
+                "Cache-Control": cache_control,
+                "ETag": f'"{clean_id}-{file_size}"',
+                "X-Content-Type-Options": "nosniff",
+            }
+            if download:
+                cloud_base_headers["Content-Disposition"] = _build_download_disposition(
+                    video, local_path=None, mime_type=mime_type
+                )
 
             if request.method == "HEAD":
                 return PlainResponse(
                     content=b"",
                     status_code=status.HTTP_200_OK,
                     headers={
-                        "Content-Type": mime_type,
+                        **cloud_base_headers,
                         "Content-Length": str(file_size),
-                        "Accept-Ranges": "bytes",
-                        "Cache-Control": "private, max-age=3600",
-                        "ETag": f'"{clean_id}-{file_size}"',
                     },
                 )
 
@@ -1542,7 +1587,11 @@ async def stream_media(
                         status_code=status.HTTP_416_RANGE_NOT_SATISFIABLE,
                         headers={"Content-Range": "bytes */0"},
                     )
-                return PlainResponse(content=b"", status_code=status.HTTP_200_OK)
+                return PlainResponse(
+                    content=b"",
+                    status_code=status.HTTP_200_OK,
+                    headers={**cloud_base_headers, "Content-Length": "0"},
+                )
 
             try:
                 byte_range = select_byte_range(
@@ -1559,23 +1608,17 @@ async def stream_media(
                 end = file_size - 1
                 status_code = status.HTTP_200_OK
                 headers = {
-                    "Content-Type": mime_type,
+                    **cloud_base_headers,
                     "Content-Length": str(file_size),
-                    "Accept-Ranges": "bytes",
-                    "Cache-Control": "private, max-age=3600",
-                    "ETag": f'"{clean_id}-{file_size}"',
                 }
             else:
                 start, end = byte_range
                 content_length = end - start + 1
                 status_code = status.HTTP_206_PARTIAL_CONTENT
                 headers = {
-                    "Content-Type": mime_type,
+                    **cloud_base_headers,
                     "Content-Range": format_content_range(start, end, file_size),
                     "Content-Length": str(content_length),
-                    "Accept-Ranges": "bytes",
-                    "Cache-Control": "private, max-age=3600",
-                    "ETag": f'"{clean_id}-{file_size}"',
                 }
 
             async def cloud_stream():
@@ -1819,6 +1862,7 @@ async def create_signed_media_urls(
         "expires_in": ttl,
         "direct_play_compatible": is_direct_play_compatible(video),
         "stream_url": f"/api/media/{clean_id}/stream?{qs}",
+        "download_url": f"/api/media/{clean_id}/stream?download=1&{qs}",
         "poster_url": f"/metadata/{clean_id}/poster.jpg?{qs}" if video.get("poster_url") else None,
         "vtt_url": f"/api/media/{clean_id}/thumbnails.vtt?{qs}",
         "audio_urls": audio_urls,

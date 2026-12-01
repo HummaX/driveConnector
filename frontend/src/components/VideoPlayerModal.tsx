@@ -5,6 +5,7 @@ import {
   Captions,
   Cloud,
   Download,
+  HardDriveDownload,
   Loader2,
   Maximize,
   Minimize,
@@ -24,6 +25,7 @@ interface VideoPlayerModalProps {
   resumeSeconds?: number;
   onClose: () => void;
   onVideoUpdated?: (video: VideoItem) => void;
+  onDownloadDevice?: (video: VideoItem) => void;
   onDownloadLocal?: (videoId: string) => void;
   onNotify?: (message: string, type?: 'info' | 'success' | 'error') => void;
 }
@@ -38,6 +40,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
   resumeSeconds = 0,
   onClose,
   onVideoUpdated,
+  onDownloadDevice,
   onDownloadLocal,
   onNotify,
 }) => {
@@ -395,10 +398,10 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="dc-modal-panel w-full max-w-5xl rounded-2xl bg-[#111114] border border-white/15 shadow-2xl overflow-hidden flex flex-col max-h-[96vh]">
+      <div className="dc-modal-panel w-full max-w-5xl rounded-2xl bg-[#111114] border border-white/15 shadow-2xl overflow-hidden flex flex-col max-h-[94dvh]">
         {/* Header */}
-        <div className="px-5 py-3 border-b border-white/10 flex items-center justify-between gap-4">
-          <div className="min-w-0">
+        <div className="px-3.5 sm:px-5 py-2.5 sm:py-3 border-b border-white/10 flex items-center justify-between gap-2.5">
+          <div className="min-w-0 flex-1">
             <h2 className="text-sm sm:text-base font-semibold text-white truncate flex items-center gap-2">
               {isCloudVideo(activeVideo) && <Cloud className="w-4 h-4 shrink-0 text-neutral-300" />}
               <span className="truncate">{formatDisplayTitle(activeVideo.title)}</span>
@@ -410,21 +413,39 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
             </p>
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
+            <a
+              href={signedUrls?.download_url || api.getDeviceDownloadUrl(activeVideo.video_id)}
+              download
+              onClick={(e) => {
+                if (onDownloadDevice) {
+                  e.preventDefault();
+                  onDownloadDevice(activeVideo);
+                }
+              }}
+              title="Download to this device"
+              aria-label="Download to device"
+              className="inline-flex items-center gap-1.5 min-h-[36px] px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-medium bg-white/5 hover:bg-white/10 text-neutral-200 border border-white/10 transition"
+            >
+              <Download className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+              <span className="hidden sm:inline">Download</span>
+            </a>
             {activeVideo.status === 'REMOTE_ONLY' && onDownloadLocal && (
               <button
                 type="button"
                 onClick={() => onDownloadLocal(activeVideo.video_id)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-white/5 hover:bg-white/10 text-neutral-200 border border-white/10 transition"
+                title="Save copy to server"
+                aria-label="Cache on server"
+                className="inline-flex items-center gap-1.5 min-h-[36px] px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-medium bg-white/5 hover:bg-white/10 text-neutral-200 border border-white/10 transition"
               >
-                <Download className="w-3.5 h-3.5" />
-                <span>Save Local</span>
+                <HardDriveDownload className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+                <span className="hidden sm:inline">Save to Server</span>
               </button>
             )}
             <button
               type="button"
               onClick={onClose}
               aria-label="Close player"
-              className="p-2 rounded-lg bg-white/5 hover:bg-white/15 text-neutral-300 hover:text-white border border-white/10 transition"
+              className="min-h-[36px] min-w-[36px] flex items-center justify-center p-2 rounded-lg bg-white/5 hover:bg-white/15 text-neutral-300 hover:text-white border border-white/10 transition"
             >
               <X className="w-4 h-4" />
             </button>
@@ -504,7 +525,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
           )}
 
           {/* Bottom HUD */}
-          <div className="absolute inset-x-0 bottom-0 z-20 bg-gradient-to-t from-black/95 via-black/70 to-transparent px-4 pt-8 pb-3 space-y-2">
+          <div className="absolute inset-x-0 bottom-0 z-20 bg-gradient-to-t from-black/95 via-black/70 to-transparent px-2.5 sm:px-4 pt-6 sm:pt-8 pb-2.5 sm:pb-3 space-y-2">
             {/* Seekbar */}
             <div
               onClick={(e) => {
@@ -525,8 +546,8 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
               />
             </div>
 
-            <div className="flex items-center justify-between gap-2 text-xs text-white">
-              <div className="flex items-center gap-2">
+            <div className="flex items-center justify-between gap-1.5 sm:gap-2 text-xs text-white">
+              <div className="flex items-center gap-1 sm:gap-2 min-w-0">
                 <button
                   type="button"
                   aria-label={isPlaying ? 'Pause' : 'Play'}
@@ -535,21 +556,21 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
                     if (!vid) return;
                     vid.paused ? vid.play().catch(() => {}) : vid.pause();
                   }}
-                  className="p-1.5 rounded-lg hover:bg-white/15"
+                  className="p-1.5 rounded-lg hover:bg-white/15 shrink-0"
                 >
                   {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
                 </button>
                 <button
                   type="button"
                   onClick={() => seekTo(currentTime - 10)}
-                  className="px-2 py-1 rounded bg-white/10 hover:bg-white/20 font-mono text-[11px]"
+                  className="px-1.5 sm:px-2 py-1 rounded bg-white/10 hover:bg-white/20 font-mono text-[11px] shrink-0"
                 >
                   -10s
                 </button>
                 <button
                   type="button"
                   onClick={() => seekTo(currentTime + 10)}
-                  className="px-2 py-1 rounded bg-white/10 hover:bg-white/20 font-mono text-[11px]"
+                  className="px-1.5 sm:px-2 py-1 rounded bg-white/10 hover:bg-white/20 font-mono text-[11px] shrink-0"
                 >
                   +10s
                 </button>
@@ -557,7 +578,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
                   type="button"
                   aria-label="Mute toggle"
                   onClick={() => applyVolume(volume, !isMuted)}
-                  className="p-1.5 rounded-lg hover:bg-white/15"
+                  className="p-1.5 rounded-lg hover:bg-white/15 shrink-0"
                 >
                   {isMuted || volume === 0 ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
                 </button>
@@ -569,9 +590,9 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
                   value={isMuted ? 0 : volume}
                   aria-label="Volume"
                   onChange={(e) => applyVolume(Number(e.target.value), false)}
-                  className="w-16 sm:w-20 accent-white cursor-pointer"
+                  className="hidden sm:block w-16 sm:w-20 accent-white cursor-pointer"
                 />
-                <span className="text-[11px] font-mono text-neutral-300 ml-1">
+                <span className="text-[11px] font-mono text-neutral-300 ml-0.5 sm:ml-1 whitespace-nowrap truncate">
                   {formatDuration(currentTime) || '0:00'} / {formatDuration(duration) || '0:00'}
                 </span>
               </div>
@@ -580,7 +601,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
                 type="button"
                 aria-label="Fullscreen"
                 onClick={toggleFullscreen}
-                className="p-1.5 rounded-lg hover:bg-white/15"
+                className="p-1.5 rounded-lg hover:bg-white/15 shrink-0"
               >
                 {isFullscreen ? <Minimize className="w-4 h-4" /> : <Maximize className="w-4 h-4" />}
               </button>
@@ -589,14 +610,14 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
         </div>
 
         {/* Lower Track & Bookmark Controls */}
-        <div className="px-5 py-3 bg-[#090c14] border-t border-white/10 space-y-2.5 overflow-y-auto">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-2">
+        <div className="dc-surface px-3 sm:px-5 py-3 bg-[#090c14] border-t border-white/10 space-y-2.5 overflow-y-auto">
+          <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-2">
+            <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2">
               <select
                 aria-label="Stream quality"
                 value={quality}
                 onChange={(e) => handleQualityChange(e.target.value)}
-                className="h-8 px-2.5 rounded-lg text-xs bg-white/5 border border-white/10 text-neutral-200"
+                className="w-full sm:w-auto py-2 sm:py-1.5 px-2.5 leading-normal rounded-lg text-xs bg-white/5 border border-white/10 text-neutral-200"
               >
                 <option value="direct">Direct Play</option>
                 {activeVideo.status !== 'REMOTE_ONLY' && (
@@ -618,7 +639,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
                   if (videoRef.current) videoRef.current.playbackRate = rate;
                   if (audioRef.current) audioRef.current.playbackRate = rate;
                 }}
-                className="h-8 px-2.5 rounded-lg text-xs bg-white/5 border border-white/10 text-neutral-200"
+                className="w-full sm:w-auto py-2 sm:py-1.5 px-2.5 leading-normal rounded-lg text-xs bg-white/5 border border-white/10 text-neutral-200"
               >
                 <option value={0.5}>0.5x</option>
                 <option value={0.75}>0.75x</option>
@@ -632,7 +653,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
                 aria-label="Audio track"
                 value={activeAudioTrack}
                 onChange={(e) => handleAudioChange(Number(e.target.value))}
-                className="h-8 pl-2.5 pr-6 rounded-lg text-xs bg-white/5 border border-white/10 text-neutral-200 max-w-[220px] truncate"
+                className="w-full sm:w-auto py-2 sm:py-1.5 pl-2.5 pr-6 leading-normal rounded-lg text-xs bg-white/5 border border-white/10 text-neutral-200 sm:max-w-[220px]"
               >
                 <option value={-1}>Audio: Default</option>
                 {(activeVideo.audio_tracks || []).map((t) => (
@@ -646,7 +667,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
                 aria-label="Subtitle track"
                 value={activeSubVal}
                 onChange={(e) => setActiveSubVal(e.target.value)}
-                className="h-8 pl-2.5 pr-6 rounded-lg text-xs bg-white/5 border border-white/10 text-neutral-200 max-w-[180px] truncate"
+                className="w-full sm:w-auto py-2 sm:py-1.5 pl-2.5 pr-6 leading-normal rounded-lg text-xs bg-white/5 border border-white/10 text-neutral-200 sm:max-w-[180px]"
               >
                 <option value="off">Subtitles: Off</option>
                 {(activeVideo.subtitle_tracks || []).map((t) => (
@@ -664,7 +685,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
               <button
                 type="button"
                 onClick={() => subInputRef.current?.click()}
-                className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg text-xs bg-white/5 hover:bg-white/10 text-neutral-300 border border-white/10 transition"
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-1 h-9 sm:h-8 px-2.5 rounded-lg text-xs bg-white/5 hover:bg-white/10 text-neutral-300 border border-white/10 transition"
               >
                 <Captions className="w-3.5 h-3.5" />
                 <span>+ Sub</span>
@@ -682,7 +703,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
                   type="button"
                   disabled={probing}
                   onClick={handleProbeTracks}
-                  className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg text-xs bg-white/5 hover:bg-white/10 text-neutral-300 border border-white/10 transition disabled:opacity-50"
+                  className="w-full sm:w-auto inline-flex items-center justify-center gap-1 h-9 sm:h-8 px-2.5 rounded-lg text-xs bg-white/5 hover:bg-white/10 text-neutral-300 border border-white/10 transition disabled:opacity-50"
                 >
                   <ScanSearch className="w-3.5 h-3.5" />
                   <span>{probing ? 'Scanning...' : 'Scan Tracks'}</span>
@@ -697,7 +718,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
                 saveBookmarks([...bookmarks, sec]);
                 onNotify?.(`Bookmarked at ${formatDuration(sec) || '0:00'}`, 'info');
               }}
-              className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg text-xs font-medium bg-white/10 hover:bg-white/15 text-accent border border-white/10 transition"
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-1 h-9 sm:h-8 px-2.5 rounded-lg text-xs font-medium bg-white/10 hover:bg-white/15 text-accent border border-white/10 transition"
             >
               <BookmarkPlus className="w-3.5 h-3.5" />
               <span>Bookmark</span>

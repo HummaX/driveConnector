@@ -13,6 +13,7 @@ import {
 } from './types';
 import { useTheme } from './hooks/useTheme';
 import { useTransfersSSE } from './hooks/useTransfersSSE';
+import { formatDisplayTitle } from './utils/format';
 import { AuthGate } from './components/AuthGate';
 import { Navbar } from './components/Navbar';
 import { HeroSpotlight } from './components/HeroSpotlight';
@@ -475,6 +476,26 @@ export const App: React.FC = () => {
     flagMutation.mutate({ videoId, field, val });
   };
 
+  const handleDownloadToDevice = async (video: VideoItem) => {
+    let downloadUrl = api.getDeviceDownloadUrl(video.video_id);
+    if (authRequired) {
+      try {
+        const signed = await api.getSignedMediaUrls(video.video_id);
+        if (signed.download_url) downloadUrl = signed.download_url;
+      } catch {
+        // fallback to session download URL
+      }
+    }
+    const a = document.createElement('a');
+    a.href = downloadUrl;
+    a.download = '';
+    a.rel = 'noopener';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    showToast(`Downloading "${formatDisplayTitle(video.title)}" to your device...`, 'info');
+  };
+
   const handleDownloadLocal = async (videoId: string) => {
     try {
       await api.downloadToLocal(videoId);
@@ -625,7 +646,7 @@ export const App: React.FC = () => {
         }}
       />
 
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-7">
+      <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-6 space-y-6 sm:space-y-8">
         <HeroSpotlight
           videos={allVideos}
           catalogMovies={catalogMovies}
@@ -730,6 +751,7 @@ export const App: React.FC = () => {
           onPageChange={setPage}
           onPlay={(v) => handlePlay(v)}
           onToggleFlag={handleToggleFlag}
+          onDownloadDevice={handleDownloadToDevice}
           onDownloadLocal={handleDownloadLocal}
           onUploadToDrive={handleUploadToDrive}
           onDelete={handleDeleteVideo}
@@ -898,6 +920,7 @@ export const App: React.FC = () => {
                 : prev
             );
           }}
+          onDownloadDevice={handleDownloadToDevice}
           onDownloadLocal={handleDownloadLocal}
           onNotify={showToast}
         />

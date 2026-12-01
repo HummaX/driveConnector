@@ -231,13 +231,13 @@ export const DriveModal: React.FC<DriveModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 dc-backdrop"
+      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 dc-backdrop"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="dc-modal-panel w-full max-w-md rounded-2xl bg-[#111114] border border-white/15 shadow-2xl overflow-hidden max-h-[92vh] flex flex-col">
-        <div className="px-5 py-4 border-b border-white/10 flex items-center justify-between">
+      <div className="dc-modal-panel w-full max-w-md rounded-2xl bg-[#111114] border border-white/15 shadow-2xl overflow-hidden max-h-[92dvh] flex flex-col">
+        <div className="px-4 sm:px-5 py-3.5 sm:py-4 border-b border-white/10 flex items-center justify-between">
           <div className="flex items-center gap-2">
             <Cloud className="w-4 h-4 text-accent" />
             <h2 className="text-sm font-semibold text-white">Google Drive</h2>
@@ -252,7 +252,7 @@ export const DriveModal: React.FC<DriveModalProps> = ({
           </button>
         </div>
 
-        <div className="p-5 space-y-4 overflow-y-auto">
+        <div className="p-4 sm:p-5 space-y-4 overflow-y-auto">
           {!isConnected ? (
             <div className="space-y-4">
               <div className="p-4 rounded-2xl bg-white/[0.03] border border-white/10 text-center space-y-2.5">

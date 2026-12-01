@@ -531,6 +531,10 @@ export const api = {
     return `/api/media/${encodeURIComponent(videoId)}/stream`;
   },
 
+  getDeviceDownloadUrl(videoId: string): string {
+    return `/api/media/${encodeURIComponent(videoId)}/stream?download=1`;
+  },
+
   getAudioUrl(videoId: string, trackIndex: number): string {
     return `/api/media/${encodeURIComponent(videoId)}/audio/${encodeURIComponent(String(trackIndex))}`;
   },

@@ -44,7 +44,7 @@ export const ContinueWatching: React.FC<ContinueWatchingProps> = ({
             <div
               key={item.item_id}
               onClick={() => onResume(item)}
-              className="cinema-card group relative shrink-0 w-60 rounded-xl bg-white/5 border border-white/10 hover:border-white/40 overflow-hidden cursor-pointer"
+              className="cinema-card group relative shrink-0 w-52 sm:w-60 rounded-xl bg-white/5 border border-white/10 hover:border-white/40 overflow-hidden cursor-pointer"
             >
               <div className="relative aspect-video bg-neutral-900 flex items-center justify-center">
                 {poster ? (

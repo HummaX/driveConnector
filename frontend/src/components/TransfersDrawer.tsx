@@ -42,7 +42,7 @@ export const TransfersDrawer: React.FC<TransfersDrawerProps> = ({
   const combined = [...localTransfers, ...transfers];
 
   return (
-    <aside className="dc-drawer-spring dc-surface fixed bottom-20 sm:bottom-5 right-4 z-[60] w-80 max-w-[calc(100vw-2rem)] rounded-2xl bg-[#111114]/95 backdrop-blur-xl border border-white/15 shadow-2xl overflow-hidden flex flex-col">
+    <aside className="dc-drawer-spring dc-surface fixed bottom-20 sm:bottom-5 inset-x-3 sm:inset-x-auto sm:right-4 z-[60] sm:w-80 max-w-full rounded-2xl bg-[#111114]/95 backdrop-blur-xl border border-white/15 shadow-2xl overflow-hidden flex flex-col">
       <div className="px-3.5 py-2.5 border-b border-white/10 flex items-center justify-between bg-white/[0.03]">
         <div className="flex items-center gap-2">
           <Activity className="w-3.5 h-3.5 text-accent" />

@@ -66,13 +66,13 @@ export const SourcesModal: React.FC<SourcesModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 dc-backdrop"
+      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 dc-backdrop"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="dc-modal-panel w-full max-w-md rounded-2xl bg-[#111114] border border-white/15 shadow-2xl overflow-hidden">
-        <div className="px-5 py-4 border-b border-white/10 flex items-center justify-between">
+      <div className="dc-modal-panel w-full max-w-md rounded-2xl bg-[#111114] border border-white/15 shadow-2xl overflow-hidden max-h-[92dvh] flex flex-col">
+        <div className="px-4 sm:px-5 py-3.5 sm:py-4 border-b border-white/10 flex items-center justify-between">
           <div className="flex items-center gap-2">
             {activeTab === 'upload' ? <Upload className="w-4 h-4 text-accent" /> : <Link2 className="w-4 h-4 text-accent" />}
             <h2 className="text-sm font-semibold text-white">
@@ -128,7 +128,7 @@ export const SourcesModal: React.FC<SourcesModalProps> = ({
                 value={urlInput}
                 onChange={(e) => setUrlInput(e.target.value)}
                 placeholder="https://example.com/movie.mp4"
-                className="w-full px-3 py-2 rounded-xl bg-black/40 border border-white/10 text-xs text-white placeholder-neutral-600 focus:outline-none focus:border-white/40"
+                className="w-full px-3 py-2 rounded-xl bg-black/40 border border-white/10 text-sm sm:text-xs text-white placeholder-neutral-600 focus:outline-none focus:border-white/40"
               />
             </div>
 
@@ -142,7 +142,7 @@ export const SourcesModal: React.FC<SourcesModalProps> = ({
                 value={titleInput}
                 onChange={(e) => setTitleInput(e.target.value)}
                 placeholder="Auto-detected from link if blank"
-                className="w-full px-3 py-2 rounded-xl bg-black/40 border border-white/10 text-xs text-white placeholder-neutral-600 focus:outline-none focus:border-white/40"
+                className="w-full px-3 py-2 rounded-xl bg-black/40 border border-white/10 text-sm sm:text-xs text-white placeholder-neutral-600 focus:outline-none focus:border-white/40"
               />
             </div>
 

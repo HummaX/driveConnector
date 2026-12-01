@@ -156,21 +156,21 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
 
   return (
     <section id="explore-section" className="space-y-4 pt-4 border-t border-white/10">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
-          <Compass className="w-5 h-5 text-accent" />
-          <h2 className="text-lg font-bold text-white tracking-tight">Discover Movies &amp; Shows</h2>
-          <span className="px-2 py-0.5 rounded-md text-[10px] font-mono uppercase bg-white/5 text-accent border border-white/10">
+          <Compass className="w-5 h-5 text-accent shrink-0" />
+          <h2 className="text-base sm:text-lg font-bold text-white tracking-tight">Discover Movies &amp; Shows</h2>
+          <span className="px-2 py-0.5 rounded-md text-[10px] font-mono uppercase bg-white/5 text-accent border border-white/10 shrink-0">
             Catalog
           </span>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex items-center p-1 rounded-xl bg-white/5 border border-white/10">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-2 w-full md:w-auto">
+          <div className="inline-flex items-center p-1 rounded-xl bg-white/5 border border-white/10 self-start sm:self-auto">
             <button
               type="button"
               onClick={() => setMediaType('movie')}
-              className={`px-2.5 py-1 rounded-lg text-xs transition ${
+              className={`px-3 py-1.5 sm:px-2.5 sm:py-1 rounded-lg text-xs transition ${
                 mediaType === 'movie'
                   ? 'font-semibold bg-white/10 text-white'
                   : 'font-medium text-neutral-400 hover:text-white'
@@ -181,7 +181,7 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
             <button
               type="button"
               onClick={() => setMediaType('series')}
-              className={`px-2.5 py-1 rounded-lg text-xs transition ${
+              className={`px-3 py-1.5 sm:px-2.5 sm:py-1 rounded-lg text-xs transition ${
                 mediaType === 'series'
                   ? 'font-semibold bg-white/10 text-white'
                   : 'font-medium text-neutral-400 hover:text-white'
@@ -196,16 +196,16 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
               e.preventDefault();
               setActiveSearch(searchInput.trim());
             }}
-            className="flex items-center gap-1.5"
+            className="flex items-center gap-2 w-full sm:w-auto"
           >
             <input
               type="text"
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
               placeholder="Search movies & shows..."
-              className="w-44 sm:w-56 px-3 py-1.5 rounded-xl bg-white/5 border border-white/10 text-xs text-white placeholder-neutral-500 focus:outline-none focus:border-white/50"
+              className="flex-1 min-w-0 sm:w-56 h-10 sm:h-8 px-3 rounded-xl bg-white/5 border border-white/10 text-sm sm:text-xs text-white placeholder-neutral-500 focus:outline-none focus:border-white/50"
             />
-            <button type="submit" className="px-3 py-1.5 rounded-xl text-xs font-semibold btn-accent transition">
+            <button type="submit" className="h-10 sm:h-8 px-4 sm:px-3 rounded-xl text-xs font-semibold btn-accent transition shrink-0">
               Search
             </button>
           </form>
@@ -227,7 +227,7 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
       </p>
 
       {loading && items.length === 0 ? (
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4">
+        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-2.5 sm:gap-4">
           {Array.from({ length: 6 }).map((_, idx) => (
             <div key={idx} className="rounded-2xl bg-white/[0.03] border border-white/10 overflow-hidden flex flex-col">
               <div className="aspect-[2/3] w-full dc-skeleton" />
@@ -239,7 +239,7 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
           ))}
         </div>
       ) : (
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4">
+        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-2.5 sm:gap-4">
           {items.map((item, idx) => (
             <button
               key={item.id}

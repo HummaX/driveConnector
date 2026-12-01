@@ -25,6 +25,12 @@
     --surface-bg: #ffffff;
   }
 
+  html {
+    overflow-x: hidden;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+
   body {
     background-color: var(--bg-base);
     color: #fafafa;
@@ -40,6 +46,14 @@
 
 .font-mono {
   font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace !important;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
 }
 
 /* Monochrome Accent Button */
@@ -111,6 +125,16 @@ html[data-theme="light"] [class*="bg-white/"],
 html[data-theme="light"] [class*="bg-neutral-9"] {
   background-color: rgba(0, 0, 0, 0.045) !important;
   border-color: rgba(0, 0, 0, 0.13) !important;
+}
+
+select option {
+  background-color: #111114;
+  color: #fafafa;
+}
+
+html[data-theme="light"] select option {
+  background-color: #ffffff;
+  color: #09090b;
 }
 
 html[data-theme="light"] .dc-poster-overlay-pill,

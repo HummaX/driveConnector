@@ -45,6 +45,7 @@ interface MediaLibraryProps {
   onPageChange: (p: number) => void;
   onPlay: (video: VideoItem) => void;
   onToggleFlag: (videoId: string, field: 'is_favorite' | 'watch_later', val: boolean) => void;
+  onDownloadDevice: (video: VideoItem) => void;
   onDownloadLocal: (videoId: string) => void;
   onUploadToDrive: (videoId: string, title: string) => void;
   onDelete: (videoId: string, title: string) => void;
@@ -91,6 +92,7 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
   onPageChange,
   onPlay,
   onToggleFlag,
+  onDownloadDevice,
   onDownloadLocal,
   onUploadToDrive,
   onDelete,
@@ -166,9 +168,9 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
       </div>
 
       {/* Library Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-3">
-          <h1 className="text-xl font-bold text-white tracking-tight inline-flex items-center gap-2">
+      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
+          <h1 className="text-lg sm:text-xl font-bold text-white tracking-tight inline-flex items-center gap-2">
             <Clapperboard className="w-5 h-5 text-accent" />
             <span>Media Library</span>
           </h1>
@@ -196,19 +198,19 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="relative">
-            <Search className="w-3.5 h-3.5 text-neutral-500 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+        <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2 w-full lg:w-auto">
+          <div className="relative w-full sm:w-52">
+            <Search className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-neutral-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => onSearchChange(e.target.value)}
               placeholder="Search library..."
-              className="w-40 sm:w-48 pl-8 pr-3 py-1.5 rounded-xl bg-white/5 border border-white/10 text-xs text-white placeholder-neutral-500 focus:outline-none focus:border-white/40"
+              className="w-full h-10 sm:h-8 pl-9 pr-3 rounded-xl bg-white/5 border border-white/10 text-sm sm:text-xs text-white placeholder-neutral-500 focus:outline-none focus:border-white/40"
             />
           </div>
 
-          <div className="inline-flex flex-wrap items-center p-1 rounded-xl bg-white/5 border border-white/10">
+          <div className="grid grid-cols-3 sm:inline-flex sm:flex-wrap items-center gap-1 p-1 rounded-xl bg-white/5 border border-white/10 w-full sm:w-auto">
             {FILTER_PILLS.map((pill) => {
               const active = statusFilter === pill.value;
               return (
@@ -216,7 +218,7 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
                   key={pill.value}
                   type="button"
                   onClick={() => onFilterChange(pill.value)}
-                  className={`px-2.5 py-1 rounded-lg text-xs transition ${
+                  className={`whitespace-nowrap px-2 py-1.5 sm:px-2.5 sm:py-1 rounded-lg text-xs text-center transition ${
                     active ? 'font-semibold bg-white/10 text-white' : 'font-medium text-neutral-400 hover:text-white'
                   }`}
                 >
@@ -226,64 +228,66 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
             })}
           </div>
 
-          <select
-            aria-label="Sort media"
-            value={sortBy}
-            onChange={(e) => onSortChange(e.target.value as SortType)}
-            className="px-2.5 py-1.5 rounded-xl bg-white/5 border border-white/10 text-xs text-neutral-200 focus:outline-none"
-          >
-            <option value="newest">Newest</option>
-            <option value="title">Title A–Z</option>
-            <option value="largest">Largest</option>
-          </select>
+          <div className="flex items-center justify-between sm:justify-start gap-2 w-full sm:w-auto">
+            <select
+              aria-label="Sort media"
+              value={sortBy}
+              onChange={(e) => onSortChange(e.target.value as SortType)}
+              className="py-2 sm:py-1.5 px-3 sm:px-2.5 leading-normal rounded-xl bg-white/5 border border-white/10 text-xs text-neutral-200 focus:outline-none flex-1 sm:flex-initial"
+            >
+              <option value="newest">Newest</option>
+              <option value="title">Title A–Z</option>
+              <option value="largest">Largest</option>
+            </select>
 
-          <button
-            type="button"
-            aria-pressed={bulkMode}
-            onClick={onToggleBulkMode}
-            className={`px-2.5 py-1.5 rounded-xl text-xs font-medium border transition ${
-              bulkMode
-                ? 'bg-white text-black border-white font-semibold'
-                : 'bg-white/5 hover:bg-white/10 text-neutral-300 border-white/10'
-            }`}
-          >
-            Select
-          </button>
+            <button
+              type="button"
+              aria-pressed={bulkMode}
+              onClick={onToggleBulkMode}
+              className={`h-9 sm:h-8 px-3 sm:px-2.5 rounded-xl text-xs font-medium border transition ${
+                bulkMode
+                  ? 'bg-white text-black border-white font-semibold'
+                  : 'bg-white/5 hover:bg-white/10 text-neutral-300 border-white/10'
+              }`}
+            >
+              Select
+            </button>
 
-          <div className="inline-flex items-center p-1 rounded-xl bg-white/5 border border-white/10">
-            <button
-              type="button"
-              aria-label="Grid view"
-              aria-pressed={viewMode === 'grid'}
-              onClick={() => onViewModeChange('grid')}
-              className={`p-1.5 rounded-lg transition ${
-                viewMode === 'grid' ? 'bg-white/10 text-white' : 'text-neutral-400 hover:text-white'
-              }`}
-            >
-              <LayoutGrid className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              aria-label="List view"
-              aria-pressed={viewMode === 'list'}
-              onClick={() => onViewModeChange('list')}
-              className={`p-1.5 rounded-lg transition ${
-                viewMode === 'list' ? 'bg-white/10 text-white' : 'text-neutral-400 hover:text-white'
-              }`}
-            >
-              <List className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              aria-label="Folder view"
-              aria-pressed={viewMode === 'folders'}
-              onClick={() => onViewModeChange('folders')}
-              className={`p-1.5 rounded-lg transition ${
-                viewMode === 'folders' ? 'bg-white/10 text-white' : 'text-neutral-400 hover:text-white'
-              }`}
-            >
-              <Folder className="w-3.5 h-3.5" />
-            </button>
+            <div className="inline-flex items-center p-1 rounded-xl bg-white/5 border border-white/10">
+              <button
+                type="button"
+                aria-label="Grid view"
+                aria-pressed={viewMode === 'grid'}
+                onClick={() => onViewModeChange('grid')}
+                className={`p-1.5 rounded-lg transition ${
+                  viewMode === 'grid' ? 'bg-white/10 text-white' : 'text-neutral-400 hover:text-white'
+                }`}
+              >
+                <LayoutGrid className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+              </button>
+              <button
+                type="button"
+                aria-label="List view"
+                aria-pressed={viewMode === 'list'}
+                onClick={() => onViewModeChange('list')}
+                className={`p-1.5 rounded-lg transition ${
+                  viewMode === 'list' ? 'bg-white/10 text-white' : 'text-neutral-400 hover:text-white'
+                }`}
+              >
+                <List className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+              </button>
+              <button
+                type="button"
+                aria-label="Folder view"
+                aria-pressed={viewMode === 'folders'}
+                onClick={() => onViewModeChange('folders')}
+                className={`p-1.5 rounded-lg transition ${
+                  viewMode === 'folders' ? 'bg-white/10 text-white' : 'text-neutral-400 hover:text-white'
+                }`}
+              >
+                <Folder className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+              </button>
+            </div>
           </div>
         </div>
       </div>
@@ -400,7 +404,7 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
           className={
             viewMode === 'list'
               ? 'flex flex-col gap-2.5'
-              : 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5'
+              : 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5 sm:gap-5'
           }
         >
           {videos.map((v, idx) => (
@@ -414,6 +418,7 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
               onToggleSelect={onToggleSelectId}
               onPlay={onPlay}
               onToggleFlag={onToggleFlag}
+              onDownloadDevice={onDownloadDevice}
               onDownloadLocal={onDownloadLocal}
               onUploadToDrive={onUploadToDrive}
               onDelete={onDelete}

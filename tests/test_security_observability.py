@@ -26,6 +26,7 @@ from backend.hls_manager import (
     is_direct_play_compatible,
 )
 from backend.observability import JsonLogFormatter
+from backend.providers.base import ConnectionStatus, PageResult, RemoteFileMetadata, StorageProvider
 
 
 class SecurityAndObservabilityTests(unittest.TestCase):
@@ -247,6 +248,112 @@ class SecurityAndObservabilityTests(unittest.TestCase):
             self.assertEqual(metrics.status_code, 200)
             self.assertIn("http_requests_total", metrics.text)
             self.assertIn("drive_rate_limit_events_total", metrics.text)
+
+    def test_default_disable_auth_is_true(self):
+        default_cfg = Settings(STORAGE_ROOT=self.tmp.name)
+        self.assertTrue(default_cfg.DISABLE_AUTH)
+        app = create_app(settings=default_cfg, db=self.repo, testing=True)
+        with TestClient(app) as client:
+            res = client.get("/api/auth/status")
+            self.assertEqual(res.status_code, 200)
+            self.assertEqual(res.json(), {"auth_required": False})
+
+    def test_stream_download_to_device_local_and_cloud(self):
+        local_file = Path(self.cfg.videos_dir) / "local_dl.mp4"
+        local_file.parent.mkdir(parents=True, exist_ok=True)
+        local_bytes = b"LOCAL-DEVICE-MP4-BYTES-0123456789"
+        local_file.write_bytes(local_bytes)
+
+        cloud_bytes = b"CLOUD-DRIVE-DEVICE-BYTES-9876543210"
+
+        class _StubCloudProvider(StorageProvider):
+            async def list_items(self, folder_id=None, page_token=None) -> PageResult:
+                return PageResult(items=[])
+
+            async def get_metadata(self, file_id: str) -> RemoteFileMetadata:
+                return RemoteFileMetadata(
+                    id=file_id,
+                    name="Vacation Reel.mkv",
+                    size=len(cloud_bytes),
+                    mime_type="video/x-matroska",
+                )
+
+            async def read_range(self, file_id: str, start: int, end: int):
+                yield cloud_bytes[start : end + 1]
+
+            async def download_file(self, file_id: str, dest_path: Path, progress_cb=None) -> int:
+                dest_path.write_bytes(cloud_bytes)
+                return len(cloud_bytes)
+
+            async def test_connection(self) -> ConnectionStatus:
+                return ConnectionStatus(connected=True, message="ok")
+
+        asyncio.run(
+            self.repo.create_video(
+                VideoModel(
+                    video_id="local_dl",
+                    title="Family Clip.mp4",
+                    source="UPLOAD",
+                    status="LOCAL_READY",
+                    owner_username="alice",
+                    local_path=str(local_file),
+                    file_size_bytes=len(local_bytes),
+                ).model_dump()
+            )
+        )
+        asyncio.run(
+            self.repo.create_video(
+                VideoModel(
+                    video_id="cloud_dl",
+                    title="Vacation Reel",
+                    source="DRIVE",
+                    status="REMOTE_ONLY",
+                    owner_username="alice",
+                    drive_file_id="drv_cloud_dl_1",
+                    file_size_bytes=len(cloud_bytes),
+                ).model_dump()
+            )
+        )
+
+        app = create_app(
+            settings=self.cfg,
+            db=self.repo,
+            storage_provider=_StubCloudProvider(),
+            testing=True,
+        )
+        with TestClient(app) as client:
+            tok = client.post(
+                "/api/auth/token",
+                json={"username": "alice", "password": "alice_secret_pw"},
+            ).json()["access_token"]
+            headers = {"Authorization": f"Bearer {tok}"}
+
+            # Local device download via signed-urls -> download_url
+            signed = client.post("/api/media/local_dl/signed-urls", headers=headers)
+            self.assertEqual(signed.status_code, 200, signed.text)
+            dl_url = signed.json().get("download_url")
+            self.assertIsNotNone(dl_url)
+            self.assertIn("download=1", dl_url)
+
+            # Signed download URL works without Authorization header
+            anon = TestClient(app)
+            dl_local = anon.get(dl_url)
+            self.assertEqual(dl_local.status_code, 200)
+            self.assertIn("attachment; filename=", dl_local.headers.get("content-disposition", ""))
+            self.assertIn("Family Clip.mp4", dl_local.headers.get("content-disposition", ""))
+            self.assertEqual(dl_local.headers.get("cache-control"), "no-store")
+            self.assertEqual(dl_local.content, local_bytes)
+
+            # Cloud REMOTE_ONLY device download via signed download_url
+            signed_cloud = client.post("/api/media/cloud_dl/signed-urls", headers=headers)
+            self.assertEqual(signed_cloud.status_code, 200, signed_cloud.text)
+            cloud_dl_url = signed_cloud.json()["download_url"]
+            dl_cloud = anon.get(cloud_dl_url)
+            self.assertEqual(dl_cloud.status_code, 200, dl_cloud.text)
+            self.assertIn("attachment; filename=", dl_cloud.headers.get("content-disposition", ""))
+            self.assertIn(".mkv", dl_cloud.headers.get("content-disposition", ""))
+            self.assertEqual(dl_cloud.headers.get("cache-control"), "no-store")
+            self.assertEqual(dl_cloud.content, cloud_bytes)
 
 
 if __name__ == "__main__":
