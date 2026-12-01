@@ -3,6 +3,7 @@ import Hls from 'hls.js';
 import {
   BookmarkPlus,
   Captions,
+  Cast,
   Cloud,
   Download,
   HardDriveDownload,
@@ -10,13 +11,15 @@ import {
   Maximize,
   Minimize,
   Pause,
+  PictureInPicture2,
   Play,
   ScanSearch,
+  Search,
   Volume2,
   VolumeX,
   X,
 } from 'lucide-react';
-import { SignedMediaUrls, VideoItem } from '../types';
+import { ExternalSubtitleResult, SignedMediaUrls, VideoItem } from '../types';
 import { api } from '../api/client';
 import { formatBytes, formatDisplayTitle, formatDuration, isCloudVideo } from '../utils/format';
 
@@ -78,6 +81,20 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
 
   const subInputRef = useRef<HTMLInputElement>(null);
   const resumeAppliedRef = useRef(false);
+  const autoSwitchedRef = useRef(false);
+  const errorFallbackRef = useRef(false);
+  const lastTapRef = useRef<{ time: number; side: 'left' | 'right' | 'center' }>({ time: 0, side: 'center' });
+  const hudTimerRef = useRef<number | null>(null);
+
+  const [hudVisible, setHudVisible] = useState(true);
+  const [autoTranscoded, setAutoTranscoded] = useState(false);
+  const [skipFeedback, setSkipFeedback] = useState<'left' | 'right' | null>(null);
+  const [subFinderOpen, setSubFinderOpen] = useState(false);
+  const [subQuery, setSubQuery] = useState('');
+  const [subLang, setSubLang] = useState('eng');
+  const [searchingSubs, setSearchingSubs] = useState(false);
+  const [subResults, setSubResults] = useState<ExternalSubtitleResult[]>([]);
+  const [fetchingSubUrl, setFetchingSubUrl] = useState<string | null>(null);
 
   const saveBookmarks = (next: number[]) => {
     const sorted = [...new Set(next)].sort((a, b) => a - b);
@@ -110,10 +127,35 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
     }
   }, [activeVideo]);
 
+  const wakeHud = useCallback(() => {
+    setHudVisible(true);
+    if (hudTimerRef.current) window.clearTimeout(hudTimerRef.current);
+    if (isPlaying) {
+      hudTimerRef.current = window.setTimeout(() => setHudVisible(false), 3000);
+    }
+  }, [isPlaying]);
+
+  useEffect(() => {
+    if (!isPlaying) {
+      setHudVisible(true);
+      if (hudTimerRef.current) window.clearTimeout(hudTimerRef.current);
+    } else {
+      wakeHud();
+    }
+    return () => {
+      if (hudTimerRef.current) window.clearTimeout(hudTimerRef.current);
+    };
+  }, [isPlaying, wakeHud]);
+
   useEffect(() => {
     setActiveVideo(video);
     resumeAppliedRef.current = false;
-    setQuality(video.direct_play_compatible === false ? 'source' : 'direct');
+    autoSwitchedRef.current = false;
+    errorFallbackRef.current = false;
+    setAutoTranscoded(false);
+    setSubFinderOpen(false);
+    setSubResults([]);
+    setQuality('direct');
     setHlsPlaylistUrl(null);
     setHlsSessionId(null);
 
@@ -121,7 +163,23 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
     api
       .getSignedMediaUrls(video.video_id)
       .then((urls) => {
-        if (active) setSignedUrls(urls);
+        if (!active) return;
+        setSignedUrls(urls);
+        const incompatible = urls.direct_play_compatible === false || video.direct_play_compatible === false;
+        if (incompatible && video.status !== 'REMOTE_ONLY' && !autoSwitchedRef.current) {
+          autoSwitchedRef.current = true;
+          const autoProfile = urls.recommended_hls_quality || 'auto';
+          setAutoTranscoded(true);
+          api
+            .startLocalHls(video.video_id, { startSeconds: Math.floor(resumeSeconds || 0), quality: autoProfile })
+            .then((hls) => {
+              if (!active) return;
+              setQuality(hls.quality || 'source');
+              setHlsSessionId(hls.session_id);
+              setHlsPlaylistUrl(hls.playlist_url);
+            })
+            .catch(() => {});
+        }
       })
       .catch(() => {
         if (active) setSignedUrls(null);
@@ -129,7 +187,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
     return () => {
       active = false;
     };
-  }, [video]);
+  }, [video, resumeSeconds]);
 
   // Manage HLS session lifecycle when transcode quality is selected
   const stopCurrentHls = useCallback(async (sid: string | null) => {
@@ -157,6 +215,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
     if (nextQuality === 'direct') {
       setHlsPlaylistUrl(null);
       setQuality('direct');
+      setAutoTranscoded(false);
       return;
     }
 
@@ -167,6 +226,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
         startSeconds: resumeAt,
         quality: nextQuality,
       });
+      setQuality(hls.quality || nextQuality);
       setHlsSessionId(hls.session_id);
       setHlsPlaylistUrl(hls.playlist_url);
     } catch (err: unknown) {
@@ -174,6 +234,107 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
       setQuality('direct');
       setHlsPlaylistUrl(null);
       setIsBuffering(false);
+    }
+  };
+
+  const togglePictureInPicture = async () => {
+    const vid = videoRef.current;
+    if (!vid) return;
+    try {
+      if (document.pictureInPictureElement) {
+        await document.exitPictureInPicture();
+      } else if (typeof vid.requestPictureInPicture === 'function') {
+        await vid.requestPictureInPicture();
+      } else {
+        onNotify?.('Picture-in-Picture is not supported on this browser.', 'info');
+      }
+    } catch {
+      onNotify?.('Could not start Picture-in-Picture.', 'info');
+    }
+  };
+
+  const triggerCastPrompt = async () => {
+    const vid = videoRef.current as (HTMLVideoElement & {
+      webkitShowPlaybackTargetPicker?: () => void;
+      remote?: { prompt?: () => Promise<void> };
+    }) | null;
+    if (!vid) return;
+    try {
+      if (typeof vid.webkitShowPlaybackTargetPicker === 'function') {
+        vid.webkitShowPlaybackTargetPicker();
+        return;
+      }
+      if (vid.remote && typeof vid.remote.prompt === 'function') {
+        await vid.remote.prompt();
+        return;
+      }
+      onNotify?.('Use Chrome Cast or Safari AirPlay from your browser menu to cast this video.', 'info');
+    } catch {
+      onNotify?.('No wireless cast targets available right now.', 'info');
+    }
+  };
+
+  const handleViewportTap = (e: React.MouseEvent<HTMLVideoElement>) => {
+    wakeHud();
+    const vid = videoRef.current;
+    if (!vid) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const xRatio = rect.width > 0 ? (e.clientX - rect.left) / rect.width : 0.5;
+    const side: 'left' | 'right' | 'center' = xRatio < 0.35 ? 'left' : xRatio > 0.65 ? 'right' : 'center';
+    const now = Date.now();
+
+    if (side !== 'center' && now - lastTapRef.current.time < 320 && lastTapRef.current.side === side) {
+      lastTapRef.current = { time: 0, side: 'center' };
+      const delta = side === 'left' ? -10 : 10;
+      seekTo((vid.currentTime || 0) + delta);
+      setSkipFeedback(side);
+      window.setTimeout(() => setSkipFeedback(null), 650);
+      return;
+    }
+
+    lastTapRef.current = { time: now, side };
+    vid.paused ? vid.play().catch(() => {}) : vid.pause();
+  };
+
+  const handleSearchSubtitles = async () => {
+    setSearchingSubs(true);
+    try {
+      const subs = await api.searchSubtitles(activeVideo.video_id, {
+        q: subQuery || formatDisplayTitle(activeVideo.title),
+        lang: subLang,
+      });
+      setSubResults(subs);
+      if (subs.length === 0) {
+        onNotify?.('No matching subtitles found. Try editing the search title.', 'info');
+      }
+    } catch (err: unknown) {
+      onNotify?.(err instanceof Error ? err.message : 'Subtitle search failed', 'error');
+    } finally {
+      setSearchingSubs(false);
+    }
+  };
+
+  const handleFetchSubtitle = async (sub: ExternalSubtitleResult) => {
+    setFetchingSubUrl(sub.url);
+    try {
+      const res = await api.fetchSubtitle(activeVideo.video_id, {
+        url: sub.url,
+        language: sub.language,
+        label: sub.label,
+      });
+      if (res.video) {
+        setActiveVideo(res.video);
+        onVideoUpdated?.(res.video);
+      }
+      if (res.track) {
+        setActiveSubVal(`server:${res.track.index}`);
+      }
+      setSubFinderOpen(false);
+      onNotify?.(`Subtitle loaded: ${sub.label}`, 'success');
+    } catch (err: unknown) {
+      onNotify?.(err instanceof Error ? err.message : 'Could not load subtitle', 'error');
+    } finally {
+      setFetchingSubUrl(null);
     }
   };
 
@@ -406,10 +567,17 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
               {isCloudVideo(activeVideo) && <Cloud className="w-4 h-4 shrink-0 text-neutral-300" />}
               <span className="truncate">{formatDisplayTitle(activeVideo.title)}</span>
             </h2>
-            <p className="text-[11px] text-neutral-400 font-mono truncate">
-              {activeVideo.status === 'REMOTE_ONLY' ? 'Cloud Streaming' : 'Local Playback'} •{' '}
-              {formatBytes(activeVideo.file_size_bytes)}
-              {activeVideo.resolution_tag ? ` • ${activeVideo.resolution_tag}` : ''}
+            <p className="text-[11px] text-neutral-400 font-mono truncate flex items-center gap-1.5">
+              <span>
+                {activeVideo.status === 'REMOTE_ONLY' ? 'Cloud Streaming' : 'Local Playback'} •{' '}
+                {formatBytes(activeVideo.file_size_bytes)}
+                {activeVideo.resolution_tag ? ` • ${activeVideo.resolution_tag}` : ''}
+              </span>
+              {autoTranscoded && (
+                <span className="px-1.5 py-0.5 rounded bg-white/10 border border-white/20 text-[10px] text-white">
+                  Auto-Transcode
+                </span>
+              )}
             </p>
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
@@ -455,6 +623,8 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
         {/* Viewport */}
         <div
           ref={containerRef}
+          onMouseMove={wakeHud}
+          onTouchStart={wakeHud}
           className="dc-cinema-viewport relative bg-black aspect-video w-full flex items-center justify-center overflow-hidden select-none"
         >
           <video
@@ -464,11 +634,17 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
             playsInline
             autoPlay
             preload="auto"
-            disablePictureInPicture
-            onClick={() => {
-              const vid = videoRef.current;
-              if (!vid) return;
-              vid.paused ? vid.play().catch(() => {}) : vid.pause();
+            onClick={handleViewportTap}
+            onError={() => {
+              if (
+                quality === 'direct' &&
+                activeVideo.status !== 'REMOTE_ONLY' &&
+                !errorFallbackRef.current
+              ) {
+                errorFallbackRef.current = true;
+                setAutoTranscoded(true);
+                handleQualityChange('720p');
+              }
             }}
             onLoadedMetadata={() => {
               const vid = videoRef.current;
@@ -524,8 +700,22 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
             </div>
           )}
 
+          {skipFeedback && (
+            <div
+              className={`pointer-events-none absolute top-1/2 -translate-y-1/2 z-20 px-4 py-2 rounded-full bg-black/80 border border-white/25 text-xs font-mono font-bold text-white shadow-xl ${
+                skipFeedback === 'left' ? 'left-6 sm:left-12' : 'right-6 sm:right-12'
+              }`}
+            >
+              {skipFeedback === 'left' ? '« -10s' : '+10s »'}
+            </div>
+          )}
+
           {/* Bottom HUD */}
-          <div className="absolute inset-x-0 bottom-0 z-20 bg-gradient-to-t from-black/95 via-black/70 to-transparent px-2.5 sm:px-4 pt-6 sm:pt-8 pb-2.5 sm:pb-3 space-y-2">
+          <div
+            className={`absolute inset-x-0 bottom-0 z-20 bg-gradient-to-t from-black/95 via-black/70 to-transparent px-2.5 sm:px-4 pt-6 sm:pt-8 pb-2.5 sm:pb-3 space-y-2 transition-opacity duration-300 ${
+              hudVisible ? 'opacity-100' : 'opacity-0 pointer-events-none'
+            }`}
+          >
             {/* Seekbar */}
             <div
               onClick={(e) => {
@@ -597,14 +787,34 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
                 </span>
               </div>
 
-              <button
-                type="button"
-                aria-label="Fullscreen"
-                onClick={toggleFullscreen}
-                className="p-1.5 rounded-lg hover:bg-white/15 shrink-0"
-              >
-                {isFullscreen ? <Minimize className="w-4 h-4" /> : <Maximize className="w-4 h-4" />}
-              </button>
+              <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
+                <button
+                  type="button"
+                  aria-label="Picture in Picture"
+                  title="Picture in Picture"
+                  onClick={togglePictureInPicture}
+                  className="p-1.5 rounded-lg hover:bg-white/15 shrink-0"
+                >
+                  <PictureInPicture2 className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Cast or AirPlay"
+                  title="Cast / AirPlay"
+                  onClick={triggerCastPrompt}
+                  className="p-1.5 rounded-lg hover:bg-white/15 shrink-0"
+                >
+                  <Cast className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Fullscreen"
+                  onClick={toggleFullscreen}
+                  className="p-1.5 rounded-lg hover:bg-white/15 shrink-0"
+                >
+                  {isFullscreen ? <Minimize className="w-4 h-4" /> : <Maximize className="w-4 h-4" />}
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -690,6 +900,25 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
                 <Captions className="w-3.5 h-3.5" />
                 <span>+ Sub</span>
               </button>
+              <button
+                type="button"
+                aria-expanded={subFinderOpen}
+                onClick={() => {
+                  const next = !subFinderOpen;
+                  setSubFinderOpen(next);
+                  if (next && !subQuery) {
+                    setSubQuery(formatDisplayTitle(activeVideo.title));
+                  }
+                }}
+                className={`w-full sm:w-auto inline-flex items-center justify-center gap-1 h-9 sm:h-8 px-2.5 rounded-lg text-xs border transition ${
+                  subFinderOpen
+                    ? 'btn-accent font-semibold'
+                    : 'bg-white/5 hover:bg-white/10 text-neutral-300 border-white/10'
+                }`}
+              >
+                <Search className="w-3.5 h-3.5" />
+                <span>Find Subs</span>
+              </button>
               <input
                 ref={subInputRef}
                 type="file"
@@ -724,6 +953,66 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
               <span>Bookmark</span>
             </button>
           </div>
+
+          {subFinderOpen && (
+            <div className="p-3 rounded-xl bg-white/[0.04] border border-white/15 space-y-2.5">
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  type="text"
+                  value={subQuery}
+                  onChange={(e) => setSubQuery(e.target.value)}
+                  placeholder="Movie or episode title..."
+                  className="flex-1 px-3 py-1.5 rounded-lg bg-white/5 border border-white/10 text-xs text-white placeholder-neutral-500 focus:outline-none focus:border-white/40"
+                />
+                <select
+                  aria-label="Subtitle language"
+                  value={subLang}
+                  onChange={(e) => setSubLang(e.target.value)}
+                  className="py-1.5 px-2.5 leading-normal rounded-lg bg-white/5 border border-white/10 text-xs text-neutral-200"
+                >
+                  <option value="eng">English</option>
+                  <option value="spa">Spanish</option>
+                  <option value="fra">French</option>
+                  <option value="deu">German</option>
+                  <option value="ara">Arabic</option>
+                  <option value="all">All Languages</option>
+                </select>
+                <button
+                  type="button"
+                  disabled={searchingSubs}
+                  onClick={handleSearchSubtitles}
+                  className="btn-accent px-3.5 py-1.5 rounded-lg text-xs font-semibold transition disabled:opacity-60"
+                >
+                  {searchingSubs ? 'Searching...' : 'Search'}
+                </button>
+              </div>
+              {subResults.length > 0 && (
+                <div className="max-h-36 overflow-y-auto space-y-1.5">
+                  {subResults.map((sub) => (
+                    <div
+                      key={`${sub.id}-${sub.url}`}
+                      className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-white/[0.03] border border-white/10 text-xs"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <p className="text-white truncate">{sub.label}</p>
+                        <p className="text-[10px] font-mono text-neutral-400">
+                          {sub.language.toUpperCase()} • {sub.provider}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={fetchingSubUrl === sub.url}
+                        onClick={() => handleFetchSubtitle(sub)}
+                        className="btn-accent px-2.5 py-1 rounded-md text-[11px] font-semibold shrink-0 disabled:opacity-50"
+                      >
+                        {fetchingSubUrl === sub.url ? 'Loading...' : 'Load'}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
 
           {bookmarks.length > 0 && (
             <div className="flex flex-wrap items-center gap-1.5">

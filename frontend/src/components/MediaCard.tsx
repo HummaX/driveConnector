@@ -59,6 +59,10 @@ export const MediaCard: React.FC<MediaCardProps> = ({
   const pos = Number(video.last_position_seconds || 0);
   const totalDur = Number(video.duration_seconds || 0);
   const pct = totalDur > 0 ? Math.min(100, Math.round((pos / totalDur) * 100)) : 0;
+  const epTag =
+    video.media_type === 'series' && video.season_number != null && video.episode_number != null
+      ? `S${String(video.season_number).padStart(2, '0')}E${String(video.episode_number).padStart(2, '0')}`
+      : null;
 
   const badgeLabel =
     video.status === 'LOCAL_READY' || video.status === 'READY'
@@ -93,7 +97,7 @@ export const MediaCard: React.FC<MediaCardProps> = ({
           >
             <div className="relative w-24 aspect-video rounded-lg bg-neutral-900 overflow-hidden shrink-0 flex items-center justify-center border border-white/10">
               {video.poster_url ? (
-                <img src={video.poster_url} alt={displayTitle} className="w-full h-full object-cover" />
+                <img src={video.poster_url} alt={displayTitle} loading="lazy" decoding="async" className="w-full h-full object-cover" />
               ) : (
                 <Film className="w-5 h-5 text-neutral-600" />
               )}
@@ -127,6 +131,13 @@ export const MediaCard: React.FC<MediaCardProps> = ({
                     {resTag}
                   </span>
                 )}
+                {epTag && (
+                  <span className="px-1.5 py-0.5 rounded border text-[10px] font-bold bg-white/10 text-white border-white/25">
+                    {epTag}
+                  </span>
+                )}
+                {video.release_year && <span>{video.release_year}</span>}
+                {video.imdb_rating && <span>★ {video.imdb_rating}</span>}
                 <span>{formatBytes(video.file_size_bytes)}</span>
                 {dur && <span className="whitespace-nowrap">{dur}</span>}
                 {isAdmin && video.owner_username && video.owner_username !== 'admin' && (
@@ -221,7 +232,13 @@ export const MediaCard: React.FC<MediaCardProps> = ({
         className="relative aspect-video bg-neutral-900 overflow-hidden cursor-pointer flex items-center justify-center"
       >
         {video.poster_url ? (
-          <img src={video.poster_url} alt={displayTitle} className="card-poster w-full h-full object-cover" />
+          <img
+            src={video.poster_url}
+            alt={displayTitle}
+            loading="lazy"
+            decoding="async"
+            className="card-poster w-full h-full object-cover"
+          />
         ) : (
           <Film className="w-9 h-9 text-neutral-700" />
         )}
@@ -263,7 +280,16 @@ export const MediaCard: React.FC<MediaCardProps> = ({
               bulkMode ? 'right-9' : 'right-2.5'
             } px-1.5 py-0.5 rounded border text-[10px] font-mono font-bold tracking-wide backdrop-blur-md bg-black/80 text-white border-white/25`}
           >
-            {resTag}
+            {epTag ? `${epTag} · ${resTag}` : resTag}
+          </span>
+        )}
+        {!resTag && epTag && (
+          <span
+            className={`dc-poster-overlay-pill absolute top-2.5 ${
+              bulkMode ? 'right-9' : 'right-2.5'
+            } px-1.5 py-0.5 rounded border text-[10px] font-mono font-bold tracking-wide backdrop-blur-md bg-black/80 text-white border-white/25`}
+          >
+            {epTag}
           </span>
         )}
 
@@ -291,8 +317,14 @@ export const MediaCard: React.FC<MediaCardProps> = ({
           </h3>
           <p className="text-xs sm:text-[11px] text-neutral-400 font-mono mt-1 truncate flex items-center gap-1.5">
             <span className="truncate">
-              {formatBytes(video.file_size_bytes)}
-              {video.folder_path ? ` • ${video.folder_path}` : ''}
+              {[
+                video.release_year ? String(video.release_year) : '',
+                video.imdb_rating ? `★ ${video.imdb_rating}` : '',
+                formatBytes(video.file_size_bytes),
+                video.folder_path || '',
+              ]
+                .filter(Boolean)
+                .join(' • ')}
             </span>
             {isAdmin && video.owner_username && video.owner_username !== 'admin' && (
               <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-white/5 border border-white/15 text-[10px] text-neutral-200 shrink-0">

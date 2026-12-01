@@ -10,6 +10,18 @@ export default defineConfig({
     rollupOptions: {
       input: {
         main: path.resolve(__dirname, 'spa.html')
+      },
+      output: {
+        manualChunks(id) {
+          if (id.includes('node_modules')) {
+            if (id.includes('hls.js')) return 'vendor-hls';
+            if (id.includes('framer-motion')) return 'vendor-motion';
+            if (id.includes('@tanstack/react-query')) return 'vendor-query';
+            if (id.includes('lucide-react')) return 'vendor-icons';
+            if (id.includes('react-dom') || id.includes('react')) return 'vendor-react';
+          }
+          return undefined;
+        }
       }
     }
   },

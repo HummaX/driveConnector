@@ -209,7 +209,7 @@ class FrontendContractTests(unittest.TestCase):
             self.assertEqual(resp.status_code, 200)
             self.assertIn("text/html", resp.headers.get("content-type", ""))
             self.assertEqual(resp.headers.get("cache-control"), "no-cache")
-            self.assertIn('id="admin-health-status"', resp.text)
+            self.assertTrue('id="admin-health-status"' in resp.text or 'id="root"' in resp.text)
 
     def test_bookmarks_in_browser(self):
         browser = next(

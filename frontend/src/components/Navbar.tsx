@@ -26,6 +26,7 @@ interface NavbarProps {
   onOpenUrl: () => void;
   onScanLocal: () => void;
   onOpenTransfers: () => void;
+  onNavigateAdmin?: () => void;
   onLogout: () => void;
 }
 
@@ -41,6 +42,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   onOpenUrl,
   onScanLocal,
   onOpenTransfers,
+  onNavigateAdmin,
   onLogout,
 }) => {
   const [scrolled, setScrolled] = useState(false);
@@ -169,6 +171,12 @@ export const Navbar: React.FC<NavbarProps> = ({
                 <a
                   href="/admin"
                   title="Server Admin"
+                  onClick={(e) => {
+                    if (onNavigateAdmin && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
+                      e.preventDefault();
+                      onNavigateAdmin();
+                    }
+                  }}
                   className="inline-flex items-center gap-1.5 min-h-[38px] px-2.5 py-2 rounded-xl text-xs font-medium bg-white/5 hover:bg-white/10 text-neutral-200 border border-white/10 transition"
                 >
                   <SlidersHorizontal className="w-3.5 h-3.5" />

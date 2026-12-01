@@ -1,14 +1,20 @@
 import {
   CatalogItem,
   CatalogStream,
+  ClientSessionInfo,
   ContinueWatchingItem,
   DriveAccountInfo,
   DriveConfig,
+  ExternalSubtitleResult,
+  HealthInfo,
   PlaylistItem,
   SignedMediaUrls,
+  StorageBreakdown,
   TransferItem,
   UserSession,
   VideoItem,
+  VpnStatus,
+  WireguardStatus,
 } from '../types';
 
 const TOKEN_KEY = 'dc_access_token';
@@ -545,5 +551,75 @@ export const api = {
 
   getThumbnailsVttUrl(videoId: string): string {
     return `/api/media/${encodeURIComponent(videoId)}/thumbnails.vtt`;
+  },
+
+  // -------------------- Enrichment & Subtitles --------------------
+  async enrichVideo(videoId: string): Promise<VideoItem> {
+    return await request<VideoItem>(`/api/media/${encodeURIComponent(videoId)}/metadata-enrich`, {
+      method: 'POST',
+    });
+  },
+
+  async enrichLibrary(): Promise<{ checked: number; enriched: number }> {
+    return await request('/api/media/enrich-library', { method: 'POST' });
+  },
+
+  async searchSubtitles(
+    videoId: string,
+    opts: { q?: string; lang?: string } = {}
+  ): Promise<ExternalSubtitleResult[]> {
+    const qs = new URLSearchParams();
+    if (opts.q && opts.q.trim()) qs.set('q', opts.q.trim());
+    if (opts.lang && opts.lang.trim()) qs.set('lang', opts.lang.trim());
+    const query = qs.toString();
+    const res = await request<{ subtitles: ExternalSubtitleResult[] }>(
+      `/api/media/${encodeURIComponent(videoId)}/subtitles/search${query ? `?${query}` : ''}`
+    );
+    return res.subtitles || [];
+  },
+
+  async fetchSubtitle(
+    videoId: string,
+    payload: { url: string; language?: string; label?: string }
+  ): Promise<{ track: { index: number; language?: string; title?: string }; subtitle_url: string; video: VideoItem }> {
+    return await request(`/api/media/${encodeURIComponent(videoId)}/subtitles/fetch`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  // -------------------- Admin Operations & Telemetry --------------------
+  async getHealth(): Promise<HealthInfo> {
+    return await request<HealthInfo>('/api/health');
+  },
+
+  async getStorageBreakdown(): Promise<StorageBreakdown> {
+    return await request<StorageBreakdown>('/api/health/storage-breakdown');
+  },
+
+  async clearCloudCache(): Promise<{ cleared_count: number; freed_bytes: number }> {
+    return await request('/api/media/clear-cache', { method: 'POST' });
+  },
+
+  async getVpnStatus(force = false): Promise<VpnStatus> {
+    return await request<VpnStatus>(`/api/vpn/status${force ? '?force=true' : ''}`);
+  },
+
+  async getWireguardStatus(): Promise<WireguardStatus> {
+    return await request<WireguardStatus>('/api/vpn/wireguard');
+  },
+
+  async uploadWireguardConfig(file: File): Promise<{ message?: string }> {
+    const form = new FormData();
+    form.append('file', file);
+    return await request('/api/vpn/wireguard', {
+      method: 'POST',
+      body: form,
+    });
+  },
+
+  async getClientSessions(): Promise<ClientSessionInfo[]> {
+    const res = await request<{ sessions: ClientSessionInfo[] }>('/api/client/sessions');
+    return res.sessions || [];
   },
 };

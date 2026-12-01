@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { InfiniteData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Film, SlidersHorizontal, UploadCloud } from 'lucide-react';
 import { api } from './api/client';
 import {
@@ -19,12 +19,24 @@ import { Navbar } from './components/Navbar';
 import { HeroSpotlight } from './components/HeroSpotlight';
 import { ContinueWatching } from './components/ContinueWatching';
 import { FilterType, MediaLibrary, SortType, ViewMode } from './components/MediaLibrary';
-import { DriveModal } from './components/DriveModal';
-import { SourcesModal } from './components/SourcesModal';
 import { TransfersDrawer } from './components/TransfersDrawer';
-import { VideoPlayerModal } from './components/VideoPlayerModal';
-import { DiscoverSection } from './components/DiscoverSection';
 import { CommandPalette, ConfirmModal, PlaylistModal, ToastContainer } from './components/Dialogs';
+
+const VideoPlayerModal = lazy(() =>
+  import('./components/VideoPlayerModal').then((m) => ({ default: m.VideoPlayerModal }))
+);
+const AdminConsole = lazy(() =>
+  import('./components/AdminConsole').then((m) => ({ default: m.AdminConsole }))
+);
+const DriveModal = lazy(() =>
+  import('./components/DriveModal').then((m) => ({ default: m.DriveModal }))
+);
+const SourcesModal = lazy(() =>
+  import('./components/SourcesModal').then((m) => ({ default: m.SourcesModal }))
+);
+const DiscoverSection = lazy(() =>
+  import('./components/DiscoverSection').then((m) => ({ default: m.DiscoverSection }))
+);
 
 export const App: React.FC = () => {
   const { theme, toggleTheme } = useTheme();
@@ -35,6 +47,22 @@ export const App: React.FC = () => {
   const [authMessage, setAuthMessage] = useState<string | null>(null);
   const [user, setUser] = useState<UserSession | null>(null);
 
+  // Client-side SPA route (/ vs /admin)
+  const [routePath, setRoutePath] = useState<string>(() => window.location.pathname || '/');
+  const navigateTo = useCallback((nextPath: string) => {
+    if (window.location.pathname !== nextPath) {
+      window.history.pushState({}, '', nextPath);
+    }
+    setRoutePath(nextPath);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
+  useEffect(() => {
+    const onPop = () => setRoutePath(window.location.pathname || '/');
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
+
   const queryClient = useQueryClient();
 
   // Library State & Filters
@@ -42,6 +70,7 @@ export const App: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<FilterType>('all');
   const [sortBy, setSortBy] = useState<SortType>('newest');
+  const [enrichingLibrary, setEnrichingLibrary] = useState(false);
   const [viewMode, setViewMode] = useState<ViewMode>(() => {
     const saved = localStorage.getItem('dc_view_mode');
     return saved === 'list' || saved === 'folders' ? saved : 'grid';
@@ -57,18 +86,29 @@ export const App: React.FC = () => {
   const serverStatusParam = ['REMOTE_ONLY', 'LOCAL_READY', 'DOWNLOADING'].includes(statusFilter)
     ? statusFilter
     : undefined;
-  const mediaQueryKey = ['media', user?.username || '', page, serverStatusParam || 'all', searchQuery] as const;
+  const mediaQueryKey = ['media', user?.username || '', serverStatusParam || 'all', searchQuery] as const;
 
-  const { data: mediaData, isLoading: loadingLibrary } = useQuery({
+  type MediaPage = Awaited<ReturnType<typeof api.listMedia>>;
+
+  const {
+    data: mediaInfinite,
+    isLoading: loadingLibrary,
+    hasNextPage,
+    isFetchingNextPage,
+    fetchNextPage,
+  } = useInfiniteQuery<MediaPage>({
     queryKey: mediaQueryKey,
     enabled: Boolean(user),
-    queryFn: () =>
+    initialPageParam: 1,
+    queryFn: ({ pageParam }) =>
       api.listMedia({
-        page,
+        page: Number(pageParam || 1),
         limit: 24,
         status: serverStatusParam,
         search: searchQuery || undefined,
       }),
+    getNextPageParam: (lastPage) =>
+      lastPage.page < lastPage.total_pages ? lastPage.page + 1 : undefined,
   });
 
   const { data: playlists = [] } = useQuery<PlaylistItem[]>({
@@ -77,8 +117,11 @@ export const App: React.FC = () => {
     queryFn: () => api.getPlaylists(),
   });
 
-  const allVideos = mediaData?.items || [];
-  const totalPages = mediaData?.total_pages || 1;
+  const allVideos = useMemo(
+    () => (mediaInfinite?.pages || []).flatMap((p) => p.items || []),
+    [mediaInfinite]
+  );
+  const totalPages = mediaInfinite?.pages?.[0]?.total_pages || 1;
 
   const loadLibrary = useCallback(async () => {
     await queryClient.invalidateQueries({ queryKey: ['media'] });
@@ -100,11 +143,14 @@ export const App: React.FC = () => {
     }) => api.setMediaFlags(videoId, { [field]: val }),
     onMutate: async ({ videoId, field, val }) => {
       await queryClient.cancelQueries({ queryKey: mediaQueryKey });
-      const prev = queryClient.getQueryData<typeof mediaData>(mediaQueryKey);
+      const prev = queryClient.getQueryData<InfiniteData<MediaPage>>(mediaQueryKey);
       if (prev) {
-        queryClient.setQueryData(mediaQueryKey, {
+        queryClient.setQueryData<InfiniteData<MediaPage>>(mediaQueryKey, {
           ...prev,
-          items: prev.items.map((v) => (v.video_id === videoId ? { ...v, [field]: val } : v)),
+          pages: prev.pages.map((pg) => ({
+            ...pg,
+            items: pg.items.map((v) => (v.video_id === videoId ? { ...v, [field]: val } : v)),
+          })),
         });
       }
       return { prev };
@@ -122,11 +168,14 @@ export const App: React.FC = () => {
     mutationFn: (videoId: string) => api.deleteMedia(videoId),
     onMutate: async (videoId) => {
       await queryClient.cancelQueries({ queryKey: mediaQueryKey });
-      const prev = queryClient.getQueryData<typeof mediaData>(mediaQueryKey);
+      const prev = queryClient.getQueryData<InfiniteData<MediaPage>>(mediaQueryKey);
       if (prev) {
-        queryClient.setQueryData(mediaQueryKey, {
+        queryClient.setQueryData<InfiniteData<MediaPage>>(mediaQueryKey, {
           ...prev,
-          items: prev.items.filter((v) => v.video_id !== videoId),
+          pages: prev.pages.map((pg) => ({
+            ...pg,
+            items: pg.items.filter((v) => v.video_id !== videoId),
+          })),
         });
       }
       return { prev };
@@ -575,6 +624,24 @@ export const App: React.FC = () => {
     loadPlaylists();
   };
 
+  const handleEnrichLibrary = async () => {
+    setEnrichingLibrary(true);
+    try {
+      const res = await api.enrichLibrary();
+      showToast(
+        res.enriched > 0
+          ? `Matched details for ${res.enriched} ${res.enriched === 1 ? 'title' : 'titles'}`
+          : 'Library metadata is already up to date',
+        'success'
+      );
+      loadLibrary();
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Auto-match failed', 'error');
+    } finally {
+      setEnrichingLibrary(false);
+    }
+  };
+
   if (!bootChecked) {
     return <div className="min-h-screen bg-[#09090b]" />;
   }
@@ -596,6 +663,31 @@ export const App: React.FC = () => {
 
   const isAdmin = Boolean(user && user.role === 'admin');
   const combinedTransferCount = activeCount + localTransfers.filter((t) => t.status === 'DOWNLOADING').length;
+
+  if (routePath.startsWith('/admin') && isAdmin) {
+    return (
+      <>
+        <Suspense fallback={<div className="min-h-screen bg-[#09090b]" />}>
+          <AdminConsole
+            theme={theme}
+            onToggleTheme={toggleTheme}
+            onBackToCinema={() => navigateTo('/')}
+            onNotify={showToast}
+            onRequestConfirm={requestConfirm}
+          />
+        </Suspense>
+        <ConfirmModal
+          isOpen={confirmState.isOpen}
+          title={confirmState.title}
+          message={confirmState.message}
+          confirmLabel={confirmState.confirmLabel}
+          onConfirm={() => resolveConfirm(true)}
+          onCancel={() => resolveConfirm(false)}
+        />
+        <ToastContainer toasts={toasts} onDismiss={dismissToast} />
+      </>
+    );
+  }
 
   return (
     <div className="min-h-screen flex flex-col pb-24 sm:pb-16">
@@ -636,6 +728,7 @@ export const App: React.FC = () => {
         }}
         onScanLocal={handleScanLocal}
         onOpenTransfers={() => setIsTransfersOpen(true)}
+        onNavigateAdmin={() => navigateTo('/admin')}
         onLogout={async () => {
           await api.logout();
           setUser(null);
@@ -747,6 +840,11 @@ export const App: React.FC = () => {
           page={page}
           totalPages={totalPages}
           onPageChange={setPage}
+          hasNextPage={Boolean(hasNextPage)}
+          isFetchingNextPage={isFetchingNextPage}
+          onLoadMore={() => fetchNextPage()}
+          onEnrichLibrary={handleEnrichLibrary}
+          enrichingLibrary={enrichingLibrary}
           onPlay={(v) => handlePlay(v)}
           onToggleFlag={handleToggleFlag}
           onDownloadDevice={handleDownloadToDevice}
@@ -758,19 +856,21 @@ export const App: React.FC = () => {
           onScanLocal={handleScanLocal}
         />
 
-        <DiscoverSection
-          externalSelectedTitle={externalCatalogTitle}
-          onClearExternalTitle={() => setExternalCatalogTitle(null)}
-          onCatalogLoaded={setCatalogMovies}
-          onStreamQueued={(title) => {
-            showToast(`Added "${title}" to downloads`, 'success');
-            setIsTransfersOpen(true);
-            refreshTransfers();
-            loadLibrary();
-          }}
-          onNotify={showToast}
-          user={user}
-        />
+        <Suspense fallback={<div className="h-44 rounded-2xl dc-skeleton" />}>
+          <DiscoverSection
+            externalSelectedTitle={externalCatalogTitle}
+            onClearExternalTitle={() => setExternalCatalogTitle(null)}
+            onCatalogLoaded={setCatalogMovies}
+            onStreamQueued={(title) => {
+              showToast(`Added "${title}" to downloads`, 'success');
+              setIsTransfersOpen(true);
+              refreshTransfers();
+              loadLibrary();
+            }}
+            onNotify={showToast}
+            user={user}
+          />
+        </Suspense>
       </main>
 
       {/* Monochrome Footer */}
@@ -787,6 +887,12 @@ export const App: React.FC = () => {
           {isAdmin && (
             <a
               href="/admin"
+              onClick={(e) => {
+                if (!e.metaKey && !e.ctrlKey && !e.shiftKey) {
+                  e.preventDefault();
+                  navigateTo('/admin');
+                }
+              }}
               className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-[11px] font-mono text-neutral-200 transition"
             >
               <SlidersHorizontal className="w-3.5 h-3.5" />
@@ -845,31 +951,37 @@ export const App: React.FC = () => {
       )}
 
       {/* Modals & Drawers */}
-      <DriveModal
-        isOpen={isDriveOpen}
-        onClose={() => setIsDriveOpen(false)}
-        onRequestConfirm={requestConfirm}
-        onSyncComplete={(count) => {
-          resetFiltersForAllMedia();
-          loadLibrary();
-          if (count > 0) {
-            showToast(`Synced ${count} ${count === 1 ? 'video' : 'videos'} from Google Drive`, 'success');
-          }
-        }}
-      />
+      <Suspense fallback={null}>
+        {isDriveOpen && (
+          <DriveModal
+            isOpen={isDriveOpen}
+            onClose={() => setIsDriveOpen(false)}
+            onRequestConfirm={requestConfirm}
+            onSyncComplete={(count) => {
+              resetFiltersForAllMedia();
+              loadLibrary();
+              if (count > 0) {
+                showToast(`Synced ${count} ${count === 1 ? 'video' : 'videos'} from Google Drive`, 'success');
+              }
+            }}
+          />
+        )}
 
-      <SourcesModal
-        isOpen={isSourcesOpen}
-        defaultTab={sourcesTab}
-        onClose={() => setIsSourcesOpen(false)}
-        onFilesSelected={handleUploadFiles}
-        onJobQueued={(msg) => {
-          showToast(msg, 'success');
-          setIsTransfersOpen(true);
-          refreshTransfers();
-          loadLibrary();
-        }}
-      />
+        {isSourcesOpen && (
+          <SourcesModal
+            isOpen={isSourcesOpen}
+            defaultTab={sourcesTab}
+            onClose={() => setIsSourcesOpen(false)}
+            onFilesSelected={handleUploadFiles}
+            onJobQueued={(msg) => {
+              showToast(msg, 'success');
+              setIsTransfersOpen(true);
+              refreshTransfers();
+              loadLibrary();
+            }}
+          />
+        )}
+      </Suspense>
 
       <TransfersDrawer
         isOpen={isTransfersOpen}
@@ -896,25 +1008,33 @@ export const App: React.FC = () => {
       />
 
       {activePlayerVideo && (
-        <VideoPlayerModal
-          video={activePlayerVideo}
-          resumeSeconds={activeResumeSeconds}
-          onClose={() => {
-            setActivePlayerVideo(null);
-            api.getContinueWatching().then(setContinueWatching).catch(() => {});
-            loadLibrary();
-          }}
-          onVideoUpdated={(updated) => {
-            queryClient.setQueryData<typeof mediaData>(mediaQueryKey, (prev) =>
-              prev
-                ? { ...prev, items: prev.items.map((v) => (v.video_id === updated.video_id ? updated : v)) }
-                : prev
-            );
-          }}
-          onDownloadDevice={handleDownloadToDevice}
-          onDownloadLocal={handleDownloadLocal}
-          onNotify={showToast}
-        />
+        <Suspense fallback={null}>
+          <VideoPlayerModal
+            video={activePlayerVideo}
+            resumeSeconds={activeResumeSeconds}
+            onClose={() => {
+              setActivePlayerVideo(null);
+              api.getContinueWatching().then(setContinueWatching).catch(() => {});
+              loadLibrary();
+            }}
+            onVideoUpdated={(updated) => {
+              queryClient.setQueryData<InfiniteData<MediaPage>>(mediaQueryKey, (prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      pages: prev.pages.map((pg) => ({
+                        ...pg,
+                        items: pg.items.map((v) => (v.video_id === updated.video_id ? updated : v)),
+                      })),
+                    }
+                  : prev
+              );
+            }}
+            onDownloadDevice={handleDownloadToDevice}
+            onDownloadLocal={handleDownloadLocal}
+            onNotify={showToast}
+          />
+        </Suspense>
       )}
 
       <PlaylistModal

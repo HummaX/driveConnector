@@ -1,16 +1,21 @@
-import React from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
   Clapperboard,
+  Download,
   Film,
   Folder,
   LayoutGrid,
   List,
+  Play,
   Plus,
   Search,
+  Sparkles,
+  Tv,
   X,
 } from 'lucide-react';
 import { PlaylistItem, VideoItem } from '../types';
+import { formatBytes, formatDisplayTitle, formatDuration } from '../utils/format';
 import { MediaCard } from './MediaCard';
 
 export type FilterType = 'all' | 'REMOTE_ONLY' | 'LOCAL_READY' | 'favorites';
@@ -44,6 +49,11 @@ interface MediaLibraryProps {
   page: number;
   totalPages: number;
   onPageChange: (p: number) => void;
+  hasNextPage?: boolean;
+  isFetchingNextPage?: boolean;
+  onLoadMore?: () => void;
+  onEnrichLibrary?: () => void;
+  enrichingLibrary?: boolean;
   onPlay: (video: VideoItem) => void;
   onToggleFlag: (videoId: string, field: 'is_favorite' | 'watch_later', val: boolean) => void;
   onDownloadDevice: (video: VideoItem) => void;
@@ -89,6 +99,11 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
   page,
   totalPages,
   onPageChange,
+  hasNextPage = false,
+  isFetchingNextPage = false,
+  onLoadMore,
+  onEnrichLibrary,
+  enrichingLibrary = false,
   onPlay,
   onToggleFlag,
   onDownloadDevice,
@@ -101,6 +116,85 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
 }) => {
   const isFiltered = Boolean(searchQuery || statusFilter !== 'all' || activePlaylistId || currentFolder);
   const folderParts = currentFolder ? currentFolder.split('/').filter(Boolean) : [];
+
+  const [activeSeriesKey, setActiveSeriesKey] = useState<string | null>(null);
+  const [selectedSeason, setSelectedSeason] = useState<number>(1);
+  const loadMoreRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const el = loadMoreRef.current;
+    if (!el || !hasNextPage || !onLoadMore) return;
+    const obs = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting) && !isFetchingNextPage) {
+          onLoadMore();
+        }
+      },
+      { rootMargin: '280px' }
+    );
+    obs.observe(el);
+    return () => obs.disconnect();
+  }, [hasNextPage, isFetchingNextPage, onLoadMore]);
+
+  // Group TV series episodes when browsing Grid view without active bulk/search
+  const displayEntries = useMemo(() => {
+    const shouldGroup = viewMode === 'grid' && !bulkMode && !searchQuery.trim();
+    if (!shouldGroup) {
+      return videos.map((v) => ({ kind: 'video' as const, video: v }));
+    }
+    const seriesBuckets = new Map<string, VideoItem[]>();
+    videos.forEach((v) => {
+      const sName = (v.series_name || '').trim();
+      if (sName) {
+        const key = sName.toLowerCase();
+        const arr = seriesBuckets.get(key) || [];
+        arr.push(v);
+        seriesBuckets.set(key, arr);
+      }
+    });
+
+    const emittedSeries = new Set<string>();
+    const entries: Array<
+      | { kind: 'video'; video: VideoItem }
+      | { kind: 'series'; key: string; name: string; episodes: VideoItem[] }
+    > = [];
+
+    videos.forEach((v) => {
+      const sName = (v.series_name || '').trim();
+      const key = sName.toLowerCase();
+      const bucket = sName ? seriesBuckets.get(key) : undefined;
+      if (bucket && (bucket.length >= 2 || v.season_number != null)) {
+        if (!emittedSeries.has(key)) {
+          emittedSeries.add(key);
+          const sorted = [...bucket].sort(
+            (a, b) =>
+              Number(a.season_number || 1) - Number(b.season_number || 1) ||
+              Number(a.episode_number || 0) - Number(b.episode_number || 0)
+          );
+          entries.push({ kind: 'series', key, name: sName, episodes: sorted });
+        }
+      } else {
+        entries.push({ kind: 'video', video: v });
+      }
+    });
+    return entries;
+  }, [videos, viewMode, bulkMode, searchQuery]);
+
+  const activeSeriesEntry = useMemo(() => {
+    if (!activeSeriesKey) return null;
+    const found = displayEntries.find(
+      (e): e is { kind: 'series'; key: string; name: string; episodes: VideoItem[] } =>
+        e.kind === 'series' && e.key === activeSeriesKey
+    );
+    return found || null;
+  }, [activeSeriesKey, displayEntries]);
+
+  const activeSeriesSeasons = useMemo(() => {
+    if (!activeSeriesEntry) return [];
+    return [...new Set(activeSeriesEntry.episodes.map((ep) => Number(ep.season_number || 1)))].sort(
+      (a, b) => a - b
+    );
+  }, [activeSeriesEntry]);
 
   // Build folder summary groups for folders view
   const folderGroups = React.useMemo(() => {
@@ -152,6 +246,19 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2">
+          {onEnrichLibrary && (
+            <button
+              type="button"
+              disabled={enrichingLibrary}
+              onClick={onEnrichLibrary}
+              title="Auto-match posters, years, ratings, and TV series"
+              className="inline-flex items-center gap-1.5 h-9 sm:h-8 px-3 rounded-xl text-xs font-medium bg-white/5 hover:bg-white/10 text-neutral-200 border border-white/10 transition disabled:opacity-60"
+            >
+              <Sparkles className={`w-3.5 h-3.5 ${enrichingLibrary ? 'animate-pulse' : ''}`} />
+              <span>{enrichingLibrary ? 'Matching...' : 'Auto-Match'}</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={onOpenNewPlaylist}
@@ -414,29 +521,215 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
               : 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5 sm:gap-5'
           }
         >
-          {videos.map((v, idx) => (
-            <MediaCard
-              key={v.video_id}
-              video={v}
-              index={idx}
-              isAdmin={isAdmin}
-              viewMode={viewMode === 'list' ? 'list' : 'grid'}
-              bulkMode={bulkMode}
-              selected={selectedIds.has(v.video_id)}
-              onToggleSelect={onToggleSelectId}
-              onPlay={onPlay}
-              onToggleFlag={onToggleFlag}
-              onDownloadDevice={onDownloadDevice}
-              onDownloadLocal={onDownloadLocal}
-              onUploadToDrive={onUploadToDrive}
-              onDelete={onDelete}
-            />
-          ))}
+          {displayEntries.map((entry, idx) =>
+            entry.kind === 'series' ? (
+              <article
+                key={`series-${entry.key}`}
+                onClick={() => {
+                  const seasons = [...new Set(entry.episodes.map((ep) => Number(ep.season_number || 1)))].sort(
+                    (a, b) => a - b
+                  );
+                  setSelectedSeason(seasons[0] || 1);
+                  setActiveSeriesKey(entry.key);
+                }}
+                className="cinema-card dc-card-enter group rounded-2xl bg-white/[0.03] border border-white/10 hover:border-white/30 overflow-hidden flex flex-col shadow-lg cursor-pointer"
+              >
+                <div className="relative aspect-video bg-neutral-900 overflow-hidden flex items-center justify-center">
+                  {entry.episodes.find((ep) => ep.poster_url)?.poster_url ? (
+                    <img
+                      src={entry.episodes.find((ep) => ep.poster_url)?.poster_url || ''}
+                      alt={entry.name}
+                      loading="lazy"
+                      decoding="async"
+                      className="card-poster w-full h-full object-cover"
+                    />
+                  ) : (
+                    <Tv className="w-9 h-9 text-neutral-700" />
+                  )}
+                  <span className="dc-poster-overlay-pill absolute top-2.5 left-2.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-bold tracking-wide backdrop-blur-md bg-black/80 text-white border-white/25">
+                    <Tv className="w-3 h-3" />
+                    <span>SERIES</span>
+                  </span>
+                  <span className="dc-poster-overlay-pill absolute bottom-2 right-2 px-2 py-0.5 rounded bg-black/80 text-[10px] font-mono text-white border border-white/20">
+                    {new Set(entry.episodes.map((ep) => Number(ep.season_number || 1))).size}S · {entry.episodes.length} Ep
+                  </span>
+                </div>
+                <div className="p-3.5 flex-1 flex flex-col justify-between gap-2">
+                  <div className="min-w-0">
+                    <h3 className="text-sm font-semibold text-white truncate">{entry.name}</h3>
+                    <p className="text-xs sm:text-[11px] text-neutral-400 font-mono mt-1 truncate">
+                      {[
+                        entry.episodes[0]?.release_year ? String(entry.episodes[0].release_year) : '',
+                        entry.episodes[0]?.imdb_rating ? `★ ${entry.episodes[0].imdb_rating}` : '',
+                        `${entry.episodes.length} episodes`,
+                      ]
+                        .filter(Boolean)
+                        .join(' • ')}
+                    </p>
+                  </div>
+                  <div className="pt-1.5 border-t border-white/5">
+                    <span className="w-full min-h-[36px] sm:min-h-[32px] inline-flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-xs font-semibold bg-white/5 group-hover:bg-white/15 text-neutral-200 transition">
+                      <Tv className="w-3.5 h-3.5" />
+                      <span>Browse Seasons</span>
+                    </span>
+                  </div>
+                </div>
+              </article>
+            ) : (
+              <MediaCard
+                key={entry.video.video_id}
+                video={entry.video}
+                index={idx}
+                isAdmin={isAdmin}
+                viewMode={viewMode === 'list' ? 'list' : 'grid'}
+                bulkMode={bulkMode}
+                selected={selectedIds.has(entry.video.video_id)}
+                onToggleSelect={onToggleSelectId}
+                onPlay={onPlay}
+                onToggleFlag={onToggleFlag}
+                onDownloadDevice={onDownloadDevice}
+                onDownloadLocal={onDownloadLocal}
+                onUploadToDrive={onUploadToDrive}
+                onDelete={onDelete}
+              />
+            )
+          )}
         </motion.div>
       )}
 
-      {/* Pagination */}
-      {totalPages > 1 && (
+      {/* Series Season/Episode Browser Modal */}
+      {activeSeriesEntry && (
+        <div
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5 dc-backdrop"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setActiveSeriesKey(null);
+          }}
+        >
+          <div className="dc-modal-panel w-full max-w-2xl rounded-2xl bg-[#111114] border border-white/15 shadow-2xl overflow-hidden max-h-[88dvh] flex flex-col">
+            <div className="px-4 sm:px-5 py-3.5 border-b border-white/10 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <h2 className="text-base font-bold text-white truncate flex items-center gap-2">
+                  <Tv className="w-4 h-4 text-accent shrink-0" />
+                  <span className="truncate">{activeSeriesEntry.name}</span>
+                </h2>
+                <p className="text-[11px] font-mono text-neutral-400">
+                  {activeSeriesSeasons.length} {activeSeriesSeasons.length === 1 ? 'Season' : 'Seasons'} •{' '}
+                  {activeSeriesEntry.episodes.length} Episodes
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Close series modal"
+                onClick={() => setActiveSeriesKey(null)}
+                className="p-2 rounded-lg bg-white/5 hover:bg-white/15 text-neutral-300 hover:text-white border border-white/10"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {activeSeriesSeasons.length > 0 && (
+              <div className="px-4 sm:px-5 pt-3 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                {activeSeriesSeasons.map((s) => (
+                  <button
+                    key={s}
+                    type="button"
+                    onClick={() => setSelectedSeason(s)}
+                    className={`px-3 py-1.5 rounded-xl text-xs whitespace-nowrap transition ${
+                      selectedSeason === s
+                        ? 'btn-accent font-semibold'
+                        : 'bg-white/5 text-neutral-300 hover:bg-white/10 border border-white/10'
+                    }`}
+                  >
+                    Season {s}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <div className="p-4 sm:p-5 space-y-2 overflow-y-auto">
+              {activeSeriesEntry.episodes
+                .filter((ep) => Number(ep.season_number || 1) === selectedSeason)
+                .map((ep) => {
+                  const epCode =
+                    ep.episode_number != null
+                      ? `E${String(ep.episode_number).padStart(2, '0')}`
+                      : 'EP';
+                  return (
+                    <div
+                      key={ep.video_id}
+                      className="p-3 rounded-xl bg-white/[0.04] border border-white/10 flex items-center justify-between gap-3"
+                    >
+                      <div
+                        onClick={() => {
+                          setActiveSeriesKey(null);
+                          onPlay(ep);
+                        }}
+                        className="min-w-0 flex-1 cursor-pointer"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="px-2 py-0.5 rounded bg-white/10 border border-white/15 text-[10px] font-mono font-bold text-white shrink-0">
+                            {epCode}
+                          </span>
+                          <p className="text-xs sm:text-sm font-medium text-white truncate">
+                            {formatDisplayTitle(ep.title)}
+                          </p>
+                        </div>
+                        <p className="text-[11px] font-mono text-neutral-400 mt-1">
+                          {[
+                            ep.status === 'REMOTE_ONLY' ? 'CLOUD' : 'LOCAL',
+                            formatBytes(ep.file_size_bytes),
+                            formatDuration(ep.duration_seconds),
+                          ]
+                            .filter(Boolean)
+                            .join(' • ')}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActiveSeriesKey(null);
+                            onPlay(ep);
+                          }}
+                          className="btn-accent inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold"
+                        >
+                          <Play className="w-3.5 h-3.5 fill-current" />
+                          <span>Play</span>
+                        </button>
+                        <button
+                          type="button"
+                          title="Download to device"
+                          aria-label="Download episode to device"
+                          onClick={() => onDownloadDevice(ep)}
+                          className="p-2 rounded-lg bg-white/5 hover:bg-white/10 text-neutral-300 border border-white/10"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Infinite Scroll Sentinel + Fallback */}
+      {hasNextPage && (
+        <div ref={loadMoreRef} className="pt-4 flex justify-center">
+          <button
+            type="button"
+            disabled={isFetchingNextPage}
+            onClick={onLoadMore}
+            className="px-4 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-medium text-neutral-200 transition disabled:opacity-50"
+          >
+            {isFetchingNextPage ? 'Loading more...' : 'Load More Videos'}
+          </button>
+        </div>
+      )}
+
+      {/* Pagination (when single-page mode used) */}
+      {!onLoadMore && totalPages > 1 && (
         <div className="pt-4 flex items-center justify-between border-t border-white/10 text-xs text-neutral-400">
           <span>
             Page {page} of {totalPages}

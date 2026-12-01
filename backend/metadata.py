@@ -172,6 +172,7 @@ async def probe_video(video_path: Path) -> Dict[str, Any]:
         duration = float(fmt.get("duration") or 0.0)
         width = 0
         height = 0
+        video_codec = ""
         audio_tracks = []
         subtitle_tracks = []
 
@@ -180,6 +181,7 @@ async def probe_video(video_path: Path) -> Dict[str, Any]:
             if codec_type == "video" and not width:
                 width = int(stream.get("width") or 0)
                 height = int(stream.get("height") or 0)
+                video_codec = str(stream.get("codec_name") or "").lower()
             elif codec_type == "audio":
                 tags = stream.get("tags", {})
                 audio_tracks.append({
@@ -198,11 +200,17 @@ async def probe_video(video_path: Path) -> Dict[str, Any]:
                     "title": tags.get("title", f"Subtitles {len(subtitle_tracks)+1}"),
                 })
 
+        primary_audio_codec = (
+            str(audio_tracks[0].get("codec") or "").lower() if audio_tracks else ""
+        )
         return {
             "duration": duration,
             "width": width,
             "height": height,
             "resolution_tag": format_resolution_tag(width, height),
+            "codec": video_codec or None,
+            "video_codec": video_codec or None,
+            "audio_codec": primary_audio_codec or None,
             "format_name": fmt.get("format_name", ""),
             "size": int(fmt.get("size") or video_path.stat().st_size),
             "bit_rate": int(fmt.get("bit_rate") or 0),
@@ -243,7 +251,30 @@ async def generate_poster(
             *cmd, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL, **proc_kwargs
         )
         await proc.communicate()
-        return proc.returncode == 0 and output_path.exists()
+        ok = proc.returncode == 0 and output_path.exists()
+        if ok:
+            webp_path = output_path.with_suffix(".webp")
+            webp_cmd = [
+                ffmpeg_bin,
+                "-y",
+                "-i", str(output_path),
+                "-vf", "scale='min(640,iw)':-2",
+                "-vframes", "1",
+                "-c:v", "libwebp",
+                "-quality", "78",
+                str(webp_path),
+            ]
+            try:
+                wproc = await asyncio.create_subprocess_exec(
+                    *webp_cmd,
+                    stdout=asyncio.subprocess.DEVNULL,
+                    stderr=asyncio.subprocess.DEVNULL,
+                    **proc_kwargs,
+                )
+                await wproc.communicate()
+            except Exception:
+                pass
+        return ok
     except Exception as e:
         logger.error(f"Failed to generate poster: {e}")
         return False

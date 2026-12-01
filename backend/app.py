@@ -345,7 +345,12 @@ def create_app(
         target = resolve_metadata_asset(video_id, asset_path, storage_dir=app_settings.storage_dir)
         if not target.is_file():
             return JSONResponse({"detail": "Metadata asset not found"}, status_code=404)
-        return FileResponse(target)
+        cache_hdrs = {"Cache-Control": "private, max-age=86400", "Vary": "Accept"}
+        if asset_path == "poster.jpg" and "image/webp" in request.headers.get("accept", "").lower():
+            webp_target = target.with_suffix(".webp")
+            if webp_target.is_file():
+                return FileResponse(webp_target, media_type="image/webp", headers=cache_hdrs)
+        return FileResponse(target, headers=cache_hdrs)
 
     # Mount static assets and root index
     static_dir = Path(__file__).resolve().parent / "static"
@@ -373,9 +378,19 @@ def create_app(
 
         @app.get("/admin", include_in_schema=False)
         async def serve_admin():
+            if spa_dir is not None:
+                return FileResponse(
+                    spa_dir / "index.html",
+                    media_type="text/html",
+                    headers={"Cache-Control": "no-cache"},
+                )
             admin_path = static_dir / "admin.html"
             if admin_path.is_file():
-                return FileResponse(admin_path, media_type="text/html")
+                return FileResponse(
+                    admin_path,
+                    media_type="text/html",
+                    headers={"Cache-Control": "no-cache"},
+                )
             return JSONResponse({"detail": "Admin UI not found"}, status_code=404)
 
     return app

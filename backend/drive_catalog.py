@@ -1028,6 +1028,26 @@ async def sync_drive_catalog(
                             folder_path=current_path,
                             owner_username=username,
                         )
+                    try:
+                        try:
+                            from backend.media_enrichment import parse_media_filename
+                        except ImportError:
+                            from media_enrichment import parse_media_filename  # type: ignore
+                        parsed = parse_media_filename(title)
+                        parsed_updates = {
+                            "media_type": parsed.get("media_type"),
+                            "series_name": parsed.get("series_name"),
+                            "season_number": parsed.get("season_number"),
+                            "episode_number": parsed.get("episode_number"),
+                            "release_year": doc.get("release_year") or parsed.get("release_year"),
+                        }
+                        if repo_override:
+                            doc = (await repo_override.update_video(doc["video_id"], parsed_updates)) or {**doc, **parsed_updates}
+                        else:
+                            from backend.database import update_video as _upd_video
+                            doc = (await _upd_video(doc["video_id"], parsed_updates)) or {**doc, **parsed_updates}
+                    except Exception:
+                        pass
                     synced_items.append(doc)
 
                 page_token = results.get('nextPageToken')

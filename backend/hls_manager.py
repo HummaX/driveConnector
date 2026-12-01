@@ -59,15 +59,36 @@ def detect_hw_video_encoder(ffmpeg_bin: Optional[str] = None) -> str:
     return chosen
 
 
+_BAD_VIDEO_CODECS = ("hevc", "h265", "mpeg2", "mpeg4", "vc1", "wmv3")
+_BAD_AUDIO_CODECS = ("ac3", "eac3", "dts", "dca", "truehd", "mlp")
+
+
 def is_direct_play_compatible(video: Dict[str, Any]) -> bool:
     """Return True when browser can natively Direct Play via 206 Byte-Range without HLS transcoding."""
     raw_name = str(video.get("local_path") or video.get("title") or "").lower()
     if raw_name.endswith((".mkv", ".avi", ".ts", ".flv", ".wmv")):
         return False
     codec = str(video.get("codec") or "").lower()
-    if any(bad in codec for bad in ("hevc", "h265", "dts", "ac3", "eac3", "truehd")):
+    if any(bad in codec for bad in (*_BAD_VIDEO_CODECS, *_BAD_AUDIO_CODECS)):
         return False
+    audio_codec = str(video.get("audio_codec") or "").lower()
+    if any(bad in audio_codec for bad in _BAD_AUDIO_CODECS):
+        return False
+    for tr in video.get("audio_tracks") or []:
+        if isinstance(tr, dict):
+            tc = str(tr.get("codec") or "").lower()
+            if any(bad in tc for bad in _BAD_AUDIO_CODECS):
+                return False
     return True
+
+
+def recommended_hls_quality(video: Dict[str, Any]) -> str:
+    """Choose best automatic HLS profile: transcode incompatible video codecs, copy compatible H.264/AAC."""
+    codec = str(video.get("codec") or "").lower()
+    if any(bad in codec for bad in _BAD_VIDEO_CODECS):
+        height = int(video.get("height") or 0)
+        return "720p" if (0 < height <= 720) else "1080p"
+    return "source"
 
 
 def build_hls_ffmpeg_command(

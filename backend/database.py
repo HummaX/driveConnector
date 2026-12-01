@@ -48,6 +48,18 @@ class VideoModel(BaseModel):
     preview_url: Optional[str] = None
     vtt_url: Optional[str] = None
     subtitles_url: Optional[str] = None
+    codec: Optional[str] = None
+    audio_codec: Optional[str] = None
+    media_type: Optional[str] = None  # "movie" or "series"
+    series_name: Optional[str] = None
+    season_number: Optional[int] = None
+    episode_number: Optional[int] = None
+    release_year: Optional[int] = None
+    imdb_id: Optional[str] = None
+    tmdb_id: Optional[str] = None
+    imdb_rating: Optional[str] = None
+    genres: List[str] = Field(default_factory=list)
+    overview: Optional[str] = None
     renditions: Dict[str, Any] = Field(default_factory=dict)
     audio_tracks: List[Dict[str, Any]] = Field(default_factory=list)
     subtitle_tracks: List[Dict[str, Any]] = Field(default_factory=list)

@@ -1,0 +1,758 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Activity,
+  ArrowLeft,
+  Cpu,
+  Database,
+  Download,
+  Film,
+  FolderSearch,
+  HardDrive,
+  MemoryStick,
+  MonitorSmartphone,
+  Moon,
+  RefreshCw,
+  Shield,
+  SlidersHorizontal,
+  Sun,
+  Trash2,
+  Upload,
+} from 'lucide-react';
+import { api } from '../api/client';
+import { Theme } from '../hooks/useTheme';
+import {
+  ClientSessionInfo,
+  HealthInfo,
+  StorageBreakdown,
+  TransferItem,
+  VideoItem,
+  VpnStatus,
+  WireguardStatus,
+} from '../types';
+import { formatBytes, formatDisplayTitle, formatEta } from '../utils/format';
+
+interface AdminConsoleProps {
+  theme: Theme;
+  onToggleTheme: (e: React.MouseEvent<HTMLElement>) => void;
+  onBackToCinema: () => void;
+  onNotify: (msg: string, type?: 'info' | 'success' | 'error') => void;
+  onRequestConfirm: (opts: { title: string; message: string; confirmLabel?: string }) => Promise<boolean>;
+}
+
+function formatUptime(totalSeconds?: number): string {
+  const sec = Math.max(0, Math.floor(Number(totalSeconds || 0)));
+  const d = Math.floor(sec / 86400);
+  const h = Math.floor((sec % 86400) / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = sec % 60;
+  if (d > 0) return `${d}d ${h}h ${m}m`;
+  if (h > 0) return `${h}h ${m}m ${s}s`;
+  return `${m}m ${s}s`;
+}
+
+function formatShortTimestamp(iso?: string): string {
+  if (!iso) return '--';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return String(iso).slice(0, 16);
+  return d.toLocaleString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+export const AdminConsole: React.FC<AdminConsoleProps> = ({
+  theme,
+  onToggleTheme,
+  onBackToCinema,
+  onNotify,
+  onRequestConfirm,
+}) => {
+  const [health, setHealth] = useState<HealthInfo | null>(null);
+  const [storage, setStorage] = useState<StorageBreakdown | null>(null);
+  const [vpn, setVpn] = useState<VpnStatus | null>(null);
+  const [wireguard, setWireguard] = useState<WireguardStatus | null>(null);
+  const [transfers, setTransfers] = useState<TransferItem[]>([]);
+  const [media, setMedia] = useState<VideoItem[]>([]);
+  const [sessions, setSessions] = useState<ClientSessionInfo[]>([]);
+
+  const [mediaSearch, setMediaSearch] = useState('');
+  const [ownerFilter, setOwnerFilter] = useState('');
+  const [uploadingWg, setUploadingWg] = useState(false);
+  const wgInputRef = useRef<HTMLInputElement>(null);
+
+  const loadHealth = useCallback(async () => {
+    try {
+      setHealth(await api.getHealth());
+    } catch {
+      setHealth(null);
+    }
+  }, []);
+
+  const loadStorage = useCallback(async () => {
+    try {
+      setStorage(await api.getStorageBreakdown());
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const loadVpn = useCallback(async (force = false) => {
+    try {
+      setVpn(await api.getVpnStatus(force));
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const loadWireguard = useCallback(async () => {
+    try {
+      setWireguard(await api.getWireguardStatus());
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const loadTransfers = useCallback(async () => {
+    try {
+      setTransfers(await api.getActiveTransfers());
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const loadMedia = useCallback(async () => {
+    try {
+      const res = await api.listMedia({ page: 1, limit: 100 });
+      setMedia(res.items || []);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const loadSessions = useCallback(async () => {
+    try {
+      setSessions(await api.getClientSessions());
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const refreshAll = useCallback(async () => {
+    await Promise.all([
+      loadHealth(),
+      loadStorage(),
+      loadVpn(true),
+      loadWireguard(),
+      loadTransfers(),
+      loadMedia(),
+      loadSessions(),
+    ]);
+  }, [loadHealth, loadStorage, loadVpn, loadWireguard, loadTransfers, loadMedia, loadSessions]);
+
+  useEffect(() => {
+    loadHealth();
+    loadStorage();
+    loadVpn(false);
+    loadWireguard();
+    loadTransfers();
+    loadMedia();
+    loadSessions();
+
+    const hTimer = window.setInterval(loadHealth, 5000);
+    const vTimer = window.setInterval(() => loadVpn(false), 10000);
+    const tTimer = window.setInterval(loadTransfers, 2500);
+    return () => {
+      window.clearInterval(hTimer);
+      window.clearInterval(vTimer);
+      window.clearInterval(tTimer);
+    };
+  }, [loadHealth, loadStorage, loadVpn, loadWireguard, loadTransfers, loadMedia, loadSessions]);
+
+  const distinctOwners = useMemo(() => {
+    return Array.from(new Set(media.map((m) => (m.owner_username || 'system').trim()).filter(Boolean))).sort((a, b) =>
+      a.localeCompare(b)
+    );
+  }, [media]);
+
+  const filteredMedia = useMemo(() => {
+    const q = mediaSearch.trim().toLowerCase();
+    const ownerQ = ownerFilter.trim().toLowerCase();
+    return media.filter((item) => {
+      const owner = (item.owner_username || 'system').trim();
+      if (ownerQ && owner.toLowerCase() !== ownerQ) return false;
+      if (!q) return true;
+      return (
+        String(item.title || '').toLowerCase().includes(q) ||
+        owner.toLowerCase().includes(q) ||
+        String(item.source || '').toLowerCase().includes(q)
+      );
+    });
+  }, [media, mediaSearch, ownerFilter]);
+
+  const activeTransferCount = useMemo(
+    () => transfers.filter((t) => ['DOWNLOADING', 'PROCESSING', 'PAUSED', 'UPLOADING'].includes(t.status)).length,
+    [transfers]
+  );
+
+  const storageTotal = Number(storage?.total_bytes || 0) || 1;
+  const videosPct = Math.min(100, (Number(storage?.videos_bytes || 0) / storageTotal) * 100);
+  const metaPct = Math.min(100, (Number(storage?.metadata_bytes || 0) / storageTotal) * 100);
+  const dbPct = Math.min(100, (Number(storage?.db_bytes || 0) / storageTotal) * 100);
+
+  const cpuPct = Number(health?.system?.cpu_percent || 0);
+  const ramPct = Number(health?.system?.ram_percent || 0);
+  const diskTotal = Number(health?.storage?.total_bytes || 0);
+  const diskFree = Number(health?.storage?.free_bytes || 0);
+  const diskUsedPct = diskTotal > 0 ? ((diskTotal - diskFree) / diskTotal) * 100 : 0;
+
+  return (
+    <div className="min-h-screen flex flex-col">
+      {/* Sticky Unified Header */}
+      <header className="sticky top-0 z-40 border-b border-white/10 bg-[#09090b]/90 backdrop-blur-xl">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-2.5 sm:py-3 flex flex-nowrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <a
+              href="/"
+              onClick={(e) => {
+                e.preventDefault();
+                onBackToCinema();
+              }}
+              className="group flex items-center gap-2.5 focus:outline-none min-w-0"
+            >
+              <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-white/5 border border-white/15 flex items-center justify-center shadow-lg shrink-0">
+                <SlidersHorizontal className="w-4 h-4 text-white" />
+              </div>
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-sm sm:text-base font-bold tracking-tight text-white truncate">
+                    Cloud Cinema
+                  </span>
+                  <span className="text-[10px] font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded-md bg-white/10 text-accent border border-white/15 font-mono shrink-0">
+                    Admin
+                  </span>
+                </div>
+                <p className="text-[11px] text-neutral-400 hidden sm:block">Server Telemetry, Users &amp; Operations</p>
+              </div>
+            </a>
+          </div>
+
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <a
+              href="/"
+              onClick={(e) => {
+                e.preventDefault();
+                onBackToCinema();
+              }}
+              aria-label="Back to Cinema"
+              className="inline-flex items-center gap-1.5 min-h-[38px] px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-semibold bg-white/5 hover:bg-white/10 text-neutral-200 border border-white/10 transition"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Cinema</span>
+            </a>
+            <button
+              type="button"
+              onClick={() => {
+                refreshAll();
+                onNotify('Server telemetry refreshed', 'info');
+              }}
+              aria-label="Refresh telemetry"
+              className="inline-flex items-center gap-1.5 min-h-[38px] px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-medium bg-white/5 hover:bg-white/10 text-neutral-200 border border-white/10 transition"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Refresh</span>
+            </button>
+            <button
+              type="button"
+              onClick={onToggleTheme}
+              aria-label="Toggle dark or light mode"
+              className="inline-flex items-center gap-1.5 min-h-[38px] bg-white/5 hover:bg-white/10 border border-white/10 rounded-xl px-2.5 sm:px-3 py-1.5 text-xs text-neutral-200 transition"
+            >
+              {theme === 'dark' ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+              <span>{theme === 'dark' ? 'Light' : 'Dark'}</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 lg:px-8 py-5 sm:py-6 space-y-5 sm:space-y-6">
+        {/* Top KPI Cards */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-4">
+          <section className="dc-surface rounded-2xl bg-white/[0.03] border border-white/10 p-4 space-y-2.5">
+            <div className="flex items-center justify-between text-[11px] font-mono text-neutral-400">
+              <span>SERVICE &amp; DATABASE</span>
+              <span className="px-1.5 py-0.5 rounded bg-white/5 border border-white/10 text-neutral-200">
+                DB: {(health?.db_backend || 'ready').toUpperCase()}
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <span
+                className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+                  health ? 'bg-accent-fill animate-pulse' : 'border border-neutral-400'
+                }`}
+              />
+              <span className="text-xl font-bold text-white">{health ? 'Online' : 'Offline'}</span>
+            </div>
+            <div className="flex items-center justify-between text-[11px] font-mono text-neutral-400 pt-1 border-t border-white/10">
+              <span>Uptime: {formatUptime(health?.uptime_seconds)}</span>
+              <span>{Number(health?.media_count || 0)} media</span>
+            </div>
+            <p className="text-[10px] font-mono text-neutral-500 truncate">
+              v{health?.build?.version || health?.version || '2.1.0'}
+              {health?.build?.git_commit ? ` · ${health.build.git_commit}` : ''}
+            </p>
+          </section>
+
+          <section className="dc-surface rounded-2xl bg-white/[0.03] border border-white/10 p-4 space-y-2.5">
+            <div className="flex items-center justify-between text-[11px] font-mono text-neutral-400">
+              <span>CPU LOAD</span>
+              <Cpu className="w-4 h-4 text-neutral-400" />
+            </div>
+            <p className="text-2xl font-bold font-mono text-white">{cpuPct.toFixed(1)}%</p>
+            <div className="h-1.5 rounded-full bg-white/10 overflow-hidden">
+              <div className="h-full bg-accent-fill transition-all duration-300" style={{ width: `${Math.min(100, cpuPct)}%` }} />
+            </div>
+            <p className="text-[11px] font-mono text-neutral-400 truncate">
+              Worker threads: {health?.system?.budget?.cpu_threads ?? health?.system?.budget?.processing_cpu_threads ?? '--'}
+            </p>
+          </section>
+
+          <section className="dc-surface rounded-2xl bg-white/[0.03] border border-white/10 p-4 space-y-2.5">
+            <div className="flex items-center justify-between text-[11px] font-mono text-neutral-400">
+              <span>MEMORY (RAM)</span>
+              <MemoryStick className="w-4 h-4 text-neutral-400" />
+            </div>
+            <p className="text-2xl font-bold font-mono text-white">
+              {health?.system?.ram_used_gb || 0} / {health?.system?.ram_total_gb || 0} GB
+            </p>
+            <div className="h-1.5 rounded-full bg-white/10 overflow-hidden">
+              <div className="h-full bg-accent-fill transition-all duration-300" style={{ width: `${Math.min(100, ramPct)}%` }} />
+            </div>
+            <p className="text-[11px] font-mono text-neutral-400 truncate">
+              Cap: {health?.system?.budget?.ram_limit_gb ?? health?.system?.budget?.processing_ram_limit_gb ?? '--'} GB
+            </p>
+          </section>
+
+          <section className="dc-surface rounded-2xl bg-white/[0.03] border border-white/10 p-4 space-y-2.5">
+            <div className="flex items-center justify-between text-[11px] font-mono text-neutral-400">
+              <span>STORAGE DISK</span>
+              <HardDrive className="w-4 h-4 text-neutral-400" />
+            </div>
+            <p className="text-2xl font-bold font-mono text-white">{formatBytes(diskFree)} free</p>
+            <div className="h-1.5 rounded-full bg-white/10 overflow-hidden">
+              <div
+                className="h-full bg-accent-fill transition-all duration-300"
+                style={{ width: `${Math.min(100, Math.max(0, diskUsedPct))}%` }}
+              />
+            </div>
+            <p className="text-[11px] font-mono text-neutral-400 truncate">{health?.storage_path || '--'}</p>
+          </section>
+        </div>
+
+        {/* VPN & Storage Grid */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+          <section className="dc-surface rounded-2xl bg-white/[0.03] border border-white/10 p-4 sm:p-5 space-y-4">
+            <div className="flex items-center justify-between gap-2 pb-3 border-b border-white/10">
+              <div className="flex items-center gap-2 min-w-0">
+                <Shield className="w-4 h-4 text-accent shrink-0" />
+                <h2 className="text-sm font-bold text-white truncate">WireGuard VPN &amp; Engine</h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => loadVpn(true)}
+                className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/15 text-[11px] font-mono text-white border border-white/10 transition"
+              >
+                Refresh
+              </button>
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-white/[0.03] border border-white/10 space-y-3">
+              <div className="flex items-center gap-2 min-w-0">
+                <span
+                  className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+                    vpn?.connected ? 'bg-accent-fill' : 'border border-neutral-400'
+                  }`}
+                />
+                <p className="text-xs font-semibold text-white truncate">
+                  {vpn?.connected ? `VPN Connected (${formatUptime(vpn.connected_seconds)})` : 'VPN: Disconnected'}
+                </p>
+              </div>
+              <div className="grid grid-cols-2 gap-3 pt-2.5 border-t border-white/10 text-xs">
+                <div>
+                  <p className="text-[10px] font-mono uppercase text-neutral-500">Provider</p>
+                  <p className="font-mono text-white truncate">{vpn?.vpn_name || '--'}</p>
+                </div>
+                <div>
+                  <p className="text-[10px] font-mono uppercase text-neutral-500">Location</p>
+                  <p className="font-mono text-white truncate">
+                    {[vpn?.city, vpn?.country].filter(Boolean).join(', ') || '--'}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[10px] font-mono uppercase text-neutral-500">Public IP</p>
+                  <p className="font-mono text-neutral-200 truncate">{vpn?.ip || '--'}</p>
+                </div>
+                <div>
+                  <p className="text-[10px] font-mono uppercase text-neutral-500">Engine</p>
+                  <p className="font-mono text-neutral-200 truncate">
+                    {vpn?.engines?.qbittorrent ? 'Ready' : 'Offline'}
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-xl bg-white/[0.03] border border-white/10">
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-medium text-neutral-200">WireGuard Config (wg0.conf)</p>
+                <p className="text-[11px] font-mono text-neutral-400 truncate">
+                  {wireguard?.configured
+                    ? `Configured (${wireguard.endpoint_ip || wireguard.server_endpoint || 'active'})`
+                    : wireguard?.message || 'Not uploaded'}
+                </p>
+              </div>
+              <input
+                ref={wgInputRef}
+                type="file"
+                accept=".conf,.wireguard,.txt"
+                className="hidden"
+                onChange={async (e) => {
+                  const file = e.target.files?.[0];
+                  if (!file) return;
+                  setUploadingWg(true);
+                  try {
+                    const res = await api.uploadWireguardConfig(file);
+                    onNotify(res.message || 'WireGuard config uploaded', 'success');
+                    await Promise.all([loadWireguard(), loadVpn(true)]);
+                  } catch (err: unknown) {
+                    onNotify(err instanceof Error ? err.message : 'WireGuard upload failed', 'error');
+                  } finally {
+                    setUploadingWg(false);
+                    e.target.value = '';
+                  }
+                }}
+              />
+              <button
+                type="button"
+                disabled={uploadingWg}
+                onClick={() => wgInputRef.current?.click()}
+                className="btn-accent inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold transition disabled:opacity-60"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>{uploadingWg ? 'Uploading...' : 'Upload .conf'}</span>
+              </button>
+            </div>
+          </section>
+
+          <section className="dc-surface rounded-2xl bg-white/[0.03] border border-white/10 p-4 sm:p-5 space-y-4 flex flex-col justify-between">
+            <div className="space-y-4">
+              <div className="flex items-center justify-between gap-2 pb-3 border-b border-white/10">
+                <div className="flex items-center gap-2">
+                  <Database className="w-4 h-4 text-accent" />
+                  <h2 className="text-sm font-bold text-white">Storage Analytics &amp; Cache</h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={loadStorage}
+                  className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/15 text-[11px] font-mono text-white border border-white/10 transition"
+                >
+                  Refresh
+                </button>
+              </div>
+
+              <div className="h-3 rounded-full bg-white/10 overflow-hidden flex">
+                <div className="h-full bg-accent-fill transition-all duration-300" style={{ width: `${videosPct}%` }} />
+                <div className="h-full bg-neutral-400 transition-all duration-300" style={{ width: `${metaPct}%` }} />
+                <div className="h-full bg-neutral-600 transition-all duration-300" style={{ width: `${dbPct}%` }} />
+              </div>
+
+              <div className="space-y-1.5 text-xs font-mono text-neutral-300">
+                <div className="flex justify-between">
+                  <span>Videos ({Number(storage?.video_count || 0)} files)</span>
+                  <span>{formatBytes(storage?.videos_bytes)}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span>Posters, Audio &amp; Sprites</span>
+                  <span>{formatBytes(storage?.metadata_bytes)}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span>Database &amp; Index</span>
+                  <span>{formatBytes(storage?.db_bytes)}</span>
+                </div>
+              </div>
+            </div>
+
+            <div className="pt-3 border-t border-white/10 flex flex-wrap items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    const res = await api.scanLocal();
+                    onNotify(`Scan complete (${res.added_count || 0} new)`, 'success');
+                    refreshAll();
+                  } catch (err: unknown) {
+                    onNotify(err instanceof Error ? err.message : 'Local scan failed', 'error');
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium bg-white/10 hover:bg-white/15 text-white border border-white/15 transition"
+              >
+                <FolderSearch className="w-3.5 h-3.5" />
+                <span>Scan Local Storage</span>
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const ok = await onRequestConfirm({
+                    title: 'Clear Cloud Cache',
+                    message: 'Clear locally cached Google Drive files? Catalog records and progress remain intact.',
+                    confirmLabel: 'Clear Cache',
+                  });
+                  if (!ok) return;
+                  try {
+                    const res = await api.clearCloudCache();
+                    onNotify(`Cleared ${res.cleared_count} cached files (${formatBytes(res.freed_bytes)} freed)`, 'success');
+                    loadStorage();
+                    loadMedia();
+                  } catch (err: unknown) {
+                    onNotify(err instanceof Error ? err.message : 'Clear cache failed', 'error');
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-white/10 hover:bg-white/20 text-white border border-white/15 transition"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Clear Cloud Cache</span>
+              </button>
+            </div>
+          </section>
+        </div>
+
+        {/* Active Transfers Across All Users */}
+        <section className="dc-surface rounded-2xl bg-white/[0.03] border border-white/10 p-4 sm:p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-white/10">
+            <div className="flex items-center gap-2">
+              <Activity className="w-4 h-4 text-accent" />
+              <h2 className="text-sm font-bold text-white">Active Transfers (All Users)</h2>
+              <span className="px-2 py-0.5 rounded-full bg-white/10 border border-white/15 text-[10px] font-mono text-white">
+                {activeTransferCount}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={async () => {
+                await api.clearFinishedTransfers().catch(() => {});
+                loadTransfers();
+              }}
+              className="px-3 py-1 rounded-lg bg-white/10 hover:bg-white/15 text-[11px] font-mono text-neutral-200 border border-white/10 transition"
+            >
+              Clear Finished
+            </button>
+          </div>
+
+          {transfers.length === 0 ? (
+            <p className="text-xs text-neutral-400 font-mono">No active or recent server transfers.</p>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+              {transfers.map((t) => {
+                const id = t.video_id || t.id || '';
+                const pct = Math.min(100, Math.max(0, Number(t.percentage || 0)));
+                const speedMb =
+                  Number(t.speed_mbs || 0) > 0
+                    ? `${Number(t.speed_mbs).toFixed(2)} MB/s`
+                    : `${pct.toFixed(0)}%`;
+                return (
+                  <div key={id} className="p-3.5 rounded-xl bg-white/[0.04] border border-white/10 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-white truncate">{formatDisplayTitle(t.title || id)}</span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {t.owner_username && (
+                          <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white/5 border border-white/15 text-neutral-200">
+                            @{t.owner_username}
+                          </span>
+                        )}
+                        <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white/10 border border-white/15 text-white">
+                          {t.status}
+                        </span>
+                      </div>
+                    </div>
+                    <p className="text-[11px] text-neutral-300 truncate">{t.stage || t.status}</p>
+                    <div className="h-1.5 rounded-full bg-white/10 overflow-hidden">
+                      <div className="h-full bg-accent-fill transition-all" style={{ width: `${pct}%` }} />
+                    </div>
+                    <div className="flex items-center justify-between text-[10px] font-mono text-neutral-400">
+                      <span>
+                        {t.total_bytes ? `${formatBytes(t.downloaded_bytes)} / ${formatBytes(t.total_bytes)}` : ''}
+                      </span>
+                      <span className="text-white">
+                        {[speedMb, formatEta(t.eta_seconds)].filter(Boolean).join(' · ')}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+
+        {/* All User Media Library */}
+        <section className="dc-surface rounded-2xl bg-white/[0.03] border border-white/10 p-4 sm:p-5 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-white/10">
+            <div className="flex items-center gap-2 min-w-0">
+              <Film className="w-4 h-4 text-accent shrink-0" />
+              <h2 className="text-sm font-bold text-white truncate">All Media Library (All Users)</h2>
+              <span className="px-2 py-0.5 rounded-full bg-white/10 border border-white/15 text-[10px] font-mono text-white shrink-0">
+                {filteredMedia.length}
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="text"
+                value={mediaSearch}
+                onChange={(e) => setMediaSearch(e.target.value)}
+                placeholder="Filter movies or users..."
+                className="flex-1 sm:w-52 px-3 py-1.5 rounded-lg bg-white/5 border border-white/10 text-xs text-white placeholder-neutral-500 focus:outline-none focus:border-white/40"
+              />
+              <select
+                aria-label="Filter library by user"
+                value={ownerFilter}
+                onChange={(e) => setOwnerFilter(e.target.value)}
+                className="py-1.5 px-2.5 leading-normal rounded-lg bg-white/5 border border-white/10 text-xs text-neutral-200 focus:outline-none"
+              >
+                <option value="">All Users ({media.length})</option>
+                {distinctOwners.map((owner) => (
+                  <option key={owner} value={owner}>
+                    @{owner}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={loadMedia}
+                className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-[11px] font-mono text-white border border-white/10 transition"
+              >
+                Refresh
+              </button>
+            </div>
+          </div>
+
+          {filteredMedia.length === 0 ? (
+            <p className="text-xs text-neutral-400 font-mono">No matching user media found.</p>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+              {filteredMedia.map((m) => {
+                const owner = (m.owner_username || 'system').trim();
+                const statusLabel =
+                  m.status === 'REMOTE_ONLY'
+                    ? 'CLOUD'
+                    : m.status === 'LOCAL_READY' || m.status === 'READY'
+                    ? 'LOCAL'
+                    : m.status || 'MEDIA';
+                return (
+                  <div
+                    key={m.video_id}
+                    className="p-3.5 rounded-xl bg-white/[0.04] border border-white/10 flex items-start justify-between gap-2 min-w-0"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="font-semibold text-white truncate" title={m.title}>
+                        {formatDisplayTitle(m.title)}
+                      </p>
+                      <div className="flex flex-wrap items-center gap-1.5 mt-1 text-[10px] font-mono text-neutral-300">
+                        <span className="px-1.5 py-0.5 rounded bg-white/10 border border-white/20 text-white">
+                          @{owner}
+                        </span>
+                        <span className="px-1.5 py-0.5 rounded bg-white/5 border border-white/15">{statusLabel}</span>
+                        <span>{formatBytes(m.file_size_bytes)}</span>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <a
+                        href={api.getDeviceDownloadUrl(m.video_id)}
+                        download
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] font-mono bg-white/10 hover:bg-white/20 text-white border border-white/15 transition"
+                      >
+                        <Download className="w-3 h-3" />
+                        <span>Download</span>
+                      </a>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const ok = await onRequestConfirm({
+                            title: 'Delete Media',
+                            message: `Remove "${formatDisplayTitle(m.title)}" from the server library?`,
+                            confirmLabel: 'Delete',
+                          });
+                          if (!ok) return;
+                          try {
+                            await api.deleteMedia(m.video_id);
+                            onNotify('Media deleted', 'success');
+                            loadMedia();
+                            loadHealth();
+                          } catch (err: unknown) {
+                            onNotify(err instanceof Error ? err.message : 'Delete failed', 'error');
+                          }
+                        }}
+                        className="px-2.5 py-1 rounded-lg text-[10px] font-mono bg-white/5 hover:bg-white/15 text-neutral-300 hover:text-white border border-white/15 transition"
+                      >
+                        Delete
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+
+        {/* Browser Sessions */}
+        <section className="dc-surface rounded-2xl bg-white/[0.03] border border-white/10 p-4 sm:p-5 space-y-4">
+          <div className="flex items-center justify-between gap-2 pb-3 border-b border-white/10">
+            <div className="flex items-center gap-2">
+              <MonitorSmartphone className="w-4 h-4 text-accent" />
+              <h2 className="text-sm font-bold text-white">Browser Profiles &amp; IP Login History</h2>
+            </div>
+            <button
+              type="button"
+              onClick={loadSessions}
+              className="px-3 py-1 rounded-lg bg-white/10 hover:bg-white/15 text-[11px] font-mono text-white border border-white/10 transition"
+            >
+              Refresh
+            </button>
+          </div>
+
+          {sessions.length === 0 ? (
+            <p className="text-xs text-neutral-400 font-mono">No browser sessions recorded yet.</p>
+          ) : (
+            <div className="space-y-3 text-xs text-neutral-200">
+              {sessions.map((s) => (
+                <div
+                  key={s.client_id}
+                  className="p-3.5 rounded-xl bg-white/[0.04] border border-white/10 space-y-2"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-bold text-white">
+                      {s.browser_name} · {s.os_name}
+                    </span>
+                    <span className="font-mono text-[11px] text-neutral-300">
+                      Visits: {Number(s.visit_count || 1)} · CW: {Number(s.continue_watching_count || 0)}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 font-mono text-[11px] text-neutral-300">
+                    <div>
+                      Current IP: <span className="text-white">{s.current_ip || '--'}</span>
+                    </div>
+                    <div>
+                      Last Seen: <span className="text-white">{formatShortTimestamp(s.last_seen)}</span>
+                    </div>
+                    <div>
+                      Screen: <span className="text-neutral-200">{s.screen || '--'}</span>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      </main>
+    </div>
+  );
+};

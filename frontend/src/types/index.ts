@@ -35,6 +35,18 @@ export interface VideoItem {
   audio_tracks?: AudioTrack[];
   subtitle_tracks?: SubtitleTrack[];
   direct_play_compatible?: boolean;
+  codec?: string | null;
+  audio_codec?: string | null;
+  media_type?: 'movie' | 'series' | string | null;
+  series_name?: string | null;
+  season_number?: number | null;
+  episode_number?: number | null;
+  release_year?: number | null;
+  imdb_id?: string | null;
+  tmdb_id?: string | null;
+  imdb_rating?: string | null;
+  genres?: string[];
+  overview?: string | null;
   created_at?: string;
   updated_at?: string;
 }
@@ -43,12 +55,97 @@ export interface SignedMediaUrls {
   video_id: string;
   expires_in: number;
   direct_play_compatible: boolean;
+  recommended_hls_quality?: string;
   stream_url: string;
   download_url?: string;
   poster_url: string | null;
   vtt_url: string;
   audio_urls: Record<string, string>;
   subtitle_urls: Record<string, string>;
+}
+
+export interface ExternalSubtitleResult {
+  id: string;
+  label: string;
+  language: string;
+  url: string;
+  provider: string;
+}
+
+export interface HealthInfo {
+  status: string;
+  version?: string;
+  uptime_seconds?: number;
+  database?: string;
+  db_backend?: string;
+  media_count?: number;
+  queue?: { backend?: string; redis_connected?: boolean };
+  storage_path?: string;
+  storage?: { total_bytes?: number; used_bytes?: number; free_bytes?: number; percent_free?: number };
+  build?: { version?: string; git_commit?: string; last_updated?: string };
+  system?: {
+    cpu_percent?: number;
+    ram_percent?: number;
+    ram_used_gb?: number;
+    ram_total_gb?: number;
+    budget?: {
+      cpu_threads?: number;
+      processing_cpu_threads?: number;
+      processing_ratio?: number;
+      ram_limit_gb?: number;
+      processing_ram_limit_gb?: number;
+      ui_ram_limit_gb?: number;
+    };
+  };
+}
+
+export interface StorageBreakdown {
+  total_bytes?: number;
+  videos_bytes?: number;
+  metadata_bytes?: number;
+  db_bytes?: number;
+  video_count?: number;
+  cached_cloud_count?: number;
+  local_only_count?: number;
+}
+
+export interface VpnStatus {
+  connected?: boolean;
+  tunnel_verified?: boolean;
+  engines?: { qbittorrent?: boolean };
+  status?: string;
+  ip?: string | null;
+  vpn_name?: string | null;
+  country?: string | null;
+  country_code?: string | null;
+  city?: string | null;
+  connected_seconds?: number;
+  error?: string | null;
+}
+
+export interface WireguardStatus {
+  configured?: boolean;
+  server_endpoint?: string | null;
+  endpoint_ip?: string | null;
+  country?: string | null;
+  city?: string | null;
+  isp?: string | null;
+  message?: string | null;
+}
+
+export interface ClientSessionInfo {
+  client_id: string;
+  browser_name?: string;
+  os_name?: string;
+  current_ip?: string;
+  last_seen?: string;
+  visit_count?: number;
+  continue_watching_count?: number;
+  language?: string;
+  timezone?: string;
+  screen?: string;
+  ip_history?: Array<{ ip: string; seen_count?: number; last_seen?: string }>;
+  ip_change_log?: Array<{ changed_at: string; event: string; ip?: string; previous_ip?: string }>;
 }
 
 export interface TransferItem {
