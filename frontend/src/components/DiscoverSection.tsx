@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { Compass, Film, ShieldAlert, Tv, X } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Compass, Download, Film, ShieldAlert, Sparkles, X } from 'lucide-react';
 import { api } from '../api/client';
 import { CatalogEpisode, CatalogItem, CatalogStream, UserSession } from '../types';
 
@@ -10,6 +10,13 @@ interface DiscoverSectionProps {
   onStreamQueued: (title: string) => void;
   onNotify: (msg: string, type?: 'info' | 'success' | 'error') => void;
   user: UserSession | null;
+}
+
+type SourceFilter = 'all' | 'healthy' | '4k' | '1080p';
+
+function matchesQualityTag(s: CatalogStream, tag: '4k' | '1080p'): boolean {
+  const hay = `${s.quality || ''} ${s.clean_name || ''} ${s.release_title || ''} ${s.title || ''}`;
+  return tag === '4k' ? /(?:4k|2160p)/i.test(hay) : /1080p/i.test(hay);
 }
 
 export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
@@ -35,6 +42,7 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
   const [streams, setStreams] = useState<CatalogStream[]>([]);
   const [loadingStreams, setLoadingStreams] = useState(false);
   const [serviceOffline, setServiceOffline] = useState(false);
+  const [sourceFilter, setSourceFilter] = useState<SourceFilter>('all');
 
   const loadCatalog = useCallback(async () => {
     setLoading(true);
@@ -59,23 +67,27 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
     loadCatalog();
   }, [loadCatalog]);
 
-  const fetchStreams = useCallback(async (type: 'movie' | 'series', streamId: string) => {
-    setLoadingStreams(true);
-    setServiceOffline(false);
-    setStreams([]);
-    try {
-      const res = await api.getCatalogStreams({ type, id: streamId });
-      if (res.vpn_required) {
-        setServiceOffline(true);
-      } else {
-        setStreams((res.streams || []).slice(0, 30));
+  const fetchStreams = useCallback(
+    async (type: 'movie' | 'series', streamId: string) => {
+      setLoadingStreams(true);
+      setServiceOffline(false);
+      setStreams([]);
+      setSourceFilter('all');
+      try {
+        const res = await api.getCatalogStreams({ type, id: streamId });
+        if (res.vpn_required) {
+          setServiceOffline(true);
+        } else {
+          setStreams((res.streams || []).slice(0, 30));
+        }
+      } catch (err: unknown) {
+        onNotify(err instanceof Error ? err.message : 'Could not fetch sources', 'error');
+      } finally {
+        setLoadingStreams(false);
       }
-    } catch (err: unknown) {
-      onNotify(err instanceof Error ? err.message : 'Could not fetch sources', 'error');
-    } finally {
-      setLoadingStreams(false);
-    }
-  }, [onNotify]);
+    },
+    [onNotify]
+  );
 
   const openTitleModal = useCallback(
     async (item: CatalogItem) => {
@@ -83,6 +95,7 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
       setEpisodes([]);
       setStreams([]);
       setServiceOffline(false);
+      setSourceFilter('all');
       if (item.type === 'series') {
         setLoadingStreams(true);
         try {
@@ -124,14 +137,32 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
     }
   }, [externalSelectedTitle, openTitleModal, onClearExternalTitle]);
 
-  const seasons = React.useMemo(
+  const seasons = useMemo(
     () => [...new Set(episodes.map((e) => e.season))].sort((a, b) => a - b),
     [episodes]
   );
-  const seasonEpisodes = React.useMemo(
+  const seasonEpisodes = useMemo(
     () => episodes.filter((e) => e.season === selectedSeason),
     [episodes, selectedSeason]
   );
+
+  const bestStream = useMemo(() => {
+    const healthy = streams.filter((s) => Number(s.seeds ?? 0) > 0);
+    if (healthy.length === 0) return null;
+    const score = (s: CatalogStream) => {
+      const seeds = Math.max(0, Number(s.seeds ?? 0));
+      const resBonus = matchesQualityTag(s, '1080p') ? 35 : matchesQualityTag(s, '4k') ? 25 : 0;
+      return seeds + resBonus;
+    };
+    return [...healthy].sort((a, b) => score(b) - score(a))[0] || null;
+  }, [streams]);
+
+  const filteredStreams = useMemo(() => {
+    if (sourceFilter === 'healthy') return streams.filter((s) => Number(s.seeds ?? 0) > 0);
+    if (sourceFilter === '4k') return streams.filter((s) => matchesQualityTag(s, '4k'));
+    if (sourceFilter === '1080p') return streams.filter((s) => matchesQualityTag(s, '1080p'));
+    return streams;
+  }, [streams, sourceFilter]);
 
   const handleQueueStream = async (s: CatalogStream) => {
     if (!s.infohash) return;
@@ -155,14 +186,11 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
   };
 
   return (
-    <section id="explore-section" className="space-y-4 pt-4 border-t border-white/10">
+    <section id="explore-section" className="space-y-4">
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
           <Compass className="w-5 h-5 text-accent shrink-0" />
-          <h2 className="text-base sm:text-lg font-bold text-white tracking-tight">Discover Movies &amp; Shows</h2>
-          <span className="px-2 py-0.5 rounded-md text-[10px] font-mono uppercase bg-white/5 text-accent border border-white/10 shrink-0">
-            Catalog
-          </span>
+          <h2 className="text-lg sm:text-xl font-bold text-white tracking-tight">Discover Movies &amp; Shows</h2>
         </div>
 
         <div className="flex flex-col sm:flex-row sm:items-center gap-2 w-full md:w-auto">
@@ -172,7 +200,7 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
               onClick={() => setMediaType('movie')}
               className={`px-3 py-1.5 sm:px-2.5 sm:py-1 rounded-lg text-xs transition ${
                 mediaType === 'movie'
-                  ? 'font-semibold bg-white/10 text-white'
+                  ? 'btn-accent font-semibold'
                   : 'font-medium text-neutral-400 hover:text-white'
               }`}
             >
@@ -183,7 +211,7 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
               onClick={() => setMediaType('series')}
               className={`px-3 py-1.5 sm:px-2.5 sm:py-1 rounded-lg text-xs transition ${
                 mediaType === 'series'
-                  ? 'font-semibold bg-white/10 text-white'
+                  ? 'btn-accent font-semibold'
                   : 'font-medium text-neutral-400 hover:text-white'
               }`}
             >
@@ -205,14 +233,17 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
               placeholder="Search movies & shows..."
               className="flex-1 min-w-0 sm:w-56 h-10 sm:h-8 px-3 rounded-xl bg-white/5 border border-white/10 text-sm sm:text-xs text-white placeholder-neutral-500 focus:outline-none focus:border-white/50"
             />
-            <button type="submit" className="h-10 sm:h-8 px-4 sm:px-3 rounded-xl text-xs font-semibold btn-accent transition shrink-0">
+            <button
+              type="submit"
+              className="h-10 sm:h-8 px-4 sm:px-3 rounded-xl text-xs font-semibold btn-accent transition shrink-0"
+            >
               Search
             </button>
           </form>
         </div>
       </div>
 
-      <p className="text-[11px] font-mono text-neutral-400">
+      <p className="text-xs text-neutral-400">
         {loading
           ? 'Loading catalog...'
           : statusError
@@ -223,51 +254,49 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
             : 'No catalog items returned.'
           : activeSearch
           ? `Showing ${items.length} ${mediaType} results for "${activeSearch}"`
-          : `Showing top ${items.length} ${mediaType === 'series' ? 'series' : 'movies'} — select a title to view available sources`}
+          : `Select any title for 1-click Smart Download or manual source picking`}
       </p>
 
       {loading && items.length === 0 ? (
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-2.5 sm:gap-4">
-          {Array.from({ length: 6 }).map((_, idx) => (
-            <div key={idx} className="rounded-2xl bg-white/[0.03] border border-white/10 overflow-hidden flex flex-col">
-              <div className="aspect-[2/3] w-full dc-skeleton" />
-              <div className="p-2.5 space-y-1.5">
-                <div className="h-3 w-4/5 rounded dc-skeleton" />
-                <div className="h-2.5 w-1/2 rounded dc-skeleton" />
-              </div>
+        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3.5 sm:gap-5">
+          {Array.from({ length: 12 }).map((_, idx) => (
+            <div key={idx} className="space-y-2">
+              <div className="aspect-[2/3] w-full rounded-2xl dc-skeleton" />
+              <div className="h-3.5 w-4/5 rounded dc-skeleton" />
+              <div className="h-2.5 w-1/2 rounded dc-skeleton" />
             </div>
           ))}
         </div>
       ) : (
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-2.5 sm:gap-4">
+        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3.5 sm:gap-5">
           {items.map((item, idx) => (
             <button
               key={item.id}
               type="button"
               onClick={() => openTitleModal(item)}
               style={{ animationDelay: `${Math.min(idx, 10) * 20}ms` }}
-              className="explore-card dc-card-enter group text-left rounded-2xl bg-white/[0.03] hover:bg-white/[0.07] border border-white/10 hover:border-white/40 overflow-hidden flex flex-col"
+              className="explore-card dc-card-enter group text-left flex flex-col select-none"
             >
-              <div className="relative aspect-[2/3] w-full bg-neutral-900 overflow-hidden">
+              <div className="relative aspect-[2/3] w-full rounded-2xl bg-neutral-900 overflow-hidden border border-white/10 group-hover:border-white/35 shadow-lg">
                 {item.poster ? (
                   <img
                     src={item.poster}
                     alt={item.name}
                     loading="lazy"
-                    className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
+                    className="w-full h-full object-cover group-hover:scale-105 transition duration-500"
                   />
                 ) : (
                   <div className="w-full h-full flex items-center justify-center text-neutral-600">
                     <Film className="w-8 h-8" />
                   </div>
                 )}
-                <span className="dc-poster-overlay-pill absolute top-2 left-2 px-1.5 py-0.5 rounded bg-black/75 text-[10px] font-mono uppercase text-neutral-200 border border-white/10">
+                <span className="dc-poster-overlay-pill absolute top-2.5 left-2.5 px-2 py-0.5 rounded-full bg-black/75 text-[10px] font-semibold uppercase text-neutral-200 border border-white/15">
                   {item.type}
                 </span>
               </div>
-              <div className="p-2.5 space-y-1 flex-1 flex flex-col justify-between">
-                <p className="text-xs font-semibold text-white line-clamp-2 leading-snug">{item.name}</p>
-                <p className="text-[10px] font-mono text-neutral-400 truncate">
+              <div className="pt-2 px-0.5 space-y-0.5 w-full min-w-0">
+                <p className="text-xs sm:text-sm font-semibold text-white truncate">{item.name}</p>
+                <p className="text-[11px] text-neutral-400 truncate">
                   {[item.release_info, item.imdb_rating ? `★ ${item.imdb_rating}` : ''].filter(Boolean).join(' · ') ||
                     item.id}
                 </p>
@@ -280,28 +309,51 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
       {/* Available Sources Modal */}
       {selectedTitle && (
         <div
-          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 dc-backdrop"
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 dc-backdrop"
           onClick={(e) => {
             if (e.target === e.currentTarget) setSelectedTitle(null);
           }}
         >
-          <div className="dc-modal-panel w-full max-w-xl rounded-2xl bg-[#111114] border border-white/15 shadow-2xl overflow-hidden max-h-[90vh] flex flex-col">
-            <div className="px-5 py-4 border-b border-white/10 flex items-center justify-between">
-              <div className="flex items-center gap-2 min-w-0">
-                <Tv className="w-4 h-4 text-accent shrink-0" />
-                <h2 className="text-sm font-semibold text-white truncate">{selectedTitle.name}</h2>
+          <div className="dc-modal-panel w-full sm:max-w-xl rounded-t-3xl sm:rounded-3xl bg-[#111114] border border-white/15 shadow-2xl overflow-hidden max-h-[90dvh] flex flex-col">
+            <div className="px-5 py-4 border-b border-white/10 flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3.5 min-w-0">
+                {selectedTitle.poster && (
+                  <img
+                    src={selectedTitle.poster}
+                    alt={selectedTitle.name}
+                    className="w-11 aspect-[2/3] rounded-lg object-cover border border-white/15 shrink-0"
+                  />
+                )}
+                <div className="min-w-0 space-y-0.5">
+                  <h2 className="text-sm sm:text-base font-bold text-white truncate">{selectedTitle.name}</h2>
+                  <p className="text-xs text-neutral-400 truncate">
+                    {[
+                      selectedTitle.type.toUpperCase(),
+                      selectedTitle.release_info,
+                      selectedTitle.imdb_rating ? `★ ${selectedTitle.imdb_rating}` : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </p>
+                </div>
               </div>
               <button
                 type="button"
                 onClick={() => setSelectedTitle(null)}
                 aria-label="Close sources modal"
-                className="p-1.5 rounded-lg hover:bg-white/10 text-neutral-400 hover:text-white"
+                className="p-1.5 rounded-full bg-white/5 hover:bg-white/10 text-neutral-400 hover:text-white shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="p-5 space-y-4 overflow-y-auto text-xs">
+            <div className="p-4 sm:p-5 space-y-4 overflow-y-auto text-xs">
+              {selectedTitle.description && (
+                <p className="text-xs text-neutral-300 leading-relaxed line-clamp-2">
+                  {selectedTitle.description}
+                </p>
+              )}
+
               {serviceOffline ? (
                 <div className="rounded-2xl border border-white/20 bg-white/5 p-5 text-center space-y-3">
                   <div className="w-11 h-11 mx-auto rounded-xl bg-white/10 border border-white/20 flex items-center justify-center text-white">
@@ -371,13 +423,80 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
                     </div>
                   )}
 
-                  <div className="space-y-2 max-h-80 overflow-y-auto">
+                  {/* 1-Click Smart Download Hero Card */}
+                  {!loadingStreams && bestStream && (
+                    <div className="p-3.5 rounded-2xl bg-white/[0.06] border border-white/20 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="min-w-0 space-y-1">
+                        <span className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-neutral-300">
+                          <Sparkles className="w-3 h-3" />
+                          <span>Recommended Best Match</span>
+                        </span>
+                        <p className="text-xs sm:text-sm font-bold text-white truncate">
+                          {bestStream.clean_name || bestStream.release_title || selectedTitle.name}
+                        </p>
+                        <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-mono">
+                          <span className="px-1.5 py-0.5 rounded font-semibold dc-torrent-seed">
+                            ▲ {Number(bestStream.seeds ?? 0)} Seeds
+                          </span>
+                          <span className="px-1.5 py-0.5 rounded font-semibold dc-torrent-leech">
+                            ▼ {Number(bestStream.leechers ?? 0)} Leechers
+                          </span>
+                          {[bestStream.quality, bestStream.video_codec, bestStream.size].filter(Boolean).length > 0 && (
+                            <span className="text-neutral-300">
+                              {[bestStream.quality, bestStream.video_codec, bestStream.size].filter(Boolean).join(' · ')}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleQueueStream(bestStream)}
+                        className="btn-accent inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-bold shrink-0 shadow-lg"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>Smart Download</span>
+                      </button>
+                    </div>
+                  )}
+
+                  {/* 1-Tap Source Filter Chips */}
+                  {!loadingStreams && streams.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {(
+                        [
+                          { id: 'all', label: `All (${streams.length})` },
+                          { id: 'healthy', label: 'Healthy Only' },
+                          { id: '4k', label: '4K' },
+                          { id: '1080p', label: '1080p' },
+                        ] as const
+                      ).map((chip) => (
+                        <button
+                          key={chip.id}
+                          type="button"
+                          onClick={() => setSourceFilter(chip.id)}
+                          className={`px-3 py-1 rounded-full text-[11px] font-medium transition border ${
+                            sourceFilter === chip.id
+                              ? 'btn-accent font-semibold border-transparent'
+                              : 'bg-white/5 hover:bg-white/10 text-neutral-300 border-white/10'
+                          }`}
+                        >
+                          {chip.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="space-y-2 max-h-72 overflow-y-auto">
                     {loadingStreams ? (
                       <p className="text-neutral-400">Loading available sources...</p>
-                    ) : streams.length === 0 ? (
-                      <p className="text-neutral-400">No streams found for this selection.</p>
+                    ) : filteredStreams.length === 0 ? (
+                      <p className="text-neutral-400">
+                        {streams.length === 0
+                          ? 'No streams found for this selection.'
+                          : 'No streams match this filter chip.'}
+                      </p>
                     ) : (
-                      streams.map((s, idx) => {
+                      filteredStreams.map((s, idx) => {
                         const seeds = Math.max(0, Number(s.seeds ?? 0));
                         const leechers = Math.max(0, Number(s.leechers ?? 0));
                         const isHealthy = seeds > 0;

@@ -1,6 +1,6 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { InfiniteData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Film, SlidersHorizontal, UploadCloud } from 'lucide-react';
+import { ArrowRight, Clapperboard, Compass, Film, SlidersHorizontal, UploadCloud } from 'lucide-react';
 import { api } from './api/client';
 import {
   CatalogItem,
@@ -15,9 +15,12 @@ import { useTheme } from './hooks/useTheme';
 import { useTransfersSSE } from './hooks/useTransfersSSE';
 import { formatDisplayTitle } from './utils/format';
 import { AuthGate } from './components/AuthGate';
-import { Navbar } from './components/Navbar';
+import { BrandLogo } from './components/BrandLogo';
+import { Navbar, NavTab } from './components/Navbar';
 import { HeroSpotlight } from './components/HeroSpotlight';
 import { ContinueWatching } from './components/ContinueWatching';
+import { MediaCard } from './components/MediaCard';
+import { MediaDetailModal } from './components/MediaDetailModal';
 import { FilterType, MediaLibrary, SortType, ViewMode } from './components/MediaLibrary';
 import { TransfersDrawer } from './components/TransfersDrawer';
 import { CommandPalette, ConfirmModal, PlaylistModal, ToastContainer } from './components/Dialogs';
@@ -77,6 +80,10 @@ export const App: React.FC = () => {
   });
   const [currentFolder, setCurrentFolder] = useState('');
 
+  // Navigation Tabs & Inspected Detail Sheet
+  const [activeTab, setActiveTab] = useState<NavTab>('home');
+  const [inspectedVideo, setInspectedVideo] = useState<VideoItem | null>(null);
+
   // Playlists, Continue Watching, Spotlight
   const [activePlaylistId, setActivePlaylistId] = useState<string | null>(null);
   const [continueWatching, setContinueWatching] = useState<ContinueWatchingItem[]>([]);
@@ -116,6 +123,24 @@ export const App: React.FC = () => {
     enabled: Boolean(user),
     queryFn: () => api.getPlaylists(),
   });
+
+  const { data: homeCatalogData } = useQuery<{ items: CatalogItem[] }>({
+    queryKey: ['catalog-home'],
+    enabled: Boolean(user),
+    staleTime: 5 * 60_000,
+    queryFn: () => api.getCatalog({ type: 'movie', limit: 12 }),
+  });
+
+  const heroCatalogMovies = useMemo(
+    () => (catalogMovies.length > 0 ? catalogMovies : homeCatalogData?.items || []),
+    [catalogMovies, homeCatalogData]
+  );
+
+  const selectCatalogTitle = useCallback((item: CatalogItem) => {
+    setExternalCatalogTitle(item);
+    setActiveTab('discover');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
 
   const allVideos = useMemo(
     () => (mediaInfinite?.pages || []).flatMap((p) => p.items || []),
@@ -642,6 +667,29 @@ export const App: React.FC = () => {
     }
   };
 
+  const activeTransferSummary = useMemo(() => {
+    const running = [...localTransfers, ...transfers].find((t) =>
+      ['DOWNLOADING', 'UPLOADING', 'PROCESSING'].includes(t.status)
+    );
+    if (!running) return null;
+    const speedMb =
+      Number(running.speed_mbs || 0) > 0
+        ? `${Number(running.speed_mbs).toFixed(1)} MB/s`
+        : Number(running.speed_bytes_sec || 0) > 0
+        ? `${(Number(running.speed_bytes_sec) / (1024 * 1024)).toFixed(1)} MB/s`
+        : '';
+    return {
+      title: formatDisplayTitle(running.title || running.video_id || 'Transfer'),
+      pct: Number(running.percentage || 0),
+      speedText: speedMb,
+    };
+  }, [localTransfers, transfers]);
+
+  const syncedInspectedVideo = useMemo(() => {
+    if (!inspectedVideo) return null;
+    return allVideos.find((v) => v.video_id === inspectedVideo.video_id) || inspectedVideo;
+  }, [inspectedVideo, allVideos]);
+
   if (!bootChecked) {
     return <div className="min-h-screen bg-[#09090b]" />;
   }
@@ -717,8 +765,16 @@ export const App: React.FC = () => {
         user={user}
         authRequired={authRequired}
         theme={theme}
+        activeTab={activeTab}
+        onSelectTab={(tab) => {
+          setActiveTab(tab);
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }}
         activeTransfersCount={combinedTransferCount}
         isTransfersLive={isLive}
+        activeTransferSummary={activeTransferSummary}
+        enrichingLibrary={enrichingLibrary}
+        onOpenSearch={() => setIsCmdOpen(true)}
         onToggleTheme={toggleTheme}
         onOpenDrive={() => setIsDriveOpen(true)}
         onOpenUpload={() => hiddenFileInputRef.current?.click()}
@@ -727,6 +783,7 @@ export const App: React.FC = () => {
           setIsSourcesOpen(true);
         }}
         onScanLocal={handleScanLocal}
+        onEnrichLibrary={handleEnrichLibrary}
         onOpenTransfers={() => setIsTransfersOpen(true)}
         onNavigateAdmin={() => navigateTo('/admin')}
         onLogout={async () => {
@@ -737,140 +794,275 @@ export const App: React.FC = () => {
         }}
       />
 
-      <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-6 space-y-6 sm:space-y-8">
-        <HeroSpotlight
-          videos={allVideos}
-          catalogMovies={catalogMovies}
-          onPlayVideo={(v) => handlePlay(v)}
-          onSelectCatalog={(item) => setExternalCatalogTitle(item)}
-          onToggleFavorite={(id, val) => handleToggleFlag(id, 'is_favorite', val)}
-          onConnectDrive={() => setIsDriveOpen(true)}
-        />
+      <main className="flex-1 w-full">
+        {activeTab === 'home' && (
+          <>
+            <HeroSpotlight
+              videos={allVideos}
+              catalogMovies={heroCatalogMovies}
+              onPlayVideo={(v, sec) => handlePlay(v, sec)}
+              onInspectVideo={(v) => setInspectedVideo(v)}
+              onSelectCatalog={selectCatalogTitle}
+              onToggleFavorite={(id, val) => handleToggleFlag(id, 'is_favorite', val)}
+              onConnectDrive={() => setIsDriveOpen(true)}
+            />
 
-        <ContinueWatching
-          items={continueWatching}
-          libraryVideos={allVideos}
-          onResume={(item) => {
-            const match = allVideos.find((v) => v.video_id === item.item_id);
-            if (match) {
-              handlePlay(match, item.position_seconds);
-            } else {
-              handlePlay(
-                {
-                  video_id: item.item_id,
-                  title: item.title,
-                  poster_url: item.poster_url,
-                  status: item.status || 'LOCAL_READY',
-                  source: item.source,
-                  drive_file_id: item.drive_file_id,
-                  duration_seconds: item.duration_seconds,
-                  last_position_seconds: item.position_seconds,
-                },
-                item.position_seconds
-              );
-            }
-          }}
-          onRemove={async (itemId) => {
-            try {
-              const items = await api.removeContinueWatching(itemId);
-              setContinueWatching(items);
-            } catch {
-              // ignore
-            }
-          }}
-        />
+            <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-6 space-y-8 sm:space-y-10">
+              <ContinueWatching
+                items={continueWatching}
+                libraryVideos={allVideos}
+                onResume={(item) => {
+                  const match = allVideos.find((v) => v.video_id === item.item_id);
+                  if (match) {
+                    handlePlay(match, item.position_seconds);
+                  } else {
+                    handlePlay(
+                      {
+                        video_id: item.item_id,
+                        title: item.title,
+                        poster_url: item.poster_url,
+                        status: item.status || 'LOCAL_READY',
+                        source: item.source,
+                        drive_file_id: item.drive_file_id,
+                        duration_seconds: item.duration_seconds,
+                        last_position_seconds: item.position_seconds,
+                      },
+                      item.position_seconds
+                    );
+                  }
+                }}
+                onRemove={async (itemId) => {
+                  try {
+                    const items = await api.removeContinueWatching(itemId);
+                    setContinueWatching(items);
+                  } catch {
+                    // ignore
+                  }
+                }}
+              />
 
-        <MediaLibrary
-          videos={filteredVideos}
-          allLoadedVideos={allVideos}
-          loading={loadingLibrary}
-          isAdmin={isAdmin}
-          searchQuery={searchQuery}
-          onSearchChange={(q) => {
-            setSearchQuery(q);
-            setPage(1);
-          }}
-          statusFilter={statusFilter}
-          onFilterChange={(f) => {
-            setStatusFilter(f);
-            setPage(1);
-          }}
-          sortBy={sortBy}
-          onSortChange={setSortBy}
-          viewMode={viewMode}
-          onViewModeChange={(vm) => {
-            setViewMode(vm);
-            localStorage.setItem('dc_view_mode', vm);
-            if (vm === 'folders') setCurrentFolder('');
-          }}
-          currentFolder={currentFolder}
-          onSelectFolder={setCurrentFolder}
-          playlists={playlists}
-          activePlaylistId={activePlaylistId}
-          onTogglePlaylist={(id) => setActivePlaylistId((prev) => (prev === id ? null : id))}
-          onDeletePlaylist={async (id) => {
-            try {
-              await api.deletePlaylist(id);
-              if (activePlaylistId === id) setActivePlaylistId(null);
-              loadPlaylists();
-            } catch (err: unknown) {
-              showToast(err instanceof Error ? err.message : 'Failed to delete playlist', 'error');
-            }
-          }}
-          onOpenNewPlaylist={() => {
-            setPendingPlaylistVideoIds([]);
-            setIsPlaylistModalOpen(true);
-          }}
-          bulkMode={bulkMode}
-          onToggleBulkMode={() => {
-            setBulkMode((prev) => {
-              if (prev) setSelectedIds(new Set());
-              return !prev;
-            });
-          }}
-          selectedIds={selectedIds}
-          onToggleSelectId={(vid) => {
-            setSelectedIds((prev) => {
-              const next = new Set(prev);
-              if (next.has(vid)) next.delete(vid);
-              else next.add(vid);
-              return next;
-            });
-          }}
-          page={page}
-          totalPages={totalPages}
-          onPageChange={setPage}
-          hasNextPage={Boolean(hasNextPage)}
-          isFetchingNextPage={isFetchingNextPage}
-          onLoadMore={() => fetchNextPage()}
-          onEnrichLibrary={handleEnrichLibrary}
-          enrichingLibrary={enrichingLibrary}
-          onPlay={(v) => handlePlay(v)}
-          onToggleFlag={handleToggleFlag}
-          onDownloadDevice={handleDownloadToDevice}
-          onDownloadLocal={handleDownloadLocal}
-          onUploadToDrive={handleUploadToDrive}
-          onDelete={handleDeleteVideo}
-          onResetFilters={resetFiltersForAllMedia}
-          onConnectDrive={() => setIsDriveOpen(true)}
-          onScanLocal={handleScanLocal}
-        />
+              {/* Recently Added Library Shelf */}
+              <section className="space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-base sm:text-lg font-bold text-white tracking-tight inline-flex items-center gap-2">
+                    <Clapperboard className="w-4 h-4 text-accent" />
+                    <span>Your Library</span>
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveTab('library');
+                      window.scrollTo({ top: 0, behavior: 'smooth' });
+                    }}
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-neutral-300 hover:text-white transition"
+                  >
+                    <span>Browse All</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
 
-        <Suspense fallback={<div className="h-44 rounded-2xl dc-skeleton" />}>
-          <DiscoverSection
-            externalSelectedTitle={externalCatalogTitle}
-            onClearExternalTitle={() => setExternalCatalogTitle(null)}
-            onCatalogLoaded={setCatalogMovies}
-            onStreamQueued={(title) => {
-              showToast(`Added "${title}" to downloads`, 'success');
-              setIsTransfersOpen(true);
-              refreshTransfers();
-              loadLibrary();
-            }}
-            onNotify={showToast}
-            user={user}
-          />
-        </Suspense>
+                {loadingLibrary && allVideos.length === 0 ? (
+                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3.5 sm:gap-5">
+                    {Array.from({ length: 6 }).map((_, idx) => (
+                      <div key={idx} className="space-y-2">
+                        <div className="aspect-[2/3] rounded-2xl dc-skeleton" />
+                        <div className="h-3.5 w-3/4 rounded dc-skeleton" />
+                        <div className="h-2.5 w-1/2 rounded dc-skeleton" />
+                      </div>
+                    ))}
+                  </div>
+                ) : allVideos.length === 0 ? (
+                  <div className="rounded-2xl border border-dashed border-white/15 bg-white/[0.02] p-8 text-center space-y-3">
+                    <p className="text-sm font-semibold text-white">Your library is ready for movies and shows</p>
+                    <p className="text-xs text-neutral-400">
+                      Connect Google Drive or drop video files anywhere to build your collection.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3.5 sm:gap-5">
+                    {allVideos.slice(0, 12).map((v, idx) => (
+                      <MediaCard
+                        key={v.video_id}
+                        video={v}
+                        index={idx}
+                        isAdmin={isAdmin}
+                        viewMode="grid"
+                        bulkMode={false}
+                        selected={false}
+                        onToggleSelect={() => {}}
+                        onPlay={(vid) => handlePlay(vid)}
+                        onInspect={(vid) => setInspectedVideo(vid)}
+                        onToggleFlag={handleToggleFlag}
+                        onDownloadDevice={handleDownloadToDevice}
+                        onDownloadLocal={handleDownloadLocal}
+                        onUploadToDrive={handleUploadToDrive}
+                        onDelete={handleDeleteVideo}
+                      />
+                    ))}
+                  </div>
+                )}
+              </section>
+
+              {/* Trending Discover Shelf */}
+              {heroCatalogMovies.length > 0 && (
+                <section className="space-y-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="text-base sm:text-lg font-bold text-white tracking-tight inline-flex items-center gap-2">
+                      <Compass className="w-4 h-4 text-accent" />
+                      <span>Trending to Discover</span>
+                    </h2>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveTab('discover');
+                        window.scrollTo({ top: 0, behavior: 'smooth' });
+                      }}
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-neutral-300 hover:text-white transition"
+                    >
+                      <span>Explore Catalog</span>
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3.5 sm:gap-5">
+                    {heroCatalogMovies.slice(0, 6).map((item, idx) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => selectCatalogTitle(item)}
+                        style={{ animationDelay: `${Math.min(idx, 6) * 20}ms` }}
+                        className="explore-card dc-card-enter group text-left flex flex-col select-none"
+                      >
+                        <div className="relative aspect-[2/3] w-full rounded-2xl bg-neutral-900 overflow-hidden border border-white/10 group-hover:border-white/35 shadow-lg">
+                          {item.poster ? (
+                            <img
+                              src={item.poster}
+                              alt={item.name}
+                              loading="lazy"
+                              className="w-full h-full object-cover group-hover:scale-105 transition duration-500"
+                            />
+                          ) : (
+                            <div className="w-full h-full flex items-center justify-center text-neutral-600">
+                              <Film className="w-8 h-8" />
+                            </div>
+                          )}
+                        </div>
+                        <div className="pt-2 px-0.5 space-y-0.5 w-full min-w-0">
+                          <p className="text-xs sm:text-sm font-semibold text-white truncate">{item.name}</p>
+                          <p className="text-[11px] text-neutral-400 truncate">
+                            {[item.release_info, item.imdb_rating ? `★ ${item.imdb_rating}` : '']
+                              .filter(Boolean)
+                              .join(' · ') || item.type.toUpperCase()}
+                          </p>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                </section>
+              )}
+            </div>
+          </>
+        )}
+
+        {activeTab === 'library' && (
+          <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-5 sm:py-6">
+            <MediaLibrary
+              videos={filteredVideos}
+              allLoadedVideos={allVideos}
+              loading={loadingLibrary}
+              isAdmin={isAdmin}
+              searchQuery={searchQuery}
+              onSearchChange={(q) => {
+                setSearchQuery(q);
+                setPage(1);
+              }}
+              statusFilter={statusFilter}
+              onFilterChange={(f) => {
+                setStatusFilter(f);
+                setPage(1);
+              }}
+              sortBy={sortBy}
+              onSortChange={setSortBy}
+              viewMode={viewMode}
+              onViewModeChange={(vm) => {
+                setViewMode(vm);
+                localStorage.setItem('dc_view_mode', vm);
+                if (vm === 'folders') setCurrentFolder('');
+              }}
+              currentFolder={currentFolder}
+              onSelectFolder={setCurrentFolder}
+              playlists={playlists}
+              activePlaylistId={activePlaylistId}
+              onTogglePlaylist={(id) => setActivePlaylistId((prev) => (prev === id ? null : id))}
+              onDeletePlaylist={async (id) => {
+                try {
+                  await api.deletePlaylist(id);
+                  if (activePlaylistId === id) setActivePlaylistId(null);
+                  loadPlaylists();
+                } catch (err: unknown) {
+                  showToast(err instanceof Error ? err.message : 'Failed to delete playlist', 'error');
+                }
+              }}
+              onOpenNewPlaylist={() => {
+                setPendingPlaylistVideoIds([]);
+                setIsPlaylistModalOpen(true);
+              }}
+              bulkMode={bulkMode}
+              onToggleBulkMode={() => {
+                setBulkMode((prev) => {
+                  if (prev) setSelectedIds(new Set());
+                  return !prev;
+                });
+              }}
+              selectedIds={selectedIds}
+              onToggleSelectId={(vid) => {
+                setSelectedIds((prev) => {
+                  const next = new Set(prev);
+                  if (next.has(vid)) next.delete(vid);
+                  else next.add(vid);
+                  return next;
+                });
+              }}
+              page={page}
+              totalPages={totalPages}
+              onPageChange={setPage}
+              hasNextPage={Boolean(hasNextPage)}
+              isFetchingNextPage={isFetchingNextPage}
+              onLoadMore={() => fetchNextPage()}
+              onEnrichLibrary={handleEnrichLibrary}
+              enrichingLibrary={enrichingLibrary}
+              onPlay={(v) => handlePlay(v)}
+              onInspect={(v) => setInspectedVideo(v)}
+              onToggleFlag={handleToggleFlag}
+              onDownloadDevice={handleDownloadToDevice}
+              onDownloadLocal={handleDownloadLocal}
+              onUploadToDrive={handleUploadToDrive}
+              onDelete={handleDeleteVideo}
+              onResetFilters={resetFiltersForAllMedia}
+              onConnectDrive={() => setIsDriveOpen(true)}
+              onScanLocal={handleScanLocal}
+            />
+          </div>
+        )}
+
+        {activeTab === 'discover' && (
+          <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-5 sm:py-6">
+            <Suspense fallback={<div className="h-64 rounded-2xl dc-skeleton" />}>
+              <DiscoverSection
+                externalSelectedTitle={externalCatalogTitle}
+                onClearExternalTitle={() => setExternalCatalogTitle(null)}
+                onCatalogLoaded={setCatalogMovies}
+                onStreamQueued={(title) => {
+                  showToast(`Added "${title}" to downloads`, 'success');
+                  setIsTransfersOpen(true);
+                  refreshTransfers();
+                  loadLibrary();
+                }}
+                onNotify={showToast}
+                user={user}
+              />
+            </Suspense>
+          </div>
+        )}
       </main>
 
       {/* Monochrome Footer */}
@@ -878,7 +1070,7 @@ export const App: React.FC = () => {
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 flex flex-wrap items-center justify-between gap-3 text-xs text-neutral-300">
           <div className="flex flex-wrap items-center gap-2.5">
             <span className="inline-flex items-center gap-1.5 font-semibold text-white">
-              <Film className="w-3.5 h-3.5" />
+              <BrandLogo className="w-4 h-4 text-white" />
               <span>Cloud Cinema</span>
             </span>
             <span className="text-neutral-500">•</span>
@@ -1050,8 +1242,14 @@ export const App: React.FC = () => {
       <CommandPalette
         isOpen={isCmdOpen}
         videos={allVideos}
+        catalogItems={heroCatalogMovies}
         onClose={() => setIsCmdOpen(false)}
         onPlayVideo={(v) => handlePlay(v)}
+        onSelectCatalog={selectCatalogTitle}
+        onSelectTab={(tab) => {
+          setActiveTab(tab);
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }}
         onOpenDrive={() => setIsDriveOpen(true)}
         onOpenUpload={() => hiddenFileInputRef.current?.click()}
         onOpenUrl={() => {
@@ -1059,6 +1257,18 @@ export const App: React.FC = () => {
           setIsSourcesOpen(true);
         }}
         onOpenTransfers={() => setIsTransfersOpen(true)}
+      />
+
+      <MediaDetailModal
+        video={syncedInspectedVideo}
+        isAdmin={isAdmin}
+        onClose={() => setInspectedVideo(null)}
+        onPlay={(v, sec) => handlePlay(v, sec)}
+        onToggleFavorite={(id, val) => handleToggleFlag(id, 'is_favorite', val)}
+        onDownloadDevice={handleDownloadToDevice}
+        onDownloadLocal={handleDownloadLocal}
+        onUploadToDrive={handleUploadToDrive}
+        onDelete={handleDeleteVideo}
       />
 
       <ConfirmModal

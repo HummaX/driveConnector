@@ -35,6 +35,7 @@ export const ContinueWatching: React.FC<ContinueWatchingProps> = ({
           const dur = Number(item.duration_seconds || 0);
           const pos = Number(item.position_seconds || 0);
           const pct = dur > 0 ? Math.min(100, Math.round((pos / dur) * 100)) : 25;
+          const remainingMin = dur > pos ? Math.max(1, Math.round((dur - pos) / 60)) : 0;
           const match = libraryVideos.find((v) => v.video_id === item.item_id);
           const poster = item.poster_url || match?.poster_url || null;
           const fromCloud = isCloudVideo(match || item);
@@ -77,7 +78,7 @@ export const ContinueWatching: React.FC<ContinueWatchingProps> = ({
                 </button>
 
                 <span className="dc-poster-overlay-pill absolute bottom-2 left-2 px-1.5 py-0.5 rounded bg-black/80 text-[10px] font-mono text-white">
-                  Resume {formatDuration(pos) || '0:00'}
+                  {remainingMin > 0 ? `${remainingMin}m left` : `Resume ${formatDuration(pos) || '0:00'}`}
                 </span>
 
                 <div className="absolute bottom-0 inset-x-0 h-1 bg-white/15">

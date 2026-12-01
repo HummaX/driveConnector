@@ -1,31 +1,46 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Activity,
   Cloud,
+  Compass,
   Film,
   FolderSearch,
+  Home,
   Link2,
   LogOut,
   Moon,
+  Plus,
+  Search,
+  Settings,
   SlidersHorizontal,
+  Sparkles,
   Sun,
   Upload,
+  X,
 } from 'lucide-react';
 import { UserSession } from '../types';
 import { Theme } from '../hooks/useTheme';
 import { BrandLogo } from './BrandLogo';
 
+export type NavTab = 'home' | 'library' | 'discover';
+
 interface NavbarProps {
   user: UserSession | null;
   authRequired: boolean;
   theme: Theme;
+  activeTab: NavTab;
+  onSelectTab: (tab: NavTab) => void;
   activeTransfersCount: number;
   isTransfersLive: boolean;
+  activeTransferSummary?: { title: string; pct: number; speedText?: string } | null;
+  enrichingLibrary?: boolean;
+  onOpenSearch: () => void;
   onToggleTheme: (e: React.MouseEvent<HTMLElement>) => void;
   onOpenDrive: () => void;
   onOpenUpload: () => void;
   onOpenUrl: () => void;
   onScanLocal: () => void;
+  onEnrichLibrary?: () => void;
   onOpenTransfers: () => void;
   onNavigateAdmin?: () => void;
   onLogout: () => void;
@@ -35,18 +50,31 @@ export const Navbar: React.FC<NavbarProps> = ({
   user,
   authRequired,
   theme,
+  activeTab,
+  onSelectTab,
   activeTransfersCount,
   isTransfersLive,
+  activeTransferSummary,
+  enrichingLibrary = false,
+  onOpenSearch,
   onToggleTheme,
   onOpenDrive,
   onOpenUpload,
   onOpenUrl,
   onScanLocal,
+  onEnrichLibrary,
   onOpenTransfers,
   onNavigateAdmin,
   onLogout,
 }) => {
   const [scrolled, setScrolled] = useState(false);
+  const [addMenuOpen, setAddMenuOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [mobileAddOpen, setMobileAddOpen] = useState(false);
+
+  const addMenuRef = useRef<HTMLDivElement>(null);
+  const settingsRef = useRef<HTMLDivElement>(null);
+
   const isAdmin = Boolean(user && user.role === 'admin');
   const displayLabel = (user?.display_name || user?.username || 'User').trim();
   const initial = displayLabel.charAt(0).toUpperCase() || 'U';
@@ -58,6 +86,37 @@ export const Navbar: React.FC<NavbarProps> = ({
     return () => window.removeEventListener('scroll', onScroll);
   }, []);
 
+  useEffect(() => {
+    const onDocClick = (e: MouseEvent) => {
+      const target = e.target as Node | null;
+      if (addMenuOpen && addMenuRef.current && target && !addMenuRef.current.contains(target)) {
+        setAddMenuOpen(false);
+      }
+      if (settingsOpen && settingsRef.current && target && !settingsRef.current.contains(target)) {
+        setSettingsOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setAddMenuOpen(false);
+        setSettingsOpen(false);
+        setMobileAddOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDocClick);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDocClick);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [addMenuOpen, settingsOpen]);
+
+  const tabItems: Array<{ id: NavTab; label: string }> = [
+    { id: 'home', label: 'Home' },
+    { id: 'library', label: 'Library' },
+    { id: 'discover', label: 'Discover' },
+  ];
+
   return (
     <>
       <header
@@ -66,182 +125,430 @@ export const Navbar: React.FC<NavbarProps> = ({
         }`}
       >
         <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8">
-          <div className="py-2.5 sm:py-3 flex flex-nowrap items-center justify-between gap-2">
-            <a href="/" className="group flex items-center gap-2 sm:gap-2.5 focus:outline-none min-w-0">
-              <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-white/5 border border-white/15 flex items-center justify-center shadow-lg transition-transform duration-300 group-hover:scale-105 shrink-0">
-                <BrandLogo className="w-5 h-5 sm:w-6 sm:h-6 text-white" />
-              </div>
-              <div className="min-w-0">
-                <div className="flex items-center gap-1.5">
-                  <span className="text-sm sm:text-base font-bold tracking-tight text-white truncate">
-                    Cloud Cinema
-                  </span>
-                  <span className="hidden xs:inline-block sm:inline-block text-[10px] font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded-md bg-white/10 text-accent border border-white/10 shrink-0">
-                    Private
-                  </span>
+          <div className="py-2.5 sm:py-3 flex flex-nowrap items-center justify-between gap-2.5">
+            {/* Left: Brand + Tab Switcher */}
+            <div className="flex items-center gap-3 sm:gap-5 min-w-0">
+              <a
+                href="/"
+                onClick={(e) => {
+                  e.preventDefault();
+                  onSelectTab('home');
+                }}
+                className="group flex items-center gap-2 focus:outline-none min-w-0 shrink-0"
+              >
+                <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-white/5 border border-white/15 flex items-center justify-center shadow-lg transition-transform duration-300 group-hover:scale-105 shrink-0">
+                  <BrandLogo className="w-5 h-5 sm:w-6 sm:h-6 text-white" />
                 </div>
-                <p className="text-[11px] text-neutral-400 hidden sm:block">Personal Media &amp; Cloud Library</p>
-              </div>
-            </a>
+                <span className="text-sm sm:text-base font-bold tracking-tight text-white truncate">
+                  Cloud Cinema
+                </span>
+              </a>
 
+              <nav
+                aria-label="Primary sections"
+                className="hidden sm:inline-flex items-center p-1 rounded-xl bg-white/5 border border-white/10 shrink-0"
+              >
+                {tabItems.map((tab) => {
+                  const isActive = activeTab === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      aria-current={isActive ? 'page' : undefined}
+                      onClick={() => onSelectTab(tab.id)}
+                      className={`px-3 py-1.5 rounded-lg text-xs transition ${
+                        isActive
+                          ? 'btn-accent font-semibold shadow-sm'
+                          : 'font-medium text-neutral-400 hover:text-white'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  );
+                })}
+              </nav>
+            </div>
+
+            {/* Center: Unified Spotlight Search */}
+            <div className="hidden md:flex flex-1 max-w-xs lg:max-w-sm mx-2">
+              <button
+                type="button"
+                onClick={onOpenSearch}
+                aria-label="Open Spotlight Search"
+                className="w-full h-9 px-3 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 flex items-center justify-between gap-2 text-xs text-neutral-400 transition"
+              >
+                <span className="inline-flex items-center gap-2 truncate">
+                  <Search className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">Search library &amp; movies...</span>
+                </span>
+                <kbd className="px-1.5 py-0.5 rounded bg-white/5 border border-white/10 text-[10px] font-mono text-neutral-400 shrink-0">
+                  ⌘K
+                </kbd>
+              </button>
+            </div>
+
+            {/* Right: 3 Calm Controls (+ Add, Activity, Settings) */}
             <div className="flex items-center gap-1.5 shrink-0">
+              {/* Compact search icon for small/mobile screens */}
               <button
                 type="button"
-                onClick={onOpenDrive}
-                className="hidden sm:inline-flex btn-accent items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold transition shadow-lg"
+                onClick={onOpenSearch}
+                aria-label="Search library and movies"
+                className="md:hidden min-h-[38px] min-w-[38px] inline-flex items-center justify-center rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-neutral-200 transition"
               >
-                <Cloud className="w-3.5 h-3.5" />
-                <span>Google Drive</span>
+                <Search className="w-4 h-4" />
               </button>
 
-              <button
-                type="button"
-                onClick={onOpenUpload}
-                aria-label="Upload video files"
-                title="Upload Video Files"
-                className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl text-xs font-medium bg-white/5 hover:bg-white/10 text-neutral-200 border border-white/10 transition"
-              >
-                <Upload className="w-3.5 h-3.5" />
-                <span className="hidden md:inline">Upload</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={onOpenUrl}
-                aria-label="Add video link"
-                title="Add Video Link"
-                className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl text-xs font-medium bg-white/5 hover:bg-white/10 text-neutral-200 border border-white/10 transition"
-              >
-                <Link2 className="w-3.5 h-3.5" />
-                <span className="hidden md:inline">Add Link</span>
-              </button>
-
-              {isAdmin && (
+              {/* Desktop + Add Dropdown */}
+              <div ref={addMenuRef} className="relative hidden sm:block">
                 <button
                   type="button"
-                  onClick={onScanLocal}
-                  aria-label="Scan local storage"
-                  title="Scan Server Folder"
-                  className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl text-xs font-medium bg-white/5 hover:bg-white/10 text-neutral-200 border border-white/10 transition"
+                  aria-expanded={addMenuOpen}
+                  aria-haspopup="menu"
+                  onClick={() => {
+                    setAddMenuOpen((o) => !o);
+                    setSettingsOpen(false);
+                  }}
+                  className="btn-accent inline-flex items-center gap-1.5 h-9 px-3 rounded-xl text-xs font-semibold shadow-lg transition"
                 >
-                  <FolderSearch className="w-3.5 h-3.5" />
-                  <span className="hidden md:inline">Scan</span>
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Add</span>
                 </button>
-              )}
 
+                {addMenuOpen && (
+                  <div
+                    role="menu"
+                    className="dc-glass-popover dc-modal-panel absolute right-0 mt-2 w-60 rounded-2xl p-1.5 shadow-2xl space-y-0.5 z-50"
+                  >
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setAddMenuOpen(false);
+                        onOpenUpload();
+                      }}
+                      className="w-full px-3 py-2 rounded-xl hover:bg-white/10 text-left flex items-center gap-2.5 text-xs font-medium text-neutral-100 transition"
+                    >
+                      <Upload className="w-3.5 h-3.5 shrink-0 text-neutral-400" />
+                      <span>Upload Video Files</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setAddMenuOpen(false);
+                        onOpenUrl();
+                      }}
+                      className="w-full px-3 py-2 rounded-xl hover:bg-white/10 text-left flex items-center gap-2.5 text-xs font-medium text-neutral-100 transition"
+                    >
+                      <Link2 className="w-3.5 h-3.5 shrink-0 text-neutral-400" />
+                      <span>Paste Video or Magnet Link</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setAddMenuOpen(false);
+                        onOpenDrive();
+                      }}
+                      className="w-full px-3 py-2 rounded-xl hover:bg-white/10 text-left flex items-center gap-2.5 text-xs font-medium text-neutral-100 transition"
+                    >
+                      <Cloud className="w-3.5 h-3.5 shrink-0 text-neutral-400" />
+                      <span>Google Drive Sync</span>
+                    </button>
+                    {onEnrichLibrary && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        disabled={enrichingLibrary}
+                        onClick={() => {
+                          setAddMenuOpen(false);
+                          onEnrichLibrary();
+                        }}
+                        className="w-full px-3 py-2 rounded-xl hover:bg-white/10 text-left flex items-center gap-2.5 text-xs font-medium text-neutral-100 transition disabled:opacity-50"
+                      >
+                        <Sparkles className="w-3.5 h-3.5 shrink-0 text-neutral-400" />
+                        <span>{enrichingLibrary ? 'Matching Posters...' : 'Auto-Match Posters'}</span>
+                      </button>
+                    )}
+                    {isAdmin && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setAddMenuOpen(false);
+                          onScanLocal();
+                        }}
+                        className="w-full px-3 py-2 rounded-xl hover:bg-white/10 text-left flex items-center gap-2.5 text-xs font-medium text-neutral-100 transition"
+                      >
+                        <FolderSearch className="w-3.5 h-3.5 shrink-0 text-neutral-400" />
+                        <span>Scan Server Folder</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Activity / Transfers Button */}
               <button
                 type="button"
                 onClick={onOpenTransfers}
                 aria-label="Open active transfers"
-                title={isTransfersLive ? 'Transfers (Live Updates)' : 'Transfers'}
-                className="hidden sm:inline-flex relative items-center gap-1.5 px-2.5 py-2 rounded-xl text-xs font-medium bg-white/5 hover:bg-white/10 text-neutral-200 border border-white/10 transition"
+                title={isTransfersLive ? 'Transfers (Live)' : 'Transfers'}
+                className={`relative inline-flex items-center gap-1.5 min-h-[38px] px-2.5 rounded-xl text-xs font-medium border transition ${
+                  activeTransfersCount > 0
+                    ? 'bg-white/15 border-white/30 text-white'
+                    : 'bg-white/5 hover:bg-white/10 border-white/10 text-neutral-200'
+                }`}
               >
-                <Activity className="w-3.5 h-3.5" />
+                <Activity className={`w-4 h-4 sm:w-3.5 sm:h-3.5 ${activeTransfersCount > 0 ? 'animate-pulse' : ''}`} />
                 {activeTransfersCount > 0 && (
-                  <span className="px-1.5 py-0.5 text-[10px] font-bold rounded-full bg-white text-black">
+                  <span className="px-1.5 py-0.5 text-[10px] font-mono font-bold rounded-full bg-white text-black">
                     {activeTransfersCount}
                   </span>
                 )}
               </button>
 
-              <button
-                type="button"
-                onClick={onToggleTheme}
-                aria-label="Toggle dark or light mode"
-                className="inline-flex items-center gap-1.5 min-h-[38px] bg-white/5 hover:bg-white/10 border border-white/10 rounded-xl px-2.5 py-2 text-xs text-neutral-200 transition"
-              >
-                {theme === 'dark' ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
-                <span>{theme === 'dark' ? 'Light' : 'Dark'}</span>
-              </button>
-
-              {isAdmin && (
-                <a
-                  href="/admin"
-                  title="Server Admin"
-                  onClick={(e) => {
-                    if (onNavigateAdmin && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
-                      e.preventDefault();
-                      onNavigateAdmin();
-                    }
+              {/* Settings Popover (Theme, Admin Console, User / Sign Out) */}
+              <div ref={settingsRef} className="relative">
+                <button
+                  type="button"
+                  aria-label="Open settings menu"
+                  aria-expanded={settingsOpen}
+                  aria-haspopup="menu"
+                  onClick={() => {
+                    setSettingsOpen((o) => !o);
+                    setAddMenuOpen(false);
                   }}
-                  className="inline-flex items-center gap-1.5 min-h-[38px] px-2.5 py-2 rounded-xl text-xs font-medium bg-white/5 hover:bg-white/10 text-neutral-200 border border-white/10 transition"
+                  className="min-h-[38px] min-w-[38px] inline-flex items-center justify-center rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-neutral-200 transition"
                 >
-                  <SlidersHorizontal className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Admin</span>
-                </a>
-              )}
+                  <Settings className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+                </button>
 
-              {authRequired && user && (
-                <div className="inline-flex items-center gap-1.5 pl-1.5 pr-1 py-1 rounded-xl bg-white/5 border border-white/10 text-xs">
-                  <span className="w-6 h-6 rounded-lg bg-white/15 text-white font-bold flex items-center justify-center text-[11px]">
-                    {initial}
-                  </span>
-                  <span className="hidden lg:inline font-medium text-neutral-200 max-w-[110px] truncate pr-1">
-                    {displayLabel}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={onLogout}
-                    title="Sign Out"
-                    aria-label="Sign Out"
-                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white/5 hover:bg-white/15 text-neutral-200 text-[11px] font-medium transition"
+                {settingsOpen && (
+                  <div
+                    role="menu"
+                    className="dc-glass-popover dc-modal-panel absolute right-0 mt-2 w-56 rounded-2xl p-1.5 shadow-2xl space-y-0.5 z-50"
                   >
-                    <LogOut className="w-3 h-3" />
-                    <span className="hidden sm:inline">Sign Out</span>
-                  </button>
-                </div>
-              )}
+                    {user && (
+                      <div className="px-3 py-2 border-b border-white/10 mb-1 flex items-center gap-2">
+                        <span className="w-6 h-6 rounded-lg bg-white/15 text-white font-bold flex items-center justify-center text-[11px] shrink-0">
+                          {initial}
+                        </span>
+                        <div className="min-w-0">
+                          <p className="text-xs font-semibold text-white truncate">{displayLabel}</p>
+                          <p className="text-[10px] font-mono text-neutral-400 uppercase">{user.role}</p>
+                        </div>
+                      </div>
+                    )}
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={(e) => {
+                        setSettingsOpen(false);
+                        onToggleTheme(e);
+                      }}
+                      className="w-full px-3 py-2 rounded-xl hover:bg-white/10 text-left flex items-center justify-between gap-2 text-xs font-medium text-neutral-100 transition"
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        {theme === 'dark' ? (
+                          <Sun className="w-3.5 h-3.5 text-neutral-400" />
+                        ) : (
+                          <Moon className="w-3.5 h-3.5 text-neutral-400" />
+                        )}
+                        <span>{theme === 'dark' ? 'Switch to Light' : 'Switch to Dark'}</span>
+                      </span>
+                    </button>
+
+                    {isAdmin && (
+                      <a
+                        href="/admin"
+                        role="menuitem"
+                        onClick={(e) => {
+                          setSettingsOpen(false);
+                          if (onNavigateAdmin && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
+                            e.preventDefault();
+                            onNavigateAdmin();
+                          }
+                        }}
+                        className="w-full px-3 py-2 rounded-xl hover:bg-white/10 text-left flex items-center gap-2 text-xs font-medium text-neutral-100 transition"
+                      >
+                        <SlidersHorizontal className="w-3.5 h-3.5 text-neutral-400" />
+                        <span>Server Admin</span>
+                      </a>
+                    )}
+
+                    {authRequired && user && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setSettingsOpen(false);
+                          onLogout();
+                        }}
+                        className="w-full px-3 py-2 rounded-xl hover:bg-white/10 text-left flex items-center gap-2 text-xs font-medium text-neutral-100 transition"
+                      >
+                        <LogOut className="w-3.5 h-3.5 text-neutral-400" />
+                        <span>Sign Out</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         </div>
       </header>
 
-      {/* Mobile Bottom Bar */}
-      <nav className="sm:hidden fixed bottom-0 inset-x-0 z-40 dc-surface bg-[#07090f]/95 backdrop-blur-xl border-t border-white/10 px-1 pt-1.5 pb-[calc(0.45rem+env(safe-area-inset-bottom))] grid grid-cols-5 items-center text-[11px] font-medium text-neutral-300">
+      {/* Mobile Slim Mini-Transfer Bar above bottom tab bar */}
+      {activeTransferSummary && (
         <button
           type="button"
-          onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
-          className="flex flex-col items-center justify-center gap-0.5 min-h-[48px] px-1 rounded-xl active:bg-white/10"
+          onClick={onOpenTransfers}
+          className="sm:hidden fixed bottom-[calc(4.15rem+env(safe-area-inset-bottom))] inset-x-3 z-40 dc-surface bg-[#111114]/95 backdrop-blur-xl border border-white/15 rounded-xl px-3 py-2 text-left shadow-xl space-y-1.5"
+        >
+          <div className="flex items-center justify-between gap-2 text-[11px]">
+            <span className="font-semibold text-white truncate">{activeTransferSummary.title}</span>
+            <span className="font-mono text-neutral-300 shrink-0">
+              {Math.round(activeTransferSummary.pct)}%
+              {activeTransferSummary.speedText ? ` · ${activeTransferSummary.speedText}` : ''}
+            </span>
+          </div>
+          <div className="h-1 rounded-full bg-white/15 overflow-hidden">
+            <div
+              className="h-full bg-accent-fill transition-all duration-300"
+              style={{ width: `${Math.min(100, Math.max(0, activeTransferSummary.pct))}%` }}
+            />
+          </div>
+        </button>
+      )}
+
+      {/* Mobile + Add Bottom Sheet */}
+      {mobileAddOpen && (
+        <div
+          className="sm:hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end dc-backdrop"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setMobileAddOpen(false);
+          }}
+        >
+          <div className="dc-modal-panel dc-surface w-full rounded-t-3xl bg-[#111114] border-t border-white/15 p-4 pb-[calc(1.25rem+env(safe-area-inset-bottom))] space-y-2">
+            <div className="flex items-center justify-between pb-2 border-b border-white/10">
+              <span className="text-sm font-bold text-white">Add to Cloud Cinema</span>
+              <button
+                type="button"
+                aria-label="Close add menu"
+                onClick={() => setMobileAddOpen(false)}
+                className="p-1.5 rounded-lg bg-white/5 text-neutral-300"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setMobileAddOpen(false);
+                onOpenUpload();
+              }}
+              className="w-full min-h-[44px] px-3.5 rounded-xl bg-white/5 text-left flex items-center gap-3 text-sm font-medium text-white"
+            >
+              <Upload className="w-4 h-4 text-neutral-300" />
+              <span>Upload Video Files</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMobileAddOpen(false);
+                onOpenUrl();
+              }}
+              className="w-full min-h-[44px] px-3.5 rounded-xl bg-white/5 text-left flex items-center gap-3 text-sm font-medium text-white"
+            >
+              <Link2 className="w-4 h-4 text-neutral-300" />
+              <span>Paste Video or Magnet Link</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMobileAddOpen(false);
+                onOpenDrive();
+              }}
+              className="w-full min-h-[44px] px-3.5 rounded-xl bg-white/5 text-left flex items-center gap-3 text-sm font-medium text-white"
+            >
+              <Cloud className="w-4 h-4 text-neutral-300" />
+              <span>Google Drive Sync</span>
+            </button>
+            {onEnrichLibrary && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileAddOpen(false);
+                  onEnrichLibrary();
+                }}
+                className="w-full min-h-[44px] px-3.5 rounded-xl bg-white/5 text-left flex items-center gap-3 text-sm font-medium text-white"
+              >
+                <Sparkles className="w-4 h-4 text-neutral-300" />
+                <span>Auto-Match Posters &amp; Info</span>
+              </button>
+            )}
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileAddOpen(false);
+                  onScanLocal();
+                }}
+                className="w-full min-h-[44px] px-3.5 rounded-xl bg-white/5 text-left flex items-center gap-3 text-sm font-medium text-white"
+              >
+                <FolderSearch className="w-4 h-4 text-neutral-300" />
+                <span>Scan Server Folder</span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Mobile 4-Tab Bar */}
+      <nav
+        aria-label="Mobile navigation"
+        className="sm:hidden fixed bottom-0 inset-x-0 z-40 dc-surface bg-[#07090f]/95 backdrop-blur-xl border-t border-white/10 px-2 pt-1 pb-[calc(0.35rem+env(safe-area-inset-bottom))] grid grid-cols-4 items-center text-[11px] font-medium text-neutral-400"
+      >
+        <button
+          type="button"
+          onClick={() => onSelectTab('home')}
+          className={`flex flex-col items-center justify-center gap-0.5 min-h-[48px] rounded-xl transition ${
+            activeTab === 'home' ? 'text-white font-semibold' : ''
+          }`}
+        >
+          <Home className="w-5 h-5" />
+          <span>Home</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => onSelectTab('library')}
+          className={`flex flex-col items-center justify-center gap-0.5 min-h-[48px] rounded-xl transition ${
+            activeTab === 'library' ? 'text-white font-semibold' : ''
+          }`}
         >
           <Film className="w-5 h-5" />
           <span>Library</span>
         </button>
         <button
           type="button"
-          onClick={onOpenUpload}
-          className="flex flex-col items-center justify-center gap-0.5 min-h-[48px] px-1 rounded-xl active:bg-white/10"
+          onClick={() => onSelectTab('discover')}
+          className={`flex flex-col items-center justify-center gap-0.5 min-h-[48px] rounded-xl transition ${
+            activeTab === 'discover' ? 'text-white font-semibold' : ''
+          }`}
         >
-          <Upload className="w-5 h-5" />
-          <span>Upload</span>
+          <Compass className="w-5 h-5" />
+          <span>Discover</span>
         </button>
         <button
           type="button"
-          onClick={onOpenUrl}
-          className="flex flex-col items-center justify-center gap-0.5 min-h-[48px] px-1 rounded-xl active:bg-white/10"
+          onClick={() => setMobileAddOpen(true)}
+          className="flex flex-col items-center justify-center gap-0.5 min-h-[48px] rounded-xl text-neutral-300"
         >
-          <Link2 className="w-5 h-5" />
-          <span>Link</span>
-        </button>
-        <button
-          type="button"
-          onClick={onOpenDrive}
-          className="flex flex-col items-center justify-center gap-0.5 min-h-[48px] px-1 rounded-xl active:bg-white/10"
-        >
-          <Cloud className="w-5 h-5" />
-          <span>Drive</span>
-        </button>
-        <button
-          type="button"
-          onClick={onOpenTransfers}
-          className="relative flex flex-col items-center justify-center gap-0.5 min-h-[48px] px-1 rounded-xl active:bg-white/10"
-        >
-          <Activity className="w-5 h-5" />
-          <span>Transfers</span>
-          {activeTransfersCount > 0 && (
-            <span className="absolute top-1 right-3 px-1.5 rounded-full bg-white text-black text-[10px] font-bold">
-              {activeTransfersCount}
-            </span>
-          )}
+          <Plus className="w-5 h-5" />
+          <span>Add</span>
         </button>
       </nav>
     </>

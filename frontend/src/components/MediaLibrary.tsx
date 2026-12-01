@@ -55,6 +55,7 @@ interface MediaLibraryProps {
   onEnrichLibrary?: () => void;
   enrichingLibrary?: boolean;
   onPlay: (video: VideoItem) => void;
+  onInspect?: (video: VideoItem) => void;
   onToggleFlag: (videoId: string, field: 'is_favorite' | 'watch_later', val: boolean) => void;
   onDownloadDevice: (video: VideoItem) => void;
   onDownloadLocal: (videoId: string) => void;
@@ -105,6 +106,7 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
   onEnrichLibrary,
   enrichingLibrary = false,
   onPlay,
+  onInspect,
   onToggleFlag,
   onDownloadDevice,
   onDownloadLocal,
@@ -408,19 +410,12 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
 
       {/* Skeleton Loader */}
       {loading && allLoadedVideos.length === 0 ? (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5">
-          {Array.from({ length: 8 }).map((_, idx) => (
-            <div key={idx} className="rounded-2xl bg-white/[0.03] border border-white/10 overflow-hidden flex flex-col">
-              <div className="aspect-video dc-skeleton" />
-              <div className="p-3.5 space-y-2.5">
-                <div className="h-3.5 w-3/4 rounded-md dc-skeleton" />
-                <div className="h-2.5 w-1/2 rounded-md dc-skeleton" />
-                <div className="pt-1 flex gap-1.5">
-                  <div className="h-7 flex-1 rounded-lg dc-skeleton" />
-                  <div className="h-7 w-7 rounded-lg dc-skeleton" />
-                  <div className="h-7 w-7 rounded-lg dc-skeleton" />
-                </div>
-              </div>
+        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3.5 sm:gap-5">
+          {Array.from({ length: 12 }).map((_, idx) => (
+            <div key={idx} className="space-y-2">
+              <div className="aspect-[2/3] rounded-2xl dc-skeleton" />
+              <div className="h-3.5 w-3/4 rounded-md dc-skeleton" />
+              <div className="h-2.5 w-1/2 rounded-md dc-skeleton" />
             </div>
           ))}
         </div>
@@ -518,7 +513,7 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
           className={
             viewMode === 'list'
               ? 'flex flex-col gap-2.5'
-              : 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5 sm:gap-5'
+              : 'grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3.5 sm:gap-5'
           }
         >
           {displayEntries.map((entry, idx) =>
@@ -532,9 +527,9 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
                   setSelectedSeason(seasons[0] || 1);
                   setActiveSeriesKey(entry.key);
                 }}
-                className="cinema-card dc-card-enter group rounded-2xl bg-white/[0.03] border border-white/10 hover:border-white/30 overflow-hidden flex flex-col shadow-lg cursor-pointer"
+                className="cinema-card dc-card-enter group flex flex-col cursor-pointer select-none"
               >
-                <div className="relative aspect-video bg-neutral-900 overflow-hidden flex items-center justify-center">
+                <div className="relative aspect-[2/3] w-full rounded-2xl bg-neutral-900 overflow-hidden border border-white/10 group-hover:border-white/30 shadow-lg flex items-center justify-center">
                   {entry.episodes.find((ep) => ep.poster_url)?.poster_url ? (
                     <img
                       src={entry.episodes.find((ep) => ep.poster_url)?.poster_url || ''}
@@ -544,35 +539,28 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
                       className="card-poster w-full h-full object-cover"
                     />
                   ) : (
-                    <Tv className="w-9 h-9 text-neutral-700" />
+                    <Tv className="w-9 h-9 text-neutral-600" />
                   )}
+                  <div className="absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-black/75 via-black/20 to-transparent pointer-events-none" />
                   <span className="dc-poster-overlay-pill absolute top-2.5 left-2.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-bold tracking-wide backdrop-blur-md bg-black/80 text-white border-white/25">
                     <Tv className="w-3 h-3" />
                     <span>SERIES</span>
                   </span>
-                  <span className="dc-poster-overlay-pill absolute bottom-2 right-2 px-2 py-0.5 rounded bg-black/80 text-[10px] font-mono text-white border border-white/20">
+                  <span className="dc-poster-overlay-pill absolute bottom-2.5 right-2.5 px-2 py-0.5 rounded-md bg-black/80 text-[10px] font-mono text-white border border-white/20">
                     {new Set(entry.episodes.map((ep) => Number(ep.season_number || 1))).size}S · {entry.episodes.length} Ep
                   </span>
                 </div>
-                <div className="p-3.5 flex-1 flex flex-col justify-between gap-2">
-                  <div className="min-w-0">
-                    <h3 className="text-sm font-semibold text-white truncate">{entry.name}</h3>
-                    <p className="text-xs sm:text-[11px] text-neutral-400 font-mono mt-1 truncate">
-                      {[
-                        entry.episodes[0]?.release_year ? String(entry.episodes[0].release_year) : '',
-                        entry.episodes[0]?.imdb_rating ? `★ ${entry.episodes[0].imdb_rating}` : '',
-                        `${entry.episodes.length} episodes`,
-                      ]
-                        .filter(Boolean)
-                        .join(' • ')}
-                    </p>
-                  </div>
-                  <div className="pt-1.5 border-t border-white/5">
-                    <span className="w-full min-h-[36px] sm:min-h-[32px] inline-flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-xs font-semibold bg-white/5 group-hover:bg-white/15 text-neutral-200 transition">
-                      <Tv className="w-3.5 h-3.5" />
-                      <span>Browse Seasons</span>
-                    </span>
-                  </div>
+                <div className="pt-2 px-0.5 space-y-0.5 min-w-0">
+                  <h3 className="text-xs sm:text-sm font-semibold text-white truncate">{entry.name}</h3>
+                  <p className="text-[11px] text-neutral-400 truncate">
+                    {[
+                      entry.episodes[0]?.release_year ? String(entry.episodes[0].release_year) : '',
+                      entry.episodes[0]?.imdb_rating ? `★ ${entry.episodes[0].imdb_rating}` : '',
+                      `${entry.episodes.length} episodes`,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </p>
                 </div>
               </article>
             ) : (
@@ -586,6 +574,7 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
                 selected={selectedIds.has(entry.video.video_id)}
                 onToggleSelect={onToggleSelectId}
                 onPlay={onPlay}
+                onInspect={onInspect}
                 onToggleFlag={onToggleFlag}
                 onDownloadDevice={onDownloadDevice}
                 onDownloadLocal={onDownloadLocal}

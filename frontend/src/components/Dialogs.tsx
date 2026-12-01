@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { AlertCircle, AlertTriangle, CheckCircle2, Command, Info, ListPlus, X } from 'lucide-react';
-import { ToastMessage, VideoItem } from '../types';
+import { AlertCircle, AlertTriangle, CheckCircle2, Command, Compass, Film, Info, ListPlus, X } from 'lucide-react';
+import { CatalogItem, ToastMessage, VideoItem } from '../types';
+import { api } from '../api/client';
 import { formatDisplayTitle } from '../utils/format';
 
 export type { ToastMessage };
@@ -226,8 +227,11 @@ export const PlaylistModal: React.FC<{
 export const CommandPalette: React.FC<{
   isOpen: boolean;
   videos: VideoItem[];
+  catalogItems?: CatalogItem[];
   onClose: () => void;
   onPlayVideo: (v: VideoItem) => void;
+  onSelectCatalog?: (item: CatalogItem) => void;
+  onSelectTab?: (tab: 'home' | 'library' | 'discover') => void;
   onOpenDrive: () => void;
   onOpenUpload: () => void;
   onOpenUrl: () => void;
@@ -235,33 +239,72 @@ export const CommandPalette: React.FC<{
 }> = ({
   isOpen,
   videos,
+  catalogItems = [],
   onClose,
   onPlayVideo,
+  onSelectCatalog,
+  onSelectTab,
   onOpenDrive,
   onOpenUpload,
   onOpenUrl,
   onOpenTransfers,
 }) => {
   const [query, setQuery] = useState('');
+  const [remoteCatalog, setRemoteCatalog] = useState<CatalogItem[]>([]);
 
   const term = query.trim().toLowerCase();
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const q = query.trim();
+    if (q.length < 2) {
+      setRemoteCatalog([]);
+      return;
+    }
+    let active = true;
+    const timer = window.setTimeout(() => {
+      api
+        .getCatalog({ type: 'movie', search: q, limit: 6 })
+        .then((res) => {
+          if (active) setRemoteCatalog(res.items || []);
+        })
+        .catch(() => {
+          if (active) setRemoteCatalog([]);
+        });
+    }, 260);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [isOpen, query]);
+
   const actions = [
-    { label: 'Google Drive Settings', hint: 'Cloud', fn: onOpenDrive },
+    ...(onSelectTab
+      ? [
+          { label: 'Go to Home', hint: 'Tab', fn: () => onSelectTab('home') },
+          { label: 'Go to Library', hint: 'Tab', fn: () => onSelectTab('library') },
+          { label: 'Go to Discover', hint: 'Tab', fn: () => onSelectTab('discover') },
+        ]
+      : []),
+    { label: 'Google Drive Sync', hint: 'Cloud', fn: onOpenDrive },
     { label: 'Upload Video Files', hint: 'Upload', fn: onOpenUpload },
-    { label: 'Add Video Link', hint: 'Link', fn: onOpenUrl },
-    { label: 'Open Transfers', hint: 'Activity', fn: onOpenTransfers },
+    { label: 'Paste Video or Magnet Link', hint: 'Link', fn: onOpenUrl },
+    { label: 'Open Active Transfers', hint: 'Activity', fn: onOpenTransfers },
   ].filter((a) => !term || a.label.toLowerCase().includes(term));
 
   const matchedVideos = videos
     .filter((v) => !term || (v.title || '').toLowerCase().includes(term))
-    .slice(0, 6)
-    .map((v) => ({
-      label: formatDisplayTitle(v.title),
-      hint: v.status === 'REMOTE_ONLY' ? 'CLOUD' : 'PLAY',
-      fn: () => onPlayVideo(v),
-    }));
+    .slice(0, 5);
 
-  const combined = [...matchedVideos, ...actions];
+  const localCatalogMatches = (term.length >= 2 && remoteCatalog.length > 0 ? remoteCatalog : catalogItems)
+    .filter((c) => !term || (c.name || '').toLowerCase().includes(term))
+    .slice(0, 5);
+
+  const firstEntry: (() => void) | null = matchedVideos[0]
+    ? () => onPlayVideo(matchedVideos[0])
+    : localCatalogMatches[0] && onSelectCatalog
+    ? () => onSelectCatalog(localCatalogMatches[0])
+    : actions[0]?.fn || null;
 
   return (
     <AnimatePresence>
@@ -272,7 +315,7 @@ export const CommandPalette: React.FC<{
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          className="fixed inset-0 z-[70] bg-black/70 backdrop-blur-sm flex items-start justify-center pt-20 p-4"
+          className="fixed inset-0 z-[70] bg-black/75 backdrop-blur-sm flex items-start justify-center pt-16 sm:pt-20 p-4"
           onClick={(e) => {
             if (e.target === e.currentTarget) onClose();
           }}
@@ -292,31 +335,100 @@ export const CommandPalette: React.FC<{
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter' && combined[0]) {
+                  if (e.key === 'Enter' && firstEntry) {
                     onClose();
-                    combined[0].fn();
+                    firstEntry();
                   }
                 }}
-                placeholder="Jump to video or run command..."
+                placeholder="Search library, movies, or run command..."
                 className="w-full bg-transparent text-sm text-white placeholder-neutral-500 focus:outline-none"
               />
               <span className="text-[10px] font-mono text-neutral-500">ESC</span>
             </div>
-            <div className="max-h-72 overflow-y-auto p-2 space-y-1 text-xs">
-              {combined.map((item, idx) => (
-                <button
-                  key={idx}
-                  type="button"
-                  onClick={() => {
-                    onClose();
-                    item.fn();
-                  }}
-                  className="w-full px-3 py-2 rounded-xl hover:bg-white/10 text-left flex items-center justify-between gap-2 text-neutral-200 transition"
-                >
-                  <span className="truncate font-medium">{item.label}</span>
-                  <span className="text-[10px] font-mono text-neutral-400 shrink-0">{item.hint}</span>
-                </button>
-              ))}
+            <div className="max-h-80 overflow-y-auto p-2 space-y-2 text-xs">
+              {matchedVideos.length > 0 && (
+                <div className="space-y-0.5">
+                  <p className="px-3 pt-1 text-[10px] font-semibold uppercase tracking-wider text-neutral-400">
+                    Your Library
+                  </p>
+                  {matchedVideos.map((v) => (
+                    <button
+                      key={v.video_id}
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onPlayVideo(v);
+                      }}
+                      className="w-full px-3 py-2 rounded-xl hover:bg-white/10 text-left flex items-center justify-between gap-2.5 text-neutral-200 transition"
+                    >
+                      <span className="flex items-center gap-2.5 min-w-0">
+                        {v.poster_url ? (
+                          <img src={v.poster_url} alt="" className="w-5 h-7 rounded object-cover shrink-0" />
+                        ) : (
+                          <Film className="w-4 h-4 text-neutral-400 shrink-0" />
+                        )}
+                        <span className="truncate font-medium">{formatDisplayTitle(v.title)}</span>
+                      </span>
+                      <span className="text-[10px] font-mono text-neutral-400 shrink-0">
+                        {v.status === 'REMOTE_ONLY' ? 'CLOUD' : 'PLAY'}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {localCatalogMatches.length > 0 && onSelectCatalog && (
+                <div className="space-y-0.5">
+                  <p className="px-3 pt-1 text-[10px] font-semibold uppercase tracking-wider text-neutral-400">
+                    Discover Catalog
+                  </p>
+                  {localCatalogMatches.map((c) => (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onSelectCatalog(c);
+                      }}
+                      className="w-full px-3 py-2 rounded-xl hover:bg-white/10 text-left flex items-center justify-between gap-2.5 text-neutral-200 transition"
+                    >
+                      <span className="flex items-center gap-2.5 min-w-0">
+                        {c.poster ? (
+                          <img src={c.poster} alt="" className="w-5 h-7 rounded object-cover shrink-0" />
+                        ) : (
+                          <Compass className="w-4 h-4 text-neutral-400 shrink-0" />
+                        )}
+                        <span className="truncate font-medium">{c.name}</span>
+                      </span>
+                      <span className="text-[10px] font-mono text-neutral-400 shrink-0">
+                        {c.release_info || c.type.toUpperCase()}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {actions.length > 0 && (
+                <div className="space-y-0.5">
+                  <p className="px-3 pt-1 text-[10px] font-semibold uppercase tracking-wider text-neutral-400">
+                    Quick Actions
+                  </p>
+                  {actions.map((item, idx) => (
+                    <button
+                      key={idx}
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        item.fn();
+                      }}
+                      className="w-full px-3 py-2 rounded-xl hover:bg-white/10 text-left flex items-center justify-between gap-2 text-neutral-200 transition"
+                    >
+                      <span className="truncate font-medium">{item.label}</span>
+                      <span className="text-[10px] font-mono text-neutral-400 shrink-0">{item.hint}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           </motion.div>
         </motion.div>
