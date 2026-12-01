@@ -1264,6 +1264,22 @@ export const App: React.FC = () => {
         isAdmin={isAdmin}
         onClose={() => setInspectedVideo(null)}
         onPlay={(v, sec) => handlePlay(v, sec)}
+        onVideoUpdated={(updated) => {
+          setInspectedVideo(updated);
+          queryClient.setQueryData<InfiniteData<MediaPage>>(mediaQueryKey, (prev) =>
+            prev
+              ? {
+                  ...prev,
+                  pages: prev.pages.map((pg) => ({
+                    ...pg,
+                    items: pg.items.map((v) => (v.video_id === updated.video_id ? updated : v)),
+                  })),
+                }
+              : prev
+          );
+          loadLibrary();
+        }}
+        onNotify={showToast}
         onToggleFavorite={(id, val) => handleToggleFlag(id, 'is_favorite', val)}
         onDownloadDevice={handleDownloadToDevice}
         onDownloadLocal={handleDownloadLocal}

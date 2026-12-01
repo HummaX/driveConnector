@@ -117,6 +117,9 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
 
   const [hudVisible, setHudVisible] = useState(true);
   const [autoTranscoded, setAutoTranscoded] = useState(false);
+  const [pendingAutoHls, setPendingAutoHls] = useState<boolean>(
+    () => video.direct_play_compatible === false && video.status !== 'REMOTE_ONLY'
+  );
   const [skipFeedback, setSkipFeedback] = useState<'left' | 'right' | null>(null);
 
   const persistProgress = useCallback(async () => {
@@ -220,6 +223,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
     autoSwitchedRef.current = false;
     errorFallbackRef.current = false;
     setAutoTranscoded(false);
+    setPendingAutoHls(video.direct_play_compatible === false && video.status !== 'REMOTE_ONLY');
     setHlsPlaylistUrl(null);
     setHlsSessionId(null);
     setSpriteCues([]);
@@ -243,6 +247,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
         if (incompatible && video.status !== 'REMOTE_ONLY' && !autoSwitchedRef.current) {
           autoSwitchedRef.current = true;
           const autoProfile = urls.recommended_hls_quality || 'auto';
+          setPendingAutoHls(true);
           setAutoTranscoded(true);
           api
             .startLocalHls(video.video_id, { startSeconds: Math.floor(resumeSeconds || 0), quality: autoProfile })
@@ -250,12 +255,22 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
               if (!active) return;
               setHlsSessionId(hls.session_id);
               setHlsPlaylistUrl(hls.playlist_url);
+              setPendingAutoHls(false);
             })
-            .catch(() => {});
+            .catch(() => {
+              if (!active) return;
+              setAutoTranscoded(false);
+              setPendingAutoHls(false);
+            });
+        } else {
+          setPendingAutoHls(false);
         }
       })
       .catch(() => {
-        if (active) setSignedUrls(null);
+        if (active) {
+          setSignedUrls(null);
+          setPendingAutoHls(false);
+        }
         fetch(api.getThumbnailsVttUrl(video.video_id))
           .then((r) => (r.ok ? r.text() : ''))
           .then((txt) => {
@@ -278,6 +293,20 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
       hls.attachMedia(vid);
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
         vid.play().catch(() => {});
+      });
+      hls.on(Hls.Events.ERROR, (_ev, data) => {
+        if (!data || !data.fatal) return;
+        if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+          hls.recoverMediaError();
+          return;
+        }
+        // HLS playlist/transcode failed: cleanly fall back to direct playback
+        errorFallbackRef.current = true;
+        hls.destroy();
+        hlsRef.current = null;
+        setHlsPlaylistUrl(null);
+        setAutoTranscoded(false);
+        setPendingAutoHls(false);
       });
       return () => {
         hls.destroy();
@@ -525,7 +554,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
       {/* Full-Bleed Theater Video Canvas */}
       <video
         ref={videoRef}
-        src={hlsPlaylistUrl ? undefined : streamUrl}
+        src={hlsPlaylistUrl || pendingAutoHls ? undefined : streamUrl}
         className="w-full h-full object-contain"
         playsInline
         autoPlay

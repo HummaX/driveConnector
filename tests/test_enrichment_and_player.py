@@ -11,8 +11,8 @@ from fastapi.testclient import TestClient
 from backend.app import create_app
 from backend.config import Settings
 from backend.database import InMemoryMediaRepository, VideoModel
-from backend.hls_manager import is_direct_play_compatible, recommended_hls_quality
-from backend.media_enrichment import parse_media_filename, srt_to_webvtt
+from backend.hls_manager import build_hls_ffmpeg_command, is_direct_play_compatible, recommended_hls_quality
+from backend.media_enrichment import _score_candidate, enrich_video_record, parse_media_filename, srt_to_webvtt
 from backend.qbittorrent import normalize_qbit_transfer
 from backend.routes.stremio import parse_torrentio_stream
 
@@ -186,6 +186,72 @@ class EnrichmentAndPlayerTests(unittest.TestCase):
         self.assertEqual(qbit_norm["seeds"], 84)
         self.assertEqual(qbit_norm["leechers"], 14)
         self.assertEqual(qbit_norm["peers"], 98)
+
+    def test_hls_command_omits_hvc1_for_h264_and_keeps_default(self):
+        default_cmd = build_hls_ffmpeg_command("/tmp/in.mkv", Path("/tmp/hls"), ffmpeg_bin="ffmpeg")
+        self.assertIn("-tag:v", default_cmd)
+        self.assertIn("hvc1", default_cmd)
+
+        hevc_cmd = build_hls_ffmpeg_command(
+            "/tmp/in.mkv", Path("/tmp/hls"), ffmpeg_bin="ffmpeg", video_codec="hevc", optional_audio=True
+        )
+        self.assertIn("hvc1", hevc_cmd)
+        self.assertIn("0:a:0?", hevc_cmd)
+
+        h264_cmd = build_hls_ffmpeg_command(
+            "/tmp/in.mkv", Path("/tmp/hls"), ffmpeg_bin="ffmpeg", video_codec="h264", optional_audio=True
+        )
+        self.assertIn("-c:v", h264_cmd)
+        self.assertIn("copy", h264_cmd)
+        self.assertNotIn("hvc1", h264_cmd)
+
+    def test_enrichment_scoring_frame_upgrade_and_storage_count(self):
+        obs = parse_media_filename("Obsession (1080p · BluRay · AAC).mkv")
+        self.assertEqual(obs["clean_title"], "Obsession")
+        spidey = parse_media_filename("Spider-Man: Brand New Day (4K · DV · HDR10+)")
+        self.assertEqual(spidey["clean_title"], "Spider-Man: Brand New Day")
+
+        bg_right = _score_candidate("The Bodyguard", 1992, "The Bodyguard", 1992, True, "6.3")
+        bg_wrong = _score_candidate("The Bodyguard", 1992, "Guarding Stars", 2020, True, "6.5")
+        self.assertGreater(bg_right, bg_wrong)
+        self.assertLess(bg_wrong, 55.0)
+
+        vid_file = self.cfg.videos_dir / "enrich_vid_1.mp4"
+        self.cfg.videos_dir.mkdir(parents=True, exist_ok=True)
+        vid_file.write_bytes(b"FAKE-MP4-BYTES" * 10)
+        asyncio.run(
+            self.repo.create_video(
+                VideoModel(
+                    video_id="enrich_vid_1",
+                    title="Obsession (1080p · BluRay · AAC).mkv",
+                    source="UPLOAD",
+                    status="LOCAL_READY",
+                    local_path=str(vid_file),
+                    poster_url="/metadata/enrich_vid_1/poster.jpg",
+                    owner_username="admin",
+                ).model_dump()
+            )
+        )
+        updated = asyncio.run(
+            enrich_video_record(
+                self.repo,
+                asyncio.run(self.repo.get_by_id("enrich_vid_1")),
+                self.cfg,
+                explicit_candidate={
+                    "clean_title": "Obsession",
+                    "poster_url": "https://images.metahub.space/poster/small/tt0105046/img",
+                    "imdb_id": "tt0105046",
+                    "release_year": 1992,
+                    "media_type": "movie",
+                },
+            )
+        )
+        self.assertEqual(updated["poster_url"], "https://images.metahub.space/poster/small/tt0105046/img")
+
+        app = create_app(settings=self.cfg, db=self.repo, testing=True)
+        with TestClient(app) as client:
+            brk = client.get("/api/health/storage-breakdown").json()
+            self.assertGreaterEqual(brk["video_count"], 1)
 
 
 if __name__ == "__main__":

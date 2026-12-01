@@ -7,6 +7,7 @@ import {
   DriveConfig,
   ExternalSubtitleResult,
   HealthInfo,
+  MetadataCandidate,
   PlaylistItem,
   SignedMediaUrls,
   StorageBreakdown,
@@ -554,9 +555,39 @@ export const api = {
   },
 
   // -------------------- Enrichment & Subtitles --------------------
-  async enrichVideo(videoId: string): Promise<VideoItem> {
+  async searchMetadataCandidates(
+    videoId: string,
+    opts: { q: string; mediaType?: 'movie' | 'series'; year?: number | null }
+  ): Promise<MetadataCandidate[]> {
+    const qs = new URLSearchParams({ q: opts.q.trim() });
+    if (opts.mediaType) qs.set('media_type', opts.mediaType);
+    if (opts.year) qs.set('year', String(opts.year));
+    const res = await request<{ candidates: MetadataCandidate[] }>(
+      `/api/media/${encodeURIComponent(videoId)}/metadata-search?${qs.toString()}`
+    );
+    return res.candidates || [];
+  },
+
+  async enrichVideo(
+    videoId: string,
+    payload?: {
+      query?: string;
+      year?: number | null;
+      media_type?: string;
+      force?: boolean;
+      clean_title?: string;
+      poster_url?: string | null;
+      imdb_id?: string | null;
+      tmdb_id?: string | null;
+      imdb_rating?: string | null;
+      release_year?: number | null;
+      overview?: string | null;
+      genres?: string[];
+    }
+  ): Promise<VideoItem> {
     return await request<VideoItem>(`/api/media/${encodeURIComponent(videoId)}/metadata-enrich`, {
       method: 'POST',
+      body: JSON.stringify(payload || {}),
     });
   },
 

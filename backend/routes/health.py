@@ -195,6 +195,11 @@ async def get_storage_breakdown(request: Request) -> Dict[str, Any]:
             return dict(cached[1])
 
         videos_bytes = _dir_size_bytes(app_settings.videos_dir)
+        disk_video_count = 0
+        if app_settings.videos_dir.exists():
+            for entry in app_settings.videos_dir.rglob("*"):
+                if entry.is_file() and not entry.name.startswith("."):
+                    disk_video_count += 1
         metadata_dir = app_settings.metadata_dir
         sprites_dir = app_settings.sprites_dir
         metadata_bytes = _dir_size_bytes(metadata_dir)
@@ -218,6 +223,7 @@ async def get_storage_breakdown(request: Request) -> Dict[str, Any]:
             total_disk, used_disk, free_disk = usage.total, usage.used, usage.free
         result = {
             "videos_bytes": videos_bytes,
+            "video_count": disk_video_count,
             "metadata_bytes": metadata_bytes,
             "db_bytes": db_bytes,
             "total_bytes": total_disk,
@@ -230,18 +236,26 @@ async def get_storage_breakdown(request: Request) -> Dict[str, Any]:
     measured = await asyncio.to_thread(_measure_disk)
     cloud_cached_bytes = 0
     cloud_cached_count = 0
+    local_ready_count = 0
+    local_only_count = 0
     if repo is not None:
         try:
             items, _ = await repo.list_videos(skip=0, limit=5000)
             for item in items:
-                if item.get("source") == "GDRIVE" and item.get("local_path"):
-                    lp = Path(item["local_path"])
-                    if lp.is_file():
+                src = str(item.get("source") or "").upper()
+                has_local = bool(item.get("local_path")) and Path(str(item["local_path"])).is_file()
+                if has_local or item.get("status") in ("LOCAL_READY", "READY"):
+                    local_ready_count += 1
+                    if src in ("GDRIVE", "DRIVE") and has_local:
                         cloud_cached_count += 1
-                        cloud_cached_bytes += lp.stat().st_size
+                        cloud_cached_bytes += Path(str(item["local_path"])).stat().st_size
+                    elif src not in ("GDRIVE", "DRIVE"):
+                        local_only_count += 1
         except Exception:
             pass
 
+    measured["video_count"] = max(int(measured.get("video_count") or 0), local_ready_count)
+    measured["local_only_count"] = local_only_count
     measured["cloud_cached_bytes"] = cloud_cached_bytes
     measured["cloud_cached_count"] = cloud_cached_count
     measured["storage_path"] = str(storage_dir)

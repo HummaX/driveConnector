@@ -72,6 +72,18 @@ export interface ExternalSubtitleResult {
   provider: string;
 }
 
+export interface MetadataCandidate {
+  clean_title: string;
+  poster_url?: string | null;
+  imdb_id?: string | null;
+  tmdb_id?: string | null;
+  imdb_rating?: string | null;
+  release_year?: number | null;
+  genres?: string[];
+  overview?: string | null;
+  media_type?: 'movie' | 'series' | string;
+}
+
 export interface HealthInfo {
   status: string;
   version?: string;

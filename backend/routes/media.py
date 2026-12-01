@@ -35,6 +35,7 @@ try:
         enrich_video_record,
         parse_media_filename,
         search_external_subtitles,
+        search_metadata_candidates,
         srt_to_webvtt,
         validate_subtitle_url,
     )
@@ -84,6 +85,7 @@ except ImportError:
         enrich_video_record,
         parse_media_filename,
         search_external_subtitles,
+        search_metadata_candidates,
         srt_to_webvtt,
         validate_subtitle_url,
     )
@@ -1881,6 +1883,21 @@ class LocalHlsStartRequest(BaseModel):
     quality: str = "source"
 
 
+class MetadataEnrichRequest(BaseModel):
+    query: Optional[str] = None
+    year: Optional[int] = None
+    media_type: Optional[str] = None
+    force: bool = False
+    clean_title: Optional[str] = None
+    poster_url: Optional[str] = None
+    imdb_id: Optional[str] = None
+    tmdb_id: Optional[str] = None
+    imdb_rating: Optional[str] = None
+    release_year: Optional[int] = None
+    overview: Optional[str] = None
+    genres: Optional[List[str]] = None
+
+
 @router.post("/enrich-library")
 async def enrich_user_library(
     request: Request,
@@ -1898,10 +1915,14 @@ async def enrich_user_library(
     )
     candidates = [
         v for v in items
-        if not v.get("imdb_id") or not v.get("poster_url") or not v.get("media_type")
+        if (
+            not v.get("imdb_id")
+            or not v.get("poster_url")
+            or str(v.get("poster_url") or "").startswith("/metadata/")
+            or not v.get("media_type")
+        )
     ][:40]
     sem = asyncio.Semaphore(4)
-    enriched_count = 0
 
     async def _worker(vid: Dict[str, Any]) -> bool:
         async with sem:
@@ -1916,20 +1937,75 @@ async def enrich_user_library(
     return {"checked": len(candidates), "enriched": enriched_count}
 
 
-@router.post("/{video_id}/metadata-enrich")
-async def enrich_single_video(
+@router.get("/{video_id}/metadata-search")
+async def search_video_metadata_candidates(
     video_id: str,
     request: Request,
+    q: Optional[str] = Query(None),
+    media_type: str = Query("movie"),
+    year: Optional[int] = Query(None),
     current_user: Dict[str, Any] = Depends(get_current_user),
 ) -> Dict[str, Any]:
-    """Parse title and fetch poster/rating/episode metadata for a single video."""
+    """Search TMDB/Cinemeta candidates so users can fix wrong poster matches cleanly."""
     clean_id = validate_video_id(video_id)
     app_settings = _get_settings(request)
     repo = getattr(request.app.state, "repository", None) or get_repository()
     video = await repo.get_by_id(clean_id)
     if not video or not _video_belongs_to_user(video, current_user, app_settings):
         raise HTTPException(status_code=404, detail=f"Video '{clean_id}' not found.")
-    return await enrich_video_record(repo, video, app_settings)
+
+    parsed = parse_media_filename(video.get("title") or clean_id)
+    query_str = (q or parsed.get("series_name") or parsed.get("clean_title") or "").strip()
+    kind = media_type if media_type in ("movie", "series") else str(parsed.get("media_type") or "movie")
+    candidates = await search_metadata_candidates(
+        query_str,
+        media_type=kind,
+        release_year=year or parsed.get("release_year"),
+        tmdb_api_key=getattr(app_settings, "TMDB_API_KEY", ""),
+        cinemeta_url=getattr(app_settings, "STREMIO_CATALOG_URL", "https://v3-cinemeta.strem.io"),
+        limit=8,
+    )
+    return {"candidates": candidates}
+
+
+@router.post("/{video_id}/metadata-enrich")
+async def enrich_single_video(
+    video_id: str,
+    request: Request,
+    payload: Optional[MetadataEnrichRequest] = None,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Parse title and fetch or apply poster/rating/episode metadata for a single video."""
+    clean_id = validate_video_id(video_id)
+    app_settings = _get_settings(request)
+    repo = getattr(request.app.state, "repository", None) or get_repository()
+    video = await repo.get_by_id(clean_id)
+    if not video or not _video_belongs_to_user(video, current_user, app_settings):
+        raise HTTPException(status_code=404, detail=f"Video '{clean_id}' not found.")
+
+    explicit: Optional[Dict[str, Any]] = None
+    if payload and (payload.clean_title or payload.poster_url or payload.imdb_id):
+        explicit = {
+            "clean_title": payload.clean_title,
+            "poster_url": payload.poster_url,
+            "imdb_id": payload.imdb_id,
+            "tmdb_id": payload.tmdb_id,
+            "imdb_rating": payload.imdb_rating,
+            "release_year": payload.release_year,
+            "overview": payload.overview,
+            "genres": payload.genres or [],
+            "media_type": payload.media_type,
+        }
+    return await enrich_video_record(
+        repo,
+        video,
+        app_settings,
+        force=bool(payload.force) if payload else False,
+        override_query=payload.query if payload else None,
+        override_year=payload.year if payload else None,
+        override_media_type=payload.media_type if payload else None,
+        explicit_candidate=explicit,
+    )
 
 
 @router.get("/{video_id}/subtitles/search")
@@ -2106,12 +2182,23 @@ async def start_local_abr_hls(
     if hls_mgr is None:
         raise HTTPException(status_code=503, detail="HLS manager unavailable.")
 
+    detected_codec = str(video.get("codec") or "").strip().lower()
+    if not detected_codec:
+        try:
+            probe_info = await probe_video(local_path)
+            detected_codec = str(probe_info.get("codec") or "").strip().lower()
+            if detected_codec:
+                await repo.update_video(clean_id, {"codec": detected_codec})
+        except Exception:
+            detected_codec = ""
+
     session = await hls_mgr.start_session(
         source_url=str(local_path),
         media_key=clean_id,
         start_sec=start_sec,
         known_duration=float(video.get("duration_seconds") or 0.0),
         quality=quality,
+        video_codec=detected_codec or "unknown",
     )
     return {
         "session_id": session.session_id,

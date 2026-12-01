@@ -98,15 +98,21 @@ def build_hls_ffmpeg_command(
     ffmpeg_bin: Optional[str] = None,
     quality: str = "source",
     hw_encoder: Optional[str] = None,
+    video_codec: Optional[str] = None,
+    optional_audio: bool = False,
 ) -> List[str]:
     """Build FFmpeg command producing 5-second fMP4 HLS chunks in RAM (Direct copy or ABR transcode)."""
     bin_path = ffmpeg_bin or shutil.which("ffmpeg") or "ffmpeg"
     offset = max(0.0, float(start_sec or 0.0))
     profile_key = quality if quality in ABR_PROFILES else "source"
     profile = ABR_PROFILES[profile_key]
+    vc = (video_codec or "").strip().lower()
 
     if profile_key == "source" or not profile.get("height"):
-        video_args: List[str] = ["-c:v", "copy", "-tag:v", "hvc1"]
+        if not vc or vc in ("hevc", "h265", "hvc1", "hev1"):
+            video_args: List[str] = ["-c:v", "copy", "-tag:v", "hvc1"]
+        else:
+            video_args = ["-c:v", "copy"]
     else:
         encoder = hw_encoder or detect_hw_video_encoder(bin_path)
         height = int(profile["height"])
@@ -130,7 +136,7 @@ def build_hls_ffmpeg_command(
         "-ss", f"{offset:.3f}",
         "-i", str(source_url),
         "-map", "0:v:0",
-        "-map", "0:a:0",
+        "-map", "0:a:0?" if optional_audio else "0:a:0",
         *video_args,
         "-c:a", "aac",
         "-b:a", "192k",
@@ -243,6 +249,7 @@ class HLSSession:
     stream_offset_sec: float = 0.0
     duration_seconds: float = 0.0
     quality: str = "source"
+    video_codec: Optional[str] = None
     process: Optional[Any] = None
     last_activity: float = field(default_factory=time.monotonic)
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
@@ -264,40 +271,91 @@ class HLSSessionManager:
         self.sessions: Dict[str, HLSSession] = {}
         self._reaper_task: Optional[asyncio.Task] = None
 
-    async def _spawn_ffmpeg(
+    async def _run_ffmpeg_attempt(
         self,
         session: HLSSession,
         start_sec: float,
-        wait_timeout: float = 12.0,
-    ) -> None:
+        attempt_quality: str,
+        attempt_codec: Optional[str],
+        wait_timeout: float,
+    ) -> bool:
         cmd = build_hls_ffmpeg_command(
             session.source_url,
             session.session_dir,
             start_sec=start_sec,
-            quality=getattr(session, "quality", "source"),
+            quality=attempt_quality,
+            video_codec=attempt_codec,
+            optional_audio=True,
         )
         try:
             proc = await asyncio.create_subprocess_exec(
                 *cmd,
                 cwd=str(session.session_dir),
                 stdout=asyncio.subprocess.DEVNULL,
-                stderr=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.PIPE,
             )
             session.process = proc
         except FileNotFoundError:
             logger.warning("ffmpeg binary missing; cannot start HLS process")
             session.process = None
-            return
+            return True
 
         playlist_path = session.session_dir / "playlist.m3u8"
         init_path = session.session_dir / "init.mp4"
         deadline = time.monotonic() + max(0.2, wait_timeout)
+        ready = False
         while time.monotonic() < deadline:
             if playlist_path.is_file() and playlist_path.stat().st_size > 0 and init_path.is_file():
+                ready = True
                 break
-            if session.process.returncode is not None:
+            if proc.returncode is not None:
                 break
             await asyncio.sleep(0.15)
+
+        if ready:
+            return True
+
+        stderr_tail = ""
+        if proc.returncode is not None and proc.stderr is not None:
+            try:
+                err_bytes = await asyncio.wait_for(proc.stderr.read(2048), timeout=0.5)
+                stderr_tail = err_bytes.decode("utf-8", errors="ignore").strip().splitlines()[-1:] or [""]
+                stderr_tail = stderr_tail[0] if stderr_tail else ""
+            except Exception:
+                stderr_tail = ""
+        logger.warning(
+            "HLS attempt failed (quality=%s, codec=%s, rc=%s): %s",
+            attempt_quality,
+            attempt_codec,
+            proc.returncode,
+            stderr_tail,
+        )
+        await _stop_process(proc)
+        session.process = None
+        _wipe_directory_contents(session.session_dir)
+        return False
+
+    async def _spawn_ffmpeg(
+        self,
+        session: HLSSession,
+        start_sec: float,
+        wait_timeout: float = 16.0,
+    ) -> bool:
+        base_quality = getattr(session, "quality", "source")
+        base_codec = getattr(session, "video_codec", None)
+        attempts: List[tuple[str, Optional[str]]] = [(base_quality, base_codec)]
+        if base_quality == "source":
+            if (base_codec or "").strip().lower() in ("", "hevc", "h265", "hvc1", "hev1"):
+                attempts.append(("source", "h264"))
+            attempts.append(("1080p", base_codec))
+        elif base_quality != "720p":
+            attempts.append(("720p", base_codec))
+
+        for attempt_q, attempt_c in attempts:
+            if await self._run_ffmpeg_attempt(session, start_sec, attempt_q, attempt_c, wait_timeout):
+                session.quality = attempt_q
+                return True
+        return False
 
     async def start_session(
         self,
@@ -305,8 +363,9 @@ class HLSSessionManager:
         media_key: str,
         start_sec: float = 0.0,
         known_duration: float = 0.0,
-        wait_timeout: float = 12.0,
+        wait_timeout: float = 16.0,
         quality: str = "source",
+        video_codec: Optional[str] = None,
     ) -> HLSSession:
         while len(self.sessions) >= self.max_sessions:
             oldest = min(self.sessions.values(), key=lambda s: s.last_activity)
@@ -328,9 +387,14 @@ class HLSSessionManager:
             stream_offset_sec=max(0.0, float(start_sec or 0.0)),
             duration_seconds=duration,
             quality=quality if quality in ABR_PROFILES else "source",
+            video_codec=video_codec,
         )
         self.sessions[session_id] = session
-        await self._spawn_ffmpeg(session, session.stream_offset_sec, wait_timeout=wait_timeout)
+        ok = await self._spawn_ffmpeg(session, session.stream_offset_sec, wait_timeout=wait_timeout)
+        if not ok:
+            self.sessions.pop(session_id, None)
+            shutil.rmtree(session_dir, ignore_errors=True)
+            raise HTTPException(status_code=500, detail="FFmpeg failed to initialize HLS playback.")
         session.last_activity = time.monotonic()
         return session
 
