@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { UserSession } from '../types';
 import { Theme } from '../hooks/useTheme';
+import { BrandLogo } from './BrandLogo';
 
 interface NavbarProps {
   user: UserSession | null;
@@ -68,21 +69,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           <div className="py-2.5 sm:py-3 flex flex-nowrap items-center justify-between gap-2">
             <a href="/" className="group flex items-center gap-2 sm:gap-2.5 focus:outline-none min-w-0">
               <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-white/5 border border-white/15 flex items-center justify-center shadow-lg transition-transform duration-300 group-hover:scale-105 shrink-0">
-                <svg viewBox="0 0 64 64" className="w-5 h-5 sm:w-6 sm:h-6 text-white" fill="none" aria-hidden="true">
-                  <circle cx="32" cy="32" r="22" stroke="currentColor" strokeOpacity="0.22" strokeWidth="2.5" />
-                  <path
-                    d="M16.5 18.5A22 22 0 0 1 46.5 16"
-                    stroke="currentColor"
-                    strokeOpacity="0.7"
-                    strokeWidth="2.75"
-                    strokeLinecap="round"
-                  />
-                  <path
-                    d="M26 21.5C26 20.1 27.6 19.3 28.8 20.1L43.5 30.6C44.5 31.3 44.5 32.7 43.5 33.4L28.8 43.9C27.6 44.7 26 43.9 26 42.5Z"
-                    fill="currentColor"
-                  />
-                  <circle cx="19.5" cy="32" r="2.6" fill="currentColor" />
-                </svg>
+                <BrandLogo className="w-5 h-5 sm:w-6 sm:h-6 text-white" />
               </div>
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5">

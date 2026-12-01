@@ -1,8 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Hls from 'hls.js';
 import {
-  BookmarkPlus,
-  Captions,
   Cast,
   Cloud,
   Download,
@@ -13,13 +11,11 @@ import {
   Pause,
   PictureInPicture2,
   Play,
-  ScanSearch,
-  Search,
   Volume2,
   VolumeX,
   X,
 } from 'lucide-react';
-import { ExternalSubtitleResult, SignedMediaUrls, VideoItem } from '../types';
+import { SignedMediaUrls, VideoItem } from '../types';
 import { api } from '../api/client';
 import { formatBytes, formatDisplayTitle, formatDuration, isCloudVideo } from '../utils/format';
 
@@ -33,16 +29,10 @@ interface VideoPlayerModalProps {
   onNotify?: (message: string, type?: 'info' | 'success' | 'error') => void;
 }
 
-function srtToVtt(srtText: string): string {
-  const clean = srtText.replace(/\r+/g, '').replace(/(\d{2}:\d{2}:\d{2}),(\d{3})/g, '$1.$2');
-  return `WEBVTT\n\n${clean}`;
-}
-
 export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
   video,
   resumeSeconds = 0,
   onClose,
-  onVideoUpdated,
   onDownloadDevice,
   onDownloadLocal,
   onNotify,
@@ -54,7 +44,6 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
   const hlsRef = useRef<Hls | null>(null);
 
   const [signedUrls, setSignedUrls] = useState<SignedMediaUrls | null>(null);
-  const [quality, setQuality] = useState<string>('direct');
   const [hlsSessionId, setHlsSessionId] = useState<string | null>(null);
   const [hlsPlaylistUrl, setHlsPlaylistUrl] = useState<string | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -68,18 +57,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [activeAudioTrack, setActiveAudioTrack] = useState<number>(-1);
   const [activeSubVal, setActiveSubVal] = useState<string>('off');
-  const [localSubs, setLocalSubs] = useState<Array<{ label: string; url: string }>>([]);
-  const [probing, setProbing] = useState(false);
-  const [bookmarks, setBookmarks] = useState<number[]>(() => {
-    try {
-      const raw = JSON.parse(localStorage.getItem(`dc_bookmarks_${video.video_id}`) || '[]');
-      return Array.isArray(raw) ? raw.map(Number).filter((n) => !Number.isNaN(n)).sort((a, b) => a - b) : [];
-    } catch {
-      return [];
-    }
-  });
 
-  const subInputRef = useRef<HTMLInputElement>(null);
   const resumeAppliedRef = useRef(false);
   const autoSwitchedRef = useRef(false);
   const errorFallbackRef = useRef(false);
@@ -89,18 +67,6 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
   const [hudVisible, setHudVisible] = useState(true);
   const [autoTranscoded, setAutoTranscoded] = useState(false);
   const [skipFeedback, setSkipFeedback] = useState<'left' | 'right' | null>(null);
-  const [subFinderOpen, setSubFinderOpen] = useState(false);
-  const [subQuery, setSubQuery] = useState('');
-  const [subLang, setSubLang] = useState('eng');
-  const [searchingSubs, setSearchingSubs] = useState(false);
-  const [subResults, setSubResults] = useState<ExternalSubtitleResult[]>([]);
-  const [fetchingSubUrl, setFetchingSubUrl] = useState<string | null>(null);
-
-  const saveBookmarks = (next: number[]) => {
-    const sorted = [...new Set(next)].sort((a, b) => a - b);
-    setBookmarks(sorted);
-    localStorage.setItem(`dc_bookmarks_${activeVideo.video_id}`, JSON.stringify(sorted));
-  };
 
   const persistProgress = useCallback(async () => {
     const vid = videoRef.current;
@@ -147,15 +113,49 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
     };
   }, [isPlaying, wakeHud]);
 
+  const stopCurrentHls = useCallback(async (sid: string | null) => {
+    if (hlsRef.current) {
+      hlsRef.current.destroy();
+      hlsRef.current = null;
+    }
+    if (sid) {
+      await api.stopHlsSession(sid).catch(() => {});
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      stopCurrentHls(hlsSessionId);
+    };
+  }, [hlsSessionId, stopCurrentHls]);
+
+  const startAutoHls = useCallback(
+    async (qualityProfile: string, startSeconds: number) => {
+      await stopCurrentHls(hlsSessionId);
+      setHlsSessionId(null);
+      setIsBuffering(true);
+      try {
+        const hls = await api.startLocalHls(activeVideo.video_id, {
+          startSeconds,
+          quality: qualityProfile,
+        });
+        setHlsSessionId(hls.session_id);
+        setHlsPlaylistUrl(hls.playlist_url);
+      } catch {
+        setHlsPlaylistUrl(null);
+        setAutoTranscoded(false);
+        setIsBuffering(false);
+      }
+    },
+    [activeVideo.video_id, hlsSessionId, stopCurrentHls]
+  );
+
   useEffect(() => {
     setActiveVideo(video);
     resumeAppliedRef.current = false;
     autoSwitchedRef.current = false;
     errorFallbackRef.current = false;
     setAutoTranscoded(false);
-    setSubFinderOpen(false);
-    setSubResults([]);
-    setQuality('direct');
     setHlsPlaylistUrl(null);
     setHlsSessionId(null);
 
@@ -174,7 +174,6 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
             .startLocalHls(video.video_id, { startSeconds: Math.floor(resumeSeconds || 0), quality: autoProfile })
             .then((hls) => {
               if (!active) return;
-              setQuality(hls.quality || 'source');
               setHlsSessionId(hls.session_id);
               setHlsPlaylistUrl(hls.playlist_url);
             })
@@ -188,155 +187,6 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
       active = false;
     };
   }, [video, resumeSeconds]);
-
-  // Manage HLS session lifecycle when transcode quality is selected
-  const stopCurrentHls = useCallback(async (sid: string | null) => {
-    if (hlsRef.current) {
-      hlsRef.current.destroy();
-      hlsRef.current = null;
-    }
-    if (sid) {
-      await api.stopHlsSession(sid).catch(() => {});
-    }
-  }, []);
-
-  useEffect(() => {
-    return () => {
-      stopCurrentHls(hlsSessionId);
-    };
-  }, [hlsSessionId, stopCurrentHls]);
-
-  const handleQualityChange = async (nextQuality: string) => {
-    const vid = videoRef.current;
-    const resumeAt = vid ? Math.floor(vid.currentTime || 0) : 0;
-    await stopCurrentHls(hlsSessionId);
-    setHlsSessionId(null);
-
-    if (nextQuality === 'direct') {
-      setHlsPlaylistUrl(null);
-      setQuality('direct');
-      setAutoTranscoded(false);
-      return;
-    }
-
-    setQuality(nextQuality);
-    setIsBuffering(true);
-    try {
-      const hls = await api.startLocalHls(activeVideo.video_id, {
-        startSeconds: resumeAt,
-        quality: nextQuality,
-      });
-      setQuality(hls.quality || nextQuality);
-      setHlsSessionId(hls.session_id);
-      setHlsPlaylistUrl(hls.playlist_url);
-    } catch (err: unknown) {
-      onNotify?.(err instanceof Error ? err.message : 'Quality switch unavailable, using Direct Play', 'error');
-      setQuality('direct');
-      setHlsPlaylistUrl(null);
-      setIsBuffering(false);
-    }
-  };
-
-  const togglePictureInPicture = async () => {
-    const vid = videoRef.current;
-    if (!vid) return;
-    try {
-      if (document.pictureInPictureElement) {
-        await document.exitPictureInPicture();
-      } else if (typeof vid.requestPictureInPicture === 'function') {
-        await vid.requestPictureInPicture();
-      } else {
-        onNotify?.('Picture-in-Picture is not supported on this browser.', 'info');
-      }
-    } catch {
-      onNotify?.('Could not start Picture-in-Picture.', 'info');
-    }
-  };
-
-  const triggerCastPrompt = async () => {
-    const vid = videoRef.current as (HTMLVideoElement & {
-      webkitShowPlaybackTargetPicker?: () => void;
-      remote?: { prompt?: () => Promise<void> };
-    }) | null;
-    if (!vid) return;
-    try {
-      if (typeof vid.webkitShowPlaybackTargetPicker === 'function') {
-        vid.webkitShowPlaybackTargetPicker();
-        return;
-      }
-      if (vid.remote && typeof vid.remote.prompt === 'function') {
-        await vid.remote.prompt();
-        return;
-      }
-      onNotify?.('Use Chrome Cast or Safari AirPlay from your browser menu to cast this video.', 'info');
-    } catch {
-      onNotify?.('No wireless cast targets available right now.', 'info');
-    }
-  };
-
-  const handleViewportTap = (e: React.MouseEvent<HTMLVideoElement>) => {
-    wakeHud();
-    const vid = videoRef.current;
-    if (!vid) return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    const xRatio = rect.width > 0 ? (e.clientX - rect.left) / rect.width : 0.5;
-    const side: 'left' | 'right' | 'center' = xRatio < 0.35 ? 'left' : xRatio > 0.65 ? 'right' : 'center';
-    const now = Date.now();
-
-    if (side !== 'center' && now - lastTapRef.current.time < 320 && lastTapRef.current.side === side) {
-      lastTapRef.current = { time: 0, side: 'center' };
-      const delta = side === 'left' ? -10 : 10;
-      seekTo((vid.currentTime || 0) + delta);
-      setSkipFeedback(side);
-      window.setTimeout(() => setSkipFeedback(null), 650);
-      return;
-    }
-
-    lastTapRef.current = { time: now, side };
-    vid.paused ? vid.play().catch(() => {}) : vid.pause();
-  };
-
-  const handleSearchSubtitles = async () => {
-    setSearchingSubs(true);
-    try {
-      const subs = await api.searchSubtitles(activeVideo.video_id, {
-        q: subQuery || formatDisplayTitle(activeVideo.title),
-        lang: subLang,
-      });
-      setSubResults(subs);
-      if (subs.length === 0) {
-        onNotify?.('No matching subtitles found. Try editing the search title.', 'info');
-      }
-    } catch (err: unknown) {
-      onNotify?.(err instanceof Error ? err.message : 'Subtitle search failed', 'error');
-    } finally {
-      setSearchingSubs(false);
-    }
-  };
-
-  const handleFetchSubtitle = async (sub: ExternalSubtitleResult) => {
-    setFetchingSubUrl(sub.url);
-    try {
-      const res = await api.fetchSubtitle(activeVideo.video_id, {
-        url: sub.url,
-        language: sub.language,
-        label: sub.label,
-      });
-      if (res.video) {
-        setActiveVideo(res.video);
-        onVideoUpdated?.(res.video);
-      }
-      if (res.track) {
-        setActiveSubVal(`server:${res.track.index}`);
-      }
-      setSubFinderOpen(false);
-      onNotify?.(`Subtitle loaded: ${sub.label}`, 'success');
-    } catch (err: unknown) {
-      onNotify?.(err instanceof Error ? err.message : 'Could not load subtitle', 'error');
-    } finally {
-      setFetchingSubUrl(null);
-    }
-  };
 
   useEffect(() => {
     const vid = videoRef.current;
@@ -368,19 +218,6 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
       persistProgress();
     };
   }, [persistProgress]);
-
-  // Cleanup blob subtitle URLs
-  useEffect(() => {
-    return () => {
-      localSubs.forEach((s) => {
-        try {
-          URL.revokeObjectURL(s.url);
-        } catch {
-          // ignore
-        }
-      });
-    };
-  }, [localSubs]);
 
   const syncCompanionAudio = useCallback(
     (driftThreshold = 0.35) => {
@@ -444,20 +281,23 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
     }
   };
 
-  const seekTo = useCallback((sec: number) => {
-    const vid = videoRef.current;
-    if (!vid) return;
-    const clamped = Math.max(0, Math.min(vid.duration || duration || sec, sec));
-    vid.currentTime = clamped;
-    setCurrentTime(clamped);
-    if (audioRef.current && activeAudioTrack >= 0) {
-      try {
-        audioRef.current.currentTime = clamped;
-      } catch {
-        // ignore
+  const seekTo = useCallback(
+    (sec: number) => {
+      const vid = videoRef.current;
+      if (!vid) return;
+      const clamped = Math.max(0, Math.min(vid.duration || duration || sec, sec));
+      vid.currentTime = clamped;
+      setCurrentTime(clamped);
+      if (audioRef.current && activeAudioTrack >= 0) {
+        try {
+          audioRef.current.currentTime = clamped;
+        } catch {
+          // ignore
+        }
       }
-    }
-  }, [activeAudioTrack, duration]);
+    },
+    [activeAudioTrack, duration]
+  );
 
   const toggleFullscreen = () => {
     if (document.fullscreenElement) {
@@ -467,6 +307,65 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
       containerRef.current?.requestFullscreen?.().catch(() => {});
       setIsFullscreen(true);
     }
+  };
+
+  const togglePictureInPicture = async () => {
+    const vid = videoRef.current;
+    if (!vid) return;
+    try {
+      if (document.pictureInPictureElement) {
+        await document.exitPictureInPicture();
+      } else if (typeof vid.requestPictureInPicture === 'function') {
+        await vid.requestPictureInPicture();
+      } else {
+        onNotify?.('Picture-in-Picture is not supported on this browser.', 'info');
+      }
+    } catch {
+      onNotify?.('Could not start Picture-in-Picture.', 'info');
+    }
+  };
+
+  const triggerCastPrompt = async () => {
+    const vid = videoRef.current as (HTMLVideoElement & {
+      webkitShowPlaybackTargetPicker?: () => void;
+      remote?: { prompt?: () => Promise<void> };
+    }) | null;
+    if (!vid) return;
+    try {
+      if (typeof vid.webkitShowPlaybackTargetPicker === 'function') {
+        vid.webkitShowPlaybackTargetPicker();
+        return;
+      }
+      if (vid.remote && typeof vid.remote.prompt === 'function') {
+        await vid.remote.prompt();
+        return;
+      }
+      onNotify?.('Use Chrome Cast or Safari AirPlay from your browser menu to cast this video.', 'info');
+    } catch {
+      onNotify?.('No wireless cast targets available right now.', 'info');
+    }
+  };
+
+  const handleViewportTap = (e: React.MouseEvent<HTMLVideoElement>) => {
+    wakeHud();
+    const vid = videoRef.current;
+    if (!vid) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const xRatio = rect.width > 0 ? (e.clientX - rect.left) / rect.width : 0.5;
+    const side: 'left' | 'right' | 'center' = xRatio < 0.35 ? 'left' : xRatio > 0.65 ? 'right' : 'center';
+    const now = Date.now();
+
+    if (side !== 'center' && now - lastTapRef.current.time < 320 && lastTapRef.current.side === side) {
+      lastTapRef.current = { time: 0, side: 'center' };
+      const delta = side === 'left' ? -10 : 10;
+      seekTo((vid.currentTime || 0) + delta);
+      setSkipFeedback(side);
+      window.setTimeout(() => setSkipFeedback(null), 650);
+      return;
+    }
+
+    lastTapRef.current = { time: now, side };
+    vid.paused ? vid.play().catch(() => {}) : vid.pause();
   };
 
   // Keyboard shortcuts
@@ -504,49 +403,14 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
     return () => window.removeEventListener('keydown', onKey);
   }, [seekTo, volume, isMuted]);
 
-  const handleProbeTracks = async () => {
-    setProbing(true);
-    try {
-      const updated = await api.probeMedia(activeVideo.video_id);
-      setActiveVideo(updated);
-      if (onVideoUpdated) onVideoUpdated(updated);
-      onNotify?.(
-        `Tracks scanned: ${(updated.audio_tracks || []).length} audio, ${(updated.subtitle_tracks || []).length} subtitles`,
-        'success'
-      );
-    } catch (err: unknown) {
-      onNotify?.(err instanceof Error ? err.message : 'Failed to scan tracks', 'error');
-    } finally {
-      setProbing(false);
-    }
-  };
-
-  const handleSubtitleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    let text = await file.text();
-    if (file.name.toLowerCase().endsWith('.srt')) {
-      text = srtToVtt(text);
-    }
-    const url = URL.createObjectURL(new Blob([text], { type: 'text/vtt' }));
-    const nextIdx = localSubs.length;
-    setLocalSubs((prev) => [...prev, { label: file.name, url }]);
-    setActiveSubVal(`local:${nextIdx}`);
-    onNotify?.(`Loaded subtitle: ${file.name}`, 'success');
-  };
-
   const activeTrackUrl = React.useMemo(() => {
     if (activeSubVal === 'off') return null;
-    if (activeSubVal.startsWith('local:')) {
-      const idx = Number(activeSubVal.split(':')[1]);
-      return localSubs[idx]?.url || null;
-    }
     if (activeSubVal.startsWith('server:')) {
       const idx = activeSubVal.split(':')[1];
       return signedUrls?.subtitle_urls?.[idx] || api.getSubtitleUrl(activeVideo.video_id, Number(idx));
     }
     return null;
-  }, [activeSubVal, localSubs, signedUrls, activeVideo.video_id]);
+  }, [activeSubVal, signedUrls, activeVideo.video_id]);
 
   const effectivePct = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
   const streamUrl = signedUrls?.stream_url || api.getStreamUrl(activeVideo.video_id);
@@ -567,14 +431,14 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
               {isCloudVideo(activeVideo) && <Cloud className="w-4 h-4 shrink-0 text-neutral-300" />}
               <span className="truncate">{formatDisplayTitle(activeVideo.title)}</span>
             </h2>
-            <p className="text-[11px] text-neutral-400 font-mono truncate flex items-center gap-1.5">
-              <span>
+            <p className="text-[11px] text-neutral-400 font-mono flex items-center gap-1.5 min-w-0">
+              <span className="truncate min-w-0">
                 {activeVideo.status === 'REMOTE_ONLY' ? 'Cloud Streaming' : 'Local Playback'} •{' '}
                 {formatBytes(activeVideo.file_size_bytes)}
                 {activeVideo.resolution_tag ? ` • ${activeVideo.resolution_tag}` : ''}
               </span>
               {autoTranscoded && (
-                <span className="px-1.5 py-0.5 rounded bg-white/10 border border-white/20 text-[10px] text-white">
+                <span className="shrink-0 whitespace-nowrap px-1.5 py-0.5 rounded bg-white/10 border border-white/20 text-[10px] text-white">
                   Auto-Transcode
                 </span>
               )}
@@ -636,14 +500,11 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
             preload="auto"
             onClick={handleViewportTap}
             onError={() => {
-              if (
-                quality === 'direct' &&
-                activeVideo.status !== 'REMOTE_ONLY' &&
-                !errorFallbackRef.current
-              ) {
+              if (!hlsPlaylistUrl && activeVideo.status !== 'REMOTE_ONLY' && !errorFallbackRef.current) {
                 errorFallbackRef.current = true;
                 setAutoTranscoded(true);
-                handleQualityChange('720p');
+                const resumeAt = Math.floor(videoRef.current?.currentTime || 0);
+                startAutoHls('720p', resumeAt);
               }
             }}
             onLoadedMetadata={() => {
@@ -752,20 +613,6 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => seekTo(currentTime - 10)}
-                  className="px-1.5 sm:px-2 py-1 rounded bg-white/10 hover:bg-white/20 font-mono text-[11px] shrink-0"
-                >
-                  -10s
-                </button>
-                <button
-                  type="button"
-                  onClick={() => seekTo(currentTime + 10)}
-                  className="px-1.5 sm:px-2 py-1 rounded bg-white/10 hover:bg-white/20 font-mono text-[11px] shrink-0"
-                >
-                  +10s
-                </button>
-                <button
-                  type="button"
                   aria-label="Mute toggle"
                   onClick={() => applyVolume(volume, !isMuted)}
                   className="p-1.5 rounded-lg hover:bg-white/15 shrink-0"
@@ -819,222 +666,56 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
           </div>
         </div>
 
-        {/* Lower Track & Bookmark Controls */}
-        <div className="dc-surface px-3 sm:px-5 py-3 bg-[#090c14] border-t border-white/10 space-y-2.5 overflow-y-auto">
-          <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-2">
-            <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2">
-              <select
-                aria-label="Stream quality"
-                value={quality}
-                onChange={(e) => handleQualityChange(e.target.value)}
-                className="w-full sm:w-auto py-2 sm:py-1.5 px-2.5 leading-normal rounded-lg text-xs bg-white/5 border border-white/10 text-neutral-200"
-              >
-                <option value="direct">Direct Play</option>
-                {activeVideo.status !== 'REMOTE_ONLY' && (
-                  <>
-                    <option value="source">Stream Copy</option>
-                    <option value="1080p">1080p</option>
-                    <option value="720p">720p</option>
-                    <option value="480p">480p</option>
-                  </>
-                )}
-              </select>
-
-              <select
-                aria-label="Playback speed"
-                value={playbackRate}
-                onChange={(e) => {
-                  const rate = Number(e.target.value || 1);
-                  setPlaybackRate(rate);
-                  if (videoRef.current) videoRef.current.playbackRate = rate;
-                  if (audioRef.current) audioRef.current.playbackRate = rate;
-                }}
-                className="w-full sm:w-auto py-2 sm:py-1.5 px-2.5 leading-normal rounded-lg text-xs bg-white/5 border border-white/10 text-neutral-200"
-              >
-                <option value={0.5}>0.5x</option>
-                <option value={0.75}>0.75x</option>
-                <option value={1}>1.0x</option>
-                <option value={1.25}>1.25x</option>
-                <option value={1.5}>1.5x</option>
-                <option value={2}>2.0x</option>
-              </select>
-
-              <select
-                aria-label="Audio track"
-                value={activeAudioTrack}
-                onChange={(e) => handleAudioChange(Number(e.target.value))}
-                className="w-full sm:w-auto py-2 sm:py-1.5 pl-2.5 pr-6 leading-normal rounded-lg text-xs bg-white/5 border border-white/10 text-neutral-200 sm:max-w-[220px]"
-              >
-                <option value={-1}>Audio: Default</option>
-                {(activeVideo.audio_tracks || []).map((t) => (
-                  <option key={t.index} value={t.index}>
-                    {t.title || t.language || `Track ${t.index + 1}`}
-                  </option>
-                ))}
-              </select>
-
-              <select
-                aria-label="Subtitle track"
-                value={activeSubVal}
-                onChange={(e) => setActiveSubVal(e.target.value)}
-                className="w-full sm:w-auto py-2 sm:py-1.5 pl-2.5 pr-6 leading-normal rounded-lg text-xs bg-white/5 border border-white/10 text-neutral-200 sm:max-w-[180px]"
-              >
-                <option value="off">Subtitles: Off</option>
-                {(activeVideo.subtitle_tracks || []).map((t) => (
-                  <option key={`s-${t.index}`} value={`server:${t.index}`}>
-                    {t.title || t.language || `Sub ${t.index + 1}`}
-                  </option>
-                ))}
-                {localSubs.map((s, idx) => (
-                  <option key={`l-${idx}`} value={`local:${idx}`}>
-                    {s.label}
-                  </option>
-                ))}
-              </select>
-
-              <button
-                type="button"
-                onClick={() => subInputRef.current?.click()}
-                className="w-full sm:w-auto inline-flex items-center justify-center gap-1 h-9 sm:h-8 px-2.5 rounded-lg text-xs bg-white/5 hover:bg-white/10 text-neutral-300 border border-white/10 transition"
-              >
-                <Captions className="w-3.5 h-3.5" />
-                <span>+ Sub</span>
-              </button>
-              <button
-                type="button"
-                aria-expanded={subFinderOpen}
-                onClick={() => {
-                  const next = !subFinderOpen;
-                  setSubFinderOpen(next);
-                  if (next && !subQuery) {
-                    setSubQuery(formatDisplayTitle(activeVideo.title));
-                  }
-                }}
-                className={`w-full sm:w-auto inline-flex items-center justify-center gap-1 h-9 sm:h-8 px-2.5 rounded-lg text-xs border transition ${
-                  subFinderOpen
-                    ? 'btn-accent font-semibold'
-                    : 'bg-white/5 hover:bg-white/10 text-neutral-300 border-white/10'
-                }`}
-              >
-                <Search className="w-3.5 h-3.5" />
-                <span>Find Subs</span>
-              </button>
-              <input
-                ref={subInputRef}
-                type="file"
-                accept=".vtt,.srt,text/vtt"
-                onChange={handleSubtitleUpload}
-                className="hidden"
-              />
-
-              {activeVideo.status !== 'REMOTE_ONLY' && (
-                <button
-                  type="button"
-                  disabled={probing}
-                  onClick={handleProbeTracks}
-                  className="w-full sm:w-auto inline-flex items-center justify-center gap-1 h-9 sm:h-8 px-2.5 rounded-lg text-xs bg-white/5 hover:bg-white/10 text-neutral-300 border border-white/10 transition disabled:opacity-50"
-                >
-                  <ScanSearch className="w-3.5 h-3.5" />
-                  <span>{probing ? 'Scanning...' : 'Scan Tracks'}</span>
-                </button>
-              )}
-            </div>
-
-            <button
-              type="button"
-              onClick={() => {
-                const sec = Math.floor(videoRef.current?.currentTime || 0);
-                saveBookmarks([...bookmarks, sec]);
-                onNotify?.(`Bookmarked at ${formatDuration(sec) || '0:00'}`, 'info');
+        {/* Lower Track Controls */}
+        <div className="dc-surface px-3 sm:px-5 py-3 bg-[#090c14] border-t border-white/10">
+          <div className="flex flex-wrap sm:flex-nowrap items-center gap-1.5 sm:gap-2">
+            <select
+              aria-label="Playback speed"
+              value={playbackRate}
+              onChange={(e) => {
+                const rate = Number(e.target.value || 1);
+                setPlaybackRate(rate);
+                if (videoRef.current) videoRef.current.playbackRate = rate;
+                if (audioRef.current) audioRef.current.playbackRate = rate;
               }}
-              className="w-full sm:w-auto inline-flex items-center justify-center gap-1 h-9 sm:h-8 px-2.5 rounded-lg text-xs font-medium bg-white/10 hover:bg-white/15 text-accent border border-white/10 transition"
+              className="h-9 sm:h-8 shrink-0 px-2 sm:px-2.5 leading-normal rounded-lg text-xs bg-white/5 border border-white/10 text-neutral-200"
             >
-              <BookmarkPlus className="w-3.5 h-3.5" />
-              <span>Bookmark</span>
-            </button>
-          </div>
+              <option value={0.5}>0.5x</option>
+              <option value={0.75}>0.75x</option>
+              <option value={1}>1.0x</option>
+              <option value={1.25}>1.25x</option>
+              <option value={1.5}>1.5x</option>
+              <option value={2}>2.0x</option>
+            </select>
 
-          {subFinderOpen && (
-            <div className="p-3 rounded-xl bg-white/[0.04] border border-white/15 space-y-2.5">
-              <div className="flex flex-col sm:flex-row gap-2">
-                <input
-                  type="text"
-                  value={subQuery}
-                  onChange={(e) => setSubQuery(e.target.value)}
-                  placeholder="Movie or episode title..."
-                  className="flex-1 px-3 py-1.5 rounded-lg bg-white/5 border border-white/10 text-xs text-white placeholder-neutral-500 focus:outline-none focus:border-white/40"
-                />
-                <select
-                  aria-label="Subtitle language"
-                  value={subLang}
-                  onChange={(e) => setSubLang(e.target.value)}
-                  className="py-1.5 px-2.5 leading-normal rounded-lg bg-white/5 border border-white/10 text-xs text-neutral-200"
-                >
-                  <option value="eng">English</option>
-                  <option value="spa">Spanish</option>
-                  <option value="fra">French</option>
-                  <option value="deu">German</option>
-                  <option value="ara">Arabic</option>
-                  <option value="all">All Languages</option>
-                </select>
-                <button
-                  type="button"
-                  disabled={searchingSubs}
-                  onClick={handleSearchSubtitles}
-                  className="btn-accent px-3.5 py-1.5 rounded-lg text-xs font-semibold transition disabled:opacity-60"
-                >
-                  {searchingSubs ? 'Searching...' : 'Search'}
-                </button>
-              </div>
-              {subResults.length > 0 && (
-                <div className="max-h-36 overflow-y-auto space-y-1.5">
-                  {subResults.map((sub) => (
-                    <div
-                      key={`${sub.id}-${sub.url}`}
-                      className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-white/[0.03] border border-white/10 text-xs"
-                    >
-                      <div className="min-w-0 flex-1">
-                        <p className="text-white truncate">{sub.label}</p>
-                        <p className="text-[10px] font-mono text-neutral-400">
-                          {sub.language.toUpperCase()} • {sub.provider}
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        disabled={fetchingSubUrl === sub.url}
-                        onClick={() => handleFetchSubtitle(sub)}
-                        className="btn-accent px-2.5 py-1 rounded-md text-[11px] font-semibold shrink-0 disabled:opacity-50"
-                      >
-                        {fetchingSubUrl === sub.url ? 'Loading...' : 'Load'}
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-
-          {bookmarks.length > 0 && (
-            <div className="flex flex-wrap items-center gap-1.5">
-              {bookmarks.map((sec) => (
-                <span
-                  key={sec}
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white/10 border border-white/15 text-[11px] font-mono text-white"
-                >
-                  <button type="button" onClick={() => seekTo(sec)} className="hover:underline">
-                    {formatDuration(sec) || '0:00'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => saveBookmarks(bookmarks.filter((b) => b !== sec))}
-                    className="text-neutral-400 hover:text-white ml-0.5"
-                  >
-                    &times;
-                  </button>
-                </span>
+            <select
+              aria-label="Audio track"
+              value={activeAudioTrack}
+              onChange={(e) => handleAudioChange(Number(e.target.value))}
+              className="flex-1 sm:flex-none min-w-0 h-9 sm:h-8 pl-2 sm:pl-2.5 pr-5 sm:pr-6 leading-normal rounded-lg text-xs bg-white/5 border border-white/10 text-neutral-200 sm:max-w-[220px]"
+            >
+              <option value={-1}>Audio: Default</option>
+              {(activeVideo.audio_tracks || []).map((t) => (
+                <option key={t.index} value={t.index}>
+                  {t.title || t.language || `Track ${t.index + 1}`}
+                </option>
               ))}
-            </div>
-          )}
+            </select>
+
+            <select
+              aria-label="Subtitle track"
+              value={activeSubVal}
+              onChange={(e) => setActiveSubVal(e.target.value)}
+              className="flex-1 sm:flex-none min-w-0 h-9 sm:h-8 pl-2 sm:pl-2.5 pr-5 sm:pr-6 leading-normal rounded-lg text-xs bg-white/5 border border-white/10 text-neutral-200 sm:max-w-[200px]"
+            >
+              <option value="off">Subtitles: Off</option>
+              {(activeVideo.subtitle_tracks || []).map((t) => (
+                <option key={`s-${t.index}`} value={`server:${t.index}`}>
+                  {t.title || t.language || `Sub ${t.index + 1}`}
+                </option>
+              ))}
+            </select>
+          </div>
         </div>
       </div>
     </div>

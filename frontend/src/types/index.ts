@@ -163,6 +163,8 @@ export interface TransferItem {
   speed_mbs?: number;
   eta_seconds?: number;
   peers?: number;
+  seeds?: number;
+  leechers?: number;
   error?: string | null;
   updated_at?: string;
 }
@@ -243,6 +245,7 @@ export interface CatalogStream {
   hdr?: string;
   audio?: string;
   seeds?: number;
+  leechers?: number;
   size?: string;
   provider?: string;
   sources?: string[];

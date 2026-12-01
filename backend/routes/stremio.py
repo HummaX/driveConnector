@@ -211,7 +211,9 @@ DEFAULT_STREMIO_ADDON_FALLBACKS = (
     "https://peerflix.mov",
 )
 
-_TORRENTIO_SEEDS_RE = re.compile(r"(?:👤|👥|\bseeds?\s*[:=]?|\bs\s*:)\s*(\d+)", re.IGNORECASE)
+_TORRENTIO_SEED_LEECH_PAIR_RE = re.compile(r"(?:👤|👥)\s*(\d+)\s*/\s*(\d+)")
+_TORRENTIO_SEEDS_RE = re.compile(r"(?:👤|👥|\bseeds?(?:ers)?\s*[:=]?|\bs\s*:)\s*(\d+)", re.IGNORECASE)
+_TORRENTIO_LEECHERS_RE = re.compile(r"(?:\bleech(?:ers?)?\s*[:=]?|\bl\s*:|⬇️|⬇)\s*(\d+)", re.IGNORECASE)
 _TORRENTIO_SIZE_RE = re.compile(r"(?:💾\s*)?(\d+(?:\.\d+)?\s*(?:TB|GB|MB))", re.IGNORECASE)
 _TORRENTIO_PROVIDER_RE = re.compile(r"(?:⚙️|🌐)\s*([^\n\r]+)")
 _TORRENTIO_QUALITY_RE = re.compile(r"(2160p|4K|1080p|720p|480p|REMUX|HDR10\+?|DV|BluRay|WEB-DL|WEBRip)", re.IGNORECASE)
@@ -244,14 +246,38 @@ def parse_torrentio_stream(item: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     combined = f"{raw_name}\n{raw_title}"
 
     first_line = next((ln.strip() for ln in raw_title.splitlines() if ln.strip()), raw_name)
-    seeds_match = _TORRENTIO_SEEDS_RE.search(combined)
-    if seeds_match:
-        seeds = int(seeds_match.group(1))
+    pair_match = _TORRENTIO_SEED_LEECH_PAIR_RE.search(combined)
+    if pair_match:
+        seeds = max(0, int(pair_match.group(1)))
+        leechers = max(0, int(pair_match.group(2)))
     else:
-        try:
-            seeds = max(0, int(item.get("seed") if item.get("seed") is not None else (item.get("seeds") or 0)))
-        except (TypeError, ValueError):
-            seeds = 0
+        seeds_match = _TORRENTIO_SEEDS_RE.search(combined)
+        if seeds_match:
+            seeds = max(0, int(seeds_match.group(1)))
+        else:
+            try:
+                seeds = max(0, int(item.get("seed") if item.get("seed") is not None else (item.get("seeds") or 0)))
+            except (TypeError, ValueError):
+                seeds = 0
+
+        leech_match = _TORRENTIO_LEECHERS_RE.search(combined)
+        if leech_match:
+            leechers = max(0, int(leech_match.group(1)))
+        else:
+            raw_leech = item.get("leechers") if item.get("leechers") is not None else item.get("leech")
+            if raw_leech is not None:
+                try:
+                    leechers = max(0, int(raw_leech))
+                except (TypeError, ValueError):
+                    leechers = 0
+            elif item.get("peers") is not None:
+                try:
+                    peers_num = int(item["peers"])
+                    leechers = max(0, peers_num - seeds) if peers_num >= seeds else max(0, peers_num)
+                except (TypeError, ValueError):
+                    leechers = 0
+            else:
+                leechers = 0
     size_match = _TORRENTIO_SIZE_RE.search(combined)
     size = size_match.group(1).upper() if size_match else ""
     prov_match = _TORRENTIO_PROVIDER_RE.search(combined)
@@ -292,6 +318,7 @@ def parse_torrentio_stream(item: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         "group": parsed_meta["group"],
         "parsed": parsed_meta,
         "seeds": seeds,
+        "leechers": leechers,
         "size": size,
         "provider": provider,
         "behavior_hints": behavior_hints,
@@ -631,6 +658,8 @@ async def _sync_qbit_transfers_state(
                 "eta_seconds": 0,
                 "percentage": 0.0,
                 "peers": 0,
+                "seeds": 0,
+                "leechers": 0,
                 "error": None,
                 "updated_at": datetime.now(timezone.utc).isoformat(),
             }
@@ -649,6 +678,7 @@ async def _sync_qbit_transfers_state(
             "percentage": norm["percentage"],
             "peers": norm["peers"],
             "seeds": norm["seeds"],
+            "leechers": norm["leechers"],
             "updated_at": datetime.now(timezone.utc).isoformat(),
         })
         if norm["is_paused"]:
@@ -1024,6 +1054,7 @@ def _spawn_qbit_watcher(
                     "percentage": norm["percentage"],
                     "peers": norm["peers"],
                     "seeds": norm["seeds"],
+                    "leechers": norm["leechers"],
                     "updated_at": datetime.now(timezone.utc).isoformat(),
                 })
                 if norm["is_error"]:

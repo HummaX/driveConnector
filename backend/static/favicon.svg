@@ -4,9 +4,9 @@
       <stop offset="0%" stop-color="#18181b" />
       <stop offset="100%" stop-color="#09090b" />
     </linearGradient>
-    <linearGradient id="dcMonoPrism" x1="0%" y1="0%" x2="100%" y2="100%">
+    <linearGradient id="dcMonoCloud" x1="0%" y1="0%" x2="100%" y2="100%">
       <stop offset="0%" stop-color="#ffffff" />
-      <stop offset="100%" stop-color="#d4d4d8" />
+      <stop offset="100%" stop-color="#e4e4e7" />
     </linearGradient>
     <linearGradient id="dcMonoRim" x1="0%" y1="0%" x2="100%" y2="100%">
       <stop offset="0%" stop-color="#ffffff" stop-opacity="0.34" />
@@ -17,14 +17,11 @@
   <!-- Monochrome Dark Squircle Frame -->
   <rect x="20" y="20" width="472" height="472" rx="116" ry="116" fill="url(#dcMonoBg)" stroke="url(#dcMonoRim)" stroke-width="8" />
 
-  <!-- Minimalist Aperture / Reel Arcs -->
-  <circle cx="256" cy="256" r="158" fill="none" stroke="#ffffff" stroke-opacity="0.14" stroke-width="6" />
-  <path d="M 134 156 A 158 158 0 0 1 356 134" fill="none" stroke="#ffffff" stroke-opacity="0.48" stroke-width="7" stroke-linecap="round" />
-  <path d="M 378 356 A 158 158 0 0 1 156 378" fill="none" stroke="#d4d4d8" stroke-opacity="0.28" stroke-width="7" stroke-linecap="round" />
-
-  <!-- Geometric Connector Play Prism -->
-  <path d="M214 176 C214 166 225 160 234 166 L342 245 C350 251 350 261 342 267 L234 346 C225 352 214 346 214 336 Z" fill="url(#dcMonoPrism)" />
-
-  <!-- Precision Connector Node Accent -->
-  <circle cx="164" cy="256" r="14" fill="#fafafa" />
+  <!-- Cloud + Cinema Play Cutout -->
+  <path
+    fill-rule="evenodd"
+    clip-rule="evenodd"
+    fill="url(#dcMonoCloud)"
+    d="M 144 384 A 80 80 0 0 1 128.48 225.6 A 120 120 0 0 1 366.4 192.0 A 96 96 0 0 1 368 384 Z M 220 219.2 C 220 209.6 230.4 203.6 238.8 208.8 L 330.4 265.2 C 338 270 338 281.2 330.4 286 L 238.8 342.4 C 230.4 347.6 220 341.6 220 332 Z"
+  />
 </svg>

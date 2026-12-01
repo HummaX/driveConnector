@@ -13,11 +13,11 @@ import {
   Moon,
   RefreshCw,
   Shield,
-  SlidersHorizontal,
   Sun,
   Trash2,
   Upload,
 } from 'lucide-react';
+import { BrandLogo } from './BrandLogo';
 import { api } from '../api/client';
 import { Theme } from '../hooks/useTheme';
 import {
@@ -222,7 +222,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
               className="group flex items-center gap-2.5 focus:outline-none min-w-0"
             >
               <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-white/5 border border-white/15 flex items-center justify-center shadow-lg shrink-0">
-                <SlidersHorizontal className="w-4 h-4 text-white" />
+                <BrandLogo className="w-5 h-5 sm:w-6 sm:h-6 text-white" />
               </div>
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5">
@@ -555,15 +555,48 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
               {transfers.map((t) => {
                 const id = t.video_id || t.id || '';
                 const pct = Math.min(100, Math.max(0, Number(t.percentage || 0)));
+                const isTorrent =
+                  t.source === 'TORRENT' ||
+                  t.source === 'STREMIO_VPN' ||
+                  t.seeds !== undefined ||
+                  t.leechers !== undefined;
+                const seedsCount = Math.max(0, Number(t.seeds ?? 0));
+                const leechersCount = Math.max(
+                  0,
+                  Number(t.leechers ?? Math.max(0, Number(t.peers ?? 0) - seedsCount))
+                );
                 const speedMb =
                   Number(t.speed_mbs || 0) > 0
                     ? `${Number(t.speed_mbs).toFixed(2)} MB/s`
                     : `${pct.toFixed(0)}%`;
                 return (
-                  <div key={id} className="p-3.5 rounded-xl bg-white/[0.04] border border-white/10 space-y-2">
+                  <div
+                    key={id}
+                    className={`p-3.5 rounded-xl bg-white/[0.04] border border-white/10 space-y-2 ${
+                      isTorrent ? (seedsCount > 0 ? 'dc-torrent-row-ok' : 'dc-torrent-row-dead') : ''
+                    }`}
+                  >
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-semibold text-white truncate">{formatDisplayTitle(t.title || id)}</span>
                       <div className="flex items-center gap-1.5 shrink-0">
+                        {isTorrent && (
+                          <>
+                            <span
+                              title="Seeders"
+                              className={`text-[10px] font-mono px-1.5 py-0.5 rounded font-semibold ${
+                                seedsCount > 0 ? 'dc-torrent-seed' : 'dc-torrent-leech'
+                              }`}
+                            >
+                              ▲ {seedsCount}
+                            </span>
+                            <span
+                              title="Leechers"
+                              className="text-[10px] font-mono px-1.5 py-0.5 rounded font-semibold dc-torrent-leech"
+                            >
+                              ▼ {leechersCount}
+                            </span>
+                          </>
+                        )}
                         {t.owner_username && (
                           <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white/5 border border-white/15 text-neutral-200">
                             @{t.owner_username}

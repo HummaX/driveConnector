@@ -329,6 +329,7 @@ def normalize_qbit_transfer(info: Dict[str, Any]) -> Dict[str, Any]:
         "percentage": pct,
         "peers": peers,
         "seeds": seeds,
+        "leechers": leechs,
         "qbit_state": qbit_state,
         "is_complete": is_complete,
         "is_paused": is_paused,

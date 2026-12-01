@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { api } from '../api/client';
 import { UserSession } from '../types';
+import { BrandLogo } from './BrandLogo';
 
 interface AuthGateProps {
   initialError?: string | null;
@@ -52,20 +53,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({ initialError = null, onSucce
       <div className="dc-auth-card w-full max-w-md rounded-3xl bg-[#111114] border border-white/15 shadow-2xl p-6 sm:p-8 space-y-6">
         <div className="text-center space-y-2.5">
           <div className="w-12 h-12 mx-auto rounded-2xl bg-white/10 border border-white/15 flex items-center justify-center text-white shadow-lg">
-            <svg viewBox="0 0 64 64" className="w-7 h-7 text-white" fill="none" aria-hidden="true">
-              <circle cx="32" cy="32" r="22" stroke="currentColor" strokeOpacity="0.22" strokeWidth="2.5" />
-              <path
-                d="M16.5 18.5A22 22 0 0 1 46.5 16"
-                stroke="currentColor"
-                strokeOpacity="0.7"
-                strokeWidth="2.75"
-                strokeLinecap="round"
-              />
-              <path
-                d="M26 21.5C26 20.1 27.6 19.3 28.8 20.1L43.5 30.6C44.5 31.3 44.5 32.7 43.5 33.4L28.8 43.9C27.6 44.7 26 43.9 26 42.5Z"
-                fill="currentColor"
-              />
-            </svg>
+            <BrandLogo className="w-8 h-8 text-white" />
           </div>
           <div>
             <h1 className="text-xl font-bold text-white tracking-tight">Cloud Cinema</h1>

@@ -301,6 +301,43 @@ html[data-theme="light"] .dc-skeleton {
   scrollbar-width: none;
 }
 
+/* Torrent Seeder / Leecher Semantic Indicators (Green / Red in Dark & Light modes) */
+.dc-torrent-seed {
+  color: #4ade80 !important;
+  background-color: rgba(34, 197, 94, 0.14) !important;
+  border: 1px solid rgba(34, 197, 94, 0.35) !important;
+}
+.dc-torrent-leech {
+  color: #f87171 !important;
+  background-color: rgba(239, 68, 68, 0.14) !important;
+  border: 1px solid rgba(239, 68, 68, 0.35) !important;
+}
+.dc-torrent-dot-ok {
+  background-color: #22c55e !important;
+  box-shadow: 0 0 6px rgba(34, 197, 94, 0.55);
+}
+.dc-torrent-dot-dead {
+  background-color: #ef4444 !important;
+  box-shadow: 0 0 6px rgba(239, 68, 68, 0.55);
+}
+.dc-torrent-row-ok {
+  border-left: 3px solid #22c55e !important;
+}
+.dc-torrent-row-dead {
+  border-left: 3px solid #ef4444 !important;
+}
+
+html[data-theme="light"] .dc-torrent-seed {
+  color: #15803d !important;
+  background-color: rgba(22, 163, 74, 0.12) !important;
+  border-color: rgba(22, 163, 74, 0.35) !important;
+}
+html[data-theme="light"] .dc-torrent-leech {
+  color: #b91c1c !important;
+  background-color: rgba(220, 38, 38, 0.10) !important;
+  border-color: rgba(220, 38, 38, 0.35) !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
   button,
   header,

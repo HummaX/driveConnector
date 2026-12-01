@@ -377,47 +377,76 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
                     ) : streams.length === 0 ? (
                       <p className="text-neutral-400">No streams found for this selection.</p>
                     ) : (
-                      streams.map((s, idx) => (
-                        <div
-                          key={idx}
-                          className="flex items-center justify-between gap-3 p-3 rounded-xl bg-white/[0.04] hover:bg-white/[0.07] border border-white/10 transition"
-                        >
-                          <div className="min-w-0 space-y-1.5">
-                            <p className="font-semibold text-white truncate">
-                              {s.clean_name || s.release_title || s.title || s.name || 'HD Stream'}
-                            </p>
-                            <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-mono">
-                              {s.quality && (
-                                <span className="px-1.5 py-0.5 rounded bg-white/15 text-white border border-white/30 font-semibold">
-                                  {s.quality}
-                                </span>
-                              )}
-                              {(s.video_codec || s.hdr) && (
-                                <span className="px-1.5 py-0.5 rounded bg-white/10 text-neutral-200 border border-white/15">
-                                  {[s.video_codec, s.hdr].filter(Boolean).join(' · ')}
-                                </span>
-                              )}
-                              {s.audio && (
-                                <span className="px-1.5 py-0.5 rounded bg-white/10 text-neutral-200 border border-white/15">
-                                  {s.audio}
-                                </span>
-                              )}
-                              {s.size && (
-                                <span className="px-1.5 py-0.5 rounded bg-white/10 text-neutral-200 border border-white/10">
-                                  {s.size}
-                                </span>
-                              )}
-                            </div>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => handleQueueStream(s)}
-                            className="btn-accent px-3.5 py-1.5 rounded-lg text-[11px] font-semibold shrink-0"
+                      streams.map((s, idx) => {
+                        const seeds = Math.max(0, Number(s.seeds ?? 0));
+                        const leechers = Math.max(0, Number(s.leechers ?? 0));
+                        const isHealthy = seeds > 0;
+                        return (
+                          <div
+                            key={idx}
+                            className={`flex items-center justify-between gap-3 p-3 rounded-xl bg-white/[0.04] hover:bg-white/[0.07] border border-white/10 transition ${
+                              isHealthy ? 'dc-torrent-row-ok' : 'dc-torrent-row-dead'
+                            }`}
                           >
-                            Download
-                          </button>
-                        </div>
-                      ))
+                            <div className="min-w-0 space-y-1.5">
+                              <div className="flex items-center gap-2 min-w-0">
+                                <span
+                                  aria-hidden="true"
+                                  className={`w-2 h-2 rounded-full shrink-0 ${
+                                    isHealthy ? 'dc-torrent-dot-ok' : 'dc-torrent-dot-dead'
+                                  }`}
+                                />
+                                <p className="font-semibold text-white truncate">
+                                  {s.clean_name || s.release_title || s.title || s.name || 'HD Stream'}
+                                </p>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-mono">
+                                <span
+                                  title="Seeders"
+                                  className={`px-1.5 py-0.5 rounded font-semibold ${
+                                    isHealthy ? 'dc-torrent-seed' : 'dc-torrent-leech'
+                                  }`}
+                                >
+                                  ▲ {seeds} Seeds
+                                </span>
+                                <span
+                                  title="Leechers"
+                                  className="px-1.5 py-0.5 rounded font-semibold dc-torrent-leech"
+                                >
+                                  ▼ {leechers} Leechers
+                                </span>
+                                {s.quality && (
+                                  <span className="px-1.5 py-0.5 rounded bg-white/15 text-white border border-white/30 font-semibold">
+                                    {s.quality}
+                                  </span>
+                                )}
+                                {(s.video_codec || s.hdr) && (
+                                  <span className="px-1.5 py-0.5 rounded bg-white/10 text-neutral-200 border border-white/15">
+                                    {[s.video_codec, s.hdr].filter(Boolean).join(' · ')}
+                                  </span>
+                                )}
+                                {s.audio && (
+                                  <span className="px-1.5 py-0.5 rounded bg-white/10 text-neutral-200 border border-white/15">
+                                    {s.audio}
+                                  </span>
+                                )}
+                                {s.size && (
+                                  <span className="px-1.5 py-0.5 rounded bg-white/10 text-neutral-200 border border-white/10">
+                                    {s.size}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => handleQueueStream(s)}
+                              className="btn-accent px-3.5 py-1.5 rounded-lg text-[11px] font-semibold shrink-0"
+                            >
+                              Download
+                            </button>
+                          </div>
+                        );
+                      })
                     )}
                   </div>
                 </>

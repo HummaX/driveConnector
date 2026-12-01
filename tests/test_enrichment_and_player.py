@@ -13,6 +13,8 @@ from backend.config import Settings
 from backend.database import InMemoryMediaRepository, VideoModel
 from backend.hls_manager import is_direct_play_compatible, recommended_hls_quality
 from backend.media_enrichment import parse_media_filename, srt_to_webvtt
+from backend.qbittorrent import normalize_qbit_transfer
+from backend.routes.stremio import parse_torrentio_stream
 
 
 class EnrichmentAndPlayerTests(unittest.TestCase):
@@ -134,6 +136,56 @@ class EnrichmentAndPlayerTests(unittest.TestCase):
             self.assertIn("text/html", resp.headers.get("content-type", ""))
             self.assertEqual(resp.headers.get("cache-control"), "no-cache")
             self.assertTrue('id="root"' in resp.text or 'id="admin-health-status"' in resp.text)
+
+    def test_torrent_seeds_and_leechers_parsing(self):
+        pair_stream = parse_torrentio_stream(
+            {
+                "infoHash": "a" * 40,
+                "name": "Torrentio\n1080p",
+                "title": "Inception.2010.1080p.BluRay.x264.mkv\n👤 142 / 18 💾 2.4 GB ⚙️ YTS",
+            }
+        )
+        self.assertIsNotNone(pair_stream)
+        self.assertEqual(pair_stream["seeds"], 142)
+        self.assertEqual(pair_stream["leechers"], 18)
+
+        labeled_stream = parse_torrentio_stream(
+            {
+                "infoHash": "b" * 40,
+                "name": "Addon",
+                "title": "Demo.2024.720p.WEB-DL.mkv\nSeeds: 55 Leechers: 12",
+            }
+        )
+        self.assertEqual(labeled_stream["seeds"], 55)
+        self.assertEqual(labeled_stream["leechers"], 12)
+
+        json_stream = parse_torrentio_stream(
+            {
+                "infoHash": "c" * 40,
+                "name": "Addon",
+                "title": "Dead.Torrent.2020.mkv",
+                "seeds": 0,
+                "leechers": 7,
+            }
+        )
+        self.assertEqual(json_stream["seeds"], 0)
+        self.assertEqual(json_stream["leechers"], 7)
+
+        qbit_norm = normalize_qbit_transfer(
+            {
+                "hash": "d" * 40,
+                "completed": 500,
+                "size": 1000,
+                "dlspeed": 1024 * 1024,
+                "num_seeds": 84,
+                "num_leechs": 14,
+                "progress": 0.5,
+                "state": "downloading",
+            }
+        )
+        self.assertEqual(qbit_norm["seeds"], 84)
+        self.assertEqual(qbit_norm["leechers"], 14)
+        self.assertEqual(qbit_norm["peers"], 98)
 
 
 if __name__ == "__main__":

@@ -99,7 +99,16 @@ export const TransfersDrawer: React.FC<TransfersDrawerProps> = ({
               const isPaused = t.status === 'PAUSED';
               const isDone = t.status === 'LOCAL_READY';
               const isFailed = t.status === 'FAILED' || t.status === 'CANCELLED';
-              const isTorrent = t.source === 'TORRENT';
+              const isTorrent =
+                t.source === 'TORRENT' ||
+                t.source === 'STREMIO_VPN' ||
+                t.seeds !== undefined ||
+                t.leechers !== undefined;
+              const seedsCount = Math.max(0, Number(t.seeds ?? 0));
+              const leechersCount = Math.max(
+                0,
+                Number(t.leechers ?? Math.max(0, Number(t.peers ?? 0) - seedsCount))
+              );
               const speedMb =
                 Number(t.speed_mbs || 0) > 0
                   ? `${Number(t.speed_mbs).toFixed(2)} MB/s`
@@ -131,11 +140,28 @@ export const TransfersDrawer: React.FC<TransfersDrawerProps> = ({
                     />
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 text-[10px] font-mono text-neutral-400">
-                    <span>
+                  <div className="flex items-center justify-between gap-2 flex-wrap text-[10px] font-mono text-neutral-400">
+                    <span className="whitespace-nowrap shrink-0">
                       {t.total_bytes ? `${formatBytes(t.downloaded_bytes)} / ${formatBytes(t.total_bytes)}` : ''}
                     </span>
-                    <span>{[speedMb, formatEta(t.eta_seconds)].filter(Boolean).join(' · ')}</span>
+                    <div className="flex items-center gap-1.5 flex-wrap justify-end">
+                      {isTorrent && (
+                        <>
+                          <span
+                            title="Seeders"
+                            className={`px-1.5 py-0.5 rounded font-semibold ${
+                              seedsCount > 0 ? 'dc-torrent-seed' : 'dc-torrent-leech'
+                            }`}
+                          >
+                            ▲ {seedsCount}
+                          </span>
+                          <span title="Leechers" className="px-1.5 py-0.5 rounded font-semibold dc-torrent-leech">
+                            ▼ {leechersCount}
+                          </span>
+                        </>
+                      )}
+                      <span>{[speedMb, formatEta(t.eta_seconds)].filter(Boolean).join(' · ')}</span>
+                    </div>
                   </div>
 
                   {t.error && (
