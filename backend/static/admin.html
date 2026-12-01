@@ -121,6 +121,8 @@
     html[data-theme="light"] [class*="border-white/"] {
       border-color: rgba(0, 0, 0, 0.15) !important;
     }
+    select option { background-color: #111114; color: #fafafa; }
+    html[data-theme="light"] select option { background-color: #ffffff; color: #09090b; }
     html[data-theme="light"] #admin-cpu-bar,
     html[data-theme="light"] #admin-ram-bar,
     html[data-theme="light"] #admin-disk-bar,
@@ -205,9 +207,9 @@
       </div>
 
       <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
-        <a id="admin-back-cinema-link" href="/" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-xl text-xs font-semibold bg-white/5 hover:bg-white/10 text-neutral-200 border border-white/10 transition">
+        <a id="admin-back-cinema-link" href="/" aria-label="Back to Cinema" title="Back to Cinema" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-xl text-xs font-semibold bg-white/5 hover:bg-white/10 text-neutral-200 border border-white/10 transition">
           <i data-lucide="arrow-left" class="w-3.5 h-3.5"></i>
-          <span>Cinema</span>
+          <span class="hidden sm:inline">Cinema</span>
         </a>
         <button id="admin-refresh-all-btn" type="button" aria-label="Refresh telemetry" title="Refresh telemetry" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-xl text-xs font-medium bg-white/5 hover:bg-white/10 text-neutral-200 border border-white/10 transition">
           <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
@@ -379,6 +381,27 @@
       </div>
       <div id="admin-transfers-list" class="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
         <p class="text-neutral-400 font-mono">Checking active transfers...</p>
+      </div>
+    </section>
+
+    <!-- All Media Library (All Users) -->
+    <section class="rounded-2xl bg-white/[0.03] border border-white/10 p-4 sm:p-5 space-y-4">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-white/10">
+        <div class="flex items-center gap-2 min-w-0">
+          <i data-lucide="film" class="w-4 h-4 text-accent shrink-0"></i>
+          <h2 class="text-sm font-bold text-white truncate">All Media Library (All Users)</h2>
+          <span id="admin-media-list-count" class="px-2 py-0.5 rounded-full bg-white/10 border border-white/15 text-[10px] font-mono text-white shrink-0">0</span>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <input id="admin-media-search" type="text" placeholder="Filter movies or users..." class="flex-1 sm:w-52 px-3 py-1.5 rounded-lg bg-white/5 border border-white/10 text-xs text-white placeholder-neutral-500 focus:outline-none focus:border-white/40" />
+          <select id="admin-media-owner-filter" aria-label="Filter library by user" class="py-1.5 px-2.5 rounded-lg bg-white/5 border border-white/10 text-xs text-neutral-200 focus:outline-none">
+            <option value="">All Users</option>
+          </select>
+          <button id="admin-media-refresh-btn" type="button" class="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-[11px] font-mono text-white border border-white/10 transition">Refresh</button>
+        </div>
+      </div>
+      <div id="admin-media-list" class="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+        <p class="text-neutral-400 font-mono">Loading user media library...</p>
       </div>
     </section>
 

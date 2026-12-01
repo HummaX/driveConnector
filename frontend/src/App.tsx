@@ -423,8 +423,6 @@ export const App: React.FC = () => {
   const filteredVideos = useMemo(() => {
     let list = [...allVideos];
     if (statusFilter === 'favorites') list = list.filter((v) => v.is_favorite);
-    else if (statusFilter === 'watch_later') list = list.filter((v) => v.watch_later);
-    else if (statusFilter === 'unwatched') list = list.filter((v) => !v.watched);
 
     if (activePlaylistId) {
       const pl = playlists.find((p) => p.playlist_id === activePlaylistId);
@@ -808,13 +806,6 @@ export const App: React.FC = () => {
             className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/15 text-neutral-100 shrink-0"
           >
             Favorite
-          </button>
-          <button
-            type="button"
-            onClick={() => handleBulkAction('watch_later')}
-            className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/15 text-neutral-100 shrink-0"
-          >
-            Watch Later
           </button>
           <button
             type="button"

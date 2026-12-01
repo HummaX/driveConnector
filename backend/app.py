@@ -338,10 +338,9 @@ def create_app(
                 current_user.get("role") == "admin"
                 or current_user.get("username") == getattr(app_settings, "ADMIN_USERNAME", "admin")
             )
-            if owner and owner != current_user.get("username"):
-                return JSONResponse({"detail": "Metadata asset not found"}, status_code=404)
-            if not owner and not is_admin:
-                return JSONResponse({"detail": "Metadata asset not found"}, status_code=404)
+            if not is_admin:
+                if not owner or owner != current_user.get("username"):
+                    return JSONResponse({"detail": "Metadata asset not found"}, status_code=404)
 
         target = resolve_metadata_asset(video_id, asset_path, storage_dir=app_settings.storage_dir)
         if not target.is_file():

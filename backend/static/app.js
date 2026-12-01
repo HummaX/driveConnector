@@ -210,6 +210,10 @@ class DriveConnectorAPI {
     return `${this.baseUrl}/api/media/${encodeURIComponent(videoId)}/stream`;
   }
 
+  getDeviceDownloadUrl(videoId) {
+    return `${this.baseUrl}/api/media/${encodeURIComponent(videoId)}/stream?download=1`;
+  }
+
   getAudioUrl(videoId, trackIndex) {
     return `${this.baseUrl}/api/media/${encodeURIComponent(videoId)}/audio/${encodeURIComponent(trackIndex)}`;
   }

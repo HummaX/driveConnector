@@ -55,6 +55,7 @@ export interface TransferItem {
   video_id: string;
   id?: string;
   title?: string;
+  owner_username?: string;
   source?: string;
   status: 'DOWNLOADING' | 'PROCESSING' | 'UPLOADING' | 'PAUSED' | 'LOCAL_READY' | 'FAILED' | 'CANCELLED' | string;
   stage?: string;

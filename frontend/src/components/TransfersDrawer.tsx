@@ -115,6 +115,7 @@ export const TransfersDrawer: React.FC<TransfersDrawerProps> = ({
                         {formatDisplayTitle(t.title || id)}
                       </p>
                       <p className="text-[10px] font-mono text-neutral-400 truncate">
+                        {t.owner_username && t.owner_username !== 'admin' ? `@${t.owner_username} • ` : ''}
                         {t.stage || t.status}
                       </p>
                     </div>

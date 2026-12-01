@@ -8,11 +8,12 @@ import {
   List,
   Plus,
   Search,
+  X,
 } from 'lucide-react';
 import { PlaylistItem, VideoItem } from '../types';
 import { MediaCard } from './MediaCard';
 
-export type FilterType = 'all' | 'favorites' | 'watch_later' | 'unwatched' | 'REMOTE_ONLY' | 'LOCAL_READY';
+export type FilterType = 'all' | 'REMOTE_ONLY' | 'LOCAL_READY' | 'favorites';
 export type SortType = 'newest' | 'title' | 'largest';
 export type ViewMode = 'grid' | 'list' | 'folders';
 
@@ -56,11 +57,9 @@ interface MediaLibraryProps {
 
 const FILTER_PILLS: Array<{ value: FilterType; label: string }> = [
   { value: 'all', label: 'All' },
-  { value: 'favorites', label: 'Favorites' },
-  { value: 'watch_later', label: 'Watch Later' },
-  { value: 'unwatched', label: 'Unwatched' },
   { value: 'REMOTE_ONLY', label: 'Cloud' },
   { value: 'LOCAL_READY', label: 'Local' },
+  { value: 'favorites', label: 'Favorites' },
 ];
 
 export const MediaLibrary: React.FC<MediaLibraryProps> = ({
@@ -120,62 +119,16 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
   }, [allLoadedVideos]);
 
   return (
-    <section className="space-y-4">
-      {/* Playlists Bar */}
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="text-[11px] font-semibold uppercase tracking-wider text-neutral-400 mr-1">
-          Playlists:
-        </span>
-        <div className="flex flex-wrap items-center gap-1.5">
-          {playlists.length === 0 ? (
-            <span className="text-xs text-neutral-500">None yet</span>
-          ) : (
-            playlists.map((pl) => {
-              const active = activePlaylistId === pl.playlist_id;
-              return (
-                <span
-                  key={pl.playlist_id}
-                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs border ${
-                    active
-                      ? 'bg-white/15 border-white/30 text-white font-semibold'
-                      : 'bg-white/5 border-white/10 text-neutral-300'
-                  }`}
-                >
-                  <button type="button" onClick={() => onTogglePlaylist(pl.playlist_id)} className="hover:text-white">
-                    {pl.name} ({(pl.video_ids || []).length})
-                  </button>
-                  <button
-                    type="button"
-                    title="Delete playlist"
-                    onClick={() => onDeletePlaylist(pl.playlist_id)}
-                    className="text-neutral-400 hover:text-white ml-1"
-                  >
-                    &times;
-                  </button>
-                </span>
-              );
-            })
-          )}
-        </div>
-        <button
-          type="button"
-          onClick={onOpenNewPlaylist}
-          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium bg-white/5 hover:bg-white/10 text-neutral-300 border border-white/10 transition"
-        >
-          <Plus className="w-3 h-3" />
-          <span>New Playlist</span>
-        </button>
-      </div>
-
-      {/* Library Toolbar */}
-      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
+    <section className="space-y-3.5">
+      {/* Row 1: Title & Utility Controls */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
           <h1 className="text-lg sm:text-xl font-bold text-white tracking-tight inline-flex items-center gap-2">
             <Clapperboard className="w-5 h-5 text-accent" />
             <span>Media Library</span>
           </h1>
           <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-white/5 text-neutral-300 border border-white/10">
-            {videos.length} {videos.length === 1 ? 'item' : 'items'}
+            {videos.length} {videos.length === 1 ? 'video' : 'videos'}
           </span>
 
           {currentFolder && (
@@ -198,99 +151,153 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
           )}
         </div>
 
-        <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2 w-full lg:w-auto">
-          <div className="relative w-full sm:w-52">
-            <Search className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-neutral-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => onSearchChange(e.target.value)}
-              placeholder="Search library..."
-              className="w-full h-10 sm:h-8 pl-9 pr-3 rounded-xl bg-white/5 border border-white/10 text-sm sm:text-xs text-white placeholder-neutral-500 focus:outline-none focus:border-white/40"
-            />
-          </div>
+        <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2">
+          <button
+            type="button"
+            onClick={onOpenNewPlaylist}
+            className="inline-flex items-center gap-1.5 h-9 sm:h-8 px-3 rounded-xl text-xs font-medium bg-white/5 hover:bg-white/10 text-neutral-200 border border-white/10 transition"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>Playlist</span>
+          </button>
 
-          <div className="grid grid-cols-3 sm:inline-flex sm:flex-wrap items-center gap-1 p-1 rounded-xl bg-white/5 border border-white/10 w-full sm:w-auto">
-            {FILTER_PILLS.map((pill) => {
-              const active = statusFilter === pill.value;
-              return (
-                <button
-                  key={pill.value}
-                  type="button"
-                  onClick={() => onFilterChange(pill.value)}
-                  className={`whitespace-nowrap px-2 py-1.5 sm:px-2.5 sm:py-1 rounded-lg text-xs text-center transition ${
-                    active ? 'font-semibold bg-white/10 text-white' : 'font-medium text-neutral-400 hover:text-white'
-                  }`}
-                >
-                  {pill.label}
-                </button>
-              );
-            })}
-          </div>
+          <select
+            aria-label="Sort media"
+            value={sortBy}
+            onChange={(e) => onSortChange(e.target.value as SortType)}
+            className="py-2 sm:py-1.5 px-3 sm:px-2.5 leading-normal rounded-xl bg-white/5 border border-white/10 text-xs text-neutral-200 focus:outline-none"
+          >
+            <option value="newest">Newest</option>
+            <option value="title">Title A–Z</option>
+            <option value="largest">Largest</option>
+          </select>
 
-          <div className="flex items-center justify-between sm:justify-start gap-2 w-full sm:w-auto">
-            <select
-              aria-label="Sort media"
-              value={sortBy}
-              onChange={(e) => onSortChange(e.target.value as SortType)}
-              className="py-2 sm:py-1.5 px-3 sm:px-2.5 leading-normal rounded-xl bg-white/5 border border-white/10 text-xs text-neutral-200 focus:outline-none flex-1 sm:flex-initial"
-            >
-              <option value="newest">Newest</option>
-              <option value="title">Title A–Z</option>
-              <option value="largest">Largest</option>
-            </select>
+          <button
+            type="button"
+            aria-pressed={bulkMode}
+            onClick={onToggleBulkMode}
+            className={`h-9 sm:h-8 px-3 rounded-xl text-xs font-medium border transition ${
+              bulkMode
+                ? 'btn-accent font-semibold'
+                : 'bg-white/5 hover:bg-white/10 text-neutral-300 border-white/10'
+            }`}
+          >
+            Select
+          </button>
 
+          <div className="inline-flex items-center p-1 rounded-xl bg-white/5 border border-white/10">
             <button
               type="button"
-              aria-pressed={bulkMode}
-              onClick={onToggleBulkMode}
-              className={`h-9 sm:h-8 px-3 sm:px-2.5 rounded-xl text-xs font-medium border transition ${
-                bulkMode
-                  ? 'bg-white text-black border-white font-semibold'
-                  : 'bg-white/5 hover:bg-white/10 text-neutral-300 border-white/10'
+              aria-label="Grid view"
+              aria-pressed={viewMode === 'grid'}
+              onClick={() => onViewModeChange('grid')}
+              className={`p-1.5 rounded-lg transition ${
+                viewMode === 'grid' ? 'bg-white/15 text-white' : 'text-neutral-400 hover:text-white'
               }`}
             >
-              Select
+              <LayoutGrid className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
             </button>
-
-            <div className="inline-flex items-center p-1 rounded-xl bg-white/5 border border-white/10">
-              <button
-                type="button"
-                aria-label="Grid view"
-                aria-pressed={viewMode === 'grid'}
-                onClick={() => onViewModeChange('grid')}
-                className={`p-1.5 rounded-lg transition ${
-                  viewMode === 'grid' ? 'bg-white/10 text-white' : 'text-neutral-400 hover:text-white'
-                }`}
-              >
-                <LayoutGrid className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
-              </button>
-              <button
-                type="button"
-                aria-label="List view"
-                aria-pressed={viewMode === 'list'}
-                onClick={() => onViewModeChange('list')}
-                className={`p-1.5 rounded-lg transition ${
-                  viewMode === 'list' ? 'bg-white/10 text-white' : 'text-neutral-400 hover:text-white'
-                }`}
-              >
-                <List className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
-              </button>
-              <button
-                type="button"
-                aria-label="Folder view"
-                aria-pressed={viewMode === 'folders'}
-                onClick={() => onViewModeChange('folders')}
-                className={`p-1.5 rounded-lg transition ${
-                  viewMode === 'folders' ? 'bg-white/10 text-white' : 'text-neutral-400 hover:text-white'
-                }`}
-              >
-                <Folder className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
-              </button>
-            </div>
+            <button
+              type="button"
+              aria-label="List view"
+              aria-pressed={viewMode === 'list'}
+              onClick={() => onViewModeChange('list')}
+              className={`p-1.5 rounded-lg transition ${
+                viewMode === 'list' ? 'bg-white/15 text-white' : 'text-neutral-400 hover:text-white'
+              }`}
+            >
+              <List className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+            </button>
+            <button
+              type="button"
+              aria-label="Folder view"
+              aria-pressed={viewMode === 'folders'}
+              onClick={() => onViewModeChange('folders')}
+              className={`p-1.5 rounded-lg transition ${
+                viewMode === 'folders' ? 'bg-white/15 text-white' : 'text-neutral-400 hover:text-white'
+              }`}
+            >
+              <Folder className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+            </button>
           </div>
         </div>
       </div>
+
+      {/* Row 2: Unified Filter & Search Command Bar */}
+      <div className="dc-surface p-1.5 rounded-2xl bg-white/[0.03] border border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+        <div className="grid grid-cols-4 sm:inline-flex items-center gap-1 w-full sm:w-auto">
+          {FILTER_PILLS.map((pill) => {
+            const active = statusFilter === pill.value;
+            return (
+              <button
+                key={pill.value}
+                type="button"
+                onClick={() => onFilterChange(pill.value)}
+                className={`whitespace-nowrap px-2.5 sm:px-3.5 py-2 sm:py-1.5 rounded-xl text-xs text-center transition ${
+                  active
+                    ? 'btn-accent font-semibold shadow-sm'
+                    : 'font-medium text-neutral-400 hover:text-white hover:bg-white/5'
+                }`}
+              >
+                {pill.label}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="relative w-full sm:w-64">
+          <Search className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-neutral-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => onSearchChange(e.target.value)}
+            placeholder="Search your library..."
+            className="w-full h-9 sm:h-8 pl-9 pr-8 rounded-xl bg-white/5 border border-white/10 text-sm sm:text-xs text-white placeholder-neutral-500 focus:outline-none focus:border-white/40"
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              aria-label="Clear search"
+              onClick={() => onSearchChange('')}
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-white"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Row 3: Conditional Saved Playlists Strip */}
+      {playlists.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          {playlists.map((pl) => {
+            const active = activePlaylistId === pl.playlist_id;
+            return (
+              <span
+                key={pl.playlist_id}
+                className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs border transition ${
+                  active
+                    ? 'btn-accent font-semibold border-transparent'
+                    : 'bg-white/5 border-white/10 text-neutral-300 hover:border-white/25'
+                }`}
+              >
+                <button type="button" onClick={() => onTogglePlaylist(pl.playlist_id)}>
+                  {pl.name} ({(pl.video_ids || []).length})
+                </button>
+                <button
+                  type="button"
+                  title="Delete playlist"
+                  aria-label={`Delete playlist ${pl.name}`}
+                  onClick={() => onDeletePlaylist(pl.playlist_id)}
+                  className="opacity-70 hover:opacity-100"
+                >
+                  &times;
+                </button>
+              </span>
+            );
+          })}
+        </div>
+      )}
 
       {/* Skeleton Loader */}
       {loading && allLoadedVideos.length === 0 ? (
@@ -412,6 +419,7 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
               key={v.video_id}
               video={v}
               index={idx}
+              isAdmin={isAdmin}
               viewMode={viewMode === 'list' ? 'list' : 'grid'}
               bulkMode={bulkMode}
               selected={selectedIds.has(v.video_id)}

@@ -1,6 +1,5 @@
 import React from 'react';
 import {
-  Clock,
   Cloud,
   CloudUpload,
   Download,
@@ -9,6 +8,7 @@ import {
   Heart,
   Play,
   Trash2,
+  User,
 } from 'lucide-react';
 import { VideoItem } from '../types';
 import {
@@ -21,6 +21,7 @@ import {
 
 interface MediaCardProps {
   video: VideoItem;
+  isAdmin?: boolean;
   viewMode: 'grid' | 'list';
   bulkMode: boolean;
   selected: boolean;
@@ -36,6 +37,7 @@ interface MediaCardProps {
 
 export const MediaCard: React.FC<MediaCardProps> = ({
   video,
+  isAdmin = false,
   viewMode,
   bulkMode,
   selected,
@@ -127,6 +129,12 @@ export const MediaCard: React.FC<MediaCardProps> = ({
                 )}
                 <span>{formatBytes(video.file_size_bytes)}</span>
                 {dur && <span className="whitespace-nowrap">{dur}</span>}
+                {isAdmin && video.owner_username && video.owner_username !== 'admin' && (
+                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] bg-white/5 text-neutral-200 border-white/15">
+                    <User className="w-2.5 h-2.5" />
+                    <span>@{video.owner_username}</span>
+                  </span>
+                )}
               </div>
             </div>
           </div>
@@ -281,9 +289,17 @@ export const MediaCard: React.FC<MediaCardProps> = ({
           >
             {displayTitle}
           </h3>
-          <p className="text-xs sm:text-[11px] text-neutral-400 font-mono mt-1 truncate">
-            {formatBytes(video.file_size_bytes)}
-            {video.folder_path ? ` • ${video.folder_path}` : ''}
+          <p className="text-xs sm:text-[11px] text-neutral-400 font-mono mt-1 truncate flex items-center gap-1.5">
+            <span className="truncate">
+              {formatBytes(video.file_size_bytes)}
+              {video.folder_path ? ` • ${video.folder_path}` : ''}
+            </span>
+            {isAdmin && video.owner_username && video.owner_username !== 'admin' && (
+              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-white/5 border border-white/15 text-[10px] text-neutral-200 shrink-0">
+                <User className="w-2.5 h-2.5" />
+                <span>@{video.owner_username}</span>
+              </span>
+            )}
           </p>
         </div>
 
@@ -317,18 +333,6 @@ export const MediaCard: React.FC<MediaCardProps> = ({
             }`}
           >
             <Heart className={`w-4 h-4 sm:w-3.5 sm:h-3.5 ${video.is_favorite ? 'fill-current' : ''}`} />
-          </button>
-
-          <button
-            type="button"
-            title="Watch Later"
-            aria-label="Toggle watch later"
-            onClick={() => onToggleFlag(video.video_id, 'watch_later', !video.watch_later)}
-            className={`min-h-[38px] min-w-[38px] sm:min-h-[32px] sm:min-w-[32px] inline-flex items-center justify-center p-2 sm:p-1.5 rounded-lg bg-white/5 hover:bg-white/10 border transition ${
-              video.watch_later ? 'text-white border-white/40' : 'text-neutral-400 border-white/10'
-            }`}
-          >
-            <Clock className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
           </button>
 
           {isRemoteOnly && (

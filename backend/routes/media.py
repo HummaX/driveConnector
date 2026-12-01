@@ -136,10 +136,10 @@ def _is_admin_user(user: Dict[str, Any], app_settings: Any) -> bool:
 
 
 def _video_belongs_to_user(video: Dict[str, Any], user: Dict[str, Any], app_settings: Any) -> bool:
+    if _is_admin_user(user, app_settings):
+        return True
     owner = (video.get("owner_username") or "").strip()
-    if owner:
-        return owner == user.get("username")
-    return _is_admin_user(user, app_settings)
+    return bool(owner) and owner == user.get("username")
 
 
 def _get_transfers(request: Request) -> Dict[str, Dict[str, Any]]:
@@ -520,19 +520,27 @@ async def list_media(
     limit: int = Query(20, ge=1, le=100),
     status: Optional[str] = Query(None),
     search: Optional[str] = Query(None),
+    owner: Optional[str] = Query(None),
     current_user: Dict[str, Any] = Depends(get_current_user),
 ) -> Dict[str, Any]:
-    """List cataloged media items for the current user with pagination, status, and search."""
+    """List cataloged media items for the current user (or all users for admins)."""
     app_settings = _get_settings(request)
     repo = getattr(request.app.state, "repository", None) or get_repository()
     skip = (page - 1) * limit
+    is_admin = _is_admin_user(current_user, app_settings)
+    if is_admin:
+        filter_owner = owner.strip() if owner and owner.strip() else None
+        include_unowned = True
+    else:
+        filter_owner = current_user["username"]
+        include_unowned = False
     items, total = await repo.list_videos(
         skip=skip,
         limit=limit,
         status=status,
         search=search,
-        owner_username=current_user["username"],
-        include_unowned=_is_admin_user(current_user, app_settings),
+        owner_username=filter_owner,
+        include_unowned=include_unowned,
     )
     total_pages = math.ceil(total / limit) if total > 0 else 1
 
@@ -767,13 +775,13 @@ async def clear_finished_transfers(
 
 def _ensure_transfer_owner(request: Request, video_id: str, current_user: Dict[str, Any]) -> None:
     app_settings = _get_settings(request)
+    if _is_admin_user(current_user, app_settings):
+        return
     transfers = _get_transfers(request)
     entry = transfers.get(video_id)
     if entry is not None:
         owner = entry.get("owner_username")
-        if owner and owner != current_user["username"]:
-            raise HTTPException(status_code=404, detail=f"Transfer '{video_id}' not found.")
-        if not owner and not _is_admin_user(current_user, app_settings):
+        if owner != current_user["username"]:
             raise HTTPException(status_code=404, detail=f"Transfer '{video_id}' not found.")
 
 
@@ -1109,11 +1117,12 @@ async def clear_cloud_local_cache(
     """Delete locally cached video payloads for GDRIVE items belonging to current user."""
     app_settings = _get_settings(request)
     repo = getattr(request.app.state, "repository", None) or get_repository()
+    is_admin = _is_admin_user(current_user, app_settings)
     items, _ = await repo.list_videos(
         skip=0,
         limit=5000,
-        owner_username=current_user["username"],
-        include_unowned=_is_admin_user(current_user, app_settings),
+        owner_username=None if is_admin else current_user["username"],
+        include_unowned=is_admin,
     )
 
     cleared_count = 0
@@ -1142,11 +1151,12 @@ async def list_media_folders(
     """Return folder/collection summaries aggregated from the user's catalog."""
     app_settings = _get_settings(request)
     repo = getattr(request.app.state, "repository", None) or get_repository()
+    is_admin = _is_admin_user(current_user, app_settings)
     items, _ = await repo.list_videos(
         skip=0,
         limit=5000,
-        owner_username=current_user["username"],
-        include_unowned=_is_admin_user(current_user, app_settings),
+        owner_username=None if is_admin else current_user["username"],
+        include_unowned=is_admin,
     )
     folder_map: Dict[str, Dict[str, Any]] = {}
     for item in items:
@@ -1550,7 +1560,8 @@ async def stream_media(
         )
 
     # Cloud / StorageProvider proxy streaming
-    storage_provider = await _get_cloud_provider(request, username=current_user["username"])
+    cloud_owner = (video.get("owner_username") or "").strip() or current_user["username"]
+    storage_provider = await _get_cloud_provider(request, username=cloud_owner)
     drive_file_id = video.get("drive_file_id")
 
     if storage_provider and drive_file_id:

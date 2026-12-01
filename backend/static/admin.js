@@ -21,6 +21,7 @@ const adminState = {
     error: null,
   },
   transfers: [],
+  media: [],
 };
 
 function escapeHtml(str) {
@@ -500,6 +501,7 @@ function renderAdminTransfers() {
         <div class="flex items-center justify-between gap-2">
           <span class="font-semibold text-white truncate">${escapeHtml(t.title || t.video_id)}</span>
           <div class="flex items-center gap-1.5 shrink-0">
+            ${(t.owner_username || t.username) ? `<span class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white/5 border border-white/15 text-neutral-200">@${escapeHtml(t.owner_username || t.username)}</span>` : ''}
             ${t.engine ? `<span class="text-[9px] font-mono px-1.5 py-0.5 rounded bg-white/5 border border-white/10 text-neutral-300">${escapeHtml(t.engine)}</span>` : ''}
             <span class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white/10 border border-white/15 text-white">${escapeHtml(t.status)}</span>
           </div>
@@ -524,6 +526,97 @@ async function refreshAdminTransfers() {
     const data = await window.dcApi.getActiveTransfers();
     adminState.transfers = data.transfers || [];
     renderAdminTransfers();
+  } catch (_) {}
+}
+
+// ==================== All User Media Library ====================
+function renderAdminMedia() {
+  const box = document.getElementById('admin-media-list');
+  const countEl = document.getElementById('admin-media-list-count');
+  const searchEl = document.getElementById('admin-media-search');
+  const ownerFilterEl = document.getElementById('admin-media-owner-filter');
+  if (!box) return;
+
+  const query = (searchEl?.value || '').trim().toLowerCase();
+  const ownerFilter = (ownerFilterEl?.value || '').trim().toLowerCase();
+
+  const filtered = (adminState.media || []).filter((item) => {
+    const owner = (item.owner_username || 'system').trim();
+    if (ownerFilter && owner.toLowerCase() !== ownerFilter) return false;
+    if (!query) return true;
+    return (
+      String(item.title || '').toLowerCase().includes(query) ||
+      owner.toLowerCase().includes(query) ||
+      String(item.source || '').toLowerCase().includes(query)
+    );
+  });
+
+  if (countEl) countEl.textContent = String(filtered.length);
+  if (!filtered.length) {
+    box.innerHTML = '<p class="text-neutral-400 font-mono col-span-full">No matching user media found.</p>';
+    return;
+  }
+
+  box.innerHTML = filtered.map((m) => {
+    const owner = (m.owner_username || 'system').trim();
+    const statusLabel = m.status === 'REMOTE_ONLY' ? 'CLOUD' : (m.status === 'LOCAL_READY' || m.status === 'READY' ? 'LOCAL' : (m.status || 'MEDIA'));
+    const sourceLabel = (m.source || 'LOCAL').toUpperCase();
+    const dlUrl = window.dcApi.getDeviceDownloadUrl(m.video_id);
+    return `
+      <div class="p-3.5 rounded-xl bg-white/[0.04] border border-white/10 flex flex-col justify-between gap-2.5">
+        <div class="flex items-start justify-between gap-2 min-w-0">
+          <div class="min-w-0 flex-1">
+            <p class="font-semibold text-white truncate" title="${escapeHtml(m.title || m.video_id)}">${escapeHtml(m.title || m.video_id)}</p>
+            <div class="flex flex-wrap items-center gap-1.5 mt-1 text-[10px] font-mono text-neutral-300">
+              <span class="px-1.5 py-0.5 rounded bg-white/10 border border-white/20 text-white">@${escapeHtml(owner)}</span>
+              <span class="px-1.5 py-0.5 rounded bg-white/5 border border-white/15">${escapeHtml(statusLabel)}</span>
+              <span class="px-1.5 py-0.5 rounded bg-white/5 border border-white/10">${escapeHtml(sourceLabel)}</span>
+              <span>${formatBytes(m.file_size_bytes)}</span>
+            </div>
+          </div>
+          <div class="flex items-center gap-1.5 shrink-0">
+            <a href="${escapeHtml(dlUrl)}" download title="Download to device" class="px-2.5 py-1 rounded-lg text-[10px] font-mono bg-white/10 hover:bg-white/20 text-white border border-white/15 transition">Download</a>
+            <button type="button" onclick="adminDeleteMedia('${escapeHtml(m.video_id)}', '${escapeHtml(m.title || m.video_id)}')" class="px-2.5 py-1 rounded-lg text-[10px] font-mono bg-white/5 hover:bg-white/15 text-neutral-300 hover:text-white border border-white/15 transition">Delete</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+async function adminDeleteMedia(videoId, title) {
+  const ok = await showConfirmDialog({
+    title: 'Delete Media',
+    message: `Remove "${title}" from the server library?`,
+    confirmLabel: 'Delete',
+  });
+  if (!ok) return;
+  try {
+    await window.dcApi.deleteMedia(videoId);
+    showToast('Media deleted', 'success');
+    await refreshAdminMedia();
+    refreshAdminHealth();
+    refreshAdminStorage();
+  } catch (err) {
+    showToast(err.message || 'Failed to delete media', 'error');
+  }
+}
+
+async function refreshAdminMedia() {
+  try {
+    const res = await window.dcApi.listMedia({ page: 1, limit: 100 });
+    adminState.media = res.items || [];
+    const ownerFilterEl = document.getElementById('admin-media-owner-filter');
+    if (ownerFilterEl) {
+      const prevVal = ownerFilterEl.value;
+      const owners = Array.from(
+        new Set(adminState.media.map((m) => (m.owner_username || 'system').trim()).filter(Boolean))
+      ).sort((a, b) => a.localeCompare(b));
+      ownerFilterEl.innerHTML = `<option value="">All Users (${adminState.media.length})</option>` +
+        owners.map((o) => `<option value="${escapeHtml(o)}">@${escapeHtml(o)}</option>`).join('');
+      if (owners.includes(prevVal)) ownerFilterEl.value = prevVal;
+    }
+    renderAdminMedia();
   } catch (_) {}
 }
 
@@ -600,6 +693,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   refreshAdminVpn(false);
   refreshAdminWireguard();
   refreshAdminTransfers();
+  refreshAdminMedia();
   refreshAdminSessions();
 
   setInterval(refreshAdminHealth, 5000);
@@ -618,12 +712,16 @@ document.addEventListener('DOMContentLoaded', async () => {
     refreshAdminVpn(true);
     refreshAdminWireguard();
     refreshAdminTransfers();
+    refreshAdminMedia();
     refreshAdminSessions();
     showToast('Server telemetry refreshed', 'info');
   });
 
   document.getElementById('admin-vpn-refresh-btn').addEventListener('click', () => refreshAdminVpn(true));
   document.getElementById('admin-storage-refresh-btn').addEventListener('click', refreshAdminStorage);
+  document.getElementById('admin-media-refresh-btn')?.addEventListener('click', refreshAdminMedia);
+  document.getElementById('admin-media-search')?.addEventListener('input', renderAdminMedia);
+  document.getElementById('admin-media-owner-filter')?.addEventListener('change', renderAdminMedia);
   document.getElementById('admin-sessions-refresh-btn').addEventListener('click', refreshAdminSessions);
   document.getElementById('admin-transfers-clear-btn').addEventListener('click', async () => {
     try {

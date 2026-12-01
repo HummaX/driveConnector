@@ -179,6 +179,124 @@ class ApiAuthTests(unittest.TestCase):
         self.assertEqual(out.status_code, 200)
         self.assertTrue(out.json()["logged_out"])
 
+    def test_admin_can_view_and_manage_user_movies_and_transfers(self):
+        from pathlib import Path
+        from backend.database import VideoModel
+        from backend.app import create_app
+        from fastapi.testclient import TestClient
+        import tempfile
+        from backend.config import Settings
+        from backend.database import InMemoryMediaRepository
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cfg = Settings(STORAGE_ROOT=tmpdir, JWT_SECRET="unit-test-secret-key-at-least-32-chars", DISABLE_AUTH=False)
+            repo = InMemoryMediaRepository()
+            app = create_app(settings=cfg, db=repo, testing=True)
+            with TestClient(app) as client:
+                asyncio.run(
+                    repo.save_user({
+                        "username": "admin",
+                        "password_hash": hash_password("admin_test_pw"),
+                        "role": "admin",
+                    })
+                )
+                alice_reg = client.post(
+                    "/api/auth/register",
+                    json={"username": "alice", "password": "alice_password", "display_name": "Alice"},
+                )
+                self.assertEqual(alice_reg.status_code, 200)
+                alice_hdrs = {"Authorization": f"Bearer {alice_reg.json()['access_token']}"}
+
+                bob_reg = client.post(
+                    "/api/auth/register",
+                    json={"username": "bob", "password": "bob_password"},
+                )
+                self.assertEqual(bob_reg.status_code, 200)
+                bob_hdrs = {"Authorization": f"Bearer {bob_reg.json()['access_token']}"}
+
+                admin_login = client.post(
+                    "/api/auth/token",
+                    json={"username": "admin", "password": "admin_test_pw"},
+                )
+                self.assertEqual(admin_login.status_code, 200)
+                admin_hdrs = {"Authorization": f"Bearer {admin_login.json()['access_token']}"}
+
+                alice_file = Path(cfg.videos_dir) / "alice-vid-1.mp4"
+                alice_file.write_bytes(b"ALICE-VIDEO-DATA-123456")
+                bob_file = Path(cfg.videos_dir) / "bob-vid-1.mp4"
+                bob_file.write_bytes(b"BOB-VIDEO-DATA-654321")
+                poster_dir = Path(cfg.metadata_dir) / "alice-vid-1"
+                poster_dir.mkdir(parents=True, exist_ok=True)
+                (poster_dir / "poster.jpg").write_bytes(b"\xff\xd8\xff\xe0POSTER")
+
+                asyncio.run(
+                    repo.create_video(
+                        VideoModel(
+                            video_id="alice-vid-1",
+                            title="Alice Movie",
+                            source="UPLOAD",
+                            status="LOCAL_READY",
+                            local_path=str(alice_file),
+                            poster_url="/metadata/alice-vid-1/poster.jpg",
+                            file_size_bytes=alice_file.stat().st_size,
+                            owner_username="alice",
+                        ).model_dump()
+                    )
+                )
+                asyncio.run(
+                    repo.create_video(
+                        VideoModel(
+                            video_id="bob-vid-1",
+                            title="Bob Movie",
+                            source="LOCAL",
+                            status="LOCAL_READY",
+                            local_path=str(bob_file),
+                            file_size_bytes=bob_file.stat().st_size,
+                            owner_username="bob",
+                        ).model_dump()
+                    )
+                )
+
+                # Inject an active transfer owned by alice
+                app.state.transfers["alice-task-1"] = {
+                    "video_id": "alice-task-1",
+                    "owner_username": "alice",
+                    "title": "Alice Upload Task",
+                    "source": "UPLOAD",
+                    "status": "DOWNLOADING",
+                    "stage": "Uploading",
+                    "percentage": 50.0,
+                }
+
+                # Admin sees BOTH alice and bob movies, can filter by ?owner=alice, inspect poster, and download
+                all_media = client.get("/api/media", headers=admin_hdrs)
+                self.assertEqual(all_media.status_code, 200)
+                self.assertEqual(all_media.json()["total"], 2)
+
+                alice_only = client.get("/api/media?owner=alice", headers=admin_hdrs)
+                self.assertEqual(alice_only.status_code, 200)
+                self.assertEqual(alice_only.json()["total"], 1)
+                self.assertEqual(alice_only.json()["items"][0]["owner_username"], "alice")
+
+                self.assertEqual(client.get("/api/media/alice-vid-1", headers=admin_hdrs).status_code, 200)
+                self.assertEqual(client.get("/metadata/alice-vid-1/poster.jpg", headers=admin_hdrs).status_code, 200)
+                dl = client.get("/api/media/alice-vid-1/stream?download=1", headers=admin_hdrs)
+                self.assertEqual(dl.status_code, 200)
+                self.assertEqual(dl.content, b"ALICE-VIDEO-DATA-123456")
+
+                # Admin sees alice's transfer and can manage it
+                admin_tr = client.get("/api/media/transfers/active", headers=admin_hdrs)
+                self.assertEqual(admin_tr.status_code, 200)
+                self.assertEqual(len(admin_tr.json()["transfers"]), 1)
+                self.assertEqual(admin_tr.json()["transfers"][0]["owner_username"], "alice")
+
+                # Non-admin bob still cannot see alice's video, metadata, or transfers
+                self.assertEqual(client.get("/api/media", headers=bob_hdrs).json()["total"], 1)
+                self.assertEqual(client.get("/api/media/alice-vid-1", headers=bob_hdrs).status_code, 404)
+                self.assertEqual(client.get("/metadata/alice-vid-1/poster.jpg", headers=bob_hdrs).status_code, 404)
+                self.assertEqual(len(client.get("/api/media/transfers/active", headers=bob_hdrs).json()["transfers"]), 0)
+                self.assertEqual(len(client.get("/api/media/transfers/active", headers=alice_hdrs).json()["transfers"]), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

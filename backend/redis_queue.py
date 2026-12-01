@@ -41,9 +41,9 @@ def _dumps(value: Any) -> str:
 
 def _visible(entry: Dict[str, Any], username: Optional[str], is_admin: bool) -> bool:
     owner = entry.get("owner_username") or entry.get("username")
-    if username is None:
+    if username is None or is_admin:
         return True
-    return owner == username or (is_admin and not owner)
+    return owner == username
 
 
 class TransferJobBroker:
