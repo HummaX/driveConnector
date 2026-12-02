@@ -1,14 +1,14 @@
 /**
  * driveConnector Admin Dashboard Controller
  * Displays server CPU/RAM/disk telemetry, storage breakdown, VPN & WireGuard controls,
- * qBittorrent / active transfer queue, and browser IP session history.
+ * Torrent engine / active transfer queue, and browser IP session history.
  */
 
 const adminState = {
   vpn: {
     connected: false,
     tunnelVerified: false,
-    engines: { qbittorrent: false },
+    engines: { torrent_engine: false },
     status: 'checking',
     ip: null,
     vpnName: null,
@@ -329,7 +329,7 @@ function renderAdminVpn() {
       : '--';
     const flagHtml = buildFlagHtml(adminState.vpn.countryCode, adminState.vpn.countryFlag, countryName);
     const engines = adminState.vpn.engines || {};
-    const qbitTxt = engines.qbittorrent ? 'qBittorrent Ready' : 'qBittorrent Starting...';
+    const engineTxt = engines.torrent_engine ? 'Engine Ready' : 'Engine Starting...';
 
     dot.className = 'w-2.5 h-2.5 rounded-full bg-white shrink-0';
     if (flagHtml) {
@@ -349,8 +349,8 @@ function renderAdminVpn() {
     ipEl.textContent = adminState.vpn.ip || 'IP Hidden';
     timeEl.textContent = `Connected: ${dur}`;
     diagEl.textContent = adminState.vpn.tunnelVerified
-      ? `Tunnel Verified · ${qbitTxt}`
-      : 'Handshake Pending (no public IP yet) — run: docker compose restart gluetun && docker compose up -d --force-recreate qbittorrent';
+      ? `Tunnel Verified · ${engineTxt}`
+      : 'Handshake Pending (no public IP yet) — run: docker compose restart gluetun';
     diagEl.className = `pt-2 border-t border-white/10 text-[11px] font-mono ${adminState.vpn.tunnelVerified ? 'text-white' : 'text-neutral-300'}`;
     return;
   }
@@ -374,7 +374,7 @@ async function refreshAdminVpn(force = false) {
     adminState.vpn = {
       connected: Boolean(v.connected),
       tunnelVerified: Boolean(v.tunnel_verified ?? v.ip),
-      engines: v.engines || { qbittorrent: false },
+      engines: v.engines || { torrent_engine: false },
       status: v.connected ? 'connected' : (v.status || 'disconnected'),
       ip: v.ip || null,
       vpnName: v.vpn_name || null,
@@ -390,7 +390,7 @@ async function refreshAdminVpn(force = false) {
     adminState.vpn = {
       connected: false,
       tunnelVerified: false,
-      engines: { qbittorrent: false },
+      engines: { torrent_engine: false },
       status: 'disconnected',
       ip: null,
       vpnName: null,
@@ -456,7 +456,7 @@ async function adminRetryTransfer(videoId) {
   const entry = (adminState.transfers || []).find((t) => t.video_id === videoId);
   if (!entry || !entry.infohash) return;
   try {
-    await window.dcApi.downloadStremioStream({
+    await window.dcApi.downloadDiscoverStream({
       infohash: entry.infohash,
       file_idx: Number(entry.file_idx || 0),
       title: entry.title || 'Torrent',
@@ -482,17 +482,17 @@ function renderAdminTransfers() {
   box.innerHTML = list.map((t) => {
     const speedText = Number(t.speed_mbs || 0) > 0 ? `${Number(t.speed_mbs).toFixed(2)} MB/s` : '';
     const etaText = t.status === 'DOWNLOADING' ? formatEta(t.eta_seconds) : '';
-    const isQbitTorrent = t.source === 'STREMIO_VPN' && t.engine === 'qbittorrent';
+    const isTorrentClient = t.source === 'DISCOVER_VPN' && t.engine === 'torrent_client';
     const btns = [];
-    if (isQbitTorrent && t.status === 'DOWNLOADING') {
+    if (isTorrentClient && t.status === 'DOWNLOADING') {
       btns.push(`<button type="button" onclick="adminPauseTransfer('${escapeHtml(t.video_id)}')" class="px-2.5 py-1 rounded-lg text-[10px] font-mono bg-white/10 hover:bg-white/15 text-neutral-200 border border-white/15">Pause</button>`);
-    } else if (isQbitTorrent && t.status === 'PAUSED') {
+    } else if (isTorrentClient && t.status === 'PAUSED') {
       btns.push(`<button type="button" onclick="adminResumeTransfer('${escapeHtml(t.video_id)}')" class="px-2.5 py-1 rounded-lg text-[10px] font-mono bg-white/15 hover:bg-white/25 text-white border border-white/25">Resume</button>`);
     }
-    if (t.source === 'STREMIO_VPN' && t.status === 'FAILED' && t.infohash) {
+    if (t.source === 'DISCOVER_VPN' && t.status === 'FAILED' && t.infohash) {
       btns.push(`<button type="button" onclick="adminRetryTransfer('${escapeHtml(t.video_id)}')" class="px-2.5 py-1 rounded-lg text-[10px] font-mono bg-white/15 hover:bg-white/25 text-white border border-white/25">Retry</button>`);
     }
-    if (t.source === 'STREMIO_VPN' && ['DOWNLOADING', 'PAUSED', 'FAILED', 'STOPPED'].includes(t.status)) {
+    if (t.source === 'DISCOVER_VPN' && ['DOWNLOADING', 'PAUSED', 'FAILED', 'STOPPED'].includes(t.status)) {
       const lbl = ['DOWNLOADING', 'PAUSED'].includes(t.status) ? 'Cancel' : 'Dismiss';
       btns.push(`<button type="button" onclick="adminCancelTransfer('${escapeHtml(t.video_id)}')" class="px-2.5 py-1 rounded-lg text-[10px] font-mono bg-white/5 hover:bg-white/15 text-neutral-300 border border-white/15">${lbl}</button>`);
     }

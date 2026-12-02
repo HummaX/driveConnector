@@ -198,7 +198,7 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
     const map = new Map<string, { path: string; name: string; count: number; poster?: string | null }>();
     allLoadedVideos.forEach((v) => {
       const rawFp = (v.folder_path || '').trim();
-      const fp = !rawFp ? 'Root Library' : rawFp.toLowerCase() === 'stremio' ? 'Downloads' : rawFp;
+      const fp = !rawFp ? 'Root Library' : rawFp;
       const existing = map.get(fp);
       if (!existing) {
         map.set(fp, { path: rawFp, name: fp, count: 1, poster: v.poster_url });

@@ -1,4 +1,4 @@
-"""Regex-based torrent release filename parser for Stremio and qBittorrent."""
+"""Regex-based torrent release filename parser."""
 
 import re
 from typing import Any, Dict, List

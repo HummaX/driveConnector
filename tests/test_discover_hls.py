@@ -1,4 +1,4 @@
-"""Tests for Docker VPN/Stremio stack, RAM-backed HLS sessions, WebP sprite queue, and API routes."""
+"""Tests for Docker VPN/download stack, RAM-backed HLS sessions, WebP sprite queue, and API routes."""
 
 import asyncio
 from pathlib import Path
@@ -272,7 +272,7 @@ class HLSAndSpriteUnitTests(unittest.TestCase):
             self.assertEqual(queue.get_status("key_1")["sheet_count"], 1)
 
 
-class StremioHLSRouteTests(unittest.TestCase):
+class DiscoverHLSRouteTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         root = Path(self.tmp.name)
@@ -281,8 +281,8 @@ class StremioHLSRouteTests(unittest.TestCase):
             STORAGE_DIR=str(root / "storage"),
             HLS_RAM_DIR=str(root / "hls-ram"),
             SPRITES_DIR=str(root / "sprites"),
-            STREMIO_ADDON_URL="https://addon.example.test",
-            REQUIRE_VPN_FOR_STREMIO=False,
+            STREAM_PROVIDER_URL="https://addon.example.test",
+            REQUIRE_VPN_FOR_DISCOVER=False,
             DISABLE_AUTH=True,
         )
         self.repo = InMemoryMediaRepository()
@@ -290,7 +290,7 @@ class StremioHLSRouteTests(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def test_stremio_streams_hls_lifecycle_and_sprite_routes(self):
+    def test_discover_streams_hls_lifecycle_and_sprite_routes(self):
         app = create_app(settings=self.settings, db=self.repo, testing=True)
         infohash = "0123456789abcdef0123456789abcdef01234567"
 
@@ -334,8 +334,8 @@ class StremioHLSRouteTests(unittest.TestCase):
             return _DummyProc()
 
         with TestClient(app) as client:
-            with patch("backend.routes.stremio.httpx.AsyncClient", _MockClient):
-                st_res = client.get("/api/stremio/streams?type=movie&id=tt0848228")
+            with patch("backend.routes.discover.httpx.AsyncClient", _MockClient):
+                st_res = client.get("/api/discover/streams?type=movie&id=tt0848228")
                 self.assertEqual(st_res.status_code, 200)
                 st_data = st_res.json()
                 self.assertTrue(st_data["addon_configured"])
@@ -391,7 +391,7 @@ class StremioHLSRouteTests(unittest.TestCase):
         with TestClient(app) as client:
             self.assertEqual(client.get("/api/vpn/status").status_code, 401)
             self.assertEqual(client.get("/api/vpn/wireguard").status_code, 401)
-            self.assertEqual(client.get("/api/stremio/catalog").status_code, 401)
+            self.assertEqual(client.get("/api/discover/catalog").status_code, 401)
             self.assertEqual(client.get("/api/media").status_code, 401)
             self.assertEqual(client.post("/api/sync/config", json={}).status_code, 401)
             self.assertEqual(client.get("/api/playlists").status_code, 401)
@@ -403,7 +403,7 @@ class StremioHLSRouteTests(unittest.TestCase):
                 ).status_code,
                 401,
             )
-            self.assertEqual(client.get("/api/stremio/streams?type=movie&id=tt0848228").status_code, 401)
+            self.assertEqual(client.get("/api/discover/streams?type=movie&id=tt0848228").status_code, 401)
             self.assertEqual(client.post("/api/hls/start", json={"infohash": "a" * 40}).status_code, 401)
             self.assertEqual(client.get("/api/hls/session123/playlist.m3u8").status_code, 401)
 
@@ -444,7 +444,7 @@ class StremioHLSRouteTests(unittest.TestCase):
                 return _FakeResp(404, {})
 
         app = create_app(settings=self.settings, db=self.repo, testing=True)
-        with patch("backend.routes.stremio.httpx.AsyncClient", _FakeClient):
+        with patch("backend.routes.discover.httpx.AsyncClient", _FakeClient):
             with TestClient(app) as client:
                 r1 = client.get("/api/vpn/status?force=true")
                 self.assertEqual(r1.status_code, 200)
@@ -526,7 +526,7 @@ class StremioHLSRouteTests(unittest.TestCase):
             "AllowedIPs = 0.0.0.0/0, ::/0\n"
         )
         app = create_app(settings=wg_settings, db=self.repo, testing=True)
-        with patch("backend.routes.stremio.httpx.AsyncClient", _FakeClient):
+        with patch("backend.routes.discover.httpx.AsyncClient", _FakeClient):
             with TestClient(app) as client:
                 bad = client.post(
                     "/api/vpn/wireguard",
@@ -624,8 +624,8 @@ class StremioHLSRouteTests(unittest.TestCase):
         )
         fake_addrinfo = [(2, 2, 17, "", ("198.51.100.88", 51820))]
         app = create_app(settings=nord_settings, db=self.repo, testing=True)
-        with patch("backend.routes.stremio.socket.getaddrinfo", return_value=fake_addrinfo), patch(
-            "backend.routes.stremio.httpx.AsyncClient", _FakeClient
+        with patch("backend.routes.discover.socket.getaddrinfo", return_value=fake_addrinfo), patch(
+            "backend.routes.discover.httpx.AsyncClient", _FakeClient
         ):
             with TestClient(app) as client:
                 up = client.post(
@@ -689,16 +689,16 @@ class StremioHLSRouteTests(unittest.TestCase):
                 raise OSError("[Errno -3] Temporary failure in name resolution")
 
         app = create_app(settings=err_settings, db=self.repo, testing=True)
-        with patch("backend.routes.stremio.httpx.AsyncClient", _DnsFailClient):
+        with patch("backend.routes.discover.httpx.AsyncClient", _DnsFailClient):
             with TestClient(app) as client:
                 res = client.get("/api/vpn/status?force=true")
                 self.assertEqual(res.status_code, 200)
                 body = res.json()
                 self.assertFalse(body["connected"])
-                self.assertIn("docker compose restart gluetun stremio", body["error"])
+                self.assertIn("docker compose restart gluetun", body["error"])
                 self.assertNotIn("[Errno -3]", body["error"])
 
-    def test_stremio_catalog_returns_titles_and_handles_upstream_errors(self):
+    def test_discover_catalog_returns_titles_and_handles_upstream_errors(self):
         requested_urls = []
 
         class _FakeResp:
@@ -759,14 +759,14 @@ class StremioHLSRouteTests(unittest.TestCase):
             STORAGE_DIR=str(Path(self.tmp.name) / "cat_storage"),
             HLS_RAM_DIR=str(Path(self.tmp.name) / "cat_ram"),
             SPRITES_DIR=str(Path(self.tmp.name) / "cat_sprites"),
-            STREMIO_CATALOG_URL="https://v3-cinemeta.example.test",
-            REQUIRE_VPN_FOR_STREMIO=False,
+            CATALOG_PROVIDER_URL="https://v3-cinemeta.example.test",
+            REQUIRE_VPN_FOR_DISCOVER=False,
             DISABLE_AUTH=True,
         )
         app = create_app(settings=cat_settings, db=self.repo, testing=True)
-        with patch("backend.routes.stremio.httpx.AsyncClient", _FakeClient):
+        with patch("backend.routes.discover.httpx.AsyncClient", _FakeClient):
             with TestClient(app) as client:
-                res = client.get("/api/stremio/catalog?type=series&limit=10")
+                res = client.get("/api/discover/catalog?type=series&limit=10")
                 self.assertEqual(res.status_code, 200)
                 body = res.json()
                 self.assertEqual(body["count"], 1)
@@ -774,26 +774,26 @@ class StremioHLSRouteTests(unittest.TestCase):
                 self.assertEqual(body["items"][0]["id"], "tt0944947")
                 self.assertIn("/catalog/series/top.json", requested_urls[-1])
 
-                sres = client.get("/api/stremio/catalog?type=movie&search=Inception")
+                sres = client.get("/api/discover/catalog?type=movie&search=Inception")
                 self.assertEqual(sres.status_code, 200)
                 self.assertEqual(sres.json()["items"][0]["id"], "tt1375666")
                 self.assertIn("/catalog/movie/top/search=Inception.json", requested_urls[-1])
 
                 ssrf_res = client.get(
-                    "/api/stremio/streams?type=movie&id=tt0848228&addon_url=http://127.0.0.1:8000"
+                    "/api/discover/streams?type=movie&id=tt0848228&addon_url=http://127.0.0.1:8000"
                 )
                 self.assertEqual(ssrf_res.status_code, 400)
 
-    def test_vpn_gate_torrentio_metadata_parsing_and_series_episodes(self):
+    def test_vpn_gate_provider_metadata_parsing_and_series_episodes(self):
         root = Path(self.tmp.name)
         vpn_settings = Settings(
             _env_file=None,
             STORAGE_DIR=str(root / "vpn_storage"),
             HLS_RAM_DIR=str(root / "vpn_ram"),
             SPRITES_DIR=str(root / "vpn_sprites"),
-            STREMIO_CATALOG_URL="https://cinemeta.example.test",
-            STREMIO_ADDON_URL="https://torrentio.example.test",
-            REQUIRE_VPN_FOR_STREMIO=True,
+            CATALOG_PROVIDER_URL="https://cinemeta.example.test",
+            STREAM_PROVIDER_URL="https://torrentio.example.test",
+            REQUIRE_VPN_FOR_DISCOVER=True,
             GLUETUN_CONTROL_URL="http://127.0.0.1:8001",
             DISABLE_AUTH=True,
         )
@@ -859,10 +859,10 @@ class StremioHLSRouteTests(unittest.TestCase):
                 return _FakeResp(404, {})
 
         app = create_app(settings=vpn_settings, db=self.repo, testing=True)
-        with patch("backend.routes.stremio.httpx.AsyncClient", _FakeClient):
+        with patch("backend.routes.discover.httpx.AsyncClient", _FakeClient):
             with TestClient(app) as client:
                 # Blocked when VPN is disconnected
-                blocked_streams = client.get("/api/stremio/streams?type=series&id=tt0903747:1:1")
+                blocked_streams = client.get("/api/discover/streams?type=series&id=tt0903747:1:1")
                 self.assertEqual(blocked_streams.status_code, 403)
                 blocked_hls = client.post("/api/hls/start", json={"infohash": "a" * 40, "file_idx": 0})
                 self.assertEqual(blocked_hls.status_code, 403)
@@ -870,7 +870,7 @@ class StremioHLSRouteTests(unittest.TestCase):
                 # Allowed once VPN connects + parses & sorts Torrentio streams by seeds descending
                 vpn_box["running"] = True
                 client.get("/api/vpn/status?force=true")
-                ok_streams = client.get("/api/stremio/streams?type=series&id=tt0903747:1:1")
+                ok_streams = client.get("/api/discover/streams?type=series&id=tt0903747:1:1")
                 self.assertEqual(ok_streams.status_code, 200)
                 streams = ok_streams.json()["streams"]
                 self.assertEqual(len(streams), 2)
@@ -880,21 +880,21 @@ class StremioHLSRouteTests(unittest.TestCase):
                 self.assertEqual(streams[0]["provider"], "1337x")
                 self.assertEqual(streams[1]["seeds"], 12)
 
-                meta_res = client.get("/api/stremio/meta/series/tt0903747")
+                meta_res = client.get("/api/discover/meta/series/tt0903747")
                 self.assertEqual(meta_res.status_code, 200)
                 meta_body = meta_res.json()
                 self.assertEqual(meta_body["seasons"], [1, 2])
                 self.assertEqual(meta_body["episodes"][0]["id"], "tt0903747:1:1")
 
-    def test_stremio_addon_failover_on_403_uses_torrentsdb(self):
+    def test_provider_failover_on_403_uses_torrentsdb(self):
         root = Path(self.tmp.name)
         cfg = Settings(
             _env_file=None,
             STORAGE_DIR=str(root / "fail_storage"),
             HLS_RAM_DIR=str(root / "fail_ram"),
             SPRITES_DIR=str(root / "fail_sprites"),
-            STREMIO_ADDON_URL="https://torrentio.strem.fun",
-            REQUIRE_VPN_FOR_STREMIO=False,
+            STREAM_PROVIDER_URL="https://torrentio.strem.fun",
+            REQUIRE_VPN_FOR_DISCOVER=False,
             DISABLE_AUTH=True,
         )
         requested = []
@@ -938,9 +938,9 @@ class StremioHLSRouteTests(unittest.TestCase):
                 return _FakeResp(404, {})
 
         app = create_app(settings=cfg, db=self.repo, testing=True)
-        with patch("backend.routes.stremio.httpx.AsyncClient", _FakeClient):
+        with patch("backend.routes.discover.httpx.AsyncClient", _FakeClient):
             with TestClient(app) as client:
-                res = client.get("/api/stremio/streams?type=movie&id=tt1375666")
+                res = client.get("/api/discover/streams?type=movie&id=tt1375666")
                 self.assertEqual(res.status_code, 200)
                 body = res.json()
                 self.assertEqual(body["addon_source"], "https://torrentsdb.com")
@@ -951,15 +951,15 @@ class StremioHLSRouteTests(unittest.TestCase):
                 self.assertIn("https://torrentio.strem.fun/stream/movie/tt1375666.json", requested[0])
                 self.assertIn("https://torrentsdb.com/stream/movie/tt1375666.json", requested[1])
 
-    def test_stremio_hls_reports_live_download_progress_in_active_transfers(self):
+    def test_discover_hls_reports_live_download_progress_in_active_transfers(self):
         infohash = "d" * 40
         cfg = Settings(
             _env_file=None,
             STORAGE_DIR=str(Path(self.tmp.name) / "tr_storage"),
             HLS_RAM_DIR=str(Path(self.tmp.name) / "tr_ram"),
             SPRITES_DIR=str(Path(self.tmp.name) / "tr_sprites"),
-            STREMIO_SERVER_URL="http://127.0.0.1:11470",
-            REQUIRE_VPN_FOR_STREMIO=False,
+            STREAM_ENGINE_URL="http://127.0.0.1:11470",
+            REQUIRE_VPN_FOR_DISCOVER=False,
             DISABLE_AUTH=True,
         )
 
@@ -1002,7 +1002,7 @@ class StremioHLSRouteTests(unittest.TestCase):
         ), patch("backend.hls_manager.asyncio.create_subprocess_exec", side_effect=_fake_exec), patch(
             "backend.sprite_worker.shutil.which", return_value="ffmpeg"
         ), patch("backend.sprite_worker.asyncio.create_subprocess_exec", side_effect=_fake_exec), patch(
-            "backend.routes.stremio.httpx.AsyncClient", _StatsClient
+            "backend.routes.discover.httpx.AsyncClient", _StatsClient
         ):
             with TestClient(app) as client:
                 start_res = client.post(
@@ -1017,7 +1017,7 @@ class StremioHLSRouteTests(unittest.TestCase):
                 transfers = tr_res.json()["transfers"]
                 self.assertEqual(len(transfers), 1)
                 entry = transfers[0]
-                self.assertEqual(entry["source"], "STREMIO_VPN")
+                self.assertEqual(entry["source"], "DISCOVER_VPN")
                 self.assertEqual(entry["title"], "Inception (4K)")
                 self.assertEqual(entry["downloaded_bytes"], 500 * 1024 * 1024)
                 self.assertEqual(entry["total_bytes"], 2000 * 1024 * 1024)
@@ -1039,8 +1039,8 @@ class StremioHLSRouteTests(unittest.TestCase):
             STORAGE_DIR=str(Path(self.tmp.name) / "dl_storage"),
             HLS_RAM_DIR=str(Path(self.tmp.name) / "dl_ram"),
             SPRITES_DIR=str(Path(self.tmp.name) / "dl_sprites"),
-            STREMIO_SERVER_URL="http://127.0.0.1:11470",
-            REQUIRE_VPN_FOR_STREMIO=True,
+            STREAM_ENGINE_URL="http://127.0.0.1:11470",
+            REQUIRE_VPN_FOR_DISCOVER=True,
             GLUETUN_CONTROL_URL="http://127.0.0.1:8001",
             DISABLE_AUTH=True,
         )
@@ -1103,19 +1103,19 @@ class StremioHLSRouteTests(unittest.TestCase):
             return {"duration": 120.0}
 
         app = create_app(settings=cfg, db=self.repo, testing=True)
-        with patch("backend.routes.stremio.httpx.AsyncClient", _MockClient), patch(
+        with patch("backend.routes.discover.httpx.AsyncClient", _MockClient), patch(
             "backend.routes.media._extract_and_save_metadata", side_effect=_fake_extract
         ):
             with TestClient(app) as client:
                 # Blocked when VPN is off
-                denied = client.post("/api/stremio/download", json={"infohash": infohash, "file_idx": 0})
+                denied = client.post("/api/discover/download", json={"infohash": infohash, "file_idx": 0})
                 self.assertEqual(denied.status_code, 403)
 
                 # Allowed once VPN is running
                 vpn_box["running"] = True
                 client.get("/api/vpn/status?force=true")
                 q_res = client.post(
-                    "/api/stremio/download",
+                    "/api/discover/download",
                     json={
                         "infohash": infohash,
                         "file_idx": 0,
@@ -1144,7 +1144,7 @@ class StremioHLSRouteTests(unittest.TestCase):
                 self.assertEqual(final_item["file_size_bytes"], len(fake_payload))
 
                 # Second call recognizes file is already downloaded & ready
-                dup = client.post("/api/stremio/download", json={"infohash": infohash, "file_idx": 0})
+                dup = client.post("/api/discover/download", json={"infohash": infohash, "file_idx": 0})
                 self.assertEqual(dup.status_code, 200)
                 self.assertTrue(dup.json()["already_ready"])
                 self.assertTrue(any(f"/{infohash}/create" in u for u, _ in _MockClient.create_calls))
@@ -1222,33 +1222,33 @@ class StremioHLSRouteTests(unittest.TestCase):
         self.assertNotIn("preview_url", updates)
         self.assertFalse((self.settings.metadata_dir / "vid-no-preview" / "preview.mp4").exists())
 
-    def test_effective_stremio_base_url_rewrites_loopback_inside_compose(self):
-        from backend.routes.stremio import _effective_stremio_base_url
+    def test_effective_stream_engine_url_rewrites_loopback_inside_compose(self):
+        from backend.routes.discover import _effective_stream_engine_url
 
         compose_cfg = Settings(
             _env_file=None,
-            STREMIO_SERVER_URL="http://127.0.0.1:11470",
+            STREAM_ENGINE_URL="http://127.0.0.1:11470",
             GLUETUN_CONTROL_URL="http://gluetun:8000",
         )
-        self.assertEqual(_effective_stremio_base_url(compose_cfg), "http://gluetun:11470")
+        self.assertEqual(_effective_stream_engine_url(compose_cfg), "http://gluetun:11470")
 
         local_cfg = Settings(
             _env_file=None,
-            STREMIO_SERVER_URL="http://127.0.0.1:11470",
+            STREAM_ENGINE_URL="http://127.0.0.1:11470",
             GLUETUN_CONTROL_URL="http://127.0.0.1:8001",
         )
-        self.assertEqual(_effective_stremio_base_url(local_cfg), "http://127.0.0.1:11470")
+        self.assertEqual(_effective_stream_engine_url(local_cfg), "http://127.0.0.1:11470")
 
         custom_cfg = Settings(
             _env_file=None,
-            STREMIO_SERVER_URL="http://custom-stremio:11470",
+            STREAM_ENGINE_URL="http://custom-stremio:11470",
             GLUETUN_CONTROL_URL="http://gluetun:8000",
         )
-        self.assertEqual(_effective_stremio_base_url(custom_cfg), "http://custom-stremio:11470")
+        self.assertEqual(_effective_stream_engine_url(custom_cfg), "http://custom-stremio:11470")
 
     def test_vpn_status_geo_fallbacks_when_gluetun_publicip_is_empty(self):
         import json as _json
-        from backend.routes.stremio import _ENDPOINT_GEO_CACHE
+        from backend.routes.discover import _ENDPOINT_GEO_CACHE
 
         _ENDPOINT_GEO_CACHE.clear()
         wg_dir = Path(self.tmp.name) / "gluetun_fallback" / "wireguard"
@@ -1299,7 +1299,7 @@ class StremioHLSRouteTests(unittest.TestCase):
                 return _Resp(404, {})
 
         app = create_app(settings=fb_settings, db=self.repo, testing=True)
-        with patch("backend.routes.stremio.httpx.AsyncClient", _EmptyGeoClient):
+        with patch("backend.routes.discover.httpx.AsyncClient", _EmptyGeoClient):
             with TestClient(app) as client:
                 res = client.get("/api/vpn/status?force=true")
                 self.assertEqual(res.status_code, 200)
@@ -1351,7 +1351,7 @@ class StremioHLSRouteTests(unittest.TestCase):
                 return _Resp(404, {})
 
         app2 = create_app(settings=fb_settings, db=self.repo, testing=True)
-        with patch("backend.routes.stremio.httpx.AsyncClient", _IpApiClient):
+        with patch("backend.routes.discover.httpx.AsyncClient", _IpApiClient):
             with TestClient(app2) as client2:
                 res2 = client2.get("/api/vpn/status?force=true")
                 self.assertEqual(res2.status_code, 200)
@@ -1411,8 +1411,8 @@ class StremioHLSRouteTests(unittest.TestCase):
             "PersistentKeepalive = 25\n"
         )
         app = create_app(settings=nord_settings, db=self.repo, testing=True)
-        with patch("backend.routes.stremio.socket.getaddrinfo", side_effect=_fake_getaddrinfo), patch(
-            "backend.routes.stremio.httpx.AsyncClient", _FakeClient
+        with patch("backend.routes.discover.socket.getaddrinfo", side_effect=_fake_getaddrinfo), patch(
+            "backend.routes.discover.httpx.AsyncClient", _FakeClient
         ):
             with TestClient(app) as client:
                 up = client.post(
@@ -1427,7 +1427,7 @@ class StremioHLSRouteTests(unittest.TestCase):
                 self.assertIn("Endpoint = 198.51.100.128:51820", saved_wg)
 
     def test_parse_torrent_filename_extracts_clean_name_format_codec_audio_and_group(self):
-        from backend.routes.stremio import parse_torrent_filename, parse_torrentio_stream
+        from backend.routes.discover import parse_torrent_filename, parse_provider_stream
 
         p1 = parse_torrent_filename("Guarding.Stars.2026.1080p.WEBRip.10Bit.DDP5.1.x265-NeoNoir.mkv")
         self.assertEqual(p1["clean_name"], "Guarding Stars (2026)")
@@ -1462,7 +1462,7 @@ class StremioHLSRouteTests(unittest.TestCase):
         self.assertEqual(p3["group"], "NTb")
         self.assertEqual(p3["container"], "MP4")
 
-        stream = parse_torrentio_stream({
+        stream = parse_provider_stream({
             "name": "TorrentsDB\n1080p",
             "title": "Guarding.Stars.2026.1080p.WEBRip.10Bit.DDP5.1.x265-NeoNoir.mkv\n👤 665 💾 1.91 GB ⚙️ 1337x",
             "infoHash": "f" * 40,
@@ -1473,10 +1473,10 @@ class StremioHLSRouteTests(unittest.TestCase):
         self.assertEqual(stream["video_codec"], "x265")
         self.assertEqual(stream["format"], "WEBRip")
 
-    def test_stremio_speed_profile_applies_ultra_fast_settings_and_peer_limits(self):
-        from backend.routes.stremio import _STREMIO_TUNED_AT, _bootstrap_stremio_engine
+    def test_stream_engine_speed_profile_applies_ultra_fast_settings_and_peer_limits(self):
+        from backend.routes.discover import _STREAM_ENGINE_TUNED_AT, _bootstrap_stream_engine
 
-        _STREMIO_TUNED_AT.clear()
+        _STREAM_ENGINE_TUNED_AT.clear()
         calls = []
 
         class _FakeResp:
@@ -1488,7 +1488,7 @@ class StremioHLSRouteTests(unittest.TestCase):
                 return _FakeResp()
 
         async def _run():
-            await _bootstrap_stremio_engine(_Client(), "http://gluetun:11470", "a" * 40)
+            await _bootstrap_stream_engine(_Client(), "http://gluetun:11470", "a" * 40)
 
         asyncio.run(_run())
         settings_call = next((b for u, b in calls if u.endswith("/settings")), None)
@@ -1503,27 +1503,27 @@ class StremioHLSRouteTests(unittest.TestCase):
         self.assertEqual(create_call["peerSearch"]["max"], 400)
         self.assertGreaterEqual(len(create_call["torrent"]["announce"]), 12)
 
-    def test_qbittorrent_helpers_download_lifecycle_and_transfer_controls(self):
-        from backend.qbittorrent import (
+    def test_torrent_client_helpers_download_lifecycle_and_transfer_controls(self):
+        from backend.torrent_client import (
             build_magnet_uri,
-            effective_qbit_url,
-            normalize_qbit_transfer,
+            effective_torrent_client_url,
+            normalize_torrent_transfer,
             resolve_downloaded_video_file,
         )
 
         # URL helper & magnet builder
         compose_cfg = Settings(
             _env_file=None,
-            QBITTORRENT_URL="http://127.0.0.1:8080",
+            TORRENT_CLIENT_URL="http://127.0.0.1:8080",
             GLUETUN_CONTROL_URL="http://gluetun:8000",
         )
-        self.assertEqual(effective_qbit_url(compose_cfg), "http://gluetun:8080")
+        self.assertEqual(effective_torrent_client_url(compose_cfg), "http://gluetun:8080")
         magnet = build_magnet_uri("A" * 40, "Test Movie", ["udp://tracker.opentrackr.org:1337/announce"])
         self.assertIn(f"xt=urn:btih:{'a' * 40}", magnet)
         self.assertIn("dn=Test%20Movie", magnet)
         self.assertIn("tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337%2Fannounce", magnet)
 
-        norm_dl = normalize_qbit_transfer({
+        norm_dl = normalize_torrent_transfer({
             "completed": 500 * 1024 * 1024,
             "size": 1000 * 1024 * 1024,
             "dlspeed": 20 * 1024 * 1024,
@@ -1538,7 +1538,7 @@ class StremioHLSRouteTests(unittest.TestCase):
         self.assertEqual(norm_dl["peers"], 16)
         self.assertFalse(norm_dl["is_complete"])
 
-        norm_done = normalize_qbit_transfer({
+        norm_done = normalize_torrent_transfer({
             "completed": 1000,
             "size": 1000,
             "dlspeed": 0,
@@ -1550,7 +1550,7 @@ class StremioHLSRouteTests(unittest.TestCase):
         self.assertEqual(norm_done["eta_seconds"], 0)
 
         # Video resolver picks main video over sample
-        job_id = "stremio-0123456789abcdef-0"
+        job_id = "discover-0123456789abcdef-0"
         job_dir = Path(self.tmp.name) / "qb_storage" / "videos" / job_id / "Release"
         job_dir.mkdir(parents=True, exist_ok=True)
         (job_dir / "sample.mkv").write_bytes(b"SMALL")
@@ -1565,57 +1565,57 @@ class StremioHLSRouteTests(unittest.TestCase):
             STORAGE_DIR=str(Path(self.tmp.name) / "qb_route_storage"),
             HLS_RAM_DIR=str(Path(self.tmp.name) / "qb_ram"),
             SPRITES_DIR=str(Path(self.tmp.name) / "qb_sprites"),
-            QBITTORRENT_URL="http://gluetun:8080",
-            REQUIRE_VPN_FOR_STREMIO=False,
+            TORRENT_CLIENT_URL="http://gluetun:8080",
+            REQUIRE_VPN_FOR_DISCOVER=False,
             DISABLE_AUTH=True,
         )
         ih_complete = "f" * 40
-        vid_complete = f"stremio-{ih_complete[:16]}-0"
+        vid_complete = f"discover-{ih_complete[:16]}-0"
         out_dir = q_settings.videos_dir / vid_complete
         out_dir.mkdir(parents=True, exist_ok=True)
         raw_movie = out_dir / "Movie.2026.mkv"
         raw_movie.write_bytes(b"QB_VIDEO_DATA" * 64)
 
-        qbit_state = {"state": "downloading", "paused": False, "deleted": []}
+        torrent_state = {"state": "downloading", "paused": False, "deleted": []}
 
         async def _fake_get_torrents(url, hashes=None, category=None):
-            if qbit_state["paused"]:
+            if torrent_state["paused"]:
                 return [{"hash": ih_complete, "completed": 400, "size": 800, "progress": 0.5, "state": "pausedDL", "eta": 8640000}]
-            return [{"hash": ih_complete, "completed": 832, "size": 832, "dlspeed": 0, "progress": 1.0, "num_seeds": 10, "num_leechs": 2, "state": qbit_state["state"]}]
+            return [{"hash": ih_complete, "completed": 832, "size": 832, "dlspeed": 0, "progress": 1.0, "num_seeds": 10, "num_leechs": 2, "state": torrent_state["state"]}]
 
         async def _fake_pause(url, ih):
-            qbit_state["paused"] = True
+            torrent_state["paused"] = True
             return True
 
         async def _fake_resume(url, ih):
-            qbit_state["paused"] = False
-            qbit_state["state"] = "downloading"
+            torrent_state["paused"] = False
+            torrent_state["state"] = "downloading"
             return True
 
         async def _fake_delete(url, ih, delete_files=False):
-            qbit_state["deleted"].append((ih, delete_files))
+            torrent_state["deleted"].append((ih, delete_files))
             return True
 
         async def _fake_extract(repo, app_settings, video_id, dest_path, transfer_entry=None):
             return {"duration": 95.0}
 
         app = create_app(settings=q_settings, db=self.repo, testing=True)
-        with patch("backend.routes.stremio.is_qbit_available", return_value=True), patch(
-            "backend.routes.stremio.add_magnet", return_value=True
-        ), patch("backend.routes.stremio.get_torrents", side_effect=_fake_get_torrents), patch(
-            "backend.routes.stremio.get_torrent_files", return_value=[{"index": 0, "name": "Movie.2026.mkv"}]
-        ), patch("backend.routes.stremio.pause_torrent", side_effect=_fake_pause), patch(
-            "backend.routes.stremio.resume_torrent", side_effect=_fake_resume
-        ), patch("backend.routes.stremio.delete_torrent", side_effect=_fake_delete), patch(
+        with patch("backend.routes.discover.is_torrent_client_available", return_value=True), patch(
+            "backend.routes.discover.add_magnet", return_value=True
+        ), patch("backend.routes.discover.get_torrents", side_effect=_fake_get_torrents), patch(
+            "backend.routes.discover.get_torrent_files", return_value=[{"index": 0, "name": "Movie.2026.mkv"}]
+        ), patch("backend.routes.discover.pause_torrent", side_effect=_fake_pause), patch(
+            "backend.routes.discover.resume_torrent", side_effect=_fake_resume
+        ), patch("backend.routes.discover.delete_torrent", side_effect=_fake_delete), patch(
             "backend.routes.media._extract_and_save_metadata", side_effect=_fake_extract
         ):
             with TestClient(app) as client:
                 # 1. Start paused-mode download to test pause/resume/cancel
-                qbit_state["state"] = "downloading"
-                qbit_state["paused"] = True
-                res1 = client.post("/api/stremio/download", json={"infohash": ih_complete, "file_idx": 0, "title": "Test QBit"})
+                torrent_state["state"] = "downloading"
+                torrent_state["paused"] = True
+                res1 = client.post("/api/discover/download", json={"infohash": ih_complete, "file_idx": 0, "title": "Test QBit"})
                 self.assertEqual(res1.status_code, 200)
-                self.assertEqual(res1.json()["engine"], "qbittorrent")
+                self.assertEqual(res1.json()["engine"], "torrent_client")
 
                 p_res = client.post(f"/api/media/transfers/{vid_complete}/pause")
                 self.assertEqual(p_res.status_code, 200)
@@ -1634,7 +1634,7 @@ class StremioHLSRouteTests(unittest.TestCase):
                 final_doc = client.get(f"/api/media/{vid_complete}").json()
                 self.assertEqual(final_doc["status"], "LOCAL_READY")
                 self.assertTrue((q_settings.videos_dir / f"{vid_complete}.mkv").is_file())
-                self.assertIn((ih_complete, False), qbit_state["deleted"])
+                self.assertIn((ih_complete, False), torrent_state["deleted"])
 
                 # Clear finished removes completed card from transfers
                 clr = client.post("/api/media/transfers/clear-finished")
@@ -1643,26 +1643,26 @@ class StremioHLSRouteTests(unittest.TestCase):
 
                 # Cancel endpoint works on another failed/active transfer
                 ih2 = "1" * 40
-                vid2 = f"stremio-{ih2[:16]}-0"
-                qbit_state["paused"] = True
-                client.post("/api/stremio/download", json={"infohash": ih2, "file_idx": 0, "title": "Cancel Me"})
+                vid2 = f"discover-{ih2[:16]}-0"
+                torrent_state["paused"] = True
+                client.post("/api/discover/download", json={"infohash": ih2, "file_idx": 0, "title": "Cancel Me"})
                 del_res = client.delete(f"/api/media/transfers/{vid2}")
                 self.assertEqual(del_res.status_code, 200)
                 self.assertTrue(del_res.json()["cancelled"])
-                self.assertIn((ih2, True), qbit_state["deleted"])
+                self.assertIn((ih2, True), torrent_state["deleted"])
 
-    def test_qbittorrent_restart_recovery_reattaches_orphaned_download(self):
+    def test_torrent_client_restart_recovery_reattaches_orphaned_download(self):
         cfg = Settings(
             _env_file=None,
             STORAGE_DIR=str(Path(self.tmp.name) / "rec_storage"),
             HLS_RAM_DIR=str(Path(self.tmp.name) / "rec_ram"),
             SPRITES_DIR=str(Path(self.tmp.name) / "rec_sprites"),
-            QBITTORRENT_URL="http://gluetun:8080",
-            REQUIRE_VPN_FOR_STREMIO=False,
+            TORRENT_CLIENT_URL="http://gluetun:8080",
+            REQUIRE_VPN_FOR_DISCOVER=False,
             DISABLE_AUTH=True,
         )
         ih_rec = "9" * 40
-        vid_rec = f"stremio-{ih_rec[:16]}-0"
+        vid_rec = f"discover-{ih_rec[:16]}-0"
         orphan_list = [
             {
                 "hash": ih_rec,
@@ -1679,34 +1679,34 @@ class StremioHLSRouteTests(unittest.TestCase):
             }
         ]
         app = create_app(settings=cfg, db=self.repo, testing=True)
-        with patch("backend.routes.stremio.get_torrents", return_value=orphan_list), patch(
-            "backend.routes.stremio.delete_torrent", return_value=True
+        with patch("backend.routes.discover.get_torrents", return_value=orphan_list), patch(
+            "backend.routes.discover.delete_torrent", return_value=True
         ):
             with TestClient(app) as client:
                 # Simulate empty transfers dict after restart -> GET /transfers/active recovers orphan
                 tr = client.get("/api/media/transfers/active").json()["transfers"]
                 recovered = next((x for x in tr if x["video_id"] == vid_rec), None)
                 self.assertIsNotNone(recovered)
-                self.assertEqual(recovered["engine"], "qbittorrent")
+                self.assertEqual(recovered["engine"], "torrent_client")
                 self.assertEqual(recovered["percentage"], 25.0)
                 self.assertEqual(recovered["peers"], 21)
                 self.assertEqual(recovered["speed_mbs"], 12.0)
                 # Cancel cleanly so background task exits before tmp cleanup
                 client.delete(f"/api/media/transfers/{vid_rec}")
 
-    def test_qbittorrent_speed_preferences_file_priority_and_trackers(self):
+    def test_torrent_client_speed_preferences_file_priority_and_trackers(self):
         import json
 
-        from backend.qbittorrent import (
-            QBIT_SPEED_PREFERENCES,
-            _QBIT_TUNED_AT,
-            apply_qbit_speed_preferences,
+        from backend.torrent_client import (
+            TORRENT_SPEED_PREFERENCES,
+            _TORRENT_CLIENT_TUNED_AT,
+            apply_torrent_speed_preferences,
             prioritize_single_video_file,
             select_target_file_index,
         )
-        from backend.routes.stremio import DEFAULT_PUBLIC_TRACKERS
+        from backend.routes.discover import DEFAULT_PUBLIC_TRACKERS
 
-        _QBIT_TUNED_AT.clear()
+        _TORRENT_CLIENT_TUNED_AT.clear()
         self.assertGreaterEqual(len(DEFAULT_PUBLIC_TRACKERS), 24)
 
         start_sh = (Path(__file__).resolve().parents[1] / "start.sh").read_text(encoding="utf-8")
@@ -1752,11 +1752,11 @@ class StremioHLSRouteTests(unittest.TestCase):
                 return _Resp(200, pack_files)
 
         async def _run():
-            ok_pref = await apply_qbit_speed_preferences("http://gluetun:8080", force=True)
+            ok_pref = await apply_torrent_speed_preferences("http://gluetun:8080", force=True)
             ok_prio = await prioritize_single_video_file("http://gluetun:8080", "a" * 40, file_idx=2)
             return ok_pref, ok_prio
 
-        with patch("backend.qbittorrent.httpx.AsyncClient", _Client):
+        with patch("backend.torrent_client.httpx.AsyncClient", _Client):
             ok_pref, ok_prio = asyncio.run(_run())
 
         self.assertTrue(ok_pref)
@@ -1767,7 +1767,7 @@ class StremioHLSRouteTests(unittest.TestCase):
         self.assertEqual(parsed_pref["bittorrent_protocol"], 1)
         self.assertTrue(parsed_pref["announce_to_all_trackers"])
         self.assertTrue(parsed_pref["announce_to_all_tiers"])
-        self.assertEqual(parsed_pref["max_connec"], QBIT_SPEED_PREFERENCES["max_connec"])
+        self.assertEqual(parsed_pref["max_connec"], TORRENT_SPEED_PREFERENCES["max_connec"])
         self.assertEqual(parsed_pref["up_limit"], 4 * 1024 * 1024)
 
         prio_calls = [d for u, d in post_calls if u.endswith("/api/v2/torrents/filePrio")]

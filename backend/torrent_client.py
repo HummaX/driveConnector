@@ -1,4 +1,4 @@
-"""Async qBittorrent Web API client for VPN-isolated high-speed torrent downloads."""
+"""Async torrent daemon Web API client for VPN-isolated high-speed downloads."""
 
 import json
 from pathlib import Path
@@ -12,7 +12,7 @@ MEDIA_EXTENSIONS = (".mp4", ".mkv", ".webm", ".mov", ".m4v", ".avi")
 
 _LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 
-QBIT_SPEED_PREFERENCES: Dict[str, Any] = {
+TORRENT_SPEED_PREFERENCES: Dict[str, Any] = {
     "bittorrent_protocol": 1,  # 1 = TCP only (avoids uTP-over-WireGuard UDP throttling)
     "announce_to_all_trackers": True,
     "announce_to_all_tiers": True,
@@ -29,12 +29,16 @@ QBIT_SPEED_PREFERENCES: Dict[str, Any] = {
     "resolve_peer_countries": False,
     "coalesce_reads_and_writes": True,
 }
-_QBIT_TUNED_AT: Dict[str, float] = {}
+_TORRENT_CLIENT_TUNED_AT: Dict[str, float] = {}
 
 
-def effective_qbit_url(app_settings: Any) -> str:
-    """Return effective qBittorrent base URL, mapping loopback inside Docker Compose to gluetun."""
-    raw = (getattr(app_settings, "QBITTORRENT_URL", "") or "").strip().rstrip("/")
+def effective_torrent_client_url(app_settings: Any) -> str:
+    """Return effective torrent client base URL, mapping loopback inside Docker Compose to gluetun."""
+    raw = (
+        getattr(app_settings, "TORRENT_CLIENT_URL", "")
+        or getattr(app_settings, "QBITTORRENT_URL", "")
+        or ""
+    ).strip().rstrip("/")
     if not raw:
         return ""
     parsed = urlparse(raw)
@@ -71,8 +75,8 @@ def build_magnet_uri(
     return "&".join(parts)
 
 
-async def is_qbit_available(base_url: str, timeout: float = 2.0) -> bool:
-    """Return True if the qBittorrent Web API responds on /api/v2/app/version."""
+async def is_torrent_client_available(base_url: str, timeout: float = 2.0) -> bool:
+    """Return True if the torrent client Web API responds on /api/v2/app/version."""
     clean = (base_url or "").strip().rstrip("/")
     if not clean:
         return False
@@ -84,23 +88,23 @@ async def is_qbit_available(base_url: str, timeout: float = 2.0) -> bool:
         return False
 
 
-async def apply_qbit_speed_preferences(base_url: str, force: bool = False) -> bool:
-    """Apply high-throughput TCP-over-VPN libtorrent preferences via qBittorrent Web API."""
+async def apply_torrent_speed_preferences(base_url: str, force: bool = False) -> bool:
+    """Apply high-throughput TCP-over-VPN libtorrent preferences via torrent Web API."""
     clean = (base_url or "").strip().rstrip("/")
     if not clean:
         return False
     now = time.monotonic()
-    last = _QBIT_TUNED_AT.get(clean, 0.0)
+    last = _TORRENT_CLIENT_TUNED_AT.get(clean, 0.0)
     if not force and last and (now - last) < 300.0:
         return True
     try:
         async with httpx.AsyncClient(timeout=3.0, follow_redirects=True) as client:
             resp = await client.post(
                 f"{clean}/api/v2/app/setPreferences",
-                data={"json": json.dumps(QBIT_SPEED_PREFERENCES)},
+                data={"json": json.dumps(TORRENT_SPEED_PREFERENCES)},
             )
             if resp.status_code == 200:
-                _QBIT_TUNED_AT[clean] = now
+                _TORRENT_CLIENT_TUNED_AT[clean] = now
                 return True
     except Exception:
         pass
@@ -138,7 +142,7 @@ async def set_torrent_file_priority(
     file_ids: List[int],
     priority: int,
 ) -> bool:
-    """Set qBittorrent file priority (0=skip, 7=maximum) for one or more file indices."""
+    """Set torrent file priority (0=skip, 7=maximum) for one or more file indices."""
     clean = (base_url or "").strip().rstrip("/")
     if not clean or not file_ids:
         return True
@@ -210,7 +214,7 @@ async def get_torrents(
     hashes: Optional[str] = None,
     category: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
-    """Fetch torrent status objects from qBittorrent /api/v2/torrents/info."""
+    """Fetch torrent status objects from /api/v2/torrents/info."""
     clean = (base_url or "").strip().rstrip("/")
     if not clean:
         return []
@@ -249,7 +253,7 @@ async def get_torrent_files(base_url: str, infohash: str) -> List[Dict[str, Any]
     return []
 
 
-async def _post_qbit_hashes(base_url: str, endpoints: tuple[str, ...], infohash: str, extra: Optional[Dict[str, str]] = None) -> bool:
+async def _post_torrent_hashes(base_url: str, endpoints: tuple[str, ...], infohash: str, extra: Optional[Dict[str, str]] = None) -> bool:
     clean = (base_url or "").strip().rstrip("/")
     if not clean:
         return False
@@ -270,8 +274,8 @@ async def _post_qbit_hashes(base_url: str, endpoints: tuple[str, ...], infohash:
 
 
 async def pause_torrent(base_url: str, infohash: str) -> bool:
-    """Pause an active qBittorrent download (supports both v4 pause and v5 stop API)."""
-    return await _post_qbit_hashes(
+    """Pause an active torrent download (supports both v4 pause and v5 stop API)."""
+    return await _post_torrent_hashes(
         base_url,
         ("/api/v2/torrents/stop", "/api/v2/torrents/pause"),
         infohash,
@@ -279,8 +283,8 @@ async def pause_torrent(base_url: str, infohash: str) -> bool:
 
 
 async def resume_torrent(base_url: str, infohash: str) -> bool:
-    """Resume a paused qBittorrent download (supports both v4 resume and v5 start API)."""
-    return await _post_qbit_hashes(
+    """Resume a paused torrent download (supports both v4 resume and v5 start API)."""
+    return await _post_torrent_hashes(
         base_url,
         ("/api/v2/torrents/start", "/api/v2/torrents/resume"),
         infohash,
@@ -288,8 +292,8 @@ async def resume_torrent(base_url: str, infohash: str) -> bool:
 
 
 async def delete_torrent(base_url: str, infohash: str, delete_files: bool = False) -> bool:
-    """Remove torrent from qBittorrent, optionally deleting downloaded files."""
-    return await _post_qbit_hashes(
+    """Remove torrent from download engine, optionally deleting downloaded files."""
+    return await _post_torrent_hashes(
         base_url,
         ("/api/v2/torrents/delete",),
         infohash,
@@ -297,8 +301,8 @@ async def delete_torrent(base_url: str, infohash: str, delete_files: bool = Fals
     )
 
 
-def normalize_qbit_transfer(info: Dict[str, Any]) -> Dict[str, Any]:
-    """Normalize qBittorrent /torrents/info object into Active Transfers telemetry."""
+def normalize_torrent_transfer(info: Dict[str, Any]) -> Dict[str, Any]:
+    """Normalize /torrents/info object into Active Transfers telemetry."""
     downloaded = max(0, int(info.get("completed") or info.get("downloaded") or 0))
     total = max(0, int(info.get("size") or info.get("total_size") or 0))
     speed_bps = max(0, int(info.get("dlspeed") or 0))
@@ -312,8 +316,8 @@ def normalize_qbit_transfer(info: Dict[str, Any]) -> Dict[str, Any]:
     leechs = max(0, int(info.get("num_leechs") or 0))
     peers = seeds + leechs
 
-    qbit_state = str(info.get("state") or "").strip()
-    low_state = qbit_state.lower()
+    engine_state = str(info.get("state") or "").strip()
+    low_state = engine_state.lower()
     is_complete = (
         pct >= 100.0 and total > 0
     ) or low_state in {"uploading", "stalledup", "queuedup", "forcedup", "pausedup", "stoppedup", "checkingup"}
@@ -330,7 +334,7 @@ def normalize_qbit_transfer(info: Dict[str, Any]) -> Dict[str, Any]:
         "peers": peers,
         "seeds": seeds,
         "leechers": leechs,
-        "qbit_state": qbit_state,
+        "engine_state": engine_state,
         "is_complete": is_complete,
         "is_paused": is_paused,
         "is_error": is_error,

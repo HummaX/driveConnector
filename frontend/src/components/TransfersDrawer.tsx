@@ -111,6 +111,7 @@ export const TransfersDrawer: React.FC<TransfersDrawerProps> = ({
               const isFailed = t.status === 'FAILED' || t.status === 'CANCELLED';
               const isTorrent =
                 t.source === 'TORRENT' ||
+                t.source === 'DISCOVER_VPN' ||
                 t.source === 'STREMIO_VPN' ||
                 t.seeds !== undefined ||
                 t.leechers !== undefined;

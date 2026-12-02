@@ -426,7 +426,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                 <div>
                   <p className="text-[10px] font-mono uppercase text-neutral-500">Engine</p>
                   <p className="font-mono text-neutral-200 truncate">
-                    {vpn?.engines?.qbittorrent ? 'Ready' : 'Offline'}
+                    {vpn?.engines?.torrent_engine ? 'Ready' : 'Offline'}
                   </p>
                 </div>
               </div>
@@ -587,6 +587,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                 const pct = Math.min(100, Math.max(0, Number(t.percentage || 0)));
                 const isTorrent =
                   t.source === 'TORRENT' ||
+                  t.source === 'DISCOVER_VPN' ||
                   t.source === 'STREMIO_VPN' ||
                   t.seeds !== undefined ||
                   t.leechers !== undefined;

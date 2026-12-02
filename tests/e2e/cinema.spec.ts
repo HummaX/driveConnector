@@ -24,7 +24,7 @@ test.describe('Cloud Cinema E2E Flow', () => {
     await page.route('**/api/media/transfers/active', (route) =>
       route.fulfill({ json: { transfers: [] } })
     );
-    await page.route('**/api/stremio/catalog*', (route) => route.fulfill({ json: { items: [] } }));
+    await page.route('**/api/discover/catalog*', (route) => route.fulfill({ json: { items: [] } }));
     await page.route('**/api/media?**', (route) =>
       route.fulfill({
         json: {

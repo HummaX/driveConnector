@@ -41,7 +41,7 @@
 
 ## Cloud Cinema Android App
 
-Take your library everywhere with the native **Cloud Cinema** Android companion app — complete with a UC-style gesture player, resumable downloader, Brave-style ad-blocking browser, and instant domain/VM switching.
+Take your library everywhere with the native **Cloud Cinema** Android companion app — complete with a full-screen gesture video player, resumable download manager, built-in ad-blocking browser with stream detection, and instant account syncing.
 
 | Link | Destination |
 |---|---|
@@ -53,9 +53,9 @@ Take your library everywhere with the native **Cloud Cinema** Android companion 
 
 | Module | What You Get |
 |---|---|
-| **UC-Style Gesture Video Player** | Left-swipe brightness, right-swipe volume, horizontal seek swipe, double-tap ±10s, long-press `2x` boost, screen lock, aspect ratio modes, PiP, and auto-landscape lock. |
-| **UC-Style Download Manager** | Resumable phone downloads (`Pause`, `Resume`, `Retry`, `Cancel`) with live speed & ETA, offline playback inside the UC player, file sharing, plus live Cloud Cinema server transfers. |
-| **Brave-Style Browser + Sniffer** | Multi-tab built-in browser with Shields tracker/popup/miner/hijack blocking and automatic `.mp4` / `.m3u8` / `.mpd` stream detection — play in the UC player, save offline, or send to your server. |
+| **Gesture Video Player** | Quality selector (`Auto`, `Original`, `1080p`, `720p`, `480p`), `-10s`/`+10s` skip buttons, left-swipe brightness, right-swipe volume, horizontal seek swipe, double-tap ±10s, long-press `2x` boost, screen lock, aspect ratio modes, PiP, and auto-landscape lock. |
+| **Offline Download Manager** | Resumable phone downloads (`Pause`, `Resume`, `Retry`, `Cancel`) with live speed & ETA, offline playback, file sharing, plus live Cloud Cinema server downloads. |
+| **Ad-Blocking Browser + Sniffer** | Multi-tab built-in browser with tracker/popup/miner/hijack blocking and automatic `.mp4` / `.m3u8` / `.mpd` stream detection — play immediately, save offline, or send to your cloud library. |
 | **Domain & Monthly VM Switching** | Configured to load from your custom domain or VM IP (`http://51.195.233.244` default) — change your server URL anytime inside the app without reinstalling when you rotate VMs. |
 
 ### How to Install on Android
@@ -189,7 +189,7 @@ Customize optional settings anytime in `.env` inside `~/driveConnector`, then re
 | Setting in `.env` | What It Does | Example |
 |---|---|---|
 | `DISABLE_AUTH=false` | Enables user accounts & login (separate Drive & library per user, with full visibility in `/admin`) | `DISABLE_AUTH=false` |
-| `TMDB_API_KEY` | Uses official TMDB posters, release years, and ratings for **Auto-Match** *(optional — works without a key via Cinemeta fallback)* | `TMDB_API_KEY=your_key` |
+| `TMDB_API_KEY` | Uses official TMDB posters, release years, and ratings for **Auto-Match** *(optional — works without a key via catalog fallback)* | `TMDB_API_KEY=your_key` |
 | `OPENSUBTITLES_API_KEY` | Enhances **Find Subs** subtitle search inside the player *(optional — works without a key via OpenSubtitles v3)* | `OPENSUBTITLES_API_KEY=your_key` |
 
 <details>

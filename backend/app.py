@@ -40,7 +40,7 @@ from backend.routes.client_sessions import router as client_sessions_router
 from backend.routes.health import router as health_router
 from backend.routes.media import recover_interrupted_jobs, router as media_router
 from backend.routes.playlists import router as playlists_router
-from backend.routes.stremio import recover_qbit_transfers_on_startup, router as stremio_router
+from backend.routes.discover import recover_torrent_transfers_on_startup, router as discover_router
 from backend.routes.sync import router as sync_router
 from backend.sprite_worker import AnimatedSpriteQueue
 
@@ -123,11 +123,11 @@ def create_app(
                 logger.warning(f"Startup recovery notice: {e}")
 
             try:
-                recovered_qb = await recover_qbit_transfers_on_startup(app)
-                if recovered_qb:
-                    logger.info("Re-attached %d in-flight qBittorrent downloads", recovered_qb)
+                recovered_torrents = await recover_torrent_transfers_on_startup(app)
+                if recovered_torrents:
+                    logger.info("Re-attached %d in-flight cloud downloads", recovered_torrents)
             except Exception as e:
-                logger.info(f"qBittorrent startup recovery notice: {e}")
+                logger.info(f"Download startup recovery notice: {e}")
 
         # Seed Admin User if not testing
         if not testing:
@@ -341,7 +341,7 @@ def create_app(
     app.include_router(media_router)
     app.include_router(playlists_router)
     app.include_router(sync_router)
-    app.include_router(stremio_router)
+    app.include_router(discover_router)
 
     # Serve protected metadata assets (posters, hover previews, VTT, sprites) with tenant scoping
     @app.api_route(

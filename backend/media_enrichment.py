@@ -1,4 +1,4 @@
-"""Filename parsing, TMDB/Cinemeta scored matching, and 1-click OpenSubtitles lookup."""
+"""Filename parsing, TMDB/catalog scored matching, and 1-click OpenSubtitles lookup."""
 
 import logging
 import re
@@ -172,15 +172,15 @@ def _score_candidate(
     return round(score, 2)
 
 
-async def _lookup_cinemeta_candidates(
+async def _lookup_catalog_candidates(
     query: str,
     media_type: str,
     release_year: Optional[int],
-    cinemeta_url: str,
+    catalog_url: str,
     limit: int = 8,
 ) -> List[Dict[str, Any]]:
     target_type = "series" if media_type == "series" else "movie"
-    url = f"{cinemeta_url.rstrip('/')}/catalog/{target_type}/top/search={quote(query)}.json"
+    url = f"{catalog_url.rstrip('/')}/catalog/{target_type}/top/search={quote(query)}.json"
     async with httpx.AsyncClient(timeout=5.0, follow_redirects=True) as client:
         resp = await client.get(url, headers={"Accept": "application/json"})
         resp.raise_for_status()
@@ -271,13 +271,13 @@ async def _lookup_tmdb_candidates(
         return top
 
 
-async def _lookup_cinemeta(
+async def _lookup_catalog_metadata(
     query: str,
     media_type: str,
-    cinemeta_url: str,
+    catalog_url: str,
     release_year: Optional[int] = None,
 ) -> Dict[str, Any]:
-    candidates = await _lookup_cinemeta_candidates(query, media_type, release_year, cinemeta_url, limit=5)
+    candidates = await _lookup_catalog_candidates(query, media_type, release_year, catalog_url, limit=5)
     if not candidates:
         return {}
     best = candidates[0]
@@ -304,10 +304,10 @@ async def search_metadata_candidates(
     media_type: str = "movie",
     release_year: Optional[int] = None,
     tmdb_api_key: str = "",
-    cinemeta_url: str = "https://v3-cinemeta.strem.io",
+    catalog_url: str = "https://v3-cinemeta.strem.io",
     limit: int = 8,
 ) -> List[Dict[str, Any]]:
-    """Return scored poster & metadata candidates for manual Fix Match selection."""
+    """Return scored poster & metadata candidates."""
     clean_q = str(query or "").strip()
     if not clean_q:
         return []
@@ -320,16 +320,16 @@ async def search_metadata_candidates(
         except Exception as exc:
             logger.debug("TMDB candidate search notice for '%s': %s", clean_q, exc)
     try:
-        return await _lookup_cinemeta_candidates(clean_q, target_type, release_year, cinemeta_url, limit=limit)
+        return await _lookup_catalog_candidates(clean_q, target_type, release_year, catalog_url, limit=limit)
     except Exception as exc:
-        logger.debug("Cinemeta candidate search notice for '%s': %s", clean_q, exc)
+        logger.debug("Catalog candidate search notice for '%s': %s", clean_q, exc)
         return []
 
 
 async def fetch_enriched_metadata(
     parsed: Dict[str, Any],
     tmdb_api_key: str = "",
-    cinemeta_url: str = "https://v3-cinemeta.strem.io",
+    catalog_url: str = "https://v3-cinemeta.strem.io",
 ) -> Dict[str, Any]:
     """Fetch poster, IMDb/TMDB IDs, rating, and overview cleanly with confidence gating."""
     query = str(parsed.get("series_name") or parsed.get("clean_title") or "").strip()
@@ -345,9 +345,9 @@ async def fetch_enriched_metadata(
         except Exception as exc:
             logger.debug("TMDB lookup skipped for '%s': %s", query, exc)
     try:
-        return await _lookup_cinemeta(query, media_type, cinemeta_url, release_year=release_year)
+        return await _lookup_catalog_metadata(query, media_type, catalog_url, release_year=release_year)
     except Exception as exc:
-        logger.debug("Cinemeta lookup skipped for '%s': %s", query, exc)
+        logger.debug("Catalog lookup skipped for '%s': %s", query, exc)
         return {}
 
 
@@ -385,7 +385,7 @@ async def enrich_video_record(
     fetched = explicit_candidate or await fetch_enriched_metadata(
         parsed,
         tmdb_api_key=getattr(app_settings, "TMDB_API_KEY", ""),
-        cinemeta_url=getattr(app_settings, "STREMIO_CATALOG_URL", "https://v3-cinemeta.strem.io"),
+        catalog_url=getattr(app_settings, "CATALOG_PROVIDER_URL", "https://v3-cinemeta.strem.io"),
     )
     if fetched:
         if fetched.get("media_type") in ("movie", "series"):
@@ -420,7 +420,7 @@ async def search_external_subtitles(
     language: str = "eng",
     opensubtitles_api_key: str = "",
     addon_url: str = "https://opensubtitles-v3.strem.io",
-    cinemeta_url: str = "https://v3-cinemeta.strem.io",
+    catalog_url: str = "https://v3-cinemeta.strem.io",
 ) -> List[Dict[str, Any]]:
     """Search OpenSubtitles v3 addon / REST API for 1-click subtitle loading."""
     parsed = parse_media_filename(video.get("title") or "")
@@ -463,7 +463,7 @@ async def search_external_subtitles(
     imdb_id = (video.get("imdb_id") or "").strip()
     if not imdb_id and search_title:
         try:
-            meta = await _lookup_cinemeta(search_title, media_type, cinemeta_url)
+            meta = await _lookup_catalog_metadata(search_title, media_type, catalog_url)
             imdb_id = str(meta.get("imdb_id") or "").strip()
         except Exception:
             imdb_id = ""

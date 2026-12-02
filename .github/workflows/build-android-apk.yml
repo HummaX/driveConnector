@@ -113,7 +113,7 @@ jobs:
           set -euo pipefail
           TAG="android-latest"
           TITLE="Cloud Cinema Android APK (Latest)"
-          NOTES="Automated Android release build of Cloud Cinema (\`${GITHUB_SHA::7}\`) with UC-style gesture video player, resumable download manager, Brave-style adblock browser + video sniffer, and editable Server URL support."
+          NOTES="Automated Android release build of Cloud Cinema (\`${GITHUB_SHA::7}\`) with gesture video player, quality selector, resumable download manager, and built-in ad-blocking browser + video sniffer."
 
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" CloudCinema-Android.apk --clobber

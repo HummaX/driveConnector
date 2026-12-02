@@ -6,7 +6,7 @@ import shutil
 from typing import Any, Dict, List, Optional
 from urllib.parse import unquote, urlsplit
 
-from pydantic import field_validator
+from pydantic import AliasChoices, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -90,16 +90,31 @@ class Settings(BaseSettings):
     REDIS_URL: str = ""
     REDIS_WORKER_CONCURRENCY: int = 4
 
-    # VPN-Isolated Stremio / qBittorrent, RAM-Backed HLS & Animated WebP Sprites
-    QBITTORRENT_URL: str = ""
-    QBITTORRENT_DOWNLOAD_DIR: str = "/downloads"
-    STREMIO_SERVER_URL: str = "http://127.0.0.1:11470"
-    STREMIO_ADDON_URL: str = "https://torrentio.strem.fun"
-    STREMIO_CATALOG_URL: str = "https://v3-cinemeta.strem.io"
+    # VPN-Isolated Discover Engine, RAM-Backed HLS & Animated WebP Sprites
+    TORRENT_CLIENT_URL: str = Field(default="", validation_alias=AliasChoices("TORRENT_CLIENT_URL", "QBITTORRENT_URL"))
+    TORRENT_DOWNLOAD_DIR: str = Field(
+        default="/downloads",
+        validation_alias=AliasChoices("TORRENT_DOWNLOAD_DIR", "QBITTORRENT_DOWNLOAD_DIR"),
+    )
+    STREAM_ENGINE_URL: str = Field(
+        default="http://127.0.0.1:11470",
+        validation_alias=AliasChoices("STREAM_ENGINE_URL", "STREMIO_SERVER_URL"),
+    )
+    STREAM_PROVIDER_URL: str = Field(
+        default="https://torrentio.strem.fun",
+        validation_alias=AliasChoices("STREAM_PROVIDER_URL", "STREMIO_ADDON_URL"),
+    )
+    CATALOG_PROVIDER_URL: str = Field(
+        default="https://v3-cinemeta.strem.io",
+        validation_alias=AliasChoices("CATALOG_PROVIDER_URL", "STREMIO_CATALOG_URL"),
+    )
     TMDB_API_KEY: str = ""
     OPENSUBTITLES_API_KEY: str = ""
     OPENSUBTITLES_ADDON_URL: str = "https://opensubtitles-v3.strem.io"
-    REQUIRE_VPN_FOR_STREMIO: bool = True
+    REQUIRE_VPN_FOR_DISCOVER: bool = Field(
+        default=True,
+        validation_alias=AliasChoices("REQUIRE_VPN_FOR_DISCOVER", "REQUIRE_VPN_FOR_STREMIO"),
+    )
     GLUETUN_CONTROL_URL: str = "http://127.0.0.1:8001"
     GLUETUN_API_KEY: str = ""
     GLUETUN_WIREGUARD_DIR: str = ""

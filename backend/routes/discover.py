@@ -1,4 +1,4 @@
-"""Stremio addon discovery, RAM-backed HLS session control, and WebP sprite routes."""
+"""Catalog discovery, torrent streaming, RAM-backed HLS session control, and WebP sprite routes."""
 
 import asyncio
 from datetime import datetime, timezone
@@ -33,16 +33,16 @@ try:
         validate_session_id,
     )
     from backend.metadata import validate_storage_path, validate_video_id
-    from backend.qbittorrent import (
+    from backend.torrent_client import (
         add_magnet,
-        apply_qbit_speed_preferences,
+        apply_torrent_speed_preferences,
         build_magnet_uri,
         delete_torrent,
-        effective_qbit_url,
+        effective_torrent_client_url,
         get_torrent_files,
         get_torrents,
-        is_qbit_available,
-        normalize_qbit_transfer,
+        is_torrent_client_available,
+        normalize_torrent_transfer,
         pause_torrent,
         prioritize_single_video_file,
         resolve_downloaded_video_file,
@@ -62,16 +62,16 @@ except ImportError:
         validate_session_id,
     )
     from metadata import validate_storage_path, validate_video_id
-    from qbittorrent import (
+    from torrent_client import (
         add_magnet,
-        apply_qbit_speed_preferences,
+        apply_torrent_speed_preferences,
         build_magnet_uri,
         delete_torrent,
-        effective_qbit_url,
+        effective_torrent_client_url,
         get_torrent_files,
         get_torrents,
-        is_qbit_available,
-        normalize_qbit_transfer,
+        is_torrent_client_available,
+        normalize_torrent_transfer,
         pause_torrent,
         prioritize_single_video_file,
         resolve_downloaded_video_file,
@@ -80,7 +80,7 @@ except ImportError:
     from sprite_worker import AnimatedSpriteQueue, validate_media_key
     from torrent_parser import parse_torrent_filename
 
-router = APIRouter(tags=["stremio", "hls", "sprites"])
+router = APIRouter(tags=["discover", "hls", "sprites"])
 logger = logging.getLogger(__name__)
 
 MEDIA_EXTENSIONS = (".mp4", ".mkv", ".webm", ".mov", ".m4v", ".avi")
@@ -105,7 +105,7 @@ class SpriteEnqueueRequest(BaseModel):
     video_id: Optional[str] = None
 
 
-class StremioDownloadRequest(BaseModel):
+class DiscoverDownloadRequest(BaseModel):
     infohash: str
     file_idx: int = 0
     title: Optional[str] = None
@@ -120,9 +120,13 @@ def _get_settings(request: Request) -> Any:
     return getattr(request.app.state, "settings", None) or global_settings
 
 
-def _effective_stremio_base_url(app_settings: Any) -> str:
-    """Route loopback STREMIO_SERVER_URL to the Gluetun service host when running in Docker Compose."""
-    raw = (getattr(app_settings, "STREMIO_SERVER_URL", "") or "http://127.0.0.1:11470").strip().rstrip("/")
+def _effective_stream_engine_url(app_settings: Any) -> str:
+    """Route loopback STREAM_ENGINE_URL to the Gluetun service host when running in Docker Compose."""
+    raw = (
+        getattr(app_settings, "STREAM_ENGINE_URL", "")
+        or getattr(app_settings, "STREMIO_SERVER_URL", "")
+        or "http://127.0.0.1:11470"
+    ).strip().rstrip("/")
     parsed = urlparse(raw)
     ctrl_raw = (getattr(app_settings, "GLUETUN_CONTROL_URL", "") or "").strip()
     ctrl_host = (urlparse(ctrl_raw).hostname or "").strip() if ctrl_raw else ""
@@ -167,7 +171,7 @@ async def _resolve_media_source(
         clean_hash = validate_infohash(infohash)
         if file_idx < 0:
             raise HTTPException(status_code=400, detail="file_idx must be non-negative.")
-        base = _effective_stremio_base_url(app_settings)
+        base = _effective_stream_engine_url(app_settings)
         return f"{base}/{clean_hash}/{file_idx}", f"{clean_hash}_{file_idx}", 0.0
 
     if video_id:
@@ -203,27 +207,32 @@ def _normalize_addon_base(raw_url: str) -> str:
         clean = clean[: -len("/manifest.json")]
     parsed = urlparse(clean)
     if parsed.scheme not in {"http", "https"} or not parsed.netloc:
-        raise HTTPException(status_code=400, detail="Invalid Stremio addon URL.")
+        raise HTTPException(status_code=400, detail="Invalid stream provider URL.")
     return clean
 
 
-DEFAULT_STREMIO_ADDON_FALLBACKS = (
+DEFAULT_STREAM_PROVIDER_FALLBACKS = (
     "https://torrentsdb.com",
     "https://peerflix.mov",
 )
 
-_TORRENTIO_SEED_LEECH_PAIR_RE = re.compile(r"(?:👤|👥)\s*(\d+)\s*/\s*(\d+)")
-_TORRENTIO_SEEDS_RE = re.compile(r"(?:👤|👥|\bseeds?(?:ers)?\s*[:=]?|\bs\s*:)\s*(\d+)", re.IGNORECASE)
-_TORRENTIO_LEECHERS_RE = re.compile(r"(?:\bleech(?:ers?)?\s*[:=]?|\bl\s*:|⬇️|⬇)\s*(\d+)", re.IGNORECASE)
-_TORRENTIO_SIZE_RE = re.compile(r"(?:💾\s*)?(\d+(?:\.\d+)?\s*(?:TB|GB|MB))", re.IGNORECASE)
-_TORRENTIO_PROVIDER_RE = re.compile(r"(?:⚙️|🌐)\s*([^\n\r]+)")
-_TORRENTIO_QUALITY_RE = re.compile(r"(2160p|4K|1080p|720p|480p|REMUX|HDR10\+?|DV|BluRay|WEB-DL|WEBRip)", re.IGNORECASE)
+_PROVIDER_SEED_LEECH_PAIR_RE = re.compile(r"(?:👤|👥)\s*(\d+)\s*/\s*(\d+)")
+_PROVIDER_SEEDS_RE = re.compile(r"(?:👤|👥|\bseeds?(?:ers)?\s*[:=]?|\bs\s*:)\s*(\d+)", re.IGNORECASE)
+_PROVIDER_LEECHERS_RE = re.compile(r"(?:\bleech(?:ers?)?\s*[:=]?|\bl\s*:|⬇️|⬇)\s*(\d+)", re.IGNORECASE)
+_PROVIDER_SIZE_RE = re.compile(r"(?:💾\s*)?(\d+(?:\.\d+)?\s*(?:TB|GB|MB))", re.IGNORECASE)
+_PROVIDER_TRACKER_RE = re.compile(r"(?:⚙️|🌐)\s*([^\n\r]+)")
+_PROVIDER_QUALITY_RE = re.compile(r"(2160p|4K|1080p|720p|480p|REMUX|HDR10\+?|DV|BluRay|WEB-DL|WEBRip)", re.IGNORECASE)
 
 
 async def _require_vpn_connected(request: Request) -> None:
-    """Block Stremio torrent stream lookup and infohash playback when VPN is disconnected."""
+    """Block stream lookup and torrent download when VPN is disconnected."""
     app_settings = _get_settings(request)
-    if not getattr(app_settings, "REQUIRE_VPN_FOR_STREMIO", True):
+    require_vpn = getattr(
+        app_settings,
+        "REQUIRE_VPN_FOR_DISCOVER",
+        getattr(app_settings, "REQUIRE_VPN_FOR_STREMIO", True),
+    )
+    if not require_vpn:
         return
     control_url = getattr(app_settings, "GLUETUN_CONTROL_URL", "http://127.0.0.1:8001")
     api_key = getattr(app_settings, "GLUETUN_API_KEY", "") or ""
@@ -236,23 +245,23 @@ async def _require_vpn_connected(request: Request) -> None:
         )
 
 
-def parse_torrentio_stream(item: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-    """Extract clean release title, quality, seeders, file size, and tracker from Stremio stream JSON."""
+def parse_provider_stream(item: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Extract clean release title, quality, seeders, file size, and tracker from stream provider JSON."""
     ih = (item.get("infoHash") or item.get("infohash") or "").strip().lower()
     if not ih:
         return None
     f_idx = int(item.get("fileIdx") if item.get("fileIdx") is not None else 0)
-    raw_name = str(item.get("name") or "Torrentio").strip()
+    raw_name = str(item.get("name") or "HD Stream").strip()
     raw_title = str(item.get("title") or item.get("description") or raw_name or ih).strip()
     combined = f"{raw_name}\n{raw_title}"
 
     first_line = next((ln.strip() for ln in raw_title.splitlines() if ln.strip()), raw_name)
-    pair_match = _TORRENTIO_SEED_LEECH_PAIR_RE.search(combined)
+    pair_match = _PROVIDER_SEED_LEECH_PAIR_RE.search(combined)
     if pair_match:
         seeds = max(0, int(pair_match.group(1)))
         leechers = max(0, int(pair_match.group(2)))
     else:
-        seeds_match = _TORRENTIO_SEEDS_RE.search(combined)
+        seeds_match = _PROVIDER_SEEDS_RE.search(combined)
         if seeds_match:
             seeds = max(0, int(seeds_match.group(1)))
         else:
@@ -261,7 +270,7 @@ def parse_torrentio_stream(item: Dict[str, Any]) -> Optional[Dict[str, Any]]:
             except (TypeError, ValueError):
                 seeds = 0
 
-        leech_match = _TORRENTIO_LEECHERS_RE.search(combined)
+        leech_match = _PROVIDER_LEECHERS_RE.search(combined)
         if leech_match:
             leechers = max(0, int(leech_match.group(1)))
         else:
@@ -279,9 +288,9 @@ def parse_torrentio_stream(item: Dict[str, Any]) -> Optional[Dict[str, Any]]:
                     leechers = 0
             else:
                 leechers = 0
-    size_match = _TORRENTIO_SIZE_RE.search(combined)
+    size_match = _PROVIDER_SIZE_RE.search(combined)
     size = size_match.group(1).upper() if size_match else ""
-    prov_match = _TORRENTIO_PROVIDER_RE.search(combined)
+    prov_match = _PROVIDER_TRACKER_RE.search(combined)
     provider = prov_match.group(1).strip() if prov_match else ""
 
     behavior_hints = item.get("behaviorHints") or {}
@@ -291,7 +300,7 @@ def parse_torrentio_stream(item: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         parsed_meta = parse_torrent_filename(first_line)
 
     q_tags = []
-    for m in _TORRENTIO_QUALITY_RE.finditer(combined):
+    for m in _PROVIDER_QUALITY_RE.finditer(combined):
         tok = m.group(1)
         norm = "4K" if tok.lower() in ("4k", "2160p") else tok
         if norm.lower() not in {x.lower() for x in q_tags}:
@@ -327,15 +336,15 @@ def parse_torrentio_stream(item: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     }
 
 
-@router.get("/api/stremio/streams")
-async def list_stremio_streams(
+@router.get("/api/discover/streams")
+async def list_discover_streams(
     request: Request,
     type: str = Query(..., pattern="^(movie|series)$"),
     id: str = Query(..., min_length=1, max_length=128),
     addon_url: Optional[str] = Query(None),
     _user: Dict[str, Any] = Depends(get_current_user),
 ) -> Dict[str, Any]:
-    """Fetch torrent stream candidates (infohash, seeds, size, quality) with automatic public addon failover."""
+    """Fetch torrent stream candidates (infohash, seeds, size, quality) with automatic failover."""
     await _require_vpn_connected(request)
     app_settings = _get_settings(request)
     stream_path = f"/stream/{type}/{quote(id.strip(), safe=':')}.json"
@@ -346,25 +355,29 @@ async def list_stremio_streams(
         try:
             await asyncio.to_thread(validate_external_url, addon_base)
         except ValueError as exc:
-            raise HTTPException(status_code=400, detail=f"Blocked unsafe addon URL: {exc}") from exc
+            raise HTTPException(status_code=400, detail=f"Blocked unsafe provider URL: {exc}") from exc
         candidates.append(addon_base)
     else:
-        raw_configured = (getattr(app_settings, "STREMIO_ADDON_URL", "") or "https://torrentio.strem.fun").strip()
+        raw_configured = (
+            getattr(app_settings, "STREAM_PROVIDER_URL", "")
+            or getattr(app_settings, "STREMIO_ADDON_URL", "")
+            or "https://torrentio.strem.fun"
+        ).strip()
         raw_parts = [p.strip() for p in raw_configured.split(",") if p.strip()] or ["https://torrentio.strem.fun"]
-        for raw_entry in [*raw_parts, *DEFAULT_STREMIO_ADDON_FALLBACKS]:
+        for raw_entry in [*raw_parts, *DEFAULT_STREAM_PROVIDER_FALLBACKS]:
             base = _normalize_addon_base(raw_entry)
             if base not in candidates:
                 candidates.append(base)
 
     any_ok = False
-    last_error = "No Stremio addon sources available"
+    last_error = "No stream sources available"
 
     async with httpx.AsyncClient(
         timeout=12.0,
         follow_redirects=True,
         headers={
             "Accept": "application/json",
-            "User-Agent": "driveConnector/2.0 (Stremio-Addon-Client)",
+            "User-Agent": "CloudCinema/2.1",
         },
     ) as client:
         for candidate_base in candidates:
@@ -376,7 +389,7 @@ async def list_stremio_streams(
                 continue
 
             if resp.status_code != 200:
-                last_error = f"Stremio addon ({candidate_base}) returned HTTP {resp.status_code}"
+                last_error = f"Stream provider ({candidate_base}) returned HTTP {resp.status_code}"
                 continue
 
             try:
@@ -389,7 +402,7 @@ async def list_stremio_streams(
             seen_keys: set[tuple[str, int]] = set()
             normalized: List[Dict[str, Any]] = []
             for item in data.get("streams") or []:
-                parsed = parse_torrentio_stream(item)
+                parsed = parse_provider_stream(item)
                 if parsed is None:
                     continue
                 dedup_key = (parsed["infohash"], parsed["file_idx"])
@@ -427,20 +440,24 @@ def _store_catalog_cache(cache_key: str, now: float, items: List[Dict[str, Any]]
     _CATALOG_CACHE[cache_key] = (now, items)
 
 
-@router.get("/api/stremio/catalog")
-async def list_stremio_catalog(
+@router.get("/api/discover/catalog")
+async def list_discover_catalog(
     request: Request,
     type: str = Query("movie", pattern="^(movie|series)$"),
     search: Optional[str] = Query(None, max_length=120),
     limit: int = Query(24, ge=1, le=60),
     _user: Dict[str, Any] = Depends(get_current_user),
 ) -> Dict[str, Any]:
-    """Fetch Stremio Cinemeta popular or searched titles for the Explore More grid."""
+    """Fetch popular or searched titles for the Discover grid."""
     app_settings = _get_settings(request)
-    raw_base = (getattr(app_settings, "STREMIO_CATALOG_URL", "") or "https://v3-cinemeta.strem.io").strip().rstrip("/")
+    raw_base = (
+        getattr(app_settings, "CATALOG_PROVIDER_URL", "")
+        or getattr(app_settings, "STREMIO_CATALOG_URL", "")
+        or "https://v3-cinemeta.strem.io"
+    ).strip().rstrip("/")
     parsed = urlparse(raw_base)
     if parsed.scheme not in {"http", "https"} or not parsed.netloc:
-        return {"type": type, "search": search or "", "count": 0, "items": [], "error": "Invalid STREMIO_CATALOG_URL"}
+        return {"type": type, "search": search or "", "count": 0, "items": [], "error": "Invalid CATALOG_PROVIDER_URL"}
 
     q = (search or "").strip()
     cache_key = f"{raw_base}|{type}|{q.lower()}"
@@ -494,14 +511,14 @@ async def list_stremio_catalog(
     return {"type": type, "search": q, "count": len(items), "items": items, "error": None}
 
 
-@router.get("/api/stremio/meta/{type}/{id}")
-async def get_stremio_meta(
+@router.get("/api/discover/meta/{type}/{id}")
+async def get_discover_meta(
     type: str,
     id: str,
     request: Request,
     _user: Dict[str, Any] = Depends(get_current_user),
 ) -> Dict[str, Any]:
-    """Fetch Stremio Cinemeta metadata and season/episode list for movies or series."""
+    """Fetch title metadata and season/episode list for movies or series."""
     if type not in ("movie", "series"):
         raise HTTPException(status_code=400, detail="type must be 'movie' or 'series'")
     clean_id = (id or "").strip().split(":")[0]
@@ -509,7 +526,11 @@ async def get_stremio_meta(
         raise HTTPException(status_code=400, detail="Invalid media identifier")
 
     app_settings = _get_settings(request)
-    raw_base = (getattr(app_settings, "STREMIO_CATALOG_URL", "") or "https://v3-cinemeta.strem.io").strip().rstrip("/")
+    raw_base = (
+        getattr(app_settings, "CATALOG_PROVIDER_URL", "")
+        or getattr(app_settings, "STREMIO_CATALOG_URL", "")
+        or "https://v3-cinemeta.strem.io"
+    ).strip().rstrip("/")
     target_url = f"{raw_base}/meta/{type}/{quote(clean_id, safe='')}.json"
 
     try:
@@ -565,8 +586,8 @@ def _get_transfers(request: Request) -> Dict[str, Dict[str, Any]]:
     return transfers
 
 
-def parse_stremio_stats(stats: Dict[str, Any]) -> Dict[str, Any]:
-    """Normalize stremio/server stats.json payload into Active Transfers telemetry."""
+def parse_stream_engine_stats(stats: Dict[str, Any]) -> Dict[str, Any]:
+    """Normalize stream engine stats.json payload into Active Transfers telemetry."""
     downloaded = int(stats.get("downloaded") or stats.get("streamDownloaded") or 0)
     total = int(stats.get("streamLen") or stats.get("length") or stats.get("totalBytes") or 0)
     speed_bps = float(stats.get("downloadSpeed") or 0.0)
@@ -606,7 +627,7 @@ def parse_stremio_stats(stats: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-async def _sync_qbit_transfers_state(
+async def _sync_torrent_transfers_state(
     app_settings: Any,
     repo: Any,
     transfers: Dict[str, Dict[str, Any]],
@@ -614,26 +635,30 @@ async def _sync_qbit_transfers_state(
     *,
     spawn_missing_watchers: bool = False,
 ) -> int:
-    """Sync active qBittorrent torrents into transfers and recover orphaned jobs after restarts."""
-    qbit_url = effective_qbit_url(app_settings)
-    if not qbit_url:
+    """Sync active torrent downloads into transfers and recover orphaned jobs after restarts."""
+    torrent_url = effective_torrent_client_url(app_settings)
+    if not torrent_url:
         return 0
-    qbit_items = await get_torrents(qbit_url, category="driveconnector")
-    if not qbit_items and not any(t.get("engine") == "qbittorrent" for t in transfers.values()):
+    torrent_items = await get_torrents(torrent_url, category="driveconnector")
+    if not torrent_items and not any(t.get("engine") in {"torrent_client", "qbittorrent"} for t in transfers.values()):
         return 0
 
     recovered_count = 0
-    by_hash = {str(it.get("hash") or "").strip().lower(): it for it in qbit_items if it.get("hash")}
+    by_hash = {str(it.get("hash") or "").strip().lower(): it for it in torrent_items if it.get("hash")}
 
     for ih, raw_info in by_hash.items():
-        norm = normalize_qbit_transfer(raw_info)
+        norm = normalize_torrent_transfer(raw_info)
         tags = [t.strip() for t in str(raw_info.get("tags") or "").split(",") if t.strip()]
-        tagged_vid = next((t for t in tags if t.startswith("stremio-")), "")
+        tagged_vid = next((t for t in tags if t.startswith(("discover-", "stremio-"))), "")
         existing_entry = next(
-            (e for e in transfers.values() if e.get("engine") == "qbittorrent" and str(e.get("infohash") or "").lower() == ih),
+            (
+                e
+                for e in transfers.values()
+                if e.get("engine") in {"torrent_client", "qbittorrent"} and str(e.get("infohash") or "").lower() == ih
+            ),
             None,
         )
-        video_id = (existing_entry or {}).get("video_id") or tagged_vid or f"stremio-{ih[:16]}-0"
+        video_id = (existing_entry or {}).get("video_id") or tagged_vid or f"discover-{ih[:16]}-0"
         if existing_entry is None:
             doc = await repo.get_by_id(video_id)
             if doc and doc.get("status") == "LOCAL_READY":
@@ -642,8 +667,8 @@ async def _sync_qbit_transfers_state(
             transfers[video_id] = {
                 "video_id": video_id,
                 "title": title,
-                "source": "STREMIO_VPN",
-                "engine": "qbittorrent",
+                "source": "DISCOVER_VPN",
+                "engine": "torrent_client",
                 "download_mode": "direct_download",
                 "infohash": ih,
                 "file_idx": 0,
@@ -701,12 +726,12 @@ async def _sync_qbit_transfers_state(
         if spawn_missing_watchers:
             cur_task = tasks.get(video_id)
             if cur_task is None or cur_task.done():
-                _spawn_qbit_watcher(
+                _spawn_torrent_watcher(
                     tasks,
                     repo,
                     app_settings,
                     transfers,
-                    qbit_url,
+                    torrent_url,
                     video_id,
                     ih,
                     int(existing_entry.get("file_idx") or 0),
@@ -716,8 +741,8 @@ async def _sync_qbit_transfers_state(
     return recovered_count
 
 
-async def recover_qbit_transfers_on_startup(app: Any) -> int:
-    """Re-attach any active qBittorrent downloads from before a container restart."""
+async def recover_torrent_transfers_on_startup(app: Any) -> int:
+    """Re-attach any active torrent downloads from before a container restart."""
     app_settings = getattr(app.state, "settings", None) or global_settings
     repo = getattr(app.state, "repository", None) or get_repository()
     transfers = getattr(app.state, "transfers", None)
@@ -728,34 +753,34 @@ async def recover_qbit_transfers_on_startup(app: Any) -> int:
     if tasks is None:
         tasks = {}
         app.state.download_tasks = tasks
-    return await _sync_qbit_transfers_state(
+    return await _sync_torrent_transfers_state(
         app_settings, repo, transfers, tasks, spawn_missing_watchers=True
     )
 
 
-async def refresh_stremio_transfers(request: Request) -> None:
-    """Poll qBittorrent / stremio/server for active STREMIO_VPN transfers."""
+async def refresh_torrent_transfers(request: Request) -> None:
+    """Poll download engines for active DISCOVER_VPN transfers."""
     transfers = _get_transfers(request)
     app_settings = _get_settings(request)
     repo = getattr(request.app.state, "repository", None) or get_repository()
     tasks = _get_download_tasks(request)
 
-    await _sync_qbit_transfers_state(
+    await _sync_torrent_transfers_state(
         app_settings, repo, transfers, tasks, spawn_missing_watchers=True
     )
 
     active = [
         (key, entry)
         for key, entry in list(transfers.items())
-        if entry.get("source") == "STREMIO_VPN"
-        and entry.get("engine") != "qbittorrent"
+        if entry.get("source") in {"DISCOVER_VPN", "STREMIO_VPN"}
+        and entry.get("engine") not in {"torrent_client", "qbittorrent"}
         and entry.get("status") in {"DOWNLOADING", "PROCESSING"}
         and entry.get("infohash")
     ]
     if not active:
         return
 
-    base = _effective_stremio_base_url(app_settings)
+    base = _effective_stream_engine_url(app_settings)
     async with httpx.AsyncClient(timeout=1.5, follow_redirects=True) as client:
         for _, entry in active:
             ih = entry["infohash"]
@@ -777,7 +802,7 @@ async def refresh_stremio_transfers(request: Request) -> None:
             if not stats_payload:
                 continue
 
-            parsed = parse_stremio_stats(stats_payload)
+            parsed = parse_stream_engine_stats(stats_payload)
             if entry.get("download_mode") == "direct_download":
                 # Keep exact HTTP disk stream counters; only enrich peer count and initial total_bytes
                 entry["peers"] = parsed["peers"]
@@ -817,7 +842,7 @@ def _format_eta_words(seconds: int) -> str:
     return f"{hrs}h {mins:02d}m"
 
 
-def _infer_stremio_ext(
+def _infer_stream_ext(
     filename: Optional[str] = None,
     content_type: str = "",
     content_disp: str = "",
@@ -869,7 +894,7 @@ DEFAULT_PUBLIC_TRACKERS = (
     "https://tracker.gbitt.info:443/announce",
 )
 
-STREMIO_ULTRA_FAST_SETTINGS: Dict[str, Any] = {
+ENGINE_ULTRA_FAST_SETTINGS: Dict[str, Any] = {
     "cacheSize": 10 * 1024 * 1024 * 1024,
     "btMaxConnections": 400,
     "btHandshakeTimeout": 20000,
@@ -878,37 +903,37 @@ STREMIO_ULTRA_FAST_SETTINGS: Dict[str, Any] = {
     "btDownloadSpeedHardLimit": 200 * 1024 * 1024,
     "btMinPeersForStable": 25,
 }
-_STREMIO_TUNED_AT: Dict[str, float] = {}
+_STREAM_ENGINE_TUNED_AT: Dict[str, float] = {}
 
 
-async def _apply_stremio_speed_profile(client: Any, stremio_base: str) -> None:
-    """Apply high-throughput BitTorrent peer/speed settings on stremio/server without throttling."""
+async def _apply_stream_engine_speed_profile(client: Any, engine_base: str) -> None:
+    """Apply high-throughput BitTorrent peer/speed settings on the stream engine."""
     if not hasattr(client, "post"):
         return
-    clean_base = stremio_base.rstrip("/")
+    clean_base = engine_base.rstrip("/")
     now = time.monotonic()
-    last = _STREMIO_TUNED_AT.get(clean_base, 0.0)
+    last = _STREAM_ENGINE_TUNED_AT.get(clean_base, 0.0)
     if last and (now - last) < 300.0:
         return
     try:
-        resp = await client.post(f"{clean_base}/settings", json=STREMIO_ULTRA_FAST_SETTINGS)
+        resp = await client.post(f"{clean_base}/settings", json=ENGINE_ULTRA_FAST_SETTINGS)
         if getattr(resp, "status_code", 200) < 500:
-            _STREMIO_TUNED_AT[clean_base] = now
+            _STREAM_ENGINE_TUNED_AT[clean_base] = now
     except Exception:
         pass
 
 
-async def _bootstrap_stremio_engine(
+async def _bootstrap_stream_engine(
     client: Any,
-    stremio_base: str,
+    engine_base: str,
     infohash: str,
     extra_sources: Optional[List[str]] = None,
 ) -> None:
-    """Apply Ultra-Fast engine settings and create the Stremio torrent engine with DHT and trackers."""
+    """Apply Ultra-Fast engine settings and initialize the torrent engine with DHT and trackers."""
     if not hasattr(client, "post"):
         return
 
-    await _apply_stremio_speed_profile(client, stremio_base)
+    await _apply_stream_engine_speed_profile(client, engine_base)
 
     announce: List[str] = []
     sources: List[str] = [f"dht:{infohash}"]
@@ -940,15 +965,14 @@ async def _bootstrap_stremio_engine(
     }
     try:
         resp = await client.post(
-            f"{stremio_base.rstrip('/')}/{infohash}/create",
+            f"{engine_base.rstrip('/')}/{infohash}/create",
             json=payload,
         )
         if getattr(resp, "status_code", 200) not in (200, 201, 204, 404, 405):
-            logger.debug("Stremio /create returned HTTP %s", getattr(resp, "status_code", "?"))
+            logger.debug("Stream engine /create returned HTTP %s", getattr(resp, "status_code", "?"))
     except (httpx.ConnectError, httpx.ConnectTimeout, OSError) as exc:
         raise RuntimeError(
-            f"Cannot reach Stremio engine at {stremio_base} "
-            f"(ensure gluetun FIREWALL_INPUT_PORTS=11470 is set and media_stremio is running): {exc}"
+            f"Cannot reach download stream engine at {engine_base}: {exc}"
         ) from exc
     except Exception:
         pass
@@ -1029,12 +1053,12 @@ async def _finalize_downloaded_video(
     })
 
 
-def _spawn_qbit_watcher(
+def _spawn_torrent_watcher(
     tasks_or_request: Any,
     repo: Any,
     app_settings: Any,
     transfers: Dict[str, Dict[str, Any]],
-    qbit_url: str,
+    torrent_url: str,
     video_id: str,
     infohash: str,
     file_idx: int,
@@ -1042,7 +1066,7 @@ def _spawn_qbit_watcher(
 ) -> asyncio.Task:
     tasks = tasks_or_request if isinstance(tasks_or_request, dict) else _get_download_tasks(tasks_or_request)
 
-    async def _watch_qbit_download() -> None:
+    async def _watch_torrent_download() -> None:
         job_dir = app_settings.videos_dir / video_id
         try:
             stalled_missing = 0
@@ -1050,7 +1074,7 @@ def _spawn_qbit_watcher(
             while True:
                 if transfers.get(video_id, {}).get("status") == "CANCELLED":
                     return
-                infos = await get_torrents(qbit_url, hashes=infohash)
+                infos = await get_torrents(torrent_url, hashes=infohash)
                 if not infos:
                     stalled_missing += 1
                     if stalled_missing > 8:
@@ -1058,9 +1082,9 @@ def _spawn_qbit_watcher(
                     await asyncio.sleep(1.0)
                     continue
                 stalled_missing = 0
-                norm = normalize_qbit_transfer(infos[0])
+                norm = normalize_torrent_transfer(infos[0])
                 if not prio_applied and not norm["is_complete"] and not norm["is_error"]:
-                    prio_applied = await prioritize_single_video_file(qbit_url, infohash, file_idx)
+                    prio_applied = await prioritize_single_video_file(torrent_url, infohash, file_idx)
                 transfers[video_id].update({
                     "downloaded_bytes": norm["downloaded_bytes"],
                     "total_bytes": norm["total_bytes"] or int(transfers[video_id].get("total_bytes") or 0),
@@ -1081,8 +1105,8 @@ def _spawn_qbit_watcher(
                     await asyncio.sleep(2.0)
                     continue
                 if norm["is_complete"]:
-                    files = await get_torrent_files(qbit_url, infohash)
-                    await delete_torrent(qbit_url, infohash, delete_files=False)
+                    files = await get_torrent_files(torrent_url, infohash)
+                    await delete_torrent(torrent_url, infohash, delete_files=False)
                     found = await asyncio.to_thread(
                         resolve_downloaded_video_file,
                         app_settings.videos_dir,
@@ -1134,21 +1158,21 @@ def _spawn_qbit_watcher(
             if cur_task is not None and tasks.get(video_id) is cur_task:
                 tasks.pop(video_id, None)
 
-    task = asyncio.create_task(_watch_qbit_download())
+    task = asyncio.create_task(_watch_torrent_download())
     tasks[video_id] = task
     return task
 
 
 async def pause_torrent_transfer(request: Request, video_id: str) -> Dict[str, Any]:
-    """Pause an active qBittorrent transfer."""
+    """Pause an active torrent transfer."""
     transfers = _get_transfers(request)
     entry = transfers.get(video_id)
     if not entry:
         raise HTTPException(status_code=404, detail="Transfer not found.")
-    if entry.get("engine") != "qbittorrent" or not entry.get("infohash"):
+    if entry.get("engine") not in {"torrent_client", "qbittorrent"} or not entry.get("infohash"):
         raise HTTPException(status_code=400, detail="This download cannot be paused.")
-    qbit_url = effective_qbit_url(_get_settings(request))
-    if not qbit_url or not await pause_torrent(qbit_url, entry["infohash"]):
+    torrent_url = effective_torrent_client_url(_get_settings(request))
+    if not torrent_url or not await pause_torrent(torrent_url, entry["infohash"]):
         raise HTTPException(status_code=502, detail="Failed to pause download.")
     entry.update({
         "status": "PAUSED",
@@ -1162,16 +1186,16 @@ async def pause_torrent_transfer(request: Request, video_id: str) -> Dict[str, A
 
 
 async def resume_torrent_transfer(request: Request, video_id: str) -> Dict[str, Any]:
-    """Resume a paused qBittorrent transfer and ensure its watcher is active."""
+    """Resume a paused torrent transfer and ensure its watcher is active."""
     transfers = _get_transfers(request)
     entry = transfers.get(video_id)
     if not entry:
         raise HTTPException(status_code=404, detail="Transfer not found.")
-    if entry.get("engine") != "qbittorrent" or not entry.get("infohash"):
+    if entry.get("engine") not in {"torrent_client", "qbittorrent"} or not entry.get("infohash"):
         raise HTTPException(status_code=400, detail="This download cannot be resumed.")
     app_settings = _get_settings(request)
-    qbit_url = effective_qbit_url(app_settings)
-    if not qbit_url or not await resume_torrent(qbit_url, entry["infohash"]):
+    torrent_url = effective_torrent_client_url(app_settings)
+    if not torrent_url or not await resume_torrent(torrent_url, entry["infohash"]):
         raise HTTPException(status_code=502, detail="Failed to resume download.")
     entry.update({
         "status": "DOWNLOADING",
@@ -1183,12 +1207,12 @@ async def resume_torrent_transfer(request: Request, video_id: str) -> Dict[str, 
     if existing_task is not None and not existing_task.done():
         existing_task.cancel()
     repo = getattr(request.app.state, "repository", None) or get_repository()
-    _spawn_qbit_watcher(
+    _spawn_torrent_watcher(
         request,
         repo,
         app_settings,
         transfers,
-        qbit_url,
+        torrent_url,
         video_id,
         entry["infohash"],
         int(entry.get("file_idx") or 0),
@@ -1207,7 +1231,7 @@ async def cancel_torrent_transfer(request: Request, video_id: str) -> Dict[str, 
 
     infohash = (entry or {}).get("infohash")
     engine = (entry or {}).get("engine")
-    if not infohash and video_id.startswith("stremio-") and len(video_id.split("-")) >= 2:
+    if not infohash and video_id.startswith(("discover-", "stremio-")) and len(video_id.split("-")) >= 2:
         infohash = None
 
     if entry is not None:
@@ -1216,14 +1240,14 @@ async def cancel_torrent_transfer(request: Request, video_id: str) -> Dict[str, 
         task.cancel()
 
     if infohash:
-        qbit_url = effective_qbit_url(app_settings)
-        if engine == "qbittorrent" and qbit_url:
-            await delete_torrent(qbit_url, infohash, delete_files=True)
-        elif engine != "qbittorrent":
+        torrent_url = effective_torrent_client_url(app_settings)
+        if engine in {"torrent_client", "qbittorrent"} and torrent_url:
+            await delete_torrent(torrent_url, infohash, delete_files=True)
+        elif engine not in {"torrent_client", "qbittorrent"}:
             try:
-                stremio_base = _effective_stremio_base_url(app_settings)
+                engine_base = _effective_stream_engine_url(app_settings)
                 async with httpx.AsyncClient(timeout=2.0, follow_redirects=True) as client:
-                    await client.get(f"{stremio_base}/{infohash}/remove")
+                    await client.get(f"{engine_base}/{infohash}/remove")
             except Exception:
                 pass
 
@@ -1250,13 +1274,13 @@ async def cancel_torrent_transfer(request: Request, video_id: str) -> Dict[str, 
     return {"cancelled": True, "video_id": video_id, "transfers": list(transfers.values())}
 
 
-@router.post("/api/stremio/download")
-async def download_stremio_stream(
-    payload: StremioDownloadRequest,
+@router.post("/api/discover/download")
+async def download_discover_stream(
+    payload: DiscoverDownloadRequest,
     request: Request,
     _user: Dict[str, Any] = Depends(get_current_user),
 ) -> Dict[str, Any]:
-    """Download a torrent via qBittorrent (or Stremio fallback) through VPN into local storage."""
+    """Download a selected release through VPN into local storage."""
     await _require_vpn_connected(request)
     clean_hash = validate_infohash(payload.infohash)
     if payload.file_idx < 0:
@@ -1278,9 +1302,9 @@ async def download_stremio_stream(
     owner_name = _user.get("username") or ""
     if not getattr(app_settings, "DISABLE_AUTH", False) and _user.get("role") != "admin" and owner_name:
         safe_u = re.sub(r"[^a-zA-Z0-9_-]", "", owner_name)[:12] or "usr"
-        video_id = f"stremio-{safe_u}-{clean_hash[:12]}-{file_idx}"
+        video_id = f"discover-{safe_u}-{clean_hash[:12]}-{file_idx}"
     else:
-        video_id = f"stremio-{clean_hash[:16]}-{file_idx}"
+        video_id = f"discover-{clean_hash[:16]}-{file_idx}"
     existing = await repo.get_by_id(video_id)
 
     if existing and existing.get("status") == "LOCAL_READY" and existing.get("local_path"):
@@ -1304,14 +1328,14 @@ async def download_stremio_stream(
         }
 
     title = (payload.title or f"Media · {clean_hash[:10]}").strip()
-    stremio_base = _effective_stremio_base_url(app_settings)
-    qbit_url = effective_qbit_url(app_settings)
-    use_qbit = bool(qbit_url and await is_qbit_available(qbit_url))
-    engine_name = "qbittorrent" if use_qbit else "stremio"
+    engine_base = _effective_stream_engine_url(app_settings)
+    torrent_url = effective_torrent_client_url(app_settings)
+    use_torrent_client = bool(torrent_url and await is_torrent_client_available(torrent_url))
+    engine_name = "torrent_client" if use_torrent_client else "stream_engine"
     source_url = (
         build_magnet_uri(clean_hash, title, [*(payload.sources or []), *DEFAULT_PUBLIC_TRACKERS])
-        if use_qbit
-        else f"{stremio_base}/{clean_hash}/{file_idx}"
+        if use_torrent_client
+        else f"{engine_base}/{clean_hash}/{file_idx}"
     )
 
     if existing:
@@ -1319,7 +1343,7 @@ async def download_stremio_stream(
             video_id,
             {
                 "title": title,
-                "source": "STREMIO_VPN",
+                "source": "DISCOVER_VPN",
                 "url": source_url,
                 "status": "DOWNLOADING",
                 "local_path": None,
@@ -1331,7 +1355,7 @@ async def download_stremio_stream(
         doc = VideoModel(
             video_id=video_id,
             title=title,
-            source="STREMIO_VPN",
+            source="DISCOVER_VPN",
             url=source_url,
             file_size_bytes=0,
             status="DOWNLOADING",
@@ -1345,7 +1369,7 @@ async def download_stremio_stream(
         "video_id": video_id,
         "owner_username": owner_name,
         "title": title,
-        "source": "STREMIO_VPN",
+        "source": "DISCOVER_VPN",
         "engine": engine_name,
         "download_mode": "direct_download",
         "infohash": clean_hash,
@@ -1366,25 +1390,29 @@ async def download_stremio_stream(
         "updated_at": datetime.now(timezone.utc).isoformat(),
     }
 
-    if use_qbit:
-        save_root = (getattr(app_settings, "QBITTORRENT_DOWNLOAD_DIR", "") or "/downloads").rstrip("/")
-        qbit_save_path = f"{save_root}/{video_id}"
+    if use_torrent_client:
+        save_root = (
+            getattr(app_settings, "TORRENT_DOWNLOAD_DIR", "")
+            or getattr(app_settings, "QBITTORRENT_DOWNLOAD_DIR", "")
+            or "/downloads"
+        ).rstrip("/")
+        torrent_save_path = f"{save_root}/{video_id}"
         (app_settings.videos_dir / video_id).mkdir(parents=True, exist_ok=True)
-        await apply_qbit_speed_preferences(qbit_url)
+        await apply_torrent_speed_preferences(torrent_url)
         added = await add_magnet(
-            qbit_url,
+            torrent_url,
             source_url,
-            save_path=qbit_save_path,
+            save_path=torrent_save_path,
             tag=video_id,
             category="driveconnector",
         )
         if added:
-            _spawn_qbit_watcher(
+            _spawn_torrent_watcher(
                 request,
                 repo,
                 app_settings,
                 transfers,
-                qbit_url,
+                torrent_url,
                 video_id,
                 clean_hash,
                 file_idx,
@@ -1392,20 +1420,20 @@ async def download_stremio_stream(
             )
             return {
                 "status": "queued",
-                "engine": "qbittorrent",
+                "engine": "torrent_client",
                 "already_ready": False,
                 "already_queued": False,
                 "message": "Added to downloads — will be ready once finished.",
                 "video": created,
                 "transfer": transfers[video_id],
             }
-        # Fallback to Stremio if qBittorrent rejected add_magnet
-        transfers[video_id]["engine"] = "stremio"
-        source_url = f"{stremio_base}/{clean_hash}/{file_idx}"
+        # Fallback to stream engine if torrent daemon rejected add_magnet
+        transfers[video_id]["engine"] = "stream_engine"
+        source_url = f"{engine_base}/{clean_hash}/{file_idx}"
 
     tasks = _get_download_tasks(request)
 
-    async def _run_stremio_download() -> None:
+    async def _run_stream_download() -> None:
         part_path = app_settings.videos_dir / f"{video_id}.{uuid.uuid4().hex}.part"
         dest_path: Optional[Path] = None
         try:
@@ -1414,9 +1442,9 @@ async def download_stremio_stream(
                 follow_redirects=True,
             ) as client:
                 transfers[video_id]["stage"] = "Connecting to sources..."
-                await _bootstrap_stremio_engine(
+                await _bootstrap_stream_engine(
                     client,
-                    stremio_base,
+                    engine_base,
                     clean_hash,
                     extra_sources=payload.sources,
                 )
@@ -1426,7 +1454,7 @@ async def download_stremio_stream(
                     if resp.status_code not in (200, 206):
                         raise RuntimeError(f"Download source unavailable (HTTP {resp.status_code})")
 
-                    ext = _infer_stremio_ext(
+                    ext = _infer_stream_ext(
                         payload.filename,
                         resp.headers.get("content-type", ""),
                         resp.headers.get("content-disposition", ""),
@@ -1484,15 +1512,15 @@ async def download_stremio_stream(
                         await asyncio.to_thread(fh.close)
 
                     if downloaded == 0:
-                        raise RuntimeError("Stremio engine returned 0 bytes (no peers or invalid file index).")
+                        raise RuntimeError("Download engine returned 0 bytes (no sources or invalid file index).")
 
             if dest_path is None:
                 dest_path = app_settings.videos_dir / f"{video_id}.mp4"
             await asyncio.to_thread(os.replace, str(part_path), str(dest_path))
-            # Auto-clean stremio-cache once copied cleanly to permanent storage
+            # Auto-clean temporary stream cache once copied cleanly to permanent storage
             try:
                 async with httpx.AsyncClient(timeout=2.0, follow_redirects=True) as cleanup_client:
-                    await cleanup_client.get(f"{stremio_base}/{clean_hash}/remove")
+                    await cleanup_client.get(f"{engine_base}/{clean_hash}/remove")
             except Exception:
                 pass
             await _finalize_downloaded_video(
@@ -1512,8 +1540,8 @@ async def download_stremio_stream(
                 except Exception:
                     pass
             err_msg = str(exc)
-            if qbit_url and "Cannot reach Stremio engine" in err_msg:
-                err_msg = f"qBittorrent engine is starting or unreachable at {qbit_url} — wait a few seconds and retry."
+            if torrent_url and "Cannot reach download stream engine" in err_msg:
+                err_msg = f"Download engine is starting or unreachable at {torrent_url} — wait a few seconds and retry."
             await repo.update_video(video_id, {"status": "FAILED"})
             if video_id in transfers and transfers[video_id].get("status") != "CANCELLED":
                 transfers[video_id].update({
@@ -1530,10 +1558,10 @@ async def download_stremio_stream(
             if cur_task is not None and tasks.get(video_id) is cur_task:
                 tasks.pop(video_id, None)
 
-    tasks[video_id] = asyncio.create_task(_run_stremio_download())
+    tasks[video_id] = asyncio.create_task(_run_stream_download())
     return {
         "status": "queued",
-        "engine": "stremio",
+        "engine": "stream_engine",
         "already_ready": False,
         "already_queued": False,
         "message": "Added to downloads — will be ready once finished.",
@@ -1559,14 +1587,14 @@ async def start_hls_stream(
     sprite_queue = _get_sprite_queue(request)
 
     transfers = _get_transfers(request)
-    transfer_key = f"stremio:{media_key}" if payload.infohash else None
+    transfer_key = f"discover:{media_key}" if payload.infohash else None
     if transfer_key and payload.infohash:
         clean_hash = validate_infohash(payload.infohash)
         try:
             async with httpx.AsyncClient(timeout=4.0, follow_redirects=True) as boot_client:
-                await _bootstrap_stremio_engine(
+                await _bootstrap_stream_engine(
                     boot_client,
-                    _effective_stremio_base_url(app_settings),
+                    _effective_stream_engine_url(app_settings),
                     clean_hash,
                     extra_sources=payload.sources,
                 )
@@ -1574,8 +1602,8 @@ async def start_hls_stream(
             pass
         transfers[transfer_key] = {
             "video_id": transfer_key,
-            "title": (payload.title or f"Stremio · {media_key}").strip(),
-            "source": "STREMIO_VPN",
+            "title": (payload.title or f"Stream · {media_key}").strip(),
+            "source": "DISCOVER_VPN",
             "infohash": clean_hash,
             "file_idx": int(payload.file_idx or 0),
             "status": "DOWNLOADING",
@@ -1614,7 +1642,7 @@ async def start_hls_stream(
         transfers[transfer_key]["session_id"] = session.session_id
         transfers[transfer_key]["stage"] = "Streaming & buffering via VPN"
         try:
-            await refresh_stremio_transfers(request)
+            await refresh_torrent_transfers(request)
         except Exception:
             pass
 
@@ -1665,11 +1693,11 @@ async def stop_hls_stream(
     stopped = await mgr.stop_session(clean_sid)
     transfers = _get_transfers(request)
     for entry in transfers.values():
-        if entry.get("source") == "STREMIO_VPN" and entry.get("session_id") == clean_sid:
+        if entry.get("source") in {"DISCOVER_VPN", "STREMIO_VPN"} and entry.get("session_id") == clean_sid:
             pct = float(entry.get("percentage") or 0.0)
             entry.update({
                 "status": "LOCAL_READY" if pct >= 99.9 else "STOPPED",
-                "stage": "Buffered in Stremio cache" if pct >= 99.9 else "Playback stopped",
+                "stage": "Buffered in cache" if pct >= 99.9 else "Playback stopped",
                 "speed_bytes_sec": 0,
                 "speed_mbs": 0.0,
                 "eta_seconds": 0,
@@ -2178,9 +2206,9 @@ class VPNStatusTracker:
                     )
                 ):
                     err_msg = (
-                        "Gluetun container is stopped/restarting — run: docker compose restart gluetun stremio"
+                        "Gluetun container is stopped/restarting — run: docker compose restart gluetun"
                         if is_configured
-                        else "Upload a WireGuard .conf file, then run: docker compose restart gluetun stremio"
+                        else "Upload a WireGuard .conf file, then run: docker compose restart gluetun"
                     )
                 else:
                     err_msg = raw_err
@@ -2270,9 +2298,9 @@ async def get_vpn_status(
         wg_meta=wg_meta,
         wg_configured=wg_configured,
     )
-    qbit_url = effective_qbit_url(app_settings)
-    qbit_ready = bool(qbit_url and snapshot.get("connected") and await is_qbit_available(qbit_url, timeout=0.6))
-    snapshot["engines"] = {"qbittorrent": qbit_ready}
+    torrent_url = effective_torrent_client_url(app_settings)
+    engine_ready = bool(torrent_url and snapshot.get("connected") and await is_torrent_client_available(torrent_url, timeout=0.6))
+    snapshot["engines"] = {"torrent_engine": engine_ready}
     return snapshot
 
 

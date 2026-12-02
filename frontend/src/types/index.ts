@@ -124,7 +124,7 @@ export interface StorageBreakdown {
 export interface VpnStatus {
   connected?: boolean;
   tunnel_verified?: boolean;
-  engines?: { qbittorrent?: boolean };
+  engines?: { torrent_engine?: boolean };
   status?: string;
   ip?: string | null;
   vpn_name?: string | null;

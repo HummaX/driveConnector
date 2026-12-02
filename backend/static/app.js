@@ -422,34 +422,34 @@ class DriveConnectorAPI {
     return this._jsonOrThrow(res, 'Failed to load storage breakdown');
   }
 
-  async getStremioCatalog({ type = 'movie', search = '', limit = 24 } = {}) {
+  async getDiscoverCatalog({ type = 'movie', search = '', limit = 24 } = {}) {
     const clean = { type, limit: String(limit) };
     if (search && String(search).trim()) clean.search = String(search).trim();
     const qs = new URLSearchParams(clean).toString();
-    const res = await this.request(`/api/stremio/catalog?${qs}`);
-    return this._jsonOrThrow(res, 'Failed to fetch Stremio catalog');
+    const res = await this.request(`/api/discover/catalog?${qs}`);
+    return this._jsonOrThrow(res, 'Failed to fetch Discover catalog');
   }
 
-  async getStremioMeta(type, id) {
-    const res = await this.request(`/api/stremio/meta/${encodeURIComponent(type)}/${encodeURIComponent(id)}`);
-    return this._jsonOrThrow(res, 'Failed to fetch Stremio series details');
+  async getDiscoverMeta(type, id) {
+    const res = await this.request(`/api/discover/meta/${encodeURIComponent(type)}/${encodeURIComponent(id)}`);
+    return this._jsonOrThrow(res, 'Failed to fetch series details');
   }
 
-  async getStremioStreams({ type = 'movie', id, addonUrl = '' }) {
+  async getDiscoverStreams({ type = 'movie', id, addonUrl = '' }) {
     const clean = { type, id };
     if (addonUrl) clean.addon_url = addonUrl;
     const qs = new URLSearchParams(clean).toString();
-    const res = await this.request(`/api/stremio/streams?${qs}`);
-    return this._jsonOrThrow(res, 'Failed to fetch Stremio streams');
+    const res = await this.request(`/api/discover/streams?${qs}`);
+    return this._jsonOrThrow(res, 'Failed to fetch stream sources');
   }
 
-  async downloadStremioStream(payload) {
-    const res = await this.request('/api/stremio/download', {
+  async downloadDiscoverStream(payload) {
+    const res = await this.request('/api/discover/download', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     });
-    return this._jsonOrThrow(res, 'Failed to queue Stremio download');
+    return this._jsonOrThrow(res, 'Failed to queue download');
   }
 
   async startHlsSession(payload) {

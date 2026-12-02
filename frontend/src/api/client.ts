@@ -527,13 +527,13 @@ export const api = {
       limit: String(params.limit || 24),
     });
     if (params.search && params.search.trim()) qs.set('search', params.search.trim());
-    return await request(`/api/stremio/catalog?${qs.toString()}`);
+    return await request(`/api/discover/catalog?${qs.toString()}`);
   },
 
   async getCatalogMeta(type: 'movie' | 'series', id: string): Promise<{
     videos?: Array<{ id: string; season: number; episode: number; title?: string; name?: string }>;
   }> {
-    return await request(`/api/stremio/meta/${encodeURIComponent(type)}/${encodeURIComponent(id)}`);
+    return await request(`/api/discover/meta/${encodeURIComponent(type)}/${encodeURIComponent(id)}`);
   },
 
   async getCatalogStreams(params: { type: 'movie' | 'series'; id: string }): Promise<{
@@ -541,7 +541,7 @@ export const api = {
     vpn_required?: boolean;
   }> {
     const qs = new URLSearchParams({ type: params.type, id: params.id });
-    return await request(`/api/stremio/streams?${qs.toString()}`);
+    return await request(`/api/discover/streams?${qs.toString()}`);
   },
 
   async downloadCatalogStream(payload: {
@@ -552,7 +552,7 @@ export const api = {
     poster_url?: string;
     sources?: string[];
   }): Promise<{ status: string; video?: VideoItem; video_id?: string }> {
-    return await request('/api/stremio/download', {
+    return await request('/api/discover/download', {
       method: 'POST',
       body: JSON.stringify(payload),
     });

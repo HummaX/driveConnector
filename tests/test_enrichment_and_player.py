@@ -13,8 +13,8 @@ from backend.config import Settings
 from backend.database import InMemoryMediaRepository, VideoModel
 from backend.hls_manager import build_hls_ffmpeg_command, is_direct_play_compatible, recommended_hls_quality
 from backend.media_enrichment import _score_candidate, enrich_video_record, parse_media_filename, srt_to_webvtt
-from backend.qbittorrent import normalize_qbit_transfer
-from backend.routes.stremio import parse_torrentio_stream
+from backend.torrent_client import normalize_torrent_transfer
+from backend.routes.discover import parse_provider_stream
 
 
 class EnrichmentAndPlayerTests(unittest.TestCase):
@@ -138,10 +138,10 @@ class EnrichmentAndPlayerTests(unittest.TestCase):
             self.assertTrue('id="root"' in resp.text or 'id="admin-health-status"' in resp.text)
 
     def test_torrent_seeds_and_leechers_parsing(self):
-        pair_stream = parse_torrentio_stream(
+        pair_stream = parse_provider_stream(
             {
                 "infoHash": "a" * 40,
-                "name": "Torrentio\n1080p",
+                "name": "Provider\n1080p",
                 "title": "Inception.2010.1080p.BluRay.x264.mkv\n👤 142 / 18 💾 2.4 GB ⚙️ YTS",
             }
         )
@@ -149,20 +149,20 @@ class EnrichmentAndPlayerTests(unittest.TestCase):
         self.assertEqual(pair_stream["seeds"], 142)
         self.assertEqual(pair_stream["leechers"], 18)
 
-        labeled_stream = parse_torrentio_stream(
+        labeled_stream = parse_provider_stream(
             {
                 "infoHash": "b" * 40,
-                "name": "Addon",
+                "name": "Provider",
                 "title": "Demo.2024.720p.WEB-DL.mkv\nSeeds: 55 Leechers: 12",
             }
         )
         self.assertEqual(labeled_stream["seeds"], 55)
         self.assertEqual(labeled_stream["leechers"], 12)
 
-        json_stream = parse_torrentio_stream(
+        json_stream = parse_provider_stream(
             {
                 "infoHash": "c" * 40,
-                "name": "Addon",
+                "name": "Provider",
                 "title": "Dead.Torrent.2020.mkv",
                 "seeds": 0,
                 "leechers": 7,
@@ -171,7 +171,7 @@ class EnrichmentAndPlayerTests(unittest.TestCase):
         self.assertEqual(json_stream["seeds"], 0)
         self.assertEqual(json_stream["leechers"], 7)
 
-        qbit_norm = normalize_qbit_transfer(
+        torrent_norm = normalize_torrent_transfer(
             {
                 "hash": "d" * 40,
                 "completed": 500,
@@ -183,9 +183,9 @@ class EnrichmentAndPlayerTests(unittest.TestCase):
                 "state": "downloading",
             }
         )
-        self.assertEqual(qbit_norm["seeds"], 84)
-        self.assertEqual(qbit_norm["leechers"], 14)
-        self.assertEqual(qbit_norm["peers"], 98)
+        self.assertEqual(torrent_norm["seeds"], 84)
+        self.assertEqual(torrent_norm["leechers"], 14)
+        self.assertEqual(torrent_norm["peers"], 98)
 
     def test_hls_command_omits_hvc1_for_h264_and_keeps_default(self):
         default_cmd = build_hls_ffmpeg_command("/tmp/in.mkv", Path("/tmp/hls"), ffmpeg_bin="ffmpeg")

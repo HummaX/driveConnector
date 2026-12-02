@@ -766,11 +766,11 @@ async def get_active_transfers(
 ) -> Dict[str, Any]:
     """Return active and recent media transfers belonging to the current user."""
     try:
-        from backend.routes.stremio import refresh_stremio_transfers
+        from backend.routes.discover import refresh_torrent_transfers
     except ImportError:
-        from routes.stremio import refresh_stremio_transfers
+        from routes.discover import refresh_torrent_transfers
     try:
-        await refresh_stremio_transfers(request)
+        await refresh_torrent_transfers(request)
     except Exception:
         pass
     app_settings = _get_settings(request)
@@ -793,10 +793,10 @@ async def stream_transfers(
 
     async def _refresh() -> None:
         try:
-            from backend.routes.stremio import refresh_stremio_transfers
+            from backend.routes.discover import refresh_torrent_transfers
         except ImportError:  # pragma: no cover
-            from routes.stremio import refresh_stremio_transfers  # type: ignore
-        await refresh_stremio_transfers(request)
+            from routes.discover import refresh_torrent_transfers  # type: ignore
+        await refresh_torrent_transfers(request)
 
     return StreamingResponse(
         broker.iter_sse_events(
@@ -842,13 +842,13 @@ async def pause_transfer_route(
     request: Request,
     current_user: Dict[str, Any] = Depends(get_current_user),
 ) -> Dict[str, Any]:
-    """Pause an active qBittorrent transfer."""
+    """Pause an active torrent transfer."""
     clean_id = validate_video_id(video_id)
     _ensure_transfer_owner(request, clean_id, current_user)
     try:
-        from backend.routes.stremio import pause_torrent_transfer
+        from backend.routes.discover import pause_torrent_transfer
     except ImportError:
-        from routes.stremio import pause_torrent_transfer
+        from routes.discover import pause_torrent_transfer
     return await pause_torrent_transfer(request, clean_id)
 
 
@@ -858,13 +858,13 @@ async def resume_transfer_route(
     request: Request,
     current_user: Dict[str, Any] = Depends(get_current_user),
 ) -> Dict[str, Any]:
-    """Resume a paused qBittorrent transfer."""
+    """Resume a paused torrent transfer."""
     clean_id = validate_video_id(video_id)
     _ensure_transfer_owner(request, clean_id, current_user)
     try:
-        from backend.routes.stremio import resume_torrent_transfer
+        from backend.routes.discover import resume_torrent_transfer
     except ImportError:
-        from routes.stremio import resume_torrent_transfer
+        from routes.discover import resume_torrent_transfer
     return await resume_torrent_transfer(request, clean_id)
 
 
@@ -878,9 +878,9 @@ async def cancel_transfer_route(
     clean_id = validate_video_id(video_id)
     _ensure_transfer_owner(request, clean_id, current_user)
     try:
-        from backend.routes.stremio import cancel_torrent_transfer
+        from backend.routes.discover import cancel_torrent_transfer
     except ImportError:
-        from routes.stremio import cancel_torrent_transfer
+        from routes.discover import cancel_torrent_transfer
     return await cancel_torrent_transfer(request, clean_id)
 
 
@@ -1965,7 +1965,7 @@ async def search_video_metadata_candidates(
     year: Optional[int] = Query(None),
     current_user: Dict[str, Any] = Depends(get_current_user),
 ) -> Dict[str, Any]:
-    """Search TMDB/Cinemeta candidates so users can fix wrong poster matches cleanly."""
+    """Search TMDB/catalog candidates so users can fix wrong poster matches cleanly."""
     clean_id = validate_video_id(video_id)
     app_settings = _get_settings(request)
     repo = getattr(request.app.state, "repository", None) or get_repository()
@@ -1981,7 +1981,7 @@ async def search_video_metadata_candidates(
         media_type=kind,
         release_year=year or parsed.get("release_year"),
         tmdb_api_key=getattr(app_settings, "TMDB_API_KEY", ""),
-        cinemeta_url=getattr(app_settings, "STREMIO_CATALOG_URL", "https://v3-cinemeta.strem.io"),
+        catalog_url=getattr(app_settings, "CATALOG_PROVIDER_URL", "https://v3-cinemeta.strem.io"),
         limit=8,
     )
     return {"candidates": candidates}
@@ -2049,7 +2049,7 @@ async def search_subtitles_for_video(
         language=lang,
         opensubtitles_api_key=getattr(app_settings, "OPENSUBTITLES_API_KEY", ""),
         addon_url=getattr(app_settings, "OPENSUBTITLES_ADDON_URL", "https://opensubtitles-v3.strem.io"),
-        cinemeta_url=getattr(app_settings, "STREMIO_CATALOG_URL", "https://v3-cinemeta.strem.io"),
+        catalog_url=getattr(app_settings, "CATALOG_PROVIDER_URL", "https://v3-cinemeta.strem.io"),
     )
     return {"subtitles": subs}
 
