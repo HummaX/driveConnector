@@ -239,23 +239,32 @@ data.update({
 })
 cfg_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
 PY
-$SUDO mkdir -p "${STORAGE_DIR}" "${STORAGE_DIR}/videos"
+$SUDO mkdir -p "${STORAGE_DIR}" "${STORAGE_DIR}/videos" "${STORAGE_DIR}/metadata" "${STORAGE_DIR}/config" "${STORAGE_DIR}/sprites"
 HLS_RAM_DIR="${HLS_RAM_DIR}" HLS_RAM_SIZE="${HLS_RAM_SIZE}" bash "${REPO_ROOT}/scripts/setup-ramdisk.sh"
 FSTAB_LINE="tmpfs ${HLS_RAM_DIR} tmpfs defaults,noatime,size=${HLS_RAM_SIZE},mode=0775,uid=10001,gid=10001 0 0"
 if ! grep -Fq "${HLS_RAM_DIR} " /etc/fstab 2>/dev/null; then
   echo "${FSTAB_LINE}" | $SUDO tee -a /etc/fstab >/dev/null
 fi
-$SUDO chown -R 10001:10001 "${REPO_ROOT}/gluetun" "${REPO_ROOT}/qbittorrent" "${STORAGE_DIR}" "${HLS_RAM_DIR}"
+$SUDO chown 10001:10001 "${STORAGE_DIR}"
+$SUDO chown -R 10001:10001 "${REPO_ROOT}/gluetun" "${REPO_ROOT}/qbittorrent" "${STORAGE_DIR}/videos" "${STORAGE_DIR}/metadata" "${STORAGE_DIR}/config" "${STORAGE_DIR}/sprites" "${HLS_RAM_DIR}"
 
 # 4. Export git build metadata, build & start the lean Docker Compose stack
 echo "[4/5] Building and starting containers..."
 export APP_GIT_COMMIT="${APP_GIT_COMMIT:-$(git rev-parse --short HEAD 2>/dev/null || echo 'main')}"
 export APP_LAST_UPDATED="${APP_LAST_UPDATED:-$(git log -1 --format=%cI 2>/dev/null || date -u +%Y-%m-%dT%H:%M:%SZ)}"
-$SUDO -E docker compose up -d --build
+$SUDO -E docker compose up -d --build mongodb redis backend redis-worker media-worker nginx
 # Remove legacy standalone stremio container unless optional profile is explicitly active
 $SUDO docker compose rm -sf stremio >/dev/null 2>&1 || true
-# Ensure qbittorrent re-attaches to gluetun's network namespace whenever gluetun is updated
-$SUDO docker compose up -d --force-recreate qbittorrent >/dev/null 2>&1 || true
+# Start Gluetun + qBittorrent only when a WireGuard config is present so fresh VMs never fail on missing VPN keys
+if [ -s "${REPO_ROOT}/gluetun/wireguard/wg0.conf" ] || grep -qE '^WIREGUARD_PRIVATE_KEY=.+' "${REPO_ROOT}/.env" 2>/dev/null; then
+  $SUDO -E docker compose up -d gluetun || true
+  sleep 2
+  # Ensure qbittorrent re-attaches to gluetun's network namespace whenever gluetun is updated
+  $SUDO docker compose up -d --force-recreate qbittorrent >/dev/null 2>&1 || true
+else
+  $SUDO docker compose stop qbittorrent gluetun >/dev/null 2>&1 || true
+  echo "  Note: WireGuard wg0.conf not uploaded yet — VPN & qBittorrent paused. Upload your .conf in Admin -> VPN, then re-run 'bash start.sh'."
+fi
 $SUDO docker compose restart nginx >/dev/null 2>&1 || true
 
 # 5. Print URL and quick instructions
