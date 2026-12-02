@@ -42,8 +42,8 @@ secret_keys = {
     "JDOWNLOADER_PASSWORD",
 }
 cpu_count = os.cpu_count() or 1
-proc_cpus = str(round(max(1.0, cpu_count * 0.60), 2))
-worker_cpus = str(round(max(1.0, cpu_count * 0.30), 2))
+proc_cpus = str(round(min(float(cpu_count), max(1.0, cpu_count * 0.60)), 2))
+worker_cpus = str(round(min(float(cpu_count), max(1.0, cpu_count * 0.30)), 2))
 total_ram_gb = 32.0
 try:
     with open("/proc/meminfo", encoding="utf-8") as mf:
@@ -56,6 +56,18 @@ except Exception:
     pass
 proc_mem_limit = f"{max(1, int(total_ram_gb * 0.45))}g"
 worker_mem_limit = f"{max(1, int(total_ram_gb * 0.25))}g"
+hls_ram_size = "1G" if total_ram_gb <= 4.5 else ("2G" if total_ram_gb <= 9.5 else "4G")
+mongo_cache_gb = "1" if total_ram_gb <= 9.5 else ("2" if total_ram_gb <= 18.0 else "4")
+
+always_tune_keys = {
+    "TOTAL_RAM_GB": str(total_ram_gb),
+    "PROCESSING_CPUS": proc_cpus,
+    "PROCESSING_MEM_LIMIT": proc_mem_limit,
+    "WORKER_CPUS": worker_cpus,
+    "WORKER_MEM_LIMIT": worker_mem_limit,
+    "HLS_RAM_SIZE": hls_ram_size,
+    "MONGO_CACHE_GB": mongo_cache_gb,
+}
 
 default_non_secrets = {
     "MONGO_INITDB_ROOT_USERNAME": "admin",
@@ -71,7 +83,8 @@ default_non_secrets = {
     "PROCESSING_MEM_LIMIT": proc_mem_limit,
     "WORKER_CPUS": worker_cpus,
     "WORKER_MEM_LIMIT": worker_mem_limit,
-    "HLS_RAM_SIZE": "4G",
+    "HLS_RAM_SIZE": hls_ram_size,
+    "MONGO_CACHE_GB": mongo_cache_gb,
     "FIREWALL_INPUT_PORTS": "11470,8000,8080",
     "FIREWALL_OUTBOUND_SUBNETS": "172.16.0.0/12,192.168.0.0/16,10.0.0.0/8",
     "QBITTORRENT_URL": "http://gluetun:8080",
@@ -109,10 +122,8 @@ for raw in existing_lines:
             v = "11470,8000,8080"
         elif k == "FIREWALL_OUTBOUND_SUBNETS" and v == "172.16.0.0/12":
             v = "172.16.0.0/12,192.168.0.0/16,10.0.0.0/8"
-        elif k == "PROCESSING_CPUS":
-            v = proc_cpus
-        elif k == "PROCESSING_MEM_LIMIT":
-            v = proc_mem_limit
+        elif k in always_tune_keys:
+            v = always_tune_keys[k]
         elif not v:
             if k in secret_keys:
                 v = secrets.token_hex(24)
@@ -128,7 +139,9 @@ for raw in existing_lines:
 
 for k, ex_v in example_vals.items():
     if k not in seen:
-        if k in secret_keys and not ex_v:
+        if k in always_tune_keys:
+            ex_v = always_tune_keys[k]
+        elif k in secret_keys and not ex_v:
             ex_v = secrets.token_hex(24)
         elif not ex_v and k in default_non_secrets:
             ex_v = default_non_secrets[k]
