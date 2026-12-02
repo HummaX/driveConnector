@@ -34,6 +34,7 @@ class Settings(BaseSettings):
 
     # Authentication & JWT
     DISABLE_AUTH: bool = True
+    REQUIRE_WEB_CODE: bool = False
     JWT_SECRET_KEY: str = "development-secret-key-at-least-32-characters-long"
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24 * 7  # 7 days

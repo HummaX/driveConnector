@@ -672,6 +672,14 @@ async def scan_local_media(request: Request) -> Dict[str, Any]:
     }
 
 
+def _assert_can_write(current_user: Dict[str, Any]) -> None:
+    if str(current_user.get("role") or "").lower() == "viewer":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Viewer accounts have read-only access.",
+        )
+
+
 @router.post("/ingest-url")
 async def ingest_external_url(
     payload: IngestUrlRequest,
@@ -679,6 +687,7 @@ async def ingest_external_url(
     current_user: Dict[str, Any] = Depends(get_current_user),
 ) -> Dict[str, Any]:
     """Validate and download a direct media URL safely with redirect SSRF checks."""
+    _assert_can_write(current_user)
     url = payload.url.strip()
     try:
         await asyncio.to_thread(validate_external_url, url)
@@ -875,6 +884,7 @@ async def upload_local_media(
     current_user: Dict[str, Any] = Depends(get_current_user),
 ) -> Dict[str, Any]:
     """Upload a video file directly from browser drag-and-drop into local storage."""
+    _assert_can_write(current_user)
     app_settings = _get_settings(request)
     content_len = int(request.headers.get("content-length") or 0)
     _ensure_ssd_reserve_available(app_settings, incoming_bytes=content_len)
@@ -1246,6 +1256,7 @@ async def delete_media_item(
     current_user: Dict[str, Any] = Depends(get_current_user),
 ) -> Dict[str, Any]:
     """Delete a media item and its associated metadata."""
+    _assert_can_write(current_user)
     clean_id = validate_video_id(video_id)
     app_settings = _get_settings(request)
     repo = getattr(request.app.state, "repository", None) or get_repository()

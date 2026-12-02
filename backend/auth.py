@@ -4,6 +4,7 @@ from collections import defaultdict
 from datetime import datetime, timedelta
 import hashlib
 import hmac
+import json
 import os
 import secrets
 import time
@@ -172,6 +173,82 @@ class RefreshTokenStore:
 
 
 refresh_token_store = RefreshTokenStore()
+
+
+class WebLoginCodeStore:
+    """Short-lived single-use 6-digit login code store (Redis-backed with in-memory fallback)."""
+
+    def __init__(self) -> None:
+        self._redis: Any = None
+        self._codes: Dict[str, tuple[Dict[str, Any], float]] = {}
+
+    def attach_redis(self, redis_client: Any) -> None:
+        self._redis = redis_client
+
+    async def generate(self, payload: Dict[str, Any], ttl_seconds: int = 180) -> tuple[str, int]:
+        ttl = max(60, int(ttl_seconds))
+        now = time.time()
+        # Evict expired in-memory codes cleanly
+        expired = [k for k, (_, exp_ts) in self._codes.items() if exp_ts < now]
+        for k in expired:
+            self._codes.pop(k, None)
+
+        code = ""
+        for _ in range(16):
+            candidate = f"{secrets.randbelow(1_000_000):06d}"
+            if self._redis is not None:
+                try:
+                    exists = await self._redis.get(f"dc:webcode:{candidate}")
+                    if exists is None:
+                        code = candidate
+                        break
+                except Exception:
+                    pass
+            elif candidate not in self._codes:
+                code = candidate
+                break
+        if not code:
+            code = f"{secrets.randbelow(1_000_000):06d}"
+
+        entry = dict(payload)
+        self._codes[code] = (entry, now + ttl)
+        if self._redis is not None:
+            try:
+                await self._redis.set(f"dc:webcode:{code}", json.dumps(entry), ex=ttl)
+            except Exception:
+                pass
+        return code, ttl
+
+    async def consume(self, code: str) -> Optional[Dict[str, Any]]:
+        clean = "".join(ch for ch in str(code or "") if ch.isdigit())
+        if len(clean) != 6:
+            return None
+        if self._redis is not None:
+            key = f"dc:webcode:{clean}"
+            try:
+                pipe = self._redis.pipeline()
+                pipe.get(key)
+                pipe.delete(key)
+                raw, _ = await pipe.execute()
+                self._codes.pop(clean, None)
+                if raw:
+                    if isinstance(raw, bytes):
+                        raw = raw.decode("utf-8")
+                    loaded = json.loads(raw)
+                    return loaded if isinstance(loaded, dict) else None
+                return None
+            except Exception:
+                pass
+        rec = self._codes.pop(clean, None)
+        if not rec:
+            return None
+        entry, exp_ts = rec
+        if exp_ts < time.time():
+            return None
+        return dict(entry)
+
+
+web_code_store = WebLoginCodeStore()
 
 
 def hash_password(password: str) -> str:
@@ -404,6 +481,42 @@ async def get_current_user(
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED, detail="User no longer exists"
         )
+    if user.get("disabled"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Account is disabled",
+        )
+    return user
+
+
+async def get_current_user_strict(
+    request: Request,
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(security),
+) -> Dict[str, Any]:
+    """Enforce real Bearer JWT or cookie auth regardless of DISABLE_AUTH (used for mobile/code auth)."""
+    raw_token = credentials.credentials if credentials else request.cookies.get("access_token")
+    if not raw_token:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authentication required",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    payload = decode_access_token(raw_token)
+    username = payload.get("sub")
+    if not username:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token subject"
+        )
+    user = await _lookup_user_for_request(request, username)
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="User no longer exists"
+        )
+    if user.get("disabled"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Account is disabled",
+        )
     return user
 
 
@@ -474,6 +587,11 @@ async def get_current_user_flexible(
         if getattr(current_settings, "DISABLE_AUTH", False):
             return {"username": username, "role": "admin"}
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found")
+    if user.get("disabled"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Account is disabled",
+        )
     return user
 
 

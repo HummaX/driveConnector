@@ -47,6 +47,7 @@ export const App: React.FC = () => {
   // Auth & Boot State
   const [bootChecked, setBootChecked] = useState(false);
   const [authRequired, setAuthRequired] = useState(true);
+  const [webCodeRequired, setWebCodeRequired] = useState(false);
   const [authMessage, setAuthMessage] = useState<string | null>(null);
   const [user, setUser] = useState<UserSession | null>(null);
 
@@ -323,17 +324,20 @@ export const App: React.FC = () => {
     let active = true;
     const boot = async () => {
       let required = true;
+      let codeReq = false;
       try {
         const st = await api.getAuthStatus();
-        required = Boolean(st?.auth_required);
+        codeReq = Boolean(st?.web_code_required);
+        required = Boolean(st?.auth_required) || codeReq;
       } catch {
         required = true;
       }
       if (!active) return;
       setAuthRequired(required);
+      setWebCodeRequired(codeReq);
 
       try {
-        const me = await api.getMe();
+        const me = await api.getMe(codeReq);
         if (!active) return;
         setUser(me);
       } catch {
@@ -699,6 +703,7 @@ export const App: React.FC = () => {
       <>
         <AuthGate
           initialError={authMessage}
+          webCodeRequired={webCodeRequired}
           onSuccess={(u) => {
             setAuthMessage(null);
             setUser(u);

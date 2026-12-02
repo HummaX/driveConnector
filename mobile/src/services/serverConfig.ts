@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { HealthInfo } from '../types';
 
-export const DEFAULT_SERVER_URL = 'http://51.195.233.244';
+export const DEFAULT_SERVER_URL = 'https://www.driveconnector.site';
 const STORAGE_KEY = 'cc_mobile_server_url_v1';
 
 let _currentServerUrl = DEFAULT_SERVER_URL;

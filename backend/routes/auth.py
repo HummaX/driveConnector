@@ -1,39 +1,50 @@
 """Authentication, session management, rotating refresh tokens, and Argon2id upgrade routes."""
 
-from datetime import datetime
+from datetime import datetime, timedelta
 import re
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel
 
 try:
     from backend.auth import (
+        _lookup_user_for_request,
         create_access_token,
         create_refresh_token,
+        decode_access_token,
         decode_refresh_token,
         generate_csrf_token,
         get_current_user,
+        get_current_user_strict,
         hash_password,
         password_needs_rehash,
         rate_limiter,
         refresh_token_store,
+        require_admin,
         verify_password,
+        web_code_store,
     )
     from backend.config import settings
     from backend.database import get_repository
 except ImportError:
     from auth import (
+        _lookup_user_for_request,
         create_access_token,
         create_refresh_token,
+        decode_access_token,
         decode_refresh_token,
         generate_csrf_token,
         get_current_user,
+        get_current_user_strict,
         hash_password,
         password_needs_rehash,
         rate_limiter,
         refresh_token_store,
+        require_admin,
         verify_password,
+        web_code_store,
     )
     from config import settings
     from database import get_repository
@@ -41,6 +52,8 @@ except ImportError:
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
 _USERNAME_RE = re.compile(r"^[a-z0-9_.-]{3,32}$")
+VALID_ROLES = {"admin", "member", "user", "viewer"}
+_bearer_optional = HTTPBearer(auto_error=False)
 
 
 class TokenResponse(BaseModel):
@@ -53,6 +66,66 @@ class UserRegister(BaseModel):
     username: str
     password: str
     display_name: Optional[str] = None
+
+
+class WebCodeVerifyRequest(BaseModel):
+    code: str
+
+
+class AdminCreateUserRequest(BaseModel):
+    username: str
+    password: str
+    display_name: Optional[str] = None
+    role: str = "member"
+
+
+class AdminUpdateUserRequest(BaseModel):
+    role: Optional[str] = None
+    display_name: Optional[str] = None
+    password: Optional[str] = None
+    disabled: Optional[bool] = None
+
+
+class AdminAuthPolicyRequest(BaseModel):
+    web_code_required: bool
+
+
+def _normalize_role(raw_role: Optional[str]) -> str:
+    role = (raw_role or "member").strip().lower()
+    if role not in VALID_ROLES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Role must be one of: admin, member, user, viewer.",
+        )
+    return role
+
+
+def _serialize_user_summary(user: Dict[str, Any], video_count: int = 0) -> Dict[str, Any]:
+    created_at = user.get("created_at")
+    if hasattr(created_at, "isoformat"):
+        created_at = created_at.isoformat()
+    return {
+        "username": user.get("username", ""),
+        "display_name": user.get("display_name") or user.get("username", ""),
+        "role": user.get("role") or "user",
+        "disabled": bool(user.get("disabled", False)),
+        "created_at": created_at,
+        "video_count": video_count,
+    }
+
+
+async def _get_auth_policy(request: Request, repo: Any = None) -> Dict[str, Any]:
+    app_state = getattr(getattr(request, "app", None), "state", None)
+    current_settings = getattr(app_state, "settings", settings) if app_state else settings
+    default_code_req = bool(getattr(current_settings, "REQUIRE_WEB_CODE", False))
+    r = repo or (getattr(app_state, "repository", None) if app_state else None) or get_repository()
+    try:
+        stored = await r.get_setting("auth_policy")
+    except Exception:
+        stored = None
+    if isinstance(stored, dict) and "web_code_required" in stored:
+        return {"web_code_required": bool(stored["web_code_required"])}
+    return {"web_code_required": default_code_req}
 
 
 def _is_https_request(request: Request) -> bool:
@@ -114,10 +187,16 @@ async def _issue_session_cookies(
 
 @router.get("/status")
 async def get_auth_status(request: Request) -> Dict[str, Any]:
-    """Return whether user login is required on this server."""
+    """Return whether user login and/or 6-digit mobile app code gate are required."""
     app_state = getattr(getattr(request, "app", None), "state", None)
     current_settings = getattr(app_state, "settings", settings) if app_state else settings
-    return {"auth_required": not bool(getattr(current_settings, "DISABLE_AUTH", False))}
+    policy = await _get_auth_policy(request)
+    payload: Dict[str, Any] = {
+        "auth_required": not bool(getattr(current_settings, "DISABLE_AUTH", False)),
+    }
+    if policy.get("web_code_required"):
+        payload["web_code_required"] = True
+    return payload
 
 
 @router.post("/register")
@@ -227,6 +306,11 @@ async def login_for_access_token(
             detail="Incorrect username or password",
             headers={"WWW-Authenticate": "Bearer"},
         )
+    if user.get("disabled"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This account has been disabled by an administrator.",
+        )
 
     await rate_limiter.reset_async(client_ip)
 
@@ -268,6 +352,11 @@ async def refresh_session(request: Request, response: Response) -> Dict[str, Any
     user = await repo.get_user_by_username(username)
     if not user:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found")
+    if user.get("disabled"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This account has been disabled by an administrator.",
+        )
 
     role = user.get("role", "user")
     display_name = user.get("display_name") or username
@@ -292,12 +381,269 @@ async def logout_user(request: Request, response: Response) -> Dict[str, Any]:
 
 @router.get("/me")
 async def read_users_me(
-    current_user: Dict[str, Any] = Depends(get_current_user),
+    request: Request,
+    strict: bool = False,
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(_bearer_optional),
 ) -> Dict[str, Any]:
     """Retrieve profile and role information for currently authenticated user."""
+    if strict:
+        current_user = await get_current_user_strict(request, credentials)
+    else:
+        current_user = await get_current_user(request, credentials)
     return {
         "username": current_user["username"],
         "role": current_user.get("role", "admin"),
         "display_name": current_user.get("display_name") or current_user["username"],
         "created_at": current_user.get("created_at"),
     }
+
+
+@router.post("/web-code/generate")
+async def generate_web_login_code(
+    current_user: Dict[str, Any] = Depends(get_current_user_strict),
+) -> Dict[str, Any]:
+    """Generate a single-use 6-digit code in the mobile app to unlock a browser session."""
+    username = str(current_user["username"])
+    role = str(current_user.get("role") or "user")
+    display_name = str(current_user.get("display_name") or username)
+    ttl_seconds = 180
+    code, ttl = await web_code_store.generate(
+        {"username": username, "role": role, "display_name": display_name},
+        ttl_seconds=ttl_seconds,
+    )
+    expires_at = (datetime.utcnow() + timedelta(seconds=ttl)).isoformat()
+    return {
+        "code": code,
+        "expires_in": ttl,
+        "expires_at": expires_at,
+        "username": username,
+        "role": role,
+        "display_name": display_name,
+    }
+
+
+@router.post("/web-code/verify")
+async def verify_web_login_code(
+    payload: WebCodeVerifyRequest,
+    request: Request,
+    response: Response,
+) -> Dict[str, Any]:
+    """Exchange a valid 6-digit code from the mobile app for a web browser session."""
+    client_ip = request.client.host if request.client else "unknown"
+    if not await rate_limiter.is_allowed_async(client_ip, bucket="webcode"):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many code attempts. Please wait a few minutes.",
+        )
+
+    clean_code = "".join(ch for ch in str(payload.code or "") if ch.isdigit())
+    if len(clean_code) != 6:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Please enter a 6-digit code from the Cloud Cinema app.",
+        )
+
+    entry = await web_code_store.consume(clean_code)
+    if not entry or not entry.get("username"):
+        await rate_limiter.record_attempt_async(client_ip, bucket="webcode")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired login code. Generate a fresh code in the app.",
+        )
+
+    username = str(entry["username"])
+    user = await _lookup_user_for_request(request, username)
+    if not user:
+        await rate_limiter.record_attempt_async(client_ip, bucket="webcode")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Account no longer exists.",
+        )
+    if user.get("disabled"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This account has been disabled by an administrator.",
+        )
+
+    await rate_limiter.reset_async(client_ip, bucket="webcode")
+    role = str(user.get("role") or entry.get("role") or "user")
+    display_name = str(user.get("display_name") or username)
+    return await _issue_session_cookies(request, response, username, role, display_name)
+
+
+@router.get("/admin/users")
+async def admin_list_users(
+    request: Request,
+    _admin: Dict[str, Any] = Depends(require_admin),
+) -> Dict[str, Any]:
+    """List all users, their roles, media counts, and global web-code gate policy."""
+    repo = getattr(request.app.state, "repository", None) or get_repository()
+    users = await repo.list_users()
+    media_counts: Dict[str, int] = {}
+    try:
+        items, _ = await repo.list_media(page=1, limit=5000)
+        for item in items:
+            owner = str(item.get("owner_username") or "")
+            if owner:
+                media_counts[owner] = media_counts.get(owner, 0) + 1
+    except Exception:
+        pass
+    policy = await _get_auth_policy(request, repo=repo)
+    return {
+        "users": [
+            _serialize_user_summary(u, video_count=media_counts.get(str(u.get("username") or ""), 0))
+            for u in users
+        ],
+        "policy": policy,
+    }
+
+
+@router.post("/admin/users")
+async def admin_create_user(
+    payload: AdminCreateUserRequest,
+    request: Request,
+    _admin: Dict[str, Any] = Depends(require_admin),
+) -> Dict[str, Any]:
+    """Create a user account with an assigned role from the admin console."""
+    username = (payload.username or "").strip().lower()
+    if not _USERNAME_RE.match(username):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Username must be 3-32 characters (letters, numbers, ., _, -).",
+        )
+    password = payload.password or ""
+    if len(password) < 6:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Password must be at least 6 characters long.",
+        )
+    role = _normalize_role(payload.role)
+    display_name = (payload.display_name or "").strip()[:64] or username
+
+    repo = getattr(request.app.state, "repository", None) or get_repository()
+    existing = await repo.get_user_by_username(username)
+    if existing:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="An account with that username already exists.",
+        )
+
+    doc = {
+        "username": username,
+        "display_name": display_name,
+        "password_hash": hash_password(password),
+        "role": role,
+        "disabled": False,
+        "created_at": datetime.utcnow().isoformat(),
+    }
+    saved = await repo.save_user(doc)
+    return _serialize_user_summary(saved, video_count=0)
+
+
+@router.patch("/admin/users/{username}")
+async def admin_update_user(
+    username: str,
+    payload: AdminUpdateUserRequest,
+    request: Request,
+    _admin: Dict[str, Any] = Depends(require_admin),
+) -> Dict[str, Any]:
+    """Update a user's role, display name, password, or active/disabled state."""
+    clean_username = username.strip().lower()
+    repo = getattr(request.app.state, "repository", None) or get_repository()
+    target = await repo.get_user_by_username(clean_username)
+    if not target:
+        target = await repo.get_user_by_username(username.strip())
+    if not target:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found.")
+
+    updated = dict(target)
+    if payload.role is not None:
+        updated["role"] = _normalize_role(payload.role)
+    if payload.display_name is not None:
+        updated["display_name"] = payload.display_name.strip()[:64] or updated["username"]
+    if payload.password is not None and payload.password != "":
+        if len(payload.password) < 6:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Password must be at least 6 characters long.",
+            )
+        updated["password_hash"] = hash_password(payload.password)
+    if payload.disabled is not None:
+        updated["disabled"] = bool(payload.disabled)
+
+    # Protect against locking out the last active admin
+    was_active_admin = target.get("role") == "admin" and not target.get("disabled")
+    will_be_active_admin = updated.get("role") == "admin" and not updated.get("disabled")
+    if was_active_admin and not will_be_active_admin:
+        all_users = await repo.list_users()
+        other_active_admins = [
+            u
+            for u in all_users
+            if u.get("username") != target.get("username")
+            and u.get("role") == "admin"
+            and not u.get("disabled")
+        ]
+        if not other_active_admins:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Cannot demote or disable the last active administrator.",
+            )
+
+    saved = await repo.save_user(updated)
+    return _serialize_user_summary(saved)
+
+
+@router.delete("/admin/users/{username}")
+async def admin_delete_user(
+    username: str,
+    request: Request,
+    admin_user: Dict[str, Any] = Depends(require_admin),
+) -> Dict[str, Any]:
+    """Delete a user account (guards against self-deletion or removing last active admin)."""
+    target_name = username.strip()
+    repo = getattr(request.app.state, "repository", None) or get_repository()
+    target = await repo.get_user_by_username(target_name)
+    if not target and target_name.lower() != target_name:
+        target_name = target_name.lower()
+        target = await repo.get_user_by_username(target_name)
+    if not target:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found.")
+
+    if target.get("username") == admin_user.get("username"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="You cannot delete your own active administrator account.",
+        )
+
+    if target.get("role") == "admin" and not target.get("disabled"):
+        all_users = await repo.list_users()
+        other_active_admins = [
+            u
+            for u in all_users
+            if u.get("username") != target.get("username")
+            and u.get("role") == "admin"
+            and not u.get("disabled")
+        ]
+        if not other_active_admins:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Cannot delete the last active administrator.",
+            )
+
+    deleted = await repo.delete_user(str(target["username"]))
+    return {"deleted": deleted, "username": target["username"]}
+
+
+@router.post("/admin/policy")
+async def admin_update_auth_policy(
+    payload: AdminAuthPolicyRequest,
+    request: Request,
+    _admin: Dict[str, Any] = Depends(require_admin),
+) -> Dict[str, Any]:
+    """Toggle global authentication/web-code gate policy from the admin console."""
+    repo = getattr(request.app.state, "repository", None) or get_repository()
+    saved = await repo.save_setting(
+        "auth_policy",
+        {"web_code_required": bool(payload.web_code_required)},
+    )
+    return {"web_code_required": bool(saved.get("web_code_required", False))}

@@ -86,6 +86,7 @@ services:
       - MEDIA_WORKER_CONCURRENCY=${MEDIA_WORKER_CONCURRENCY:-4}
       - STORAGE_DIR=${STORAGE_DIR:-/mnt/storage}
       - DISABLE_AUTH=${DISABLE_AUTH:-true}
+      - REQUIRE_WEB_CODE=${REQUIRE_WEB_CODE:-true}
       - JWT_SECRET_KEY=${JWT_SECRET_KEY:?Configure the original JWT key}
       - ADMIN_USERNAME=${ADMIN_USERNAME:-admin}
       - ADMIN_DEFAULT_PASSWORD=${ADMIN_DEFAULT_PASSWORD:?Configure the initial administrator password}

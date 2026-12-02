@@ -201,10 +201,25 @@ export interface DriveConfig {
   last_error?: string | null;
 }
 
+export type UserRole = 'admin' | 'member' | 'user' | 'viewer' | string;
+
 export interface UserSession {
   username: string;
   display_name?: string;
-  role: 'admin' | 'user' | string;
+  role: UserRole;
+}
+
+export interface AuthPolicy {
+  web_code_required: boolean;
+}
+
+export interface AdminUserItem {
+  username: string;
+  display_name?: string;
+  role: UserRole;
+  disabled?: boolean;
+  created_at?: string;
+  video_count?: number;
 }
 
 export interface PlaylistItem {

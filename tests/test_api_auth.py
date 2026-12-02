@@ -297,6 +297,142 @@ class ApiAuthTests(unittest.TestCase):
                 self.assertEqual(len(client.get("/api/media/transfers/active", headers=bob_hdrs).json()["transfers"]), 0)
                 self.assertEqual(len(client.get("/api/media/transfers/active", headers=alice_hdrs).json()["transfers"]), 1)
 
+    def test_admin_user_role_management_and_viewer_enforcement(self):
+        admin_login = self.client.post(
+            "/api/auth/token",
+            json={"username": "admin", "password": "admin_test_password"},
+        )
+        self.assertEqual(admin_login.status_code, 200)
+        admin_hdrs = {"Authorization": f"Bearer {admin_login.json()['access_token']}"}
+
+        # Admin creates member and viewer users
+        r_member = self.client.post(
+            "/api/auth/admin/users",
+            headers=admin_hdrs,
+            json={"username": "alice", "password": "alice_password", "display_name": "Alice", "role": "member"},
+        )
+        self.assertEqual(r_member.status_code, 200)
+        self.assertEqual(r_member.json()["role"], "member")
+        self.assertNotIn("password_hash", r_member.json())
+
+        r_viewer = self.client.post(
+            "/api/auth/admin/users",
+            headers=admin_hdrs,
+            json={"username": "bob", "password": "bob_password", "role": "viewer"},
+        )
+        self.assertEqual(r_viewer.status_code, 200)
+        self.assertEqual(r_viewer.json()["role"], "viewer")
+
+        # List all users
+        listed = self.client.get("/api/auth/admin/users", headers=admin_hdrs)
+        self.assertEqual(listed.status_code, 200)
+        usernames = [u["username"] for u in listed.json()["users"]]
+        self.assertEqual(usernames, ["admin", "alice", "bob"])
+
+        # Non-admin cannot access admin users endpoints
+        alice_token = self.client.post("/api/auth/token", json={"username": "alice", "password": "alice_password"}).json()["access_token"]
+        self.assertEqual(
+            self.client.get("/api/auth/admin/users", headers={"Authorization": f"Bearer {alice_token}"}).status_code,
+            403,
+        )
+
+        # Viewer role can read media but cannot upload or ingest URLs
+        bob_token = self.client.post("/api/auth/token", json={"username": "bob", "password": "bob_password"}).json()["access_token"]
+        bob_hdrs = {"Authorization": f"Bearer {bob_token}"}
+        self.assertEqual(self.client.get("/api/media", headers=bob_hdrs).status_code, 200)
+        self.assertEqual(
+            self.client.post("/api/media/upload", headers=bob_hdrs, files={"file": ("x.mp4", b"123", "video/mp4")}).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.post("/api/media/ingest-url", headers=bob_hdrs, json={"url": "https://example.com/a.mp4"}).status_code,
+            403,
+        )
+
+        # Disable bob -> login & active token rejected with 403
+        dis = self.client.patch("/api/auth/admin/users/bob", headers=admin_hdrs, json={"disabled": True})
+        self.assertEqual(dis.status_code, 200)
+        self.assertTrue(dis.json()["disabled"])
+        self.assertEqual(self.client.post("/api/auth/token", json={"username": "bob", "password": "bob_password"}).status_code, 403)
+        self.assertEqual(self.client.get("/api/auth/me", headers=bob_hdrs).status_code, 403)
+
+        # Guards: cannot delete self or demote last active admin
+        self.assertEqual(self.client.delete("/api/auth/admin/users/admin", headers=admin_hdrs).status_code, 400)
+        self.assertEqual(self.client.patch("/api/auth/admin/users/admin", headers=admin_hdrs, json={"role": "viewer"}).status_code, 400)
+
+        # Delete bob cleanly
+        deleted = self.client.delete("/api/auth/admin/users/bob", headers=admin_hdrs)
+        self.assertEqual(deleted.status_code, 200)
+        self.assertTrue(deleted.json()["deleted"])
+
+    def test_web_login_code_generate_verify_and_policy_toggle(self):
+        import tempfile
+        from fastapi.testclient import TestClient
+        from backend.app import create_app
+        from backend.config import Settings
+        from backend.database import InMemoryMediaRepository
+
+        rate_limiter.reset("webcode:testclient")
+        rate_limiter.reset("webcode:127.0.0.1")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = Settings(
+                STORAGE_DIR=tmp,
+                DISABLE_AUTH=True,
+                REQUIRE_WEB_CODE=False,
+                ADMIN_USERNAME="admin",
+                ADMIN_DEFAULT_PASSWORD="admin_password_123",
+            )
+            repo = InMemoryMediaRepository()
+            asyncio.run(repo.save_user({
+                "username": "admin",
+                "password_hash": hash_password("admin_password_123"),
+                "role": "admin",
+            }))
+            asyncio.run(repo.save_user({
+                "username": "alice",
+                "display_name": "Alice Mobile",
+                "password_hash": hash_password("alice_pass_123"),
+                "role": "member",
+            }))
+            app = create_app(settings=cfg, db=repo, testing=True)
+            with TestClient(app) as client:
+                # /api/auth/me?strict=1 must require a real session even with DISABLE_AUTH=True
+                self.assertEqual(client.get("/api/auth/me?strict=1").status_code, 401)
+
+                # Mobile app signs in as alice and generates a 6-digit code
+                mob_login = client.post("/api/auth/token", json={"username": "alice", "password": "alice_pass_123"})
+                self.assertEqual(mob_login.status_code, 200)
+                mob_hdrs = {"Authorization": f"Bearer {mob_login.json()['access_token']}"}
+
+                gen = client.post("/api/auth/web-code/generate", headers=mob_hdrs)
+                self.assertEqual(gen.status_code, 200)
+                code = gen.json()["code"]
+                self.assertRegex(code, r"^\d{6}$")
+
+                # Browser enters 6-digit code and receives session + cookies
+                ver = client.post("/api/auth/web-code/verify", json={"code": code})
+                self.assertEqual(ver.status_code, 200)
+                self.assertEqual(ver.json()["username"], "alice")
+                self.assertEqual(ver.json()["role"], "member")
+                self.assertIn("access_token", ver.cookies)
+
+                # Replaying same single-use code or invalid code fails 401
+                self.assertEqual(client.post("/api/auth/web-code/verify", json={"code": code}).status_code, 401)
+                self.assertEqual(client.post("/api/auth/web-code/verify", json={"code": "000000"}).status_code, 401)
+
+                # Non-admin alice cookie cannot toggle policy (403); admin Bearer toggles Website App-Code Gate ON
+                self.assertEqual(client.post("/api/auth/admin/policy", json={"web_code_required": True}).status_code, 403)
+                adm_login = client.post("/api/auth/token", json={"username": "admin", "password": "admin_password_123"})
+                self.assertEqual(adm_login.status_code, 200)
+                adm_hdrs = {"Authorization": f"Bearer {adm_login.json()['access_token']}"}
+                pol = client.post("/api/auth/admin/policy", headers=adm_hdrs, json={"web_code_required": True})
+                self.assertEqual(pol.status_code, 200)
+                self.assertTrue(pol.json()["web_code_required"])
+                st = client.get("/api/auth/status")
+                self.assertEqual(st.status_code, 200)
+                self.assertTrue(st.json()["web_code_required"])
+
 
 if __name__ == "__main__":
     unittest.main()

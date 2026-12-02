@@ -19,6 +19,7 @@ import {
   Download,
   Film,
   Heart,
+  KeyRound,
   Play,
   RefreshCw,
   Search,
@@ -37,6 +38,7 @@ import { BrandLogo } from '../components/BrandLogo';
 interface CinemaScreenProps {
   serverOnline: boolean | null;
   onOpenServerSetup: () => void;
+  onOpenWebCode: () => void;
   onLaunchPlayer: (req: PlayerLaunchRequest) => void;
   onStartDownload: (url: string, title: string) => void;
   onNotify: (msg: string) => void;
@@ -47,6 +49,7 @@ type FilterType = 'all' | 'REMOTE_ONLY' | 'LOCAL_READY' | 'favorites';
 export const CinemaScreen: React.FC<CinemaScreenProps> = ({
   serverOnline,
   onOpenServerSetup,
+  onOpenWebCode,
   onLaunchPlayer,
   onStartDownload,
   onNotify,
@@ -162,6 +165,10 @@ export const CinemaScreen: React.FC<CinemaScreenProps> = ({
         </View>
 
         <View style={styles.headerRight}>
+          <TouchableOpacity onPress={onOpenWebCode} style={styles.serverPill}>
+            <KeyRound size={13} color="#22c55e" />
+            <Text style={styles.serverPillText}>Web Code</Text>
+          </TouchableOpacity>
           <TouchableOpacity onPress={onOpenServerSetup} style={styles.serverPill}>
             <View
               style={[

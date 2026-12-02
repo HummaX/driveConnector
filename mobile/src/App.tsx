@@ -3,10 +3,14 @@ import { StatusBar } from 'expo-status-bar';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { Compass, Download, Film, Globe } from 'lucide-react-native';
-import { AppTab, PlayerLaunchRequest } from './types';
+import { AppTab, PlayerLaunchRequest, UserSession } from './types';
+import { api, setApiUnauthorizedHandler } from './services/api';
+import { loadAuthSession } from './services/authStorage';
 import { checkServerHealth, loadServerUrl } from './services/serverConfig';
 import { downloadManager, useDownloads } from './services/downloadManager';
 import { ServerSetupModal } from './components/ServerSetupModal';
+import { LoginScreen } from './components/LoginScreen';
+import { WebCodeModal } from './components/WebCodeModal';
 import { UCVideoPlayer } from './components/UCVideoPlayer';
 import { CinemaScreen } from './screens/CinemaScreen';
 import { DiscoverScreen } from './screens/DiscoverScreen';
@@ -15,9 +19,11 @@ import { DownloadsScreen } from './screens/DownloadsScreen';
 
 export default function App() {
   const [booted, setBooted] = useState(false);
+  const [user, setUser] = useState<UserSession | null>(null);
   const [activeTab, setActiveTab] = useState<AppTab>('cinema');
   const [serverOnline, setServerOnline] = useState<boolean | null>(null);
   const [serverSetupOpen, setServerSetupOpen] = useState(false);
+  const [webCodeOpen, setWebCodeOpen] = useState(false);
   const [playerRequest, setPlayerRequest] = useState<PlayerLaunchRequest | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -37,16 +43,44 @@ export default function App() {
     if (!res.ok) {
       setServerSetupOpen(true);
     }
+    return res.ok;
+  }, []);
+
+  useEffect(() => {
+    setApiUnauthorizedHandler(() => {
+      setUser(null);
+      setWebCodeOpen(false);
+    });
+    return () => setApiUnauthorizedHandler(null);
   }, []);
 
   useEffect(() => {
     (async () => {
       await downloadManager.init();
       const savedUrl = await loadServerUrl();
+      const savedAuth = await loadAuthSession();
+      if (savedAuth.token && savedAuth.user) {
+        setUser(savedAuth.user);
+      }
       setBooted(true);
-      verifyServer(savedUrl);
+      const online = await verifyServer(savedUrl);
+      if (online && savedAuth.token) {
+        try {
+          const freshUser = await api.getMe();
+          setUser(freshUser);
+        } catch {
+          setUser(null);
+        }
+      }
     })();
   }, [verifyServer]);
+
+  const handleLogout = useCallback(async () => {
+    setWebCodeOpen(false);
+    await api.logout();
+    setUser(null);
+    notify('Signed out');
+  }, [notify]);
 
   const handleStartPhoneDownload = useCallback(
     async (url: string, title: string) => {
@@ -65,36 +99,78 @@ export default function App() {
     <SafeAreaProvider>
       <StatusBar style="light" />
       <SafeAreaView style={styles.root} edges={['top', 'bottom']}>
-        <View style={styles.content}>
-          {activeTab === 'cinema' && (
-            <CinemaScreen
-              serverOnline={serverOnline}
-              onOpenServerSetup={() => setServerSetupOpen(true)}
-              onLaunchPlayer={setPlayerRequest}
-              onStartDownload={handleStartPhoneDownload}
-              onNotify={notify}
-            />
-          )}
-          {activeTab === 'discover' && (
-            <DiscoverScreen
-              onQueued={(title) => {
-                notify(`Queued "${title}" on server`);
-                setActiveTab('downloads');
-              }}
-              onNotify={notify}
-            />
-          )}
-          {activeTab === 'browser' && (
-            <BrowserScreen
-              onLaunchPlayer={setPlayerRequest}
-              onStartDownload={handleStartPhoneDownload}
-              onNotify={notify}
-            />
-          )}
-          {activeTab === 'downloads' && (
-            <DownloadsScreen onLaunchPlayer={setPlayerRequest} onNotify={notify} />
-          )}
-        </View>
+        {!user ? (
+          <LoginScreen
+            serverOnline={serverOnline}
+            onOpenServerSetup={() => setServerSetupOpen(true)}
+            onSuccess={(signedIn) => {
+              setUser(signedIn);
+              setServerOnline(true);
+              notify(`Welcome back, ${signedIn.display_name || signedIn.username}`);
+            }}
+          />
+        ) : (
+          <>
+            <View style={styles.content}>
+              {activeTab === 'cinema' && (
+                <CinemaScreen
+                  serverOnline={serverOnline}
+                  onOpenServerSetup={() => setServerSetupOpen(true)}
+                  onOpenWebCode={() => setWebCodeOpen(true)}
+                  onLaunchPlayer={setPlayerRequest}
+                  onStartDownload={handleStartPhoneDownload}
+                  onNotify={notify}
+                />
+              )}
+              {activeTab === 'discover' && (
+                <DiscoverScreen
+                  onQueued={(title) => {
+                    notify(`Queued "${title}" on server`);
+                    setActiveTab('downloads');
+                  }}
+                  onNotify={notify}
+                />
+              )}
+              {activeTab === 'browser' && (
+                <BrowserScreen
+                  onLaunchPlayer={setPlayerRequest}
+                  onStartDownload={handleStartPhoneDownload}
+                  onNotify={notify}
+                />
+              )}
+              {activeTab === 'downloads' && (
+                <DownloadsScreen onLaunchPlayer={setPlayerRequest} onNotify={notify} />
+              )}
+            </View>
+
+            {/* Monochrome 4-Tab Bottom Navigation */}
+            <View style={styles.tabBar}>
+              <TouchableOpacity onPress={() => setActiveTab('cinema')} style={styles.tabBtn}>
+                <Film size={20} color={activeTab === 'cinema' ? '#fafafa' : '#71717a'} />
+                <Text style={[styles.tabLabel, activeTab === 'cinema' && styles.tabLabelActive]}>Cinema</Text>
+              </TouchableOpacity>
+              <TouchableOpacity onPress={() => setActiveTab('discover')} style={styles.tabBtn}>
+                <Compass size={20} color={activeTab === 'discover' ? '#fafafa' : '#71717a'} />
+                <Text style={[styles.tabLabel, activeTab === 'discover' && styles.tabLabelActive]}>Discover</Text>
+              </TouchableOpacity>
+              <TouchableOpacity onPress={() => setActiveTab('browser')} style={styles.tabBtn}>
+                <Globe size={20} color={activeTab === 'browser' ? '#fafafa' : '#71717a'} />
+                <Text style={[styles.tabLabel, activeTab === 'browser' && styles.tabLabelActive]}>Browser</Text>
+              </TouchableOpacity>
+              <TouchableOpacity onPress={() => setActiveTab('downloads')} style={styles.tabBtn}>
+                <View>
+                  <Download size={20} color={activeTab === 'downloads' ? '#fafafa' : '#71717a'} />
+                  {activeDownloadsCount > 0 && (
+                    <View style={styles.badge}>
+                      <Text style={styles.badgeText}>{activeDownloadsCount}</Text>
+                    </View>
+                  )}
+                </View>
+                <Text style={[styles.tabLabel, activeTab === 'downloads' && styles.tabLabelActive]}>Downloads</Text>
+              </TouchableOpacity>
+            </View>
+          </>
+        )}
 
         {/* Subtle Floating Toast */}
         {toast && (
@@ -103,38 +179,19 @@ export default function App() {
           </View>
         )}
 
-        {/* Monochrome 4-Tab Bottom Navigation */}
-        <View style={styles.tabBar}>
-          <TouchableOpacity onPress={() => setActiveTab('cinema')} style={styles.tabBtn}>
-            <Film size={20} color={activeTab === 'cinema' ? '#fafafa' : '#71717a'} />
-            <Text style={[styles.tabLabel, activeTab === 'cinema' && styles.tabLabelActive]}>Cinema</Text>
-          </TouchableOpacity>
-          <TouchableOpacity onPress={() => setActiveTab('discover')} style={styles.tabBtn}>
-            <Compass size={20} color={activeTab === 'discover' ? '#fafafa' : '#71717a'} />
-            <Text style={[styles.tabLabel, activeTab === 'discover' && styles.tabLabelActive]}>Discover</Text>
-          </TouchableOpacity>
-          <TouchableOpacity onPress={() => setActiveTab('browser')} style={styles.tabBtn}>
-            <Globe size={20} color={activeTab === 'browser' ? '#fafafa' : '#71717a'} />
-            <Text style={[styles.tabLabel, activeTab === 'browser' && styles.tabLabelActive]}>Browser</Text>
-          </TouchableOpacity>
-          <TouchableOpacity onPress={() => setActiveTab('downloads')} style={styles.tabBtn}>
-            <View>
-              <Download size={20} color={activeTab === 'downloads' ? '#fafafa' : '#71717a'} />
-              {activeDownloadsCount > 0 && (
-                <View style={styles.badge}>
-                  <Text style={styles.badgeText}>{activeDownloadsCount}</Text>
-                </View>
-              )}
-            </View>
-            <Text style={[styles.tabLabel, activeTab === 'downloads' && styles.tabLabelActive]}>Downloads</Text>
-          </TouchableOpacity>
-        </View>
-
         {/* Rotating VM Domain / Server URL Setup Modal */}
         <ServerSetupModal
           visible={serverSetupOpen}
           onClose={() => setServerSetupOpen(false)}
           onConnected={() => setServerOnline(true)}
+        />
+
+        {/* Single-Use 6-Digit Web Code Modal */}
+        <WebCodeModal
+          visible={webCodeOpen}
+          user={user}
+          onClose={() => setWebCodeOpen(false)}
+          onLogout={handleLogout}
         />
 
         {/* UC-Style Gesture Video Player Modal */}

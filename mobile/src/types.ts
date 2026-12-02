@@ -188,3 +188,18 @@ export interface PlayerLaunchRequest {
 }
 
 export type AppTab = 'cinema' | 'discover' | 'browser' | 'downloads';
+
+export interface UserSession {
+  username: string;
+  display_name?: string;
+  role: 'admin' | 'member' | 'user' | 'viewer' | string;
+}
+
+export interface WebLoginCodeInfo {
+  code: string;
+  expires_in: number;
+  expires_at: string;
+  username: string;
+  role: string;
+  display_name?: string;
+}

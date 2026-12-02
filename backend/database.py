@@ -147,6 +147,16 @@ class AbstractMediaRepository(ABC):
         ...
 
     @abstractmethod
+    async def list_users(self) -> List[Dict[str, Any]]:
+        """List all persisted user documents."""
+        ...
+
+    @abstractmethod
+    async def delete_user(self, username: str) -> bool:
+        """Delete a user document by username."""
+        ...
+
+    @abstractmethod
     async def get_setting(self, key: str) -> Optional[Dict[str, Any]]:
         """Fetch setting document by key."""
         ...
@@ -345,6 +355,17 @@ class InMemoryMediaRepository(AbstractMediaRepository):
             self._users[username] = doc
             return dict(doc)
 
+    async def list_users(self) -> List[Dict[str, Any]]:
+        async with self._lock:
+            return [
+                dict(u)
+                for u in sorted(self._users.values(), key=lambda x: str(x.get("username") or "").lower())
+            ]
+
+    async def delete_user(self, username: str) -> bool:
+        async with self._lock:
+            return self._users.pop(username, None) is not None
+
     async def get_setting(self, key: str) -> Optional[Dict[str, Any]]:
         async with self._lock:
             val = self._settings.get(key)
@@ -531,6 +552,14 @@ class MongoMediaRepository(AbstractMediaRepository):
         username = doc_to_save["username"]
         await self.users_col.replace_one({"username": username}, doc_to_save, upsert=True)
         return doc_to_save
+
+    async def list_users(self) -> List[Dict[str, Any]]:
+        cursor = self.users_col.find({}, {"_id": 0}).sort("username", 1)
+        return await cursor.to_list(length=500)
+
+    async def delete_user(self, username: str) -> bool:
+        res = await self.users_col.delete_one({"username": username})
+        return res.deleted_count > 0
 
     async def get_setting(self, key: str) -> Optional[Dict[str, Any]]:
         return await self.settings_col.find_one({"_id": key})
@@ -927,6 +956,25 @@ class SQLiteMediaRepository(AbstractMediaRepository):
                         (username, self._serialize(doc)),
                     )
             return self._deserialize(self._serialize(doc))
+
+        async with self._lock:
+            return await asyncio.to_thread(_op)
+
+    async def list_users(self) -> List[Dict[str, Any]]:
+        def _op() -> List[Dict[str, Any]]:
+            with closing(self._connect()) as conn:
+                rows = conn.execute("SELECT payload_json FROM users ORDER BY username ASC").fetchall()
+                return [self._deserialize(r["payload_json"]) for r in rows]
+
+        async with self._lock:
+            return await asyncio.to_thread(_op)
+
+    async def delete_user(self, username: str) -> bool:
+        def _op() -> bool:
+            with closing(self._connect()) as conn:
+                with conn:
+                    cur = conn.execute("DELETE FROM users WHERE username = ?", (username,))
+                    return cur.rowcount > 0
 
         async with self._lock:
             return await asyncio.to_thread(_op)

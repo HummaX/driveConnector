@@ -4,24 +4,38 @@ import {
   MetadataCandidate,
   SignedMediaUrls,
   TransferItem,
+  UserSession,
   VideoItem,
+  WebLoginCodeInfo,
 } from '../types';
+import { clearAuthSession, getAuthToken, saveAuthSession } from './authStorage';
 import { getServerUrl } from './serverConfig';
 
 let _clientId = `mobile-${Math.random().toString(16).slice(2, 10)}`;
+let _onUnauthorized: (() => void) | null = null;
+
+export function setApiUnauthorizedHandler(cb: (() => void) | null): void {
+  _onUnauthorized = cb;
+}
 
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const base = getServerUrl().replace(/\/+$/, '');
   const url = `${base}${path.startsWith('/') ? '' : '/'}${path}`;
+  const token = getAuthToken();
   const headers: Record<string, string> = {
     Accept: 'application/json',
     'X-Client-Id': _clientId,
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
     ...(options.headers as Record<string, string> | undefined),
   };
   if (options.body && !headers['Content-Type']) {
     headers['Content-Type'] = 'application/json';
   }
   const resp = await fetch(url, { ...options, headers });
+  if (resp.status === 401 && !path.includes('/api/auth/token')) {
+    await clearAuthSession();
+    if (_onUnauthorized) _onUnauthorized();
+  }
   if (!resp.ok) {
     let detail = `HTTP ${resp.status}`;
     try {
@@ -37,6 +51,42 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
 }
 
 export const api = {
+  // Auth & Web Login Code
+  async login(username: string, password: string): Promise<UserSession> {
+    const res = await request<{
+      access_token: string;
+      username: string;
+      role: string;
+      display_name?: string;
+    }>('/api/auth/token', {
+      method: 'POST',
+      body: JSON.stringify({ username: username.trim(), password }),
+    });
+    const sessionUser: UserSession = {
+      username: res.username,
+      role: res.role || 'user',
+      display_name: res.display_name || res.username,
+    };
+    await saveAuthSession(res.access_token, sessionUser);
+    return sessionUser;
+  },
+
+  async getMe(): Promise<UserSession> {
+    return request<UserSession>('/api/auth/me?strict=1');
+  },
+
+  async logout(): Promise<void> {
+    try {
+      await request('/api/auth/logout', { method: 'POST' });
+    } catch {
+      // ignore network failures on sign-out
+    }
+    await clearAuthSession();
+  },
+
+  async generateWebCode(): Promise<WebLoginCodeInfo> {
+    return request<WebLoginCodeInfo>('/api/auth/web-code/generate', { method: 'POST' });
+  },
   async listMedia(params: { page?: number; limit?: number; status?: string; search?: string } = {}): Promise<{
     items: VideoItem[];
     page: number;
@@ -132,11 +182,15 @@ export const api = {
   },
 
   getStreamUrl(videoId: string): string {
-    return `${getServerUrl()}/api/media/${encodeURIComponent(videoId)}/stream`;
+    const token = getAuthToken();
+    const qs = token ? `?token=${encodeURIComponent(token)}` : '';
+    return `${getServerUrl()}/api/media/${encodeURIComponent(videoId)}/stream${qs}`;
   },
 
   getDeviceDownloadUrl(videoId: string): string {
-    return `${getServerUrl()}/api/media/${encodeURIComponent(videoId)}/stream?download=1`;
+    const token = getAuthToken();
+    const qs = token ? `?download=1&token=${encodeURIComponent(token)}` : '?download=1';
+    return `${getServerUrl()}/api/media/${encodeURIComponent(videoId)}/stream${qs}`;
   },
 
   // Catalog / Discover
