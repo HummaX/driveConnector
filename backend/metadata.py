@@ -386,6 +386,11 @@ async def generate_vtt_sprites(
         except Exception as e:
             logger.error(f"Failed to run ffmpeg tile generation: {e}")
 
+    if not sprites_path.is_file() or sprites_path.stat().st_size == 0:
+        sprites_path.unlink(missing_ok=True)
+        vtt_path.unlink(missing_ok=True)
+        return False, sprites_path, vtt_path
+
     # Build thumbnails.vtt cues
     vtt_content = ["WEBVTT\n"]
     for i in range(total_thumbs):
@@ -401,7 +406,7 @@ async def generate_vtt_sprites(
 
         cue = (
             f"{start_vtt} --> {end_vtt}\n"
-            f"sprites.jpg#xywh={x},{y},{thumb_w},{thumb_h}\n"
+            f"/api/media/{video_id}/sprites.jpg#xywh={x},{y},{thumb_w},{thumb_h}\n"
         )
         vtt_content.append(cue)
 

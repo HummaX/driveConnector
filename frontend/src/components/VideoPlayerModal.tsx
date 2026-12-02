@@ -54,7 +54,21 @@ function parseVttTimestamp(raw: string): number {
   return Number(raw) || 0;
 }
 
-function parseVttSpriteCues(vttText: string): VttSpriteCue[] {
+function resolveSpriteCueUrl(rawUrl: string, baseHref?: string): string {
+  if (!baseHref) return rawUrl;
+  try {
+    const base = new URL(baseHref, window.location.origin);
+    const resolved = new URL(rawUrl, base);
+    if (base.search && !resolved.search) {
+      resolved.search = base.search;
+    }
+    return `${resolved.pathname}${resolved.search}`;
+  } catch {
+    return rawUrl;
+  }
+}
+
+function parseVttSpriteCues(vttText: string, baseHref?: string): VttSpriteCue[] {
   const lines = vttText.replace(/\r+/g, '').split('\n');
   const cues: VttSpriteCue[] = [];
   for (let i = 0; i < lines.length; i++) {
@@ -67,7 +81,7 @@ function parseVttSpriteCues(vttText: string): VttSpriteCue[] {
     cues.push({
       start: parseVttTimestamp(startRaw),
       end: parseVttTimestamp(endRaw),
-      url: match[1].trim(),
+      url: resolveSpriteCueUrl(match[1].trim(), baseHref),
       x: Number(match[2]),
       y: Number(match[3]),
       w: Number(match[4]),
@@ -111,6 +125,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
   const [activeSubVal, setActiveSubVal] = useState<string>('off');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [spriteCues, setSpriteCues] = useState<VttSpriteCue[]>([]);
+  const [spriteReady, setSpriteReady] = useState(false);
   const [hoverPreview, setHoverPreview] = useState<{ sec: number; leftPx: number } | null>(null);
 
   const resumeAppliedRef = useRef(false);
@@ -270,6 +285,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
     setHlsPlaylistUrl(null);
     setHlsSessionId(null);
     setSpriteCues([]);
+    setSpriteReady(false);
     setSettingsOpen(false);
 
     let active = true;
@@ -282,7 +298,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
         fetch(vttHref)
           .then((r) => (r.ok ? r.text() : ''))
           .then((txt) => {
-            if (active && txt) setSpriteCues(parseVttSpriteCues(txt));
+            if (active && txt) setSpriteCues(parseVttSpriteCues(txt, vttHref));
           })
           .catch(() => {});
 
@@ -314,10 +330,11 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
           setSignedUrls(null);
           setPendingAutoHls(false);
         }
-        fetch(api.getThumbnailsVttUrl(video.video_id))
+        const fallbackVttHref = api.getThumbnailsVttUrl(video.video_id);
+        fetch(fallbackVttHref)
           .then((r) => (r.ok ? r.text() : ''))
           .then((txt) => {
-            if (active && txt) setSpriteCues(parseVttSpriteCues(txt));
+            if (active && txt) setSpriteCues(parseVttSpriteCues(txt, fallbackVttHref));
           })
           .catch(() => {});
       });
@@ -325,6 +342,28 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
       active = false;
     };
   }, [video, resumeSeconds]);
+
+  useEffect(() => {
+    if (spriteCues.length === 0) {
+      setSpriteReady(false);
+      return;
+    }
+    let active = true;
+    const img = new Image();
+    img.onload = () => {
+      if (active) setSpriteReady(true);
+    };
+    img.onerror = () => {
+      if (active) {
+        setSpriteReady(false);
+        setSpriteCues([]);
+      }
+    };
+    img.src = spriteCues[0].url;
+    return () => {
+      active = false;
+    };
+  }, [spriteCues]);
 
   useEffect(() => {
     const vid = videoRef.current;
@@ -806,7 +845,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
               className="pointer-events-none absolute bottom-5 z-30 -translate-x-1/2 flex flex-col items-center gap-1"
               style={{ left: `${hoverPreview.leftPx}px` }}
             >
-              {matchedCue && (
+              {matchedCue && spriteReady && (
                 <div
                   className="rounded-lg border border-white/25 bg-black shadow-2xl overflow-hidden"
                   style={{

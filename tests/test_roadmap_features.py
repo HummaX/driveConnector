@@ -12,7 +12,7 @@ from backend.app import create_app
 from backend.auth import device_session_store
 from backend.config import Settings
 from backend.database import InMemoryMediaRepository, VideoModel
-from backend.hls_manager import build_hls_ffmpeg_command
+from backend.hls_manager import HLSSessionManager, build_hls_ffmpeg_command, detect_hw_video_encoder
 
 
 class RoadmapFeaturesTests(unittest.TestCase):
@@ -292,3 +292,63 @@ class RoadmapFeaturesTests(unittest.TestCase):
             res = client.get("/api/media?page=1&limit=200")
             self.assertEqual(res.status_code, 200)
             self.assertIn("items", res.json())
+
+    def test_thumbnails_vtt_rewrites_relative_sprites_and_hides_when_missing(self):
+        cfg = Settings(
+            STORAGE_DIR=self.tmp.name,
+            DISABLE_AUTH=True,
+            RESERVED_DISK_RATIO=0.0,
+        )
+        meta_dir = cfg.metadata_dir / "vid_spr"
+        meta_dir.mkdir(parents=True, exist_ok=True)
+        vtt_file = meta_dir / "thumbnails.vtt"
+        vtt_file.write_text(
+            "WEBVTT\n\n00:00:00.000 --> 00:00:05.000\nsprites.jpg#xywh=0,0,160,90\n",
+            encoding="utf-8",
+        )
+        app = create_app(settings=cfg, db=self.repo, testing=True)
+        with TestClient(app) as client:
+            missing_res = client.get("/api/media/vid_spr/thumbnails.vtt")
+            self.assertEqual(missing_res.status_code, 200)
+            self.assertEqual(missing_res.text, "WEBVTT\n")
+
+            (meta_dir / "sprites.jpg").write_bytes(b"\xff\xd8\xff\xe0FAKEJPEG")
+            signed_res = client.get("/api/media/vid_spr/thumbnails.vtt?exp=9999999999&sig=test")
+            self.assertEqual(signed_res.status_code, 200)
+            self.assertIn(
+                "/api/media/vid_spr/sprites.jpg?exp=9999999999&sig=test#xywh=0,0,160,90",
+                signed_res.text,
+            )
+
+    def test_hls_transcode_sets_yuv420p_and_avoids_broken_nvenc(self):
+        import asyncio
+        from types import SimpleNamespace
+
+        cmd = build_hls_ffmpeg_command(
+            "/tmp/in.mkv", Path("/tmp/hls"), quality="720p", hw_encoder="libx264"
+        )
+        for token in ("-pix_fmt", "yuv420p", "scale=-2:720", "libx264"):
+            self.assertIn(token, cmd)
+
+        with patch(
+            "backend.hls_manager.subprocess.run",
+            side_effect=[
+                SimpleNamespace(returncode=0, stdout="V..... h264_nvenc\n", stderr=""),
+                SimpleNamespace(returncode=1, stdout="", stderr="No NVENC capable devices found"),
+            ],
+        ):
+            self.assertEqual(detect_hw_video_encoder("ffmpeg"), "libx264")
+
+        mgr = HLSSessionManager(Path(self.tmp.name) / "hls-ram")
+        with patch.object(mgr, "_spawn_ffmpeg", return_value=True) as spawn_mock:
+            session = asyncio.run(
+                mgr.start_session(
+                    source_url="/tmp/in.mkv",
+                    media_key="vid_eof",
+                    start_sec=599.0,
+                    known_duration=600.0,
+                    quality="720p",
+                )
+            )
+            self.assertEqual(session.stream_offset_sec, 0.0)
+            spawn_mock.assert_awaited_once()

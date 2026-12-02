@@ -1842,9 +1842,20 @@ async def get_thumbnails_vtt(video_id: str, request: Request) -> Response:
     vtt_path = resolve_metadata_asset(
         clean_id, "thumbnails.vtt", storage_dir=app_settings.storage_dir
     )
-    if not vtt_path.is_file():
+    sprites_path = resolve_metadata_asset(
+        clean_id, "sprites.jpg", storage_dir=app_settings.storage_dir
+    )
+    if not vtt_path.is_file() or not sprites_path.is_file() or sprites_path.stat().st_size == 0:
         return PlainResponse("WEBVTT\n", media_type="text/vtt")
     content = await asyncio.to_thread(vtt_path.read_text, encoding="utf-8")
+    raw_qs = f"?{request.url.query}" if request.url.query else ""
+    target_sprite_url = f"/api/media/{clean_id}/sprites.jpg{raw_qs}"
+    content = re.sub(
+        r"^(?:sprites\.jpg|/metadata/[^/#\s]+/sprites\.jpg|/api/media/[^/#\s]+/sprites\.jpg)(#xywh=.*)$",
+        lambda m: f"{target_sprite_url}{m.group(1)}",
+        content,
+        flags=re.MULTILINE,
+    )
     return PlainResponse(content, media_type="text/vtt")
 
 

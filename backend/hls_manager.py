@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import time
 from typing import Any, Dict, List, Optional
 import uuid
@@ -31,7 +32,7 @@ _HW_ENCODER_CACHE: Optional[str] = None
 
 
 def detect_hw_video_encoder(ffmpeg_bin: Optional[str] = None) -> str:
-    """Detect fastest available H.264 hardware encoder (NVENC/VAAPI/QSV) or fallback to libx264."""
+    """Detect fastest verified H.264 encoder (NVENC only if GPU smoke test passes) or libx264."""
     global _HW_ENCODER_CACHE
     if ffmpeg_bin is None and _HW_ENCODER_CACHE is not None:
         return _HW_ENCODER_CACHE
@@ -46,12 +47,36 @@ def detect_hw_video_encoder(ffmpeg_bin: Optional[str] = None) -> str:
                 timeout=3,
             )
             out = (proc.stdout or "") + "\n" + (proc.stderr or "")
-            if "h264_nvenc" in out:
-                chosen = "h264_nvenc"
-            elif "h264_vaapi" in out and Path("/dev/dri/renderD128").exists():
-                chosen = "h264_vaapi"
-            elif "h264_qsv" in out and Path("/dev/dri/renderD128").exists():
-                chosen = "h264_qsv"
+            has_nvidia_dev = (
+                sys.platform != "linux"
+                or Path("/dev/nvidia0").exists()
+                or Path("/dev/nvidiactl").exists()
+            )
+            if "h264_nvenc" in out and has_nvidia_dev:
+                probe = subprocess.run(
+                    [
+                        bin_path,
+                        "-hide_banner",
+                        "-loglevel",
+                        "error",
+                        "-f",
+                        "lavfi",
+                        "-i",
+                        "color=c=black:s=64x64:d=0.1",
+                        "-frames:v",
+                        "1",
+                        "-c:v",
+                        "h264_nvenc",
+                        "-f",
+                        "null",
+                        "-",
+                    ],
+                    capture_output=True,
+                    text=True,
+                    timeout=3,
+                )
+                if probe.returncode == 0:
+                    chosen = "h264_nvenc"
         except Exception:
             chosen = "libx264"
     if ffmpeg_bin is None:
@@ -120,6 +145,7 @@ def build_hls_ffmpeg_command(
         video_args = [
             "-vf", f"scale=-2:{height}",
             "-c:v", encoder,
+            "-pix_fmt", "yuv420p",
         ]
         if encoder == "libx264":
             video_args.extend(["-preset", "veryfast", "-tune", "zerolatency"])
@@ -135,6 +161,7 @@ def build_hls_ffmpeg_command(
     return [
         bin_path,
         "-y",
+        "-loglevel", "warning",
         "-ss", f"{offset:.3f}",
         "-i", str(source_url),
         "-map", "0:v:0",
@@ -254,6 +281,7 @@ class HLSSession:
     video_codec: Optional[str] = None
     audio_track: Optional[int] = None
     process: Optional[Any] = None
+    last_error: str = ""
     last_activity: float = field(default_factory=time.monotonic)
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
@@ -281,28 +309,39 @@ class HLSSessionManager:
         attempt_quality: str,
         attempt_codec: Optional[str],
         wait_timeout: float,
+        hw_encoder: Optional[str] = None,
     ) -> bool:
         cmd = build_hls_ffmpeg_command(
             session.source_url,
             session.session_dir,
             start_sec=start_sec,
             quality=attempt_quality,
+            hw_encoder=hw_encoder,
             video_codec=attempt_codec,
             optional_audio=True,
             audio_track=session.audio_track,
         )
+        log_path = session.session_dir / "ffmpeg.log"
+        log_fp = None
         try:
+            log_fp = open(log_path, "wb")
             proc = await asyncio.create_subprocess_exec(
                 *cmd,
                 cwd=str(session.session_dir),
                 stdout=asyncio.subprocess.DEVNULL,
-                stderr=asyncio.subprocess.PIPE,
+                stderr=log_fp,
             )
             session.process = proc
         except FileNotFoundError:
             logger.warning("ffmpeg binary missing; cannot start HLS process")
             session.process = None
             return True
+        finally:
+            if log_fp is not None:
+                try:
+                    log_fp.close()
+                except Exception:
+                    pass
 
         playlist_path = session.session_dir / "playlist.m3u8"
         init_path = session.session_dir / "init.mp4"
@@ -320,17 +359,20 @@ class HLSSessionManager:
             return True
 
         stderr_tail = ""
-        if proc.returncode is not None and proc.stderr is not None:
+        if log_path.is_file():
             try:
-                err_bytes = await asyncio.wait_for(proc.stderr.read(2048), timeout=0.5)
-                stderr_tail = err_bytes.decode("utf-8", errors="ignore").strip().splitlines()[-1:] or [""]
-                stderr_tail = stderr_tail[0] if stderr_tail else ""
+                lines = [ln.strip() for ln in log_path.read_text(encoding="utf-8", errors="ignore").splitlines() if ln.strip()]
+                if lines:
+                    stderr_tail = lines[-1]
             except Exception:
                 stderr_tail = ""
+        if stderr_tail:
+            session.last_error = stderr_tail
         logger.warning(
-            "HLS attempt failed (quality=%s, codec=%s, rc=%s): %s",
+            "HLS attempt failed (quality=%s, codec=%s, enc=%s, rc=%s): %s",
             attempt_quality,
             attempt_codec,
+            hw_encoder or "auto",
             proc.returncode,
             stderr_tail,
         )
@@ -343,20 +385,32 @@ class HLSSessionManager:
         self,
         session: HLSSession,
         start_sec: float,
-        wait_timeout: float = 16.0,
+        wait_timeout: float = 20.0,
     ) -> bool:
         base_quality = getattr(session, "quality", "source")
         base_codec = getattr(session, "video_codec", None)
-        attempts: List[tuple[str, Optional[str]]] = [(base_quality, base_codec)]
+        raw_attempts: List[tuple[str, Optional[str], Optional[str]]] = [(base_quality, base_codec, None)]
         if base_quality == "source":
             if (base_codec or "").strip().lower() in ("", "hevc", "h265", "hvc1", "hev1"):
-                attempts.append(("source", "h264"))
-            attempts.append(("1080p", base_codec))
-        elif base_quality != "720p":
-            attempts.append(("720p", base_codec))
+                raw_attempts.append(("source", "h264", None))
+            raw_attempts.append(("1080p", base_codec, "libx264"))
+            raw_attempts.append(("720p", base_codec, "libx264"))
+        else:
+            raw_attempts.append((base_quality, base_codec, "libx264"))
+            if base_quality != "720p":
+                raw_attempts.append(("720p", base_codec, "libx264"))
+            if base_quality != "480p":
+                raw_attempts.append(("480p", base_codec, "libx264"))
 
-        for attempt_q, attempt_c in attempts:
-            if await self._run_ffmpeg_attempt(session, start_sec, attempt_q, attempt_c, wait_timeout):
+        attempts: List[tuple[str, Optional[str], Optional[str]]] = []
+        for cand in raw_attempts:
+            if cand not in attempts:
+                attempts.append(cand)
+
+        for attempt_q, attempt_c, attempt_enc in attempts:
+            if await self._run_ffmpeg_attempt(
+                session, start_sec, attempt_q, attempt_c, wait_timeout, hw_encoder=attempt_enc
+            ):
                 session.quality = attempt_q
                 return True
         return False
@@ -367,7 +421,7 @@ class HLSSessionManager:
         media_key: str,
         start_sec: float = 0.0,
         known_duration: float = 0.0,
-        wait_timeout: float = 16.0,
+        wait_timeout: float = 20.0,
         quality: str = "source",
         video_codec: Optional[str] = None,
         audio_track: Optional[int] = None,
@@ -384,12 +438,16 @@ class HLSSessionManager:
         if duration <= 0.0:
             duration = await probe_source_duration(source_url)
 
+        offset_sec = max(0.0, float(start_sec or 0.0))
+        if duration > 10.0 and offset_sec >= (duration - 5.0):
+            offset_sec = 0.0
+
         session = HLSSession(
             session_id=session_id,
             source_url=source_url,
             media_key=media_key,
             session_dir=session_dir,
-            stream_offset_sec=max(0.0, float(start_sec or 0.0)),
+            stream_offset_sec=offset_sec,
             duration_seconds=duration,
             quality=quality if quality in ABR_PROFILES else "source",
             video_codec=video_codec,
@@ -400,7 +458,8 @@ class HLSSessionManager:
         if not ok:
             self.sessions.pop(session_id, None)
             shutil.rmtree(session_dir, ignore_errors=True)
-            raise HTTPException(status_code=500, detail="FFmpeg failed to initialize HLS playback.")
+            reason = f" ({session.last_error[:140]})" if session.last_error else ""
+            raise HTTPException(status_code=500, detail=f"FFmpeg failed to initialize HLS playback.{reason}")
         session.last_activity = time.monotonic()
         return session
 
