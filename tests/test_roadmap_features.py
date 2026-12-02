@@ -280,3 +280,15 @@ class RoadmapFeaturesTests(unittest.TestCase):
             self.assertEqual(d_body["removed_count"], 1)
             self.assertEqual(d_body["kept_count"], 1)
             self.assertEqual(d_body["removed_ids"], ["dup_2"])
+
+    def test_list_media_accepts_mobile_limit_200(self):
+        cfg = Settings(
+            STORAGE_DIR=self.tmp.name,
+            DISABLE_AUTH=True,
+            RESERVED_DISK_RATIO=0.0,
+        )
+        app = create_app(settings=cfg, db=self.repo, testing=True)
+        with TestClient(app) as client:
+            res = client.get("/api/media?page=1&limit=200")
+            self.assertEqual(res.status_code, 200)
+            self.assertIn("items", res.json())

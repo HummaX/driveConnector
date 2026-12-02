@@ -554,7 +554,7 @@ async def recover_interrupted_jobs(
 async def list_media(
     request: Request,
     page: int = Query(1, ge=1),
-    limit: int = Query(20, ge=1, le=100),
+    limit: int = Query(20, ge=1, le=500),
     status: Optional[str] = Query(None),
     search: Optional[str] = Query(None),
     owner: Optional[str] = Query(None),

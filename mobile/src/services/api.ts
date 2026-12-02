@@ -109,7 +109,7 @@ export const api = {
   }> {
     const qs = new URLSearchParams();
     if (params.page) qs.set('page', String(params.page));
-    if (params.limit) qs.set('limit', String(params.limit));
+    if (params.limit) qs.set('limit', String(Math.min(100, Math.max(1, Math.floor(params.limit)))));
     if (params.status) qs.set('status', params.status);
     if (params.search?.trim()) qs.set('search', params.search.trim());
     const q = qs.toString();

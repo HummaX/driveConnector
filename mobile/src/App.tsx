@@ -53,7 +53,7 @@ export default function App() {
 
   const launchVideoById = useCallback(async (videoId: string, fallbackTitle?: string) => {
     try {
-      const res = await api.listMedia({ page: 1, limit: 200 });
+      const res = await api.listMedia({ page: 1, limit: 100 });
       const list = res.items || [];
       const found = list.find((v) => v.video_id === videoId);
       const serverBase = getServerUrl();

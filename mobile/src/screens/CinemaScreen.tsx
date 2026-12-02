@@ -68,6 +68,7 @@ export const CinemaScreen: React.FC<CinemaScreenProps> = ({
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState(false);
+  const [loadErrorMsg, setLoadErrorMsg] = useState<string | null>(null);
   const [filter, setFilter] = useState<FilterType>('all');
   const [search, setSearch] = useState('');
   const [discoverHits, setDiscoverHits] = useState<CatalogItem[]>([]);
@@ -93,7 +94,7 @@ export const CinemaScreen: React.FC<CinemaScreenProps> = ({
     try {
       const res = await api.listMedia({
         page: 1,
-        limit: 200,
+        limit: 100,
         status: filter === 'REMOTE_ONLY' || filter === 'LOCAL_READY' ? filter : undefined,
         search: search.trim() || undefined,
       });
@@ -101,8 +102,10 @@ export const CinemaScreen: React.FC<CinemaScreenProps> = ({
       if (filter === 'favorites') items = items.filter((v) => v.is_favorite);
       setVideos(items);
       setLoadError(false);
-    } catch {
+      setLoadErrorMsg(null);
+    } catch (err) {
       setLoadError(true);
+      setLoadErrorMsg(err instanceof Error && err.message ? err.message : null);
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -289,6 +292,9 @@ export const CinemaScreen: React.FC<CinemaScreenProps> = ({
           <Text style={styles.offlineText}>
             Check your internet connection and tap Retry, or use Browser &amp; Downloads tabs.
           </Text>
+          {loadErrorMsg ? (
+            <Text style={styles.offlineDetail}>{loadErrorMsg}</Text>
+          ) : null}
           <View style={styles.offlineBtns}>
             <TouchableOpacity
               onPress={() => {
@@ -1074,6 +1080,7 @@ const styles = StyleSheet.create({
   },
   offlineTitle: { color: '#fafafa', fontSize: 16, fontWeight: '700' },
   offlineText: { color: '#a1a1aa', fontSize: 13, lineHeight: 19 },
+  offlineDetail: { color: '#71717a', fontSize: 11, lineHeight: 16 },
   offlineBtns: { flexDirection: 'row', gap: 10, marginTop: 6 },
   primaryBtn: {
     flexDirection: 'row',
