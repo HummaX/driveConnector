@@ -75,8 +75,7 @@ test('libraryGrouping groups series seasons, next episode, smart shelves, and si
 
   const shelves = buildSmartShelves(videos);
   assert.ok(shelves.some((s) => s.id === 'continue'));
-  assert.ok(shelves.some((s) => s.id === 'shows'));
-  assert.ok(shelves.some((s) => s.id === 'movies'));
+  assert.ok(shelves.some((s) => s.id === 'library' && s.kind === 'mixed' && (s.entries?.length || 0) === 2));
   assert.ok(shelves.some((s) => s.id === 'favorites'));
 
   const similar = findSimilarVideos(videos[0], videos, 4);

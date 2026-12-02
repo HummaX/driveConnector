@@ -428,7 +428,91 @@ export const CinemaScreen: React.FC<CinemaScreenProps> = ({
                 <View style={styles.shelfAccentBar} />
                 <Text style={styles.shelfTitle}>{shelf.title}</Text>
               </View>
-              {shelf.kind === 'series' && shelf.series ? (
+              {shelf.kind === 'mixed' && shelf.entries ? (
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.shelfRow}>
+                  {shelf.entries.map((entry) => {
+                    if (entry.kind === 'series') {
+                      const sg = entry.series;
+                      const posterUri = resolveAbsoluteUrl(serverBase, sg.posterUrl);
+                      return (
+                        <TouchableOpacity
+                          key={`${shelf.id}-s-${sg.key}`}
+                          onPress={() => openSeriesModal(sg)}
+                          style={styles.shelfCard}
+                        >
+                          <View style={styles.posterBox}>
+                            {posterUri ? (
+                              <Image source={{ uri: posterUri }} style={styles.posterImg} resizeMode="cover" />
+                            ) : (
+                              <View style={styles.posterFallback}>
+                                <Film size={24} color="#52525b" />
+                              </View>
+                            )}
+                            <View style={[styles.typeBadge, styles.typeBadgeSeries]}>
+                              <Text style={styles.typeBadgeText}>Series · {sg.totalCount}</Text>
+                            </View>
+                          </View>
+                          <Text numberOfLines={1} style={styles.cardTitle}>
+                            {sg.name}
+                          </Text>
+                          <Text numberOfLines={1} style={styles.cardMeta}>
+                            {sg.seasons.length} {sg.seasons.length === 1 ? 'Season' : 'Seasons'}
+                            {sg.watchedCount > 0 ? ` · ${sg.watchedCount}/${sg.totalCount}` : ''}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    }
+                    const item = entry.video;
+                    const posterUri = resolveAbsoluteUrl(serverBase, item.poster_url);
+                    const pos = Number(item.last_position_seconds || 0);
+                    const dur = Number(item.duration_seconds || 0);
+                    const pct = dur > 0 ? Math.min(100, Math.round((pos / dur) * 100)) : 0;
+                    const isSeries = Boolean(item.media_type === 'series' || item.series_name);
+                    return (
+                      <TouchableOpacity
+                        key={`${shelf.id}-v-${item.video_id}`}
+                        onPress={() => openDetail(item)}
+                        style={styles.shelfCard}
+                      >
+                        <View style={styles.posterBox}>
+                          {posterUri ? (
+                            <Image source={{ uri: posterUri }} style={styles.posterImg} resizeMode="cover" />
+                          ) : (
+                            <View style={styles.posterFallback}>
+                              <Film size={24} color="#52525b" />
+                            </View>
+                          )}
+                          <View style={[styles.typeBadge, isSeries ? styles.typeBadgeSeries : styles.typeBadgeMovie]}>
+                            <Text style={styles.typeBadgeText}>{isSeries ? 'Series' : 'Movie'}</Text>
+                          </View>
+                          {(item.status === 'REMOTE_ONLY' || item.drive_file_id) && (
+                            <View style={styles.cloudBadge}>
+                              <Cloud size={11} color="#fafafa" />
+                            </View>
+                          )}
+                          {pct > 0 && (
+                            <View style={styles.progressTrack}>
+                              <View style={[styles.progressFill, { width: `${pct}%` }]} />
+                            </View>
+                          )}
+                        </View>
+                        <Text numberOfLines={1} style={styles.cardTitle}>
+                          {formatDisplayTitle(item.title)}
+                        </Text>
+                        <Text numberOfLines={1} style={styles.cardMeta}>
+                          {[
+                            item.release_year ? String(item.release_year) : '',
+                            item.imdb_rating ? `★ ${item.imdb_rating}` : '',
+                            item.resolution_tag || formatBytes(item.file_size_bytes),
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </ScrollView>
+              ) : shelf.kind === 'series' && shelf.series ? (
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.shelfRow}>
                   {shelf.series.map((sg) => {
                     const posterUri = resolveAbsoluteUrl(serverBase, sg.posterUrl);
@@ -442,8 +526,8 @@ export const CinemaScreen: React.FC<CinemaScreenProps> = ({
                               <Film size={24} color="#52525b" />
                             </View>
                           )}
-                          <View style={styles.epBadge}>
-                            <Text style={styles.epBadgeText}>{sg.totalCount} Eps</Text>
+                          <View style={[styles.typeBadge, styles.typeBadgeSeries]}>
+                            <Text style={styles.typeBadgeText}>Series · {sg.totalCount}</Text>
                           </View>
                         </View>
                         <Text numberOfLines={1} style={styles.cardTitle}>
@@ -464,6 +548,7 @@ export const CinemaScreen: React.FC<CinemaScreenProps> = ({
                     const pos = Number(item.last_position_seconds || 0);
                     const dur = Number(item.duration_seconds || 0);
                     const pct = dur > 0 ? Math.min(100, Math.round((pos / dur) * 100)) : 0;
+                    const isSeries = Boolean(item.media_type === 'series' || item.series_name);
                     return (
                       <TouchableOpacity
                         key={`${shelf.id}-${item.video_id}`}
@@ -478,6 +563,9 @@ export const CinemaScreen: React.FC<CinemaScreenProps> = ({
                               <Film size={24} color="#52525b" />
                             </View>
                           )}
+                          <View style={[styles.typeBadge, isSeries ? styles.typeBadgeSeries : styles.typeBadgeMovie]}>
+                            <Text style={styles.typeBadgeText}>{isSeries ? 'Series' : 'Movie'}</Text>
+                          </View>
                           {(item.status === 'REMOTE_ONLY' || item.drive_file_id) && (
                             <View style={styles.cloudBadge}>
                               <Cloud size={11} color="#fafafa" />
@@ -658,6 +746,7 @@ export const CinemaScreen: React.FC<CinemaScreenProps> = ({
             const pos = Number(item.last_position_seconds || 0);
             const dur = Number(item.duration_seconds || 0);
             const pct = dur > 0 ? Math.min(100, Math.round((pos / dur) * 100)) : 0;
+            const isSeries = Boolean(item.media_type === 'series' || item.series_name);
             return (
               <TouchableOpacity onPress={() => openDetail(item)} style={styles.card}>
                 <View style={styles.posterBox}>
@@ -668,6 +757,9 @@ export const CinemaScreen: React.FC<CinemaScreenProps> = ({
                       <Film size={28} color="#52525b" />
                     </View>
                   )}
+                  <View style={[styles.typeBadge, isSeries ? styles.typeBadgeSeries : styles.typeBadgeMovie]}>
+                    <Text style={styles.typeBadgeText}>{isSeries ? 'Series' : 'Movie'}</Text>
+                  </View>
                   {(item.status === 'REMOTE_ONLY' || item.drive_file_id) && (
                     <View style={styles.cloudBadge}>
                       <Cloud size={11} color="#fafafa" />
@@ -1097,15 +1189,27 @@ const styles = StyleSheet.create({
   posterFallback: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: '#18181b' },
   cloudBadge: {
     position: 'absolute',
-    top: 8,
-    left: 8,
-    width: 24,
-    height: 24,
-    borderRadius: 12,
+    top: 7,
+    right: 7,
+    width: 22,
+    height: 22,
+    borderRadius: 11,
     backgroundColor: 'rgba(0,0,0,0.75)',
     alignItems: 'center',
     justifyContent: 'center',
   },
+  typeBadge: {
+    position: 'absolute',
+    top: 7,
+    left: 7,
+    paddingHorizontal: 7,
+    paddingVertical: 2.5,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  typeBadgeMovie: { backgroundColor: 'rgba(124,58,237,0.88)', borderColor: 'rgba(196,181,253,0.45)' },
+  typeBadgeSeries: { backgroundColor: 'rgba(2,132,199,0.88)', borderColor: 'rgba(125,211,252,0.45)' },
+  typeBadgeText: { color: '#ffffff', fontSize: 9, fontWeight: '800', textTransform: 'uppercase' },
   progressTrack: { position: 'absolute', bottom: 0, left: 0, right: 0, height: 3, backgroundColor: 'rgba(255,255,255,0.2)' },
   progressFill: { height: '100%', backgroundColor: '#fafafa' },
   cardTitle: { color: '#fafafa', fontSize: 13, fontWeight: '600' },

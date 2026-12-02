@@ -67,6 +67,7 @@ export const MediaCard: React.FC<MediaCardProps> = ({
     video.media_type === 'series' && video.season_number != null && video.episode_number != null
       ? `S${String(video.season_number).padStart(2, '0')}E${String(video.episode_number).padStart(2, '0')}`
       : null;
+  const isSeriesItem = Boolean(video.media_type === 'series' || epTag || (video.series_name && video.series_name.trim()));
 
   const badgeLabel =
     video.status === 'LOCAL_READY' || video.status === 'READY'
@@ -123,6 +124,15 @@ export const MediaCard: React.FC<MediaCardProps> = ({
                 {displayTitle}
               </h3>
               <div className="flex flex-wrap items-center gap-1.5 text-xs sm:text-[11px] text-neutral-400 font-mono mt-0.5">
+                <span
+                  className={`px-1.5 py-0.5 rounded border text-[10px] font-bold uppercase ${
+                    isSeriesItem
+                      ? 'bg-sky-500/20 text-sky-300 border-sky-400/35'
+                      : 'bg-violet-500/20 text-violet-300 border-violet-400/35'
+                  }`}
+                >
+                  {isSeriesItem ? 'Series' : 'Movie'}
+                </span>
                 <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] bg-black/80 text-white border-white/25">
                   {fromCloud && <Cloud className="w-3 h-3 shrink-0" />}
                   <span>{badgeLabel}</span>
@@ -294,24 +304,31 @@ export const MediaCard: React.FC<MediaCardProps> = ({
           </div>
         )}
 
-        {/* Top-Left Minimal Cloud / Episode Pill */}
-        {(fromCloud || epTag) && (
-          <div className="absolute top-2.5 left-2.5 flex items-center gap-1">
-            {fromCloud && (
-              <span
-                title={isRemoteOnly ? 'Cloud Stream' : 'Synced with Google Drive'}
-                className="dc-poster-overlay-pill inline-flex items-center justify-center w-6 h-6 rounded-full border backdrop-blur-md bg-black/75 text-sky-400 border-white/20"
-              >
-                <Cloud className="w-3 h-3" />
-              </span>
-            )}
-            {epTag && (
-              <span className="dc-poster-overlay-pill px-1.5 py-0.5 rounded-md border text-[10px] font-mono font-bold backdrop-blur-md bg-black/75 text-white border-white/20">
-                {epTag}
-              </span>
-            )}
-          </div>
-        )}
+        {/* Top-Left Movie/Series Tag + Cloud / Episode Pill */}
+        <div className="absolute top-2.5 left-2.5 flex items-center gap-1 flex-wrap pr-8">
+          <span
+            className={`dc-poster-overlay-pill px-2 py-0.5 rounded-full border text-[10px] font-bold uppercase tracking-wide backdrop-blur-md ${
+              isSeriesItem
+                ? 'bg-sky-500/85 text-white border-sky-300/40'
+                : 'bg-violet-500/85 text-white border-violet-300/40'
+            }`}
+          >
+            {isSeriesItem ? 'Series' : 'Movie'}
+          </span>
+          {fromCloud && (
+            <span
+              title={isRemoteOnly ? 'Cloud Stream' : 'Synced with Google Drive'}
+              className="dc-poster-overlay-pill inline-flex items-center justify-center w-6 h-6 rounded-full border backdrop-blur-md bg-black/75 text-sky-400 border-white/20"
+            >
+              <Cloud className="w-3 h-3" />
+            </span>
+          )}
+          {epTag && (
+            <span className="dc-poster-overlay-pill px-1.5 py-0.5 rounded-md border text-[10px] font-mono font-bold backdrop-blur-md bg-black/75 text-white border-white/20">
+              {epTag}
+            </span>
+          )}
+        </div>
 
         {/* Top-Right Checkbox (Bulk) or Subtle Inspect Button */}
         {bulkMode ? (

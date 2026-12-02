@@ -74,7 +74,7 @@ function renderShelfIcon(shelfId: string): React.ReactNode {
       </span>
     );
   }
-  if (shelfId === 'shows') {
+  if (shelfId === 'shows' || shelfId === 'library') {
     return (
       <span className="w-6 h-6 rounded-lg bg-indigo-500/15 border border-indigo-400/25 flex items-center justify-center shrink-0">
         <Tv className="w-3.5 h-3.5 text-indigo-400" />
@@ -199,7 +199,27 @@ export const App: React.FC = () => {
     queryKey: ['catalog-home'],
     enabled: Boolean(user),
     staleTime: 5 * 60_000,
-    queryFn: () => api.getCatalog({ type: 'movie', limit: 12 }),
+    queryFn: async () => {
+      const [mRes, sRes] = await Promise.all([
+        api.getCatalog({ type: 'movie', limit: 8 }).catch(() => ({ items: [] as CatalogItem[] })),
+        api.getCatalog({ type: 'series', limit: 8 }).catch(() => ({ items: [] as CatalogItem[] })),
+      ]);
+      const mixed: CatalogItem[] = [];
+      const seen = new Set<string>();
+      const mList = mRes.items || [];
+      const sList = sRes.items || [];
+      const maxLen = Math.max(mList.length, sList.length);
+      for (let i = 0; i < maxLen; i++) {
+        for (const it of [mList[i], sList[i]]) {
+          if (!it) continue;
+          const k = `${it.type}:${it.id}`;
+          if (seen.has(k)) continue;
+          seen.add(k);
+          mixed.push(it);
+        }
+      }
+      return { items: mixed };
+    },
   });
 
   const heroCatalogMovies = useMemo(
@@ -994,7 +1014,62 @@ export const App: React.FC = () => {
                       )}
                     </div>
 
-                    {shelf.kind === 'series' && shelf.series ? (
+                    {shelf.kind === 'mixed' && shelf.entries ? (
+                      <div className="flex gap-3.5 sm:gap-5 overflow-x-auto pb-2 snap-x">
+                        {shelf.entries.map((entry) =>
+                          entry.kind === 'series' ? (
+                            <button
+                              key={`${shelf.id}-s-${entry.series.key}`}
+                              type="button"
+                              onClick={() => setInspectedSeries(entry.series)}
+                              className="shrink-0 w-36 sm:w-44 snap-start group text-left space-y-2 focus:outline-none"
+                            >
+                              <div className="relative aspect-[2/3] w-full rounded-2xl bg-neutral-900 overflow-hidden border border-white/10 group-hover:border-white/35 shadow-lg flex items-center justify-center">
+                                {entry.series.posterUrl ? (
+                                  <img
+                                    src={entry.series.posterUrl}
+                                    alt={entry.series.name}
+                                    loading="lazy"
+                                    className="w-full h-full object-cover group-hover:scale-105 transition duration-500"
+                                  />
+                                ) : (
+                                  <Film className="w-8 h-8 text-neutral-600" />
+                                )}
+                                <span className="dc-poster-overlay-pill absolute top-2.5 left-2.5 px-2 py-0.5 rounded-full bg-sky-500/85 text-[10px] font-bold uppercase text-white border border-sky-300/40 backdrop-blur-md">
+                                  Series · {entry.series.totalCount} {entry.series.totalCount === 1 ? 'Ep' : 'Eps'}
+                                </span>
+                              </div>
+                              <div className="px-0.5 space-y-0.5 min-w-0">
+                                <p className="text-xs sm:text-sm font-semibold text-white truncate">{entry.series.name}</p>
+                                <p className="text-[11px] text-neutral-400 truncate">
+                                  {entry.series.seasons.length} {entry.series.seasons.length === 1 ? 'Season' : 'Seasons'}
+                                  {entry.series.watchedCount > 0 ? ` · ${entry.series.watchedCount}/${entry.series.totalCount} watched` : ''}
+                                </p>
+                              </div>
+                            </button>
+                          ) : (
+                            <div key={`${shelf.id}-v-${entry.video.video_id}`} className="shrink-0 w-36 sm:w-44 snap-start">
+                              <MediaCard
+                                video={entry.video}
+                                index={0}
+                                isAdmin={isAdmin}
+                                viewMode="grid"
+                                bulkMode={false}
+                                selected={false}
+                                onToggleSelect={() => {}}
+                                onPlay={(vid) => handlePlay(vid)}
+                                onInspect={(vid) => setInspectedVideo(vid)}
+                                onToggleFlag={handleToggleFlag}
+                                onDownloadDevice={handleDownloadToDevice}
+                                onDownloadLocal={handleDownloadLocal}
+                                onUploadToDrive={handleUploadToDrive}
+                                onDelete={handleDeleteVideo}
+                              />
+                            </div>
+                          )
+                        )}
+                      </div>
+                    ) : shelf.kind === 'series' && shelf.series ? (
                       <div className="flex gap-3.5 sm:gap-5 overflow-x-auto pb-2 snap-x">
                         {shelf.series.map((sg) => (
                           <button
@@ -1081,7 +1156,7 @@ export const App: React.FC = () => {
                   <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3.5 sm:gap-5">
                     {heroCatalogMovies.slice(0, 6).map((item, idx) => (
                       <button
-                        key={item.id}
+                        key={`${item.type}-${item.id}`}
                         type="button"
                         onClick={() => selectCatalogTitle(item)}
                         style={{ animationDelay: `${Math.min(idx, 6) * 20}ms` }}
@@ -1100,6 +1175,15 @@ export const App: React.FC = () => {
                               <Film className="w-8 h-8" />
                             </div>
                           )}
+                          <span
+                            className={`dc-poster-overlay-pill absolute top-2.5 left-2.5 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wide border backdrop-blur-md ${
+                              item.type === 'series'
+                                ? 'bg-sky-500/85 text-white border-sky-300/40'
+                                : 'bg-violet-500/85 text-white border-violet-300/40'
+                            }`}
+                          >
+                            {item.type === 'series' ? 'Series' : 'Movie'}
+                          </span>
                         </div>
                         <div className="pt-2 px-0.5 space-y-0.5 w-full min-w-0">
                           <p className="text-xs sm:text-sm font-semibold text-white truncate">{item.name}</p>

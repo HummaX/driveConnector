@@ -28,6 +28,22 @@ function matchesQualityTag(s: CatalogStream, tag: '4k' | '1080p'): boolean {
   return tag === '4k' ? /(?:4k|2160p)/i.test(hay) : /1080p/i.test(hay);
 }
 
+function interleaveCatalog(movies: CatalogItem[], shows: CatalogItem[]): CatalogItem[] {
+  const out: CatalogItem[] = [];
+  const seen = new Set<string>();
+  const maxLen = Math.max(movies.length, shows.length);
+  for (let i = 0; i < maxLen; i++) {
+    for (const item of [movies[i], shows[i]]) {
+      if (!item) continue;
+      const k = `${item.type}:${item.id}`;
+      if (seen.has(k)) continue;
+      seen.add(k);
+      out.push(item);
+    }
+  }
+  return out;
+}
+
 export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
   externalSelectedTitle,
   onClearExternalTitle,
@@ -38,7 +54,6 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
   libraryVideos = [],
   onPlayLibraryVideo,
 }) => {
-  const [mediaType, setMediaType] = useState<'movie' | 'series'>('movie');
   const [searchInput, setSearchInput] = useState('');
   const [activeSearch, setActiveSearch] = useState('');
   const [items, setItems] = useState<CatalogItem[]>([]);
@@ -60,11 +75,21 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
     setLoading(true);
     setStatusError(null);
     try {
-      const res = await api.getCatalog({ type: mediaType, search: activeSearch, limit: 24 });
-      const list = res.items || [];
+      const [movieRes, seriesRes] = await Promise.all([
+        api.getCatalog({ type: 'movie', search: activeSearch, limit: 16 }).catch(() => ({
+          items: [] as CatalogItem[],
+          error: null as string | null,
+        })),
+        api.getCatalog({ type: 'series', search: activeSearch, limit: 16 }).catch(() => ({
+          items: [] as CatalogItem[],
+          error: null as string | null,
+        })),
+      ]);
+      const list = interleaveCatalog(movieRes.items || [], seriesRes.items || []);
       setItems(list);
-      if (res.error && list.length === 0) setStatusError(res.error);
-      if (mediaType === 'movie' && !activeSearch && onCatalogLoaded) {
+      const err = movieRes.error || seriesRes.error || null;
+      if (err && list.length === 0) setStatusError(err);
+      if (!activeSearch && onCatalogLoaded) {
         onCatalogLoaded(list);
       }
     } catch (err: unknown) {
@@ -73,7 +98,7 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
     } finally {
       setLoading(false);
     }
-  }, [mediaType, activeSearch, onCatalogLoaded]);
+  }, [activeSearch, onCatalogLoaded]);
 
   useEffect(() => {
     loadCatalog();
@@ -283,31 +308,6 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
         </div>
 
         <div className="flex flex-col sm:flex-row sm:items-center gap-2 w-full md:w-auto">
-          <div className="inline-flex items-center p-1 rounded-xl bg-white/5 border border-white/10 self-start sm:self-auto">
-            <button
-              type="button"
-              onClick={() => setMediaType('movie')}
-              className={`px-3 py-1.5 sm:px-2.5 sm:py-1 rounded-lg text-xs transition ${
-                mediaType === 'movie'
-                  ? 'btn-accent font-semibold'
-                  : 'font-medium text-neutral-400 hover:text-white'
-              }`}
-            >
-              Movies
-            </button>
-            <button
-              type="button"
-              onClick={() => setMediaType('series')}
-              className={`px-3 py-1.5 sm:px-2.5 sm:py-1 rounded-lg text-xs transition ${
-                mediaType === 'series'
-                  ? 'btn-accent font-semibold'
-                  : 'font-medium text-neutral-400 hover:text-white'
-              }`}
-            >
-              Series
-            </button>
-          </div>
-
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -339,10 +339,10 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
           ? `Could not reach catalog (${statusError}). Please try again shortly.`
           : items.length === 0
           ? activeSearch
-            ? `No ${mediaType} titles matched "${activeSearch}".`
+            ? `No titles matched "${activeSearch}".`
             : 'No catalog items returned.'
           : activeSearch
-          ? `Showing ${items.length} ${mediaType} results for "${activeSearch}"`
+          ? `Showing ${items.length} results for "${activeSearch}"`
           : `Select any title for 1-click Smart Download or manual source picking`}
       </p>
 
@@ -360,7 +360,7 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3.5 sm:gap-5">
           {items.map((item, idx) => (
             <button
-              key={item.id}
+              key={`${item.type}-${item.id}`}
               type="button"
               onClick={() => openTitleModal(item)}
               style={{ animationDelay: `${Math.min(idx, 10) * 20}ms` }}
@@ -379,8 +379,14 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
                     <Film className="w-8 h-8" />
                   </div>
                 )}
-                <span className="dc-poster-overlay-pill absolute top-2.5 left-2.5 px-2 py-0.5 rounded-full bg-black/75 text-[10px] font-semibold uppercase text-neutral-200 border border-white/15">
-                  {item.type}
+                <span
+                  className={`dc-poster-overlay-pill absolute top-2.5 left-2.5 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wide border backdrop-blur-md ${
+                    item.type === 'series'
+                      ? 'bg-sky-500/85 text-white border-sky-300/40'
+                      : 'bg-violet-500/85 text-white border-violet-300/40'
+                  }`}
+                >
+                  {item.type === 'series' ? 'Series' : 'Movie'}
                 </span>
               </div>
               <div className="pt-2 px-0.5 space-y-0.5 w-full min-w-0">

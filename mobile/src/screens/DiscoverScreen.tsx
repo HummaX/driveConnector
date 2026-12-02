@@ -38,13 +38,28 @@ function getSpeedLabel(seeds: number): { text: string; good: boolean } {
   return { text: 'No sources', good: false };
 }
 
+function interleaveCatalog(movies: CatalogItem[], shows: CatalogItem[]): CatalogItem[] {
+  const out: CatalogItem[] = [];
+  const seen = new Set<string>();
+  const maxLen = Math.max(movies.length, shows.length);
+  for (let i = 0; i < maxLen; i++) {
+    for (const item of [movies[i], shows[i]]) {
+      if (!item) continue;
+      const k = `${item.type}:${item.id}`;
+      if (seen.has(k)) continue;
+      seen.add(k);
+      out.push(item);
+    }
+  }
+  return out;
+}
+
 export const DiscoverScreen: React.FC<DiscoverScreenProps> = ({
   libraryVideos = [],
   onPlayLibraryVideo,
   onQueued,
   onNotify,
 }) => {
-  const [mediaType, setMediaType] = useState<'movie' | 'series'>('movie');
   const [searchInput, setSearchInput] = useState('');
   const [activeSearch, setActiveSearch] = useState('');
   const [items, setItems] = useState<CatalogItem[]>([]);
@@ -71,14 +86,17 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = ({
   const loadCatalog = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await api.getCatalog({ type: mediaType, search: activeSearch, limit: 24 });
-      setItems(res.items || []);
+      const [movieRes, seriesRes] = await Promise.all([
+        api.getCatalog({ type: 'movie', search: activeSearch, limit: 16 }).catch(() => ({ items: [] as CatalogItem[] })),
+        api.getCatalog({ type: 'series', search: activeSearch, limit: 16 }).catch(() => ({ items: [] as CatalogItem[] })),
+      ]);
+      setItems(interleaveCatalog(movieRes.items || [], seriesRes.items || []));
     } catch {
       setItems([]);
     } finally {
       setLoading(false);
     }
-  }, [mediaType, activeSearch]);
+  }, [activeSearch]);
 
   useEffect(() => {
     loadCatalog();
@@ -266,25 +284,12 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = ({
       <View style={styles.header}>
         <View style={{ flex: 1 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-            <Compass size={20} color="#fafafa" />
+            <Compass size={20} color="#fb923c" />
             <Text style={styles.title}>Discover</Text>
           </View>
           <Text style={{ color: '#a1a1aa', fontSize: 11, marginTop: 2 }}>
-            Tap any movie or show to add it to your library
+            Movies &amp; Series together — tap any title to add to your library
           </Text>
-        </View>
-        <View style={styles.toggleRow}>
-          {(['movie', 'series'] as const).map((t) => (
-            <TouchableOpacity
-              key={t}
-              onPress={() => setMediaType(t)}
-              style={[styles.toggleBtn, mediaType === t && styles.toggleActive]}
-            >
-              <Text style={[styles.toggleText, mediaType === t && styles.toggleTextActive]}>
-                {t === 'movie' ? 'Movies' : 'Series'}
-              </Text>
-            </TouchableOpacity>
-          ))}
         </View>
       </View>
 
@@ -312,7 +317,7 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = ({
       ) : (
         <FlatList
           data={items}
-          keyExtractor={(item) => item.id}
+          keyExtractor={(item) => `${item.type}-${item.id}`}
           numColumns={2}
           columnWrapperStyle={styles.gridRow}
           contentContainerStyle={styles.gridContent}
@@ -326,6 +331,9 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = ({
                     <Film size={28} color="#52525b" />
                   </View>
                 )}
+                <View style={[styles.typeBadge, item.type === 'series' ? styles.typeBadgeSeries : styles.typeBadgeMovie]}>
+                  <Text style={styles.typeBadgeText}>{item.type === 'series' ? 'Series' : 'Movie'}</Text>
+                </View>
               </View>
               <Text numberOfLines={1} style={styles.cardTitle}>
                 {item.name}
@@ -661,6 +669,18 @@ const styles = StyleSheet.create({
   },
   posterImg: { width: '100%', height: '100%' },
   posterFallback: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  typeBadge: {
+    position: 'absolute',
+    top: 8,
+    left: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  typeBadgeMovie: { backgroundColor: 'rgba(124,58,237,0.88)', borderColor: 'rgba(196,181,253,0.45)' },
+  typeBadgeSeries: { backgroundColor: 'rgba(2,132,199,0.88)', borderColor: 'rgba(125,211,252,0.45)' },
+  typeBadgeText: { color: '#ffffff', fontSize: 10, fontWeight: '800', textTransform: 'uppercase' },
   cardTitle: { color: '#fafafa', fontSize: 13, fontWeight: '600', flexShrink: 1 },
   cardMeta: { color: '#a1a1aa', fontSize: 11 },
   sheetBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.8)', justifyContent: 'flex-end' },

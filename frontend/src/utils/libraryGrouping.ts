@@ -14,12 +14,17 @@ export interface SeriesGroup {
   overview?: string | null;
 }
 
+export type MixedShelfEntry =
+  | { kind: 'series'; series: SeriesGroup }
+  | { kind: 'video'; video: VideoItem };
+
 export interface SmartShelf {
   id: string;
   title: string;
-  kind: 'videos' | 'series';
+  kind: 'videos' | 'series' | 'mixed';
   videos?: VideoItem[];
   series?: SeriesGroup[];
+  entries?: MixedShelfEntry[];
 }
 
 export function sortEpisodes(list: VideoItem[]): VideoItem[] {
@@ -174,17 +179,21 @@ export function buildSmartShelves(videos: VideoItem[]): SmartShelf[] {
   pushVideoShelf('recent', 'Recently Added', cleanVideos.slice(0, 12), true);
 
   const seriesGroups = groupSeriesFromVideos(cleanVideos);
-  if (seriesGroups.length > 0) {
+  const movies = cleanVideos.filter((v) => !inferSeriesName(v) && v.media_type !== 'series');
+  if (seriesGroups.length > 0 || movies.length > 0) {
+    const mixedEntries: MixedShelfEntry[] = [];
+    const maxLen = Math.max(seriesGroups.length, movies.length);
+    for (let i = 0; i < maxLen; i++) {
+      if (movies[i]) mixedEntries.push({ kind: 'video', video: movies[i] });
+      if (seriesGroups[i]) mixedEntries.push({ kind: 'series', series: seriesGroups[i] });
+    }
     shelves.push({
-      id: 'shows',
-      title: 'TV Shows',
-      kind: 'series',
-      series: seriesGroups,
+      id: 'library',
+      title: 'Movies & Series',
+      kind: 'mixed',
+      entries: mixedEntries.slice(0, 18),
     });
   }
-
-  const movies = cleanVideos.filter((v) => !inferSeriesName(v) && v.media_type !== 'series');
-  pushVideoShelf('movies', 'Movies', movies.slice(0, 14));
 
   const instantReady = cleanVideos.filter((v) => v.status === 'LOCAL_READY' || v.status === 'READY');
   pushVideoShelf('instant', 'Ready Instant Play', instantReady.slice(0, 12));
