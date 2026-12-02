@@ -3,6 +3,8 @@
  * Zero native/RN imports so it runs in both React Native WebView and Node unit tests.
  */
 
+import type { SniffedMediaItem } from '../types';
+
 export const MOBILE_CHROME_UA =
   'Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
 
@@ -149,6 +151,8 @@ export const AD_URL_PATTERNS: RegExp[] = [
 
 const VIDEO_EXT_RE = /\.(?:mp4|m3u8|mpd|webm|mkv|mov)(?:[?#]|$)/i;
 const CHUNK_IGNORE_RE = /(?:^|\/)(?:seg[_-]?\d+|chunk[_-]?\d+|frag[_-]?\d+)[^/]*\.(?:m4s|ts)(?:[?#]|$)/i;
+const NOISE_MEDIA_RE =
+  /(?:^|[/._-])(?:preview|thumb|thumbnails?|storyboard|mediabook|teaser|hover|preroll|midroll|bumper|subtitles?|caption|audio[_-]?only)(?:$|[/._?-])|\.(?:vtt|bif|srt)(?:[?#]|$)/i;
 
 function extractHostname(rawUrl: string): string {
   try {
@@ -206,10 +210,195 @@ export function isBlockedRequest(url: string, currentPageHost?: string): boolean
   return false;
 }
 
+export function isNoiseMediaUrl(url: string): boolean {
+  const raw = String(url || '').trim();
+  if (!raw) return true;
+  if (CHUNK_IGNORE_RE.test(raw)) return true;
+  return NOISE_MEDIA_RE.test(raw);
+}
+
+function qualityLabelForHeight(height: number): string {
+  if (height >= 2160) return '4K';
+  if (height >= 1440) return '1440p';
+  if (height >= 1080) return '1080p';
+  if (height >= 720) return '720p';
+  if (height >= 480) return '480p';
+  if (height >= 360) return '360p';
+  if (height >= 240) return '240p';
+  return height > 0 ? `${height}p` : '';
+}
+
+export function parseQualityFromUrl(url: string): {
+  height: number;
+  qualityLabel: string;
+  bitrateKbps?: number;
+  isMaster: boolean;
+} {
+  const raw = String(url || '');
+  let height = 0;
+  let qualityLabel = '';
+
+  const dimMatch = raw.match(/(?:^|[^0-9])(\d{3,4})x(\d{3,4})(?:[^0-9]|$)/i);
+  if (dimMatch) {
+    const h = Number(dimMatch[2]);
+    if (h >= 240 && h <= 4320) {
+      height = h;
+      qualityLabel = qualityLabelForHeight(h);
+    }
+  }
+
+  if (!height) {
+    const tagMatch = raw.match(/(?:^|[^a-zA-Z0-9])(4k|2160p|1440p|1080p|720p|480p|360p|240p)(?:[^a-zA-Z0-9]|$)/i);
+    if (tagMatch) {
+      const tok = tagMatch[1].toLowerCase();
+      height = tok === '4k' ? 2160 : parseInt(tok, 10) || 0;
+      qualityLabel = qualityLabelForHeight(height);
+    }
+  }
+
+  let bitrateKbps: number | undefined;
+  const brMatch = raw.match(/(?:^|[^a-zA-Z0-9])(\d{3,5})[kK](?:[^a-zA-Z0-9]|$)/);
+  if (brMatch) {
+    const k = Number(brMatch[1]);
+    if (k >= 100 && k <= 80000) bitrateKbps = k;
+  }
+
+  const isMaster =
+    height === 0 && /\.m3u8(?:[?#]|$)/i.test(raw) && /(?:^|\/)(?:master|playlist|index)[^/?#]*\.m3u8/i.test(raw);
+
+  return { height, qualityLabel, bitrateKbps, isMaster };
+}
+
+export interface HlsVariantEntry {
+  url: string;
+  height: number;
+  qualityLabel: string;
+  bitrateKbps?: number;
+}
+
+export function parseHlsMasterVariants(m3u8Text: string, masterUrl: string): HlsVariantEntry[] {
+  if (!m3u8Text || m3u8Text.indexOf('#EXT-X-STREAM-INF') === -1) return [];
+  const lines = m3u8Text.replace(/\r+/g, '').split('\n');
+  const out: HlsVariantEntry[] = [];
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim();
+    if (!line.startsWith('#EXT-X-STREAM-INF:')) continue;
+
+    let uriLine = '';
+    for (let j = i + 1; j < lines.length; j++) {
+      const cand = lines[j].trim();
+      if (!cand) continue;
+      if (cand.startsWith('#')) {
+        if (cand.startsWith('#EXT-X-STREAM-INF:')) break;
+        continue;
+      }
+      uriLine = cand;
+      break;
+    }
+    if (!uriLine) continue;
+
+    let absUrl = uriLine;
+    try {
+      absUrl = new URL(uriLine, masterUrl).href;
+    } catch {
+      continue;
+    }
+    if (!/^https?:/i.test(absUrl) || isNoiseMediaUrl(absUrl)) continue;
+
+    let height = 0;
+    const resMatch = line.match(/RESOLUTION=\s*\d+\s*x\s*(\d+)/i);
+    if (resMatch) height = Number(resMatch[1]) || 0;
+    if (!height) height = parseQualityFromUrl(absUrl).height;
+
+    let bitrateKbps: number | undefined;
+    const bwMatch = line.match(/BANDWIDTH=\s*(\d+)/i);
+    if (bwMatch) bitrateKbps = Math.round(Number(bwMatch[1]) / 1000) || undefined;
+
+    out.push({
+      url: absUrl,
+      height,
+      qualityLabel: height > 0 ? qualityLabelForHeight(height) : 'Auto',
+      bitrateKbps,
+    });
+  }
+  return out;
+}
+
+function cleanPathKey(rawUrl: string): string {
+  try {
+    const u = new URL(rawUrl);
+    return `${u.hostname}${u.pathname}`;
+  } catch {
+    return rawUrl.split('?')[0];
+  }
+}
+
+export function rankAndDedupeSniffedMedia(items: SniffedMediaItem[]): SniffedMediaItem[] {
+  const filtered = (items || []).filter((it) => {
+    if (!it || !it.url || isNoiseMediaUrl(it.url)) return false;
+    if (it.sizeBytes && it.sizeBytes > 0 && it.sizeBytes < 200_000) return false;
+    return true;
+  });
+
+  const enriched: SniffedMediaItem[] = filtered.map((it) => {
+    const parsed = parseQualityFromUrl(it.url);
+    const height = it.height || parsed.height || 0;
+    const qualityLabel = it.qualityLabel || parsed.qualityLabel || (height > 0 ? qualityLabelForHeight(height) : undefined);
+    const bitrateKbps = it.bitrateKbps || parsed.bitrateKbps;
+    const isMaster = typeof it.isMaster === 'boolean' ? it.isMaster : parsed.isMaster;
+    return {
+      ...it,
+      height,
+      qualityLabel,
+      bitrateKbps,
+      isMaster,
+    };
+  });
+
+  const hasConcreteQuality = enriched.some((it) => (it.height || 0) > 0);
+  const withoutRedundantMaster = hasConcreteQuality
+    ? enriched.filter((it) => !(it.isMaster && !(it.height || 0)))
+    : enriched;
+
+  const bestByKey = new Map<string, SniffedMediaItem>();
+  for (const item of withoutRedundantMaster) {
+    const fmtGroup = item.kind === 'mp4' || item.kind === 'video' ? 'mp4' : 'hls';
+    const resKey = (item.height || 0) > 0 ? String(item.height) : cleanPathKey(item.url);
+    const key = `${fmtGroup}:${resKey}`;
+    const existing = bestByKey.get(key);
+    if (!existing) {
+      bestByKey.set(key, item);
+      continue;
+    }
+    const curScore = (item.sizeBytes || 0) * 10 + (item.bitrateKbps || 0);
+    const prevScore = (existing.sizeBytes || 0) * 10 + (existing.bitrateKbps || 0);
+    if (curScore > prevScore || (curScore === prevScore && (item.detectedAt || 0) > (existing.detectedAt || 0))) {
+      bestByKey.set(key, item);
+    }
+  }
+
+  const sorted = Array.from(bestByKey.values()).sort((a, b) => {
+    const hDiff = (b.height || 0) - (a.height || 0);
+    if (hDiff !== 0) return hDiff;
+    const fmtRank = (k: SniffedMediaItem['kind']) => (k === 'mp4' || k === 'video' ? 2 : 1);
+    const fDiff = fmtRank(b.kind) - fmtRank(a.kind);
+    if (fDiff !== 0) return fDiff;
+    const brDiff = (b.bitrateKbps || 0) - (a.bitrateKbps || 0);
+    if (brDiff !== 0) return brDiff;
+    return (b.sizeBytes || 0) - (a.sizeBytes || 0);
+  });
+
+  return sorted.map((it, idx) => ({
+    ...it,
+    isRecommended: idx === 0,
+  }));
+}
+
 export function classifySniffedMediaKind(url: string): 'mp4' | 'hls' | 'dash' | 'video' | null {
   const raw = String(url || '').trim();
   if (!raw.startsWith('http://') && !raw.startsWith('https://')) return null;
-  if (CHUNK_IGNORE_RE.test(raw)) return null;
+  if (isNoiseMediaUrl(raw)) return null;
   if (/\.m3u8(?:[?#]|$)/i.test(raw)) return 'hls';
   if (/\.mpd(?:[?#]|$)/i.test(raw)) return 'dash';
   if (/\.(?:mp4|m4v|webm|mkv|mov)(?:[?#]|$)/i.test(raw)) return 'mp4';
@@ -258,21 +447,113 @@ export function buildAdblockAndSnifferScript(adblockEnabled: boolean): string {
     return false;
   }
 
+  function isNoiseUrl(abs) {
+    if (!abs) return true;
+    if (/(?:^|\\/)(?:seg|chunk|frag)[_-]?\\d+[^/]*\\.(?:m4s|ts)(?:[?#]|$)/i.test(abs)) return true;
+    if (/(?:^|[\\/_.-])(?:preview|thumb|thumbnails?|storyboard|mediabook|teaser|hover|preroll|midroll|bumper|subtitles?|caption|audio[_-]?only)(?:$|[\\/_.?-])|\\.(?:vtt|bif|srt)(?:[?#]|$)/i.test(abs)) return true;
+    return false;
+  }
+
+  function labelForHeight(h) {
+    if (h >= 2160) return '4K';
+    if (h >= 1440) return '1440p';
+    if (h >= 1080) return '1080p';
+    if (h >= 720) return '720p';
+    if (h >= 480) return '480p';
+    if (h >= 360) return '360p';
+    if (h >= 240) return '240p';
+    return h > 0 ? (h + 'p') : '';
+  }
+
+  function parseMetaFromUrl(abs) {
+    var height = 0;
+    var qualityLabel = '';
+    var dm = abs.match(/(?:^|[^0-9])(\\d{3,4})x(\\d{3,4})(?:[^0-9]|$)/i);
+    if (dm) {
+      var dh = Number(dm[2]);
+      if (dh >= 240 && dh <= 4320) { height = dh; qualityLabel = labelForHeight(dh); }
+    }
+    if (!height) {
+      var tm = abs.match(/(?:^|[^a-zA-Z0-9])(4k|2160p|1440p|1080p|720p|480p|360p|240p)(?:[^a-zA-Z0-9]|$)/i);
+      if (tm) {
+        var tok = tm[1].toLowerCase();
+        height = tok === '4k' ? 2160 : (parseInt(tok, 10) || 0);
+        qualityLabel = labelForHeight(height);
+      }
+    }
+    var bitrateKbps;
+    var bm = abs.match(/(?:^|[^a-zA-Z0-9])(\\d{3,5})[kK](?:[^a-zA-Z0-9]|$)/);
+    if (bm) {
+      var kb = Number(bm[1]);
+      if (kb >= 100 && kb <= 80000) bitrateKbps = kb;
+    }
+    var isMaster = height === 0 && /\\.m3u8(?:[?#]|$)/i.test(abs) && /(?:^|\\/)(?:master|playlist|index)[^/?#]*\\.m3u8/i.test(abs);
+    return { height: height, qualityLabel: qualityLabel, bitrateKbps: bitrateKbps, isMaster: isMaster };
+  }
+
+  function emitMedia(abs, kind, extra) {
+    if (!abs || !/^https?:/i.test(abs) || isAdUrl(abs) || isNoiseUrl(abs)) return;
+    if (seenMedia.has(abs)) return;
+    seenMedia.add(abs);
+    var m = parseMetaFromUrl(abs);
+    var h = (extra && extra.height) || m.height || 0;
+    var ql = (extra && extra.qualityLabel) || m.qualityLabel || (h > 0 ? labelForHeight(h) : '');
+    var br = (extra && extra.bitrateKbps) || m.bitrateKbps;
+    var im = (extra && typeof extra.isMaster === 'boolean') ? extra.isMaster : m.isMaster;
+    post({
+      type: 'MEDIA_FOUND',
+      url: abs,
+      kind: kind,
+      title: document.title || 'Web Video',
+      pageUrl: location.href,
+      height: h || undefined,
+      qualityLabel: ql || undefined,
+      bitrateKbps: br || undefined,
+      sizeBytes: extra && extra.sizeBytes ? extra.sizeBytes : undefined,
+      isMaster: im
+    });
+  }
+
+  function parseM3u8Variants(txt, baseUrl) {
+    if (!txt || txt.indexOf('#EXT-X-STREAM-INF') === -1) return;
+    var lines = txt.replace(/\\r+/g, '').split('\\n');
+    for (var i = 0; i < lines.length; i++) {
+      var line = lines[i].trim();
+      if (line.indexOf('#EXT-X-STREAM-INF:') !== 0) continue;
+      var uriLine = '';
+      for (var j = i + 1; j < lines.length; j++) {
+        var cand = lines[j].trim();
+        if (!cand) continue;
+        if (cand.charAt(0) === '#') {
+          if (cand.indexOf('#EXT-X-STREAM-INF:') === 0) break;
+          continue;
+        }
+        uriLine = cand;
+        break;
+      }
+      if (!uriLine) continue;
+      try {
+        var abs = new URL(uriLine, baseUrl).href;
+        var rm = line.match(/RESOLUTION=\\s*\\d+\\s*x\\s*(\\d+)/i);
+        var vh = rm ? (Number(rm[1]) || 0) : 0;
+        var bwm = line.match(/BANDWIDTH=\\s*(\\d+)/i);
+        var vbr = bwm ? Math.round(Number(bwm[1]) / 1000) : undefined;
+        emitMedia(abs, 'hls', { height: vh, qualityLabel: vh > 0 ? labelForHeight(vh) : undefined, bitrateKbps: vbr, isMaster: false });
+      } catch (e) {}
+    }
+  }
+
   function sniffUrl(u) {
     if (!u || typeof u !== 'string') return;
     try {
       var abs = new URL(u, location.href).href;
       if (!/^https?:/i.test(abs)) return;
-      if (isAdUrl(abs)) return;
-      if (/(?:^|\\/)(?:seg|chunk|frag)[_-]?\\d+[^/]*\\.(?:m4s|ts)(?:[?#]|$)/i.test(abs)) return;
+      if (isAdUrl(abs) || isNoiseUrl(abs)) return;
       var kind = null;
       if (/\\.m3u8(?:[?#]|$)/i.test(abs)) kind = 'hls';
       else if (/\\.mpd(?:[?#]|$)/i.test(abs)) kind = 'dash';
       else if (/\\.(?:mp4|m4v|webm|mkv|mov)(?:[?#]|$)/i.test(abs)) kind = 'mp4';
-      if (kind && !seenMedia.has(abs)) {
-        seenMedia.add(abs);
-        post({ type: 'MEDIA_FOUND', url: abs, kind: kind, title: document.title || 'Web Video', pageUrl: location.href });
-      }
+      if (kind) emitMedia(abs, kind);
     } catch (e) {}
   }
 
@@ -321,12 +602,18 @@ export function buildAdblockAndSnifferScript(adblockEnabled: boolean): string {
       return origFetch.apply(this, arguments).then(function(resp) {
         try {
           var ct = (resp.headers && resp.headers.get && resp.headers.get('content-type')) || '';
+          var clRaw = (resp.headers && resp.headers.get && resp.headers.get('content-length')) || '';
+          var clNum = Number(clRaw) || 0;
+          var rUrl = resp.url || '';
+          if (/\\.m3u8(?:[?#]|$)|mpegurl/i.test(rUrl + ' ' + ct) && resp.clone) {
+            resp.clone().text().then(function(txt) {
+              parseM3u8Variants(txt, rUrl || u);
+            }).catch(function() {});
+          }
           if (/^(video\\/|application\\/vnd\\.apple\\.mpegurl|application\\/x-mpegurl|application\\/dash\\+xml)/i.test(ct)) {
-            if (!seenMedia.has(resp.url) && /^https?:/i.test(resp.url)) {
-              seenMedia.add(resp.url);
-              var k = ct.indexOf('mpegurl') !== -1 ? 'hls' : ct.indexOf('dash') !== -1 ? 'dash' : 'video';
-              post({ type: 'MEDIA_FOUND', url: resp.url, kind: k, title: document.title || 'Web Stream', pageUrl: location.href });
-            }
+            if (clNum > 0 && clNum < 200000 && ct.indexOf('video/') === 0) return resp;
+            var k = ct.indexOf('mpegurl') !== -1 ? 'hls' : ct.indexOf('dash') !== -1 ? 'dash' : 'video';
+            emitMedia(rUrl, k, { sizeBytes: clNum > 0 ? clNum : undefined });
           }
         } catch (e) {}
         return resp;
@@ -351,6 +638,18 @@ export function buildAdblockAndSnifferScript(adblockEnabled: boolean): string {
     if (this.__ccBlocked) {
       return;
     }
+    try {
+      this.addEventListener('load', function() {
+        try {
+          var ct = (this.getResponseHeader && this.getResponseHeader('content-type')) || '';
+          var rUrl = this.responseURL || this.__ccUrl || '';
+          if (/\\.m3u8(?:[?#]|$)|mpegurl/i.test(rUrl + ' ' + ct) && typeof this.responseText === 'string') {
+            var absBase = new URL(String(rUrl), location.href).href;
+            parseM3u8Variants(this.responseText, absBase);
+          }
+        } catch (e) {}
+      });
+    } catch (e) {}
     return origXhrSend.apply(this, arguments);
   };
 
@@ -361,10 +660,9 @@ export function buildAdblockAndSnifferScript(adblockEnabled: boolean): string {
       var el = nodes[i];
       var src = el.currentSrc || el.src || el.getAttribute('src') || '';
       if (!src || src.indexOf('blob:') === 0) continue;
-      if (/^https?:/i.test(src) && !isAdUrl(src) && !seenMedia.has(src)) {
-        seenMedia.add(src);
+      if (/^https?:/i.test(src) && !isAdUrl(src) && !isNoiseUrl(src)) {
         var kind = /\\.m3u8/i.test(src) ? 'hls' : /\\.mpd/i.test(src) ? 'dash' : 'video';
-        post({ type: 'MEDIA_FOUND', url: src, kind: kind, title: document.title || 'Video', pageUrl: location.href });
+        emitMedia(src, kind);
       }
     }
   }

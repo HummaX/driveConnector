@@ -9,9 +9,10 @@ from datetime import datetime
 import logging
 import os
 from pathlib import Path
+import shutil
 import time
-from typing import Any, Dict, Optional
-from urllib.parse import urljoin
+from typing import Any, Dict, List, Optional
+from urllib.parse import urljoin, urlparse
 import uuid
 
 import httpx
@@ -337,6 +338,104 @@ async def run_upload_drive_job(
 
 
 # ---------------------------------------------------------------------- URL download
+_ALLOWED_INGEST_HEADERS = {
+    "referer": "Referer",
+    "user-agent": "User-Agent",
+    "origin": "Origin",
+}
+
+
+def _sanitize_http_headers(raw: Optional[Dict[str, Any]]) -> Dict[str, str]:
+    """Allow only safe HTTP header names and strip CRLF control characters."""
+    if not isinstance(raw, dict):
+        return {}
+    clean: Dict[str, str] = {}
+    for k, v in raw.items():
+        if not isinstance(k, str) or not isinstance(v, str):
+            continue
+        canon = _ALLOWED_INGEST_HEADERS.get(k.strip().lower())
+        if not canon:
+            continue
+        val = v.replace("\r", "").replace("\n", "").strip()[:512]
+        if val:
+            clean[canon] = val
+    return clean
+
+
+def _build_hls_ingest_ffmpeg_command(
+    url: str,
+    output_mp4: Path,
+    headers: Optional[Dict[str, str]] = None,
+    ffmpeg_bin: Optional[str] = None,
+) -> List[str]:
+    """Build lossless FFmpeg remux command saving an HLS playlist directly as faststart MP4."""
+    bin_path = ffmpeg_bin or shutil.which("ffmpeg") or "ffmpeg"
+    clean_hdrs = _sanitize_http_headers(headers)
+    cmd: List[str] = [bin_path, "-y", "-loglevel", "warning"]
+    if clean_hdrs:
+        header_blob = "".join(f"{k}: {v}\r\n" for k, v in clean_hdrs.items())
+        cmd.extend(["-headers", header_blob])
+    cmd.extend(
+        [
+            "-i",
+            str(url),
+            "-c",
+            "copy",
+            "-bsf:a",
+            "aac_adtstoasc",
+            "-movflags",
+            "+faststart",
+            str(output_mp4),
+        ]
+    )
+    return cmd
+
+
+async def _remux_hls_to_mp4(url: str, output_mp4: Path, headers: Dict[str, str]) -> None:
+    """Remux a remote HLS playlist into a playable local MP4 using FFmpeg stream copy."""
+    cmd = _build_hls_ingest_ffmpeg_command(url, output_mp4, headers=headers)
+    log_path = output_mp4.with_suffix(".ffmpeg.log")
+    output_mp4.parent.mkdir(parents=True, exist_ok=True)
+    log_fp = None
+    try:
+        log_fp = open(log_path, "wb")
+        proc = await asyncio.create_subprocess_exec(
+            *cmd,
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=log_fp,
+        )
+    finally:
+        if log_fp is not None:
+            try:
+                log_fp.close()
+            except OSError:
+                pass
+
+    try:
+        await asyncio.wait_for(proc.wait(), timeout=1800.0)
+    except asyncio.TimeoutError:
+        try:
+            proc.kill()
+            await proc.communicate()
+        except Exception:
+            pass
+        log_path.unlink(missing_ok=True)
+        raise RuntimeError("Timed out converting HLS stream to MP4.")
+
+    tail = ""
+    if log_path.is_file():
+        try:
+            lines = [ln.strip() for ln in log_path.read_text(encoding="utf-8", errors="ignore").splitlines() if ln.strip()]
+            if lines:
+                tail = lines[-1]
+        except OSError:
+            tail = ""
+        log_path.unlink(missing_ok=True)
+
+    if proc.returncode != 0 or not output_mp4.is_file() or output_mp4.stat().st_size <= 0:
+        raise RuntimeError(f"HLS-to-MP4 conversion failed{f': {tail[:160]}' if tail else '.'}")
+
+
 async def run_download_url_job(
     repo: Any,
     app_settings: Any,
@@ -346,6 +445,7 @@ async def run_download_url_job(
     video_id = payload["video_id"]
     url = payload["url"]
     dest_path = Path(payload["dest_path"])
+    clean_headers = _sanitize_http_headers(payload.get("headers"))
     entry = await _live_entry(
         broker,
         video_id,
@@ -359,24 +459,31 @@ async def run_download_url_job(
         },
     )
     part_path = dest_path.parent / f"{video_id}.{uuid.uuid4().hex}.part"
+    part_mp4 = dest_path.parent / f"{video_id}.{uuid.uuid4().hex}.part.mp4"
     entry.update({"status": "DOWNLOADING", "error": None})
     try:
         current_url = url
+        resolved_is_hls = urlparse(current_url).path.lower().endswith(".m3u8")
         async with httpx.AsyncClient(
             timeout=httpx.Timeout(30.0, read=120.0), follow_redirects=False
         ) as client:
             for _hop in range(5):
                 await asyncio.to_thread(validate_external_url, current_url)
-                req = client.build_request("GET", current_url)
+                req = client.build_request("GET", current_url, headers=clean_headers or None)
                 resp = await client.send(req, stream=True)
                 if resp.status_code in (301, 302, 303, 307, 308) and resp.headers.get("location"):
                     next_url = urljoin(current_url, resp.headers["location"])
                     await resp.aclose()
                     current_url = next_url
+                    resolved_is_hls = resolved_is_hls or urlparse(current_url).path.lower().endswith(".m3u8")
                     continue
                 try:
                     if resp.status_code not in (200, 206):
                         raise RuntimeError(f"Upstream returned HTTP {resp.status_code}")
+                    ct = (resp.headers.get("content-type") or "").lower()
+                    if "mpegurl" in ct or urlparse(current_url).path.lower().endswith(".m3u8"):
+                        resolved_is_hls = True
+                        break
                     total_bytes = int(resp.headers.get("content-length") or 0)
                     downloaded = 0
                     tracker = _ProgressTracker()
@@ -402,7 +509,24 @@ async def run_download_url_job(
             else:
                 raise RuntimeError("Too many redirects while fetching external URL.")
 
-        await asyncio.to_thread(os.replace, str(part_path), str(dest_path))
+        if not resolved_is_hls and part_path.is_file() and part_path.stat().st_size > 0:
+            def _looks_like_m3u8() -> bool:
+                with open(part_path, "rb") as chk:
+                    return chk.read(32).lstrip().startswith(b"#EXTM3U")
+
+            if await asyncio.to_thread(_looks_like_m3u8):
+                resolved_is_hls = True
+
+        if resolved_is_hls:
+            part_path.unlink(missing_ok=True)
+            final_dest = dest_path if dest_path.suffix.lower() == ".mp4" else dest_path.with_suffix(".mp4")
+            entry.update(_idle_progress(status="DOWNLOADING", stage="Converting HLS stream to MP4..."))
+            await _remux_hls_to_mp4(current_url, part_mp4, clean_headers)
+            await asyncio.to_thread(os.replace, str(part_mp4), str(final_dest))
+            dest_path = final_dest
+        else:
+            await asyncio.to_thread(os.replace, str(part_path), str(dest_path))
+
         final_size = dest_path.stat().st_size
         await repo.update_video(
             video_id,
@@ -427,11 +551,12 @@ async def run_download_url_job(
         entry.update({"status": "LOCAL_READY", "stage": "Ready to stream", "percentage": 100.0})
     except Exception as exc:  # noqa: BLE001
         logger.error("External URL download failed for %s: %s", video_id, exc)
-        try:
-            if part_path.exists():
-                part_path.unlink()
-        except OSError:
-            pass
+        for leftover in (part_path, part_mp4):
+            try:
+                if leftover.exists():
+                    leftover.unlink()
+            except OSError:
+                pass
         await repo.update_video(video_id, {"status": "FAILED"})
         entry.update(_idle_progress(status="FAILED", stage="Download failed", error=str(exc)))
         raise

@@ -167,6 +167,12 @@ export interface SniffedMediaItem {
   pageUrl: string;
   detectedAt: number;
   headers?: Record<string, string>;
+  qualityLabel?: string;
+  height?: number;
+  bitrateKbps?: number;
+  sizeBytes?: number;
+  isMaster?: boolean;
+  isRecommended?: boolean;
 }
 
 export interface BrowserTab {

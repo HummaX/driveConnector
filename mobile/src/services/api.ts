@@ -163,10 +163,18 @@ export const api = {
     });
   },
 
-  async ingestUrl(url: string, title?: string): Promise<{ status: string; video?: VideoItem }> {
+  async ingestUrl(
+    url: string,
+    title?: string,
+    headers?: Record<string, string>
+  ): Promise<{ status: string; video?: VideoItem }> {
     return request('/api/media/ingest-url', {
       method: 'POST',
-      body: JSON.stringify({ url, title: title || undefined }),
+      body: JSON.stringify({
+        url,
+        title: title || undefined,
+        headers: headers && Object.keys(headers).length > 0 ? headers : undefined,
+      }),
     });
   },
 

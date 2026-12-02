@@ -58,6 +58,7 @@ try:
     from backend.providers.gdrive import GoogleDriveProvider
     from backend.providers.local import LocalFileSystemProvider
     from backend.transfer_jobs import (
+        _sanitize_http_headers,
         run_download_drive_job,
         run_download_url_job,
         run_extract_metadata_job,
@@ -108,6 +109,7 @@ except ImportError:
     from providers.gdrive import GoogleDriveProvider
     from providers.local import LocalFileSystemProvider
     from transfer_jobs import (  # type: ignore
+        _sanitize_http_headers,
         run_download_drive_job,
         run_download_url_job,
         run_extract_metadata_job,
@@ -132,6 +134,7 @@ MEDIA_EXTENSIONS = {".mp4", ".mkv", ".webm", ".mov", ".avi", ".m4v", ".ts"}
 class IngestUrlRequest(BaseModel):
     url: str
     title: Optional[str] = None
+    headers: Optional[Dict[str, str]] = None
 
 
 class WatchProgressRequest(BaseModel):
@@ -711,7 +714,8 @@ async def ingest_external_url(
     parsed_path = urlparse(url).path
     raw_name = unquote(parsed_path.split("/")[-1]) if parsed_path else ""
     title = (payload.title or (Path(raw_name).stem if raw_name else "") or "External Video").strip()
-    ext = get_media_extension(url)
+    ext = ".mp4" if parsed_path.lower().endswith(".m3u8") else get_media_extension(url)
+    clean_headers = _sanitize_http_headers(payload.headers)
     video_id = str(uuid.uuid4())
 
     doc = VideoModel(
@@ -750,6 +754,7 @@ async def ingest_external_url(
         "dest_path": str(app_settings.videos_dir / f"{video_id}{ext}"),
         "title": title,
         "owner_username": current_user["username"],
+        "headers": clean_headers,
     }
     await broker.enqueue_job(
         "download_url",

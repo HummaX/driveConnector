@@ -380,3 +380,60 @@ class RoadmapFeaturesTests(unittest.TestCase):
             body = res.json()
             self.assertIs(body["direct_play_compatible"], True)
             self.assertEqual(body["recommended_hls_quality"], "source")
+
+    def test_ingest_url_hls_remux_command_and_header_sanitization(self):
+        from backend.transfer_jobs import _build_hls_ingest_ffmpeg_command, _sanitize_http_headers
+
+        clean_hdrs = _sanitize_http_headers(
+            {
+                "Referer": "https://example.com/watch\r\nX-Injected: bad",
+                "User-Agent": "Mozilla/5.0",
+                "Cookie": "secret=1",
+                "X-Evil": "drop-me",
+            }
+        )
+        self.assertEqual(
+            clean_hdrs,
+            {"Referer": "https://example.com/watchX-Injected: bad", "User-Agent": "Mozilla/5.0"},
+        )
+        cmd = _build_hls_ingest_ffmpeg_command(
+            "https://cdn.example.com/hls/index-1080p.m3u8?tok=1",
+            Path("/tmp/out.mp4"),
+            headers=clean_hdrs,
+            ffmpeg_bin="ffmpeg",
+        )
+        for token in ("-headers", "-c", "copy", "-bsf:a", "aac_adtstoasc", "-movflags", "+faststart"):
+            self.assertIn(token, cmd)
+
+        cfg = Settings(
+            STORAGE_DIR=self.tmp.name,
+            DISABLE_AUTH=True,
+            RESERVED_DISK_RATIO=0.0,
+        )
+        app = create_app(settings=cfg, db=self.repo, testing=True)
+        captured_payloads = []
+
+        class _MockBroker:
+            async def set_transfer(self, *_a, **_k):
+                return None
+
+            async def enqueue_job(self, job_type, payload, **_k):
+                captured_payloads.append((job_type, payload))
+
+        with patch("backend.routes.media.validate_external_url", return_value=None):
+            with TestClient(app) as client:
+                app.state.transfer_broker = _MockBroker()
+                res = client.post(
+                    "/api/media/ingest-url",
+                    json={
+                        "url": "https://cdn.example.com/hls/index-1080p.m3u8?tok=1",
+                        "title": "Sample Clip",
+                        "headers": {"Referer": "https://example.com/view"},
+                    },
+                )
+                self.assertEqual(res.status_code, 200)
+                self.assertEqual(len(captured_payloads), 1)
+                job_type, payload = captured_payloads[0]
+                self.assertEqual(job_type, "download_url")
+                self.assertTrue(payload["dest_path"].endswith(".mp4"))
+                self.assertEqual(payload["headers"], {"Referer": "https://example.com/view"})

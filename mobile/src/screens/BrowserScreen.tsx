@@ -26,8 +26,14 @@ import {
   X,
 } from 'lucide-react-native';
 import { BrowserTab, PlayerLaunchRequest, SniffedMediaItem } from '../types';
-import { buildAdblockAndSnifferScript, isBlockedRequest, MOBILE_CHROME_UA } from '../services/adblock';
+import {
+  buildAdblockAndSnifferScript,
+  isBlockedRequest,
+  MOBILE_CHROME_UA,
+  rankAndDedupeSniffedMedia,
+} from '../services/adblock';
 import { api } from '../services/api';
+import { formatBytes } from '../utils/format';
 
 interface BrowserScreenProps {
   isActive?: boolean;
@@ -50,6 +56,17 @@ function pageIdentity(rawUrl: string): string {
   const m = String(rawUrl || '').match(/^https?:\/\/([^/?#]+)(\/[^?#]*)?/i);
   if (!m) return rawUrl;
   return `${m[1].toLowerCase()}${m[2] || '/'}`;
+}
+
+function summarizeMediaSource(rawUrl: string): string {
+  try {
+    const u = new URL(rawUrl);
+    const host = u.hostname.replace(/^www\./, '');
+    const file = u.pathname.split('/').filter(Boolean).pop() || '';
+    return file ? `${host} · ${file}` : host;
+  } catch {
+    return rawUrl.split('?')[0].slice(0, 64);
+  }
 }
 
 export const BrowserScreen: React.FC<BrowserScreenProps> = ({
@@ -113,6 +130,7 @@ export const BrowserScreen: React.FC<BrowserScreenProps> = ({
   }, [isActive, activeTab.id, activeTab.canGoBack, snifferModalOpen, tabsModalOpen]);
 
   const currentSniffed = sniffedByTab[activeTab.id] || [];
+  const rankedSniffed = useMemo(() => rankAndDedupeSniffedMedia(currentSniffed), [currentSniffed]);
 
   const updateTab = useCallback((id: string, patch: Partial<BrowserTab>) => {
     setTabs((prev) => prev.map((t) => (t.id === id ? { ...t, ...patch } : t)));
@@ -260,6 +278,11 @@ export const BrowserScreen: React.FC<BrowserScreenProps> = ({
           title: String(msg.title || tab.title || 'Video'),
           pageUrl: pageRef,
           detectedAt: Date.now(),
+          qualityLabel: typeof msg.qualityLabel === 'string' && msg.qualityLabel ? msg.qualityLabel : undefined,
+          height: typeof msg.height === 'number' && msg.height > 0 ? msg.height : undefined,
+          bitrateKbps: typeof msg.bitrateKbps === 'number' && msg.bitrateKbps > 0 ? msg.bitrateKbps : undefined,
+          sizeBytes: typeof msg.sizeBytes === 'number' && msg.sizeBytes > 0 ? msg.sizeBytes : undefined,
+          isMaster: typeof msg.isMaster === 'boolean' ? msg.isMaster : undefined,
           headers: {
             Referer: pageRef,
             'User-Agent': MOBILE_CHROME_UA,
@@ -430,11 +453,12 @@ export const BrowserScreen: React.FC<BrowserScreenProps> = ({
       </View>
 
       {/* Floating Detected Video Pill */}
-      {currentSniffed.length > 0 && (
+      {rankedSniffed.length > 0 && (
         <TouchableOpacity onPress={() => setSnifferModalOpen(true)} style={styles.snifferFab}>
           <Film size={16} color="#09090b" />
           <Text style={styles.snifferFabText}>
-            {currentSniffed.length} {currentSniffed.length === 1 ? 'Video Ready' : 'Videos Ready'} · Play / Save
+            {rankedSniffed[0].qualityLabel ? `${rankedSniffed[0].qualityLabel} Ready` : 'Video Ready'} ·{' '}
+            {rankedSniffed.length} {rankedSniffed.length === 1 ? 'Option' : 'Options'}
           </Text>
         </TouchableOpacity>
       )}
@@ -444,67 +468,112 @@ export const BrowserScreen: React.FC<BrowserScreenProps> = ({
         <View style={styles.sheetBackdrop}>
           <View style={styles.sheet}>
             <View style={styles.sheetHeader}>
-              <Text style={styles.sheetTitle}>Detected Media ({currentSniffed.length})</Text>
+              <Text style={styles.sheetTitle}>Detected Media ({rankedSniffed.length})</Text>
               <TouchableOpacity onPress={() => setSnifferModalOpen(false)}>
                 <X size={20} color="#a1a1aa" />
               </TouchableOpacity>
             </View>
+            {rankedSniffed.some((it) => it.kind === 'hls' || it.kind === 'dash') && (
+              <Text style={styles.sheetHint}>
+                MP4 downloads directly to phone · HLS plays live or saves as MP4 in your Library
+              </Text>
+            )}
             <FlatList
-              data={currentSniffed}
+              data={rankedSniffed}
               keyExtractor={(item) => item.url}
               contentContainerStyle={{ gap: 10 }}
-              renderItem={({ item }) => (
-                <View style={styles.mediaCard}>
-                  <Text numberOfLines={1} style={styles.mediaTitle}>
-                    {item.title}
-                  </Text>
-                  <Text numberOfLines={1} style={styles.mediaUrl}>
-                    [{item.kind.toUpperCase()}] {item.url}
-                  </Text>
-                  <View style={styles.mediaActions}>
-                    <TouchableOpacity
-                      onPress={() => {
-                        setSnifferModalOpen(false);
-                        onLaunchPlayer({
-                          uri: item.url,
-                          title: item.title,
-                          downloadUrl: item.url,
-                          headers: item.headers,
-                        });
-                      }}
-                      style={styles.primaryPill}
-                    >
-                      <Play size={13} color="#09090b" />
-                      <Text style={styles.primaryPillText}>Play</Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                      onPress={() => {
-                        setSnifferModalOpen(false);
-                        onStartDownload(item.url, item.title, item.headers);
-                      }}
-                      style={styles.secondaryPill}
-                    >
-                      <Download size={13} color="#fafafa" />
-                      <Text style={styles.secondaryPillText}>Download</Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                      onPress={async () => {
-                        try {
-                          await api.ingestUrl(item.url, item.title);
+              renderItem={({ item }) => {
+                const isDirect = item.kind === 'mp4' || item.kind === 'video';
+                const qText = item.qualityLabel || (isDirect ? 'Original' : 'Auto');
+                const metaParts: string[] = [];
+                if (item.sizeBytes && item.sizeBytes > 0) metaParts.push(formatBytes(item.sizeBytes));
+                else if (item.bitrateKbps && item.bitrateKbps > 0) {
+                  metaParts.push(
+                    item.bitrateKbps >= 1000
+                      ? `~${(item.bitrateKbps / 1000).toFixed(1)} Mbps`
+                      : `~${item.bitrateKbps} kbps`
+                  );
+                }
+                const cleanTitle =
+                  item.qualityLabel && !item.title.includes(item.qualityLabel)
+                    ? `${item.title} (${item.qualityLabel})`
+                    : item.title;
+                return (
+                  <View style={[styles.mediaCard, item.isRecommended && styles.mediaCardRecommended]}>
+                    <View style={styles.badgeRow}>
+                      {item.isRecommended && (
+                        <View style={styles.bestBadge}>
+                          <Text style={styles.bestBadgeText}>★ Best</Text>
+                        </View>
+                      )}
+                      <View style={styles.qualityBadge}>
+                        <Text style={styles.qualityBadgeText}>{qText}</Text>
+                      </View>
+                      <View style={[styles.formatBadge, isDirect ? styles.formatDirect : styles.formatStream]}>
+                        <Text style={[styles.formatBadgeText, isDirect ? styles.formatDirectText : styles.formatStreamText]}>
+                          {isDirect ? 'MP4 · Direct' : item.kind === 'dash' ? 'DASH Stream' : 'HLS Stream'}
+                        </Text>
+                      </View>
+                      {metaParts.length > 0 && (
+                        <Text style={styles.mediaStatText}>{metaParts.join(' · ')}</Text>
+                      )}
+                    </View>
+                    <Text numberOfLines={1} style={styles.mediaTitle}>
+                      {item.title}
+                    </Text>
+                    <Text numberOfLines={1} style={styles.mediaUrl}>
+                      {summarizeMediaSource(item.url)}
+                    </Text>
+                    <View style={styles.mediaActions}>
+                      <TouchableOpacity
+                        onPress={() => {
                           setSnifferModalOpen(false);
-                          onNotify('Saved to your library');
-                        } catch (err: unknown) {
-                          onNotify(err instanceof Error ? err.message : 'Unable to connect');
-                        }
-                      }}
-                      style={styles.secondaryPill}
-                    >
-                      <Cloud size={13} color="#fafafa" />
-                      <Text style={styles.secondaryPillText}>Save to Library</Text>
-                    </TouchableOpacity>
+                          onLaunchPlayer({
+                            uri: item.url,
+                            title: cleanTitle,
+                            subtitle: `${qText} · ${isDirect ? 'Direct MP4' : 'Stream'}`,
+                            downloadUrl: isDirect ? item.url : undefined,
+                            headers: item.headers,
+                          });
+                        }}
+                        style={styles.primaryPill}
+                      >
+                        <Play size={13} color="#09090b" />
+                        <Text style={styles.primaryPillText}>Play</Text>
+                      </TouchableOpacity>
+                      {isDirect && (
+                        <TouchableOpacity
+                          onPress={() => {
+                            setSnifferModalOpen(false);
+                            onStartDownload(item.url, cleanTitle, item.headers);
+                          }}
+                          style={styles.secondaryPill}
+                        >
+                          <Download size={13} color="#fafafa" />
+                          <Text style={styles.secondaryPillText}>Download</Text>
+                        </TouchableOpacity>
+                      )}
+                      <TouchableOpacity
+                        onPress={async () => {
+                          try {
+                            await api.ingestUrl(item.url, cleanTitle, item.headers);
+                            setSnifferModalOpen(false);
+                            onNotify(isDirect ? 'Saved to your library' : 'Converting stream to MP4 in your library');
+                          } catch (err: unknown) {
+                            onNotify(err instanceof Error ? err.message : 'Unable to connect');
+                          }
+                        }}
+                        style={styles.secondaryPill}
+                      >
+                        <Cloud size={13} color="#fafafa" />
+                        <Text style={styles.secondaryPillText}>
+                          {isDirect ? 'Save to Library' : 'Save MP4 to Library'}
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
                   </View>
-                </View>
-              )}
+                );
+              }}
             />
           </View>
         </View>
@@ -677,6 +746,7 @@ const styles = StyleSheet.create({
   },
   sheetHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   sheetTitle: { color: '#fafafa', fontSize: 16, fontWeight: '700' },
+  sheetHint: { color: '#a1a1aa', fontSize: 11, marginTop: -4 },
   mediaCard: {
     padding: 12,
     borderRadius: 14,
@@ -685,9 +755,40 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(255,255,255,0.1)',
     gap: 6,
   },
+  mediaCardRecommended: {
+    borderColor: 'rgba(250,250,250,0.35)',
+    backgroundColor: 'rgba(255,255,255,0.07)',
+  },
+  badgeRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6 },
+  bestBadge: {
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 999,
+    backgroundColor: '#fafafa',
+  },
+  bestBadgeText: { color: '#09090b', fontSize: 10, fontWeight: '800' },
+  qualityBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255,255,255,0.14)',
+  },
+  qualityBadgeText: { color: '#fafafa', fontSize: 10, fontWeight: '700' },
+  formatBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  formatDirect: { backgroundColor: 'rgba(34,197,94,0.14)', borderColor: 'rgba(34,197,94,0.35)' },
+  formatStream: { backgroundColor: 'rgba(56,189,248,0.14)', borderColor: 'rgba(56,189,248,0.35)' },
+  formatBadgeText: { fontSize: 10, fontWeight: '700' },
+  formatDirectText: { color: '#86efac' },
+  formatStreamText: { color: '#7dd3fc' },
+  mediaStatText: { color: '#a1a1aa', fontSize: 10, fontWeight: '600' },
   mediaTitle: { color: '#fafafa', fontSize: 13, fontWeight: '700' },
   mediaUrl: { color: '#a1a1aa', fontSize: 11 },
-  mediaActions: { flexDirection: 'row', gap: 8, marginTop: 4 },
+  mediaActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 4 },
   primaryPill: {
     flexDirection: 'row',
     alignItems: 'center',
