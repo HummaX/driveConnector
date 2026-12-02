@@ -12,6 +12,8 @@ on:
 jobs:
   build-android-apk:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     defaults:
       run:
         working-directory: mobile
@@ -101,3 +103,21 @@ jobs:
           path: mobile/CloudCinema-Android.apk
           if-no-files-found: error
           retention-days: 30
+
+      - name: Publish Android APK to GitHub Releases
+        if: github.ref == 'refs/heads/main'
+        working-directory: mobile
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="android-latest"
+          TITLE="Cloud Cinema Android APK (Latest)"
+          NOTES="Automated Android release build of Cloud Cinema (\`${GITHUB_SHA::7}\`) with UC-style gesture video player, resumable download manager, Brave-style adblock browser + video sniffer, and editable Server URL support."
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" CloudCinema-Android.apk --clobber
+            gh release edit "$TAG" --title "$TITLE" --notes "$NOTES" --latest
+          else
+            gh release create "$TAG" CloudCinema-Android.apk --target main --title "$TITLE" --notes "$NOTES" --latest
+          fi
