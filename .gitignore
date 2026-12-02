@@ -28,3 +28,10 @@ backend/token.json
 backend/service-account*.json
 backend/service_account*.json
 backend/client_secret*.json
+
+# Mobile (Expo / React Native)
+mobile/.expo/
+mobile/android/
+mobile/ios/
+mobile/web-build/
+mobile/node_modules/

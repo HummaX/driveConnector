@@ -1,0 +1,103 @@
+name: Build Cloud Cinema Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - 'mobile/**'
+      - '.github/workflows/build-android-apk.yml'
+
+jobs:
+  build-android-apk:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: mobile
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+          cache-dependency-path: mobile/package-lock.json
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Install mobile dependencies
+        run: npm ci --legacy-peer-deps
+
+      - name: TypeScript typecheck
+        run: npx tsc --noEmit
+
+      - name: Run mobile unit tests
+        run: npm test
+
+      - name: Prebuild native Android project
+        run: npx expo prebuild --platform android --non-interactive --clean
+
+      - name: Build Android Release APK
+        working-directory: mobile/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon
+
+      - name: Align and sign APK
+        working-directory: mobile
+        run: |
+          set -euo pipefail
+          BUILD_TOOLS_DIR=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+          RAW_APK=$(find android/app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          if [ -z "$RAW_APK" ]; then
+            echo "No release APK found"
+            exit 1
+          fi
+
+          if [ -n "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" ]; then
+            echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 -d > release.keystore
+            KS_PASS="${{ secrets.ANDROID_KEYSTORE_PASS }}"
+            KEY_ALIAS="${{ secrets.ANDROID_KEY_ALIAS }}"
+            KEY_PASS="${{ secrets.ANDROID_KEY_PASS }}"
+          else
+            keytool -genkeypair -v \
+              -keystore release.keystore \
+              -alias cloudcinema \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -storepass cloudcinema \
+              -keypass cloudcinema \
+              -dname "CN=CloudCinema, OU=Mobile, O=CloudCinema, L=Cloud, ST=Cloud, C=US"
+            KS_PASS="cloudcinema"
+            KEY_ALIAS="cloudcinema"
+            KEY_PASS="cloudcinema"
+          fi
+
+          "$BUILD_TOOLS_DIR/zipalign" -f -p 4 "$RAW_APK" aligned.apk
+          "$BUILD_TOOLS_DIR/apksigner" sign \
+            --ks release.keystore \
+            --ks-key-alias "$KEY_ALIAS" \
+            --ks-pass "pass:$KS_PASS" \
+            --key-pass "pass:$KEY_PASS" \
+            --out CloudCinema-Android.apk \
+            aligned.apk
+          "$BUILD_TOOLS_DIR/apksigner" verify CloudCinema-Android.apk
+          rm -f release.keystore aligned.apk
+          ls -lh CloudCinema-Android.apk
+
+      - name: Upload CloudCinema-Android.apk
+        uses: actions/upload-artifact@v4
+        with:
+          name: CloudCinema-Android-APK
+          path: mobile/CloudCinema-Android.apk
+          if-no-files-found: error
+          retention-days: 30

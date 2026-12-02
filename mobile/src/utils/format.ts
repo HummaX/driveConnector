@@ -1,0 +1,53 @@
+export function formatBytes(bytes?: number | null): string {
+  const b = Number(bytes || 0);
+  if (!Number.isFinite(b) || b <= 0) return '0 B';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  const i = Math.min(units.length - 1, Math.floor(Math.log(b) / Math.log(1024)));
+  const val = b / Math.pow(1024, i);
+  return `${val >= 100 || i === 0 ? val.toFixed(0) : val.toFixed(1)} ${units[i]}`;
+}
+
+export function formatSpeed(bps?: number | null): string {
+  const v = Number(bps || 0);
+  if (!Number.isFinite(v) || v <= 0) return '';
+  if (v >= 1024 * 1024) return `${(v / (1024 * 1024)).toFixed(1)} MB/s`;
+  if (v >= 1024) return `${(v / 1024).toFixed(0)} KB/s`;
+  return `${Math.round(v)} B/s`;
+}
+
+export function formatDuration(totalSec?: number | null): string {
+  const sec = Math.max(0, Math.floor(Number(totalSec || 0)));
+  if (!sec) return '';
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = sec % 60;
+  if (h > 0) return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  return `${m}:${String(s).padStart(2, '0')}`;
+}
+
+export function formatEta(seconds?: number | null): string {
+  const s = Math.max(0, Math.floor(Number(seconds || 0)));
+  if (!s) return '';
+  if (s < 60) return `${s}s`;
+  if (s < 3600) return `${Math.floor(s / 60)}m ${s % 60}s`;
+  return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
+}
+
+export function formatDisplayTitle(rawTitle?: string | null): string {
+  const clean = String(rawTitle || 'Untitled Video')
+    .replace(/\.(mp4|mkv|webm|mov|avi|m4v|ts)$/i, '')
+    .replace(/^Media\s*[·•-]\s*/i, '')
+    .replace(/[._]+/g, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+  return clean || 'Untitled Video';
+}
+
+export function resolveAbsoluteUrl(baseUrl: string, maybeRelative?: string | null): string | null {
+  if (!maybeRelative) return null;
+  const trimmed = maybeRelative.trim();
+  if (!trimmed) return null;
+  if (/^(https?:|file:|data:)/i.test(trimmed)) return trimmed;
+  const cleanBase = baseUrl.replace(/\/+$/, '');
+  return `${cleanBase}${trimmed.startsWith('/') ? '' : '/'}${trimmed}`;
+}
