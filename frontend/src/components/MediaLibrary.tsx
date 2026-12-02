@@ -10,7 +10,6 @@ import {
   Play,
   Plus,
   Search,
-  Sparkles,
   Tv,
   X,
 } from 'lucide-react';
@@ -52,8 +51,6 @@ interface MediaLibraryProps {
   hasNextPage?: boolean;
   isFetchingNextPage?: boolean;
   onLoadMore?: () => void;
-  onEnrichLibrary?: () => void;
-  enrichingLibrary?: boolean;
   onPlay: (video: VideoItem) => void;
   onInspect?: (video: VideoItem) => void;
   onToggleFlag: (videoId: string, field: 'is_favorite' | 'watch_later', val: boolean) => void;
@@ -103,8 +100,6 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
   hasNextPage = false,
   isFetchingNextPage = false,
   onLoadMore,
-  onEnrichLibrary,
-  enrichingLibrary = false,
   onPlay,
   onInspect,
   onToggleFlag,
@@ -202,10 +197,11 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
   const folderGroups = React.useMemo(() => {
     const map = new Map<string, { path: string; name: string; count: number; poster?: string | null }>();
     allLoadedVideos.forEach((v) => {
-      const fp = (v.folder_path || '').trim() || 'Root Library';
+      const rawFp = (v.folder_path || '').trim();
+      const fp = !rawFp ? 'Root Library' : rawFp.toLowerCase() === 'stremio' ? 'Downloads' : rawFp;
       const existing = map.get(fp);
       if (!existing) {
-        map.set(fp, { path: v.folder_path || '', name: fp, count: 1, poster: v.poster_url });
+        map.set(fp, { path: rawFp, name: fp, count: 1, poster: v.poster_url });
       } else {
         existing.count += 1;
         if (!existing.poster && v.poster_url) existing.poster = v.poster_url;
@@ -248,19 +244,6 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2">
-          {onEnrichLibrary && (
-            <button
-              type="button"
-              disabled={enrichingLibrary}
-              onClick={onEnrichLibrary}
-              title="Auto-match posters, years, ratings, and TV series"
-              className="inline-flex items-center gap-1.5 h-9 sm:h-8 px-3 rounded-xl text-xs font-medium bg-white/5 hover:bg-white/10 text-neutral-200 border border-white/10 transition disabled:opacity-60"
-            >
-              <Sparkles className={`w-3.5 h-3.5 ${enrichingLibrary ? 'animate-pulse' : ''}`} />
-              <span>{enrichingLibrary ? 'Matching...' : 'Auto-Match'}</span>
-            </button>
-          )}
-
           <button
             type="button"
             onClick={onOpenNewPlaylist}

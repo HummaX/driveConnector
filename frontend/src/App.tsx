@@ -73,7 +73,6 @@ export const App: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<FilterType>('all');
   const [sortBy, setSortBy] = useState<SortType>('newest');
-  const [enrichingLibrary, setEnrichingLibrary] = useState(false);
   const [viewMode, setViewMode] = useState<ViewMode>(() => {
     const saved = localStorage.getItem('dc_view_mode');
     return saved === 'list' || saved === 'folders' ? saved : 'grid';
@@ -651,24 +650,6 @@ export const App: React.FC = () => {
     loadPlaylists();
   };
 
-  const handleEnrichLibrary = async () => {
-    setEnrichingLibrary(true);
-    try {
-      const res = await api.enrichLibrary();
-      showToast(
-        res.enriched > 0
-          ? `Matched details for ${res.enriched} ${res.enriched === 1 ? 'title' : 'titles'}`
-          : 'Library metadata is already up to date',
-        'success'
-      );
-      loadLibrary();
-    } catch (err: unknown) {
-      showToast(err instanceof Error ? err.message : 'Auto-match failed', 'error');
-    } finally {
-      setEnrichingLibrary(false);
-    }
-  };
-
   const activeTransferSummary = useMemo(() => {
     const running = [...localTransfers, ...transfers].find((t) =>
       ['DOWNLOADING', 'UPLOADING', 'PROCESSING'].includes(t.status)
@@ -798,7 +779,6 @@ export const App: React.FC = () => {
         activeTransfersCount={combinedTransferCount}
         isTransfersLive={isLive}
         activeTransferSummary={activeTransferSummary}
-        enrichingLibrary={enrichingLibrary}
         onOpenSearch={() => setIsCmdOpen(true)}
         onToggleTheme={toggleTheme}
         onOpenDrive={() => setIsDriveOpen(true)}
@@ -808,7 +788,6 @@ export const App: React.FC = () => {
           setIsSourcesOpen(true);
         }}
         onScanLocal={handleScanLocal}
-        onEnrichLibrary={handleEnrichLibrary}
         onOpenTransfers={() => setIsTransfersOpen(true)}
         onNavigateAdmin={() => navigateTo('/admin')}
         onLogout={async () => {
@@ -1053,8 +1032,6 @@ export const App: React.FC = () => {
               hasNextPage={Boolean(hasNextPage)}
               isFetchingNextPage={isFetchingNextPage}
               onLoadMore={() => fetchNextPage()}
-              onEnrichLibrary={handleEnrichLibrary}
-              enrichingLibrary={enrichingLibrary}
               onPlay={(v) => handlePlay(v)}
               onInspect={(v) => setInspectedVideo(v)}
               onToggleFlag={handleToggleFlag}

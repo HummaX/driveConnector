@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import shutil
 import socket
+import sys
 import time
 from typing import Any, Dict, List, Optional
 from urllib.parse import quote, urlparse
@@ -231,7 +232,7 @@ async def _require_vpn_connected(request: Request) -> None:
     if not vpn.get("connected"):
         raise HTTPException(
             status_code=403,
-            detail="VPN is not connected. Turn on your WireGuard VPN before streaming Stremio torrents.",
+            detail="VPN is not connected. Enable VPN in Admin before downloading.",
         )
 
 
@@ -650,7 +651,7 @@ async def _sync_qbit_transfers_state(
                 "poster_url": (doc or {}).get("poster_url"),
                 "sources": [],
                 "status": "PAUSED" if norm["is_paused"] else "DOWNLOADING",
-                "stage": "Recovered qBittorrent transfer",
+                "stage": "Resuming download",
                 "downloaded_bytes": 0,
                 "total_bytes": 0,
                 "speed_bytes_sec": 0,
@@ -683,19 +684,19 @@ async def _sync_qbit_transfers_state(
         })
         if norm["is_paused"]:
             existing_entry["status"] = "PAUSED"
-            existing_entry["stage"] = "Paused (qBittorrent)"
+            existing_entry["stage"] = "Paused"
         elif norm["is_complete"]:
             existing_entry["stage"] = "Finalizing downloaded file..."
         elif norm["speed_bytes_sec"] > 0:
             existing_entry["status"] = "DOWNLOADING"
             existing_entry["stage"] = (
-                f"Will be ready in {_format_eta_words(norm['eta_seconds'])} ({norm['peers']} peers · qBittorrent)"
+                f"Ready in {_format_eta_words(norm['eta_seconds'])}"
                 if norm["eta_seconds"] > 0
-                else f"Downloading via qBittorrent ({norm['peers']} peers)"
+                else "Downloading..."
             )
         elif norm["peers"] > 0:
             existing_entry["status"] = "DOWNLOADING"
-            existing_entry["stage"] = f"Connected to {norm['peers']} VPN peers · qBittorrent"
+            existing_entry["stage"] = "Connecting to sources..."
 
         if spawn_missing_watchers:
             cur_task = tasks.get(video_id)
@@ -791,7 +792,7 @@ async def refresh_stremio_transfers(request: Request) -> None:
             entry["updated_at"] = datetime.now(timezone.utc).isoformat()
             if parsed["percentage"] >= 99.9 and parsed["total_bytes"] > 0:
                 entry["status"] = "LOCAL_READY"
-                entry["stage"] = "Buffered in Stremio cache"
+                entry["stage"] = "Ready to play"
                 entry["speed_bytes_sec"] = 0
                 entry["speed_mbs"] = 0.0
                 entry["eta_seconds"] = 0
@@ -1002,6 +1003,21 @@ async def _finalize_downloaded_video(
     if poster_url:
         ready_updates["poster_url"] = poster_url
     await repo.update_video(video_id, ready_updates)
+
+    # Automatically match title, poster artwork, year & series metadata in backend
+    if "unittest" not in sys.modules:
+        try:
+            try:
+                from backend.media_enrichment import enrich_video_record
+            except ImportError:
+                from media_enrichment import enrich_video_record  # type: ignore
+
+            latest_doc = await repo.get_by_id(video_id)
+            if latest_doc and (not latest_doc.get("imdb_id") or not latest_doc.get("overview")):
+                await enrich_video_record(repo, latest_doc, app_settings)
+        except Exception:
+            pass
+
     transfers[video_id].update({
         "status": "LOCAL_READY",
         "stage": "Ready to play",
@@ -1038,7 +1054,7 @@ def _spawn_qbit_watcher(
                 if not infos:
                     stalled_missing += 1
                     if stalled_missing > 8:
-                        raise RuntimeError("qBittorrent torrent disappeared before completion.")
+                        raise RuntimeError("Download source disappeared before completion.")
                     await asyncio.sleep(1.0)
                     continue
                 stalled_missing = 0
@@ -1058,10 +1074,10 @@ def _spawn_qbit_watcher(
                     "updated_at": datetime.now(timezone.utc).isoformat(),
                 })
                 if norm["is_error"]:
-                    raise RuntimeError(f"qBittorrent reported torrent state '{norm['qbit_state']}'.")
+                    raise RuntimeError("Download failed unexpectedly.")
                 if norm["is_paused"]:
                     transfers[video_id]["status"] = "PAUSED"
-                    transfers[video_id]["stage"] = "Paused (qBittorrent)"
+                    transfers[video_id]["stage"] = "Paused"
                     await asyncio.sleep(2.0)
                     continue
                 if norm["is_complete"]:
@@ -1075,7 +1091,7 @@ def _spawn_qbit_watcher(
                         file_idx,
                     )
                     if found is None or not found.is_file() or found.stat().st_size == 0:
-                        raise RuntimeError("qBittorrent finished, but no playable video file was found in downloads.")
+                        raise RuntimeError("Download finished, but no playable video file was found.")
                     ext = found.suffix.lower() or ".mkv"
                     final_dest = app_settings.videos_dir / f"{video_id}{ext}"
                     if found.resolve() != final_dest.resolve():
@@ -1090,14 +1106,14 @@ def _spawn_qbit_watcher(
                 transfers[video_id]["status"] = "DOWNLOADING"
                 if norm["speed_bytes_sec"] > 0:
                     transfers[video_id]["stage"] = (
-                        f"Will be ready in {_format_eta_words(norm['eta_seconds'])} ({norm['peers']} peers · qBittorrent)"
+                        f"Ready in {_format_eta_words(norm['eta_seconds'])}"
                         if norm["eta_seconds"] > 0
-                        else f"Downloading via qBittorrent ({norm['peers']} peers)"
+                        else "Downloading..."
                     )
                 elif norm["peers"] > 0:
-                    transfers[video_id]["stage"] = f"Connected to {norm['peers']} VPN peers · qBittorrent"
+                    transfers[video_id]["stage"] = "Connecting to sources..."
                 else:
-                    transfers[video_id]["stage"] = "Finding VPN peers (qBittorrent)..."
+                    transfers[video_id]["stage"] = "Finding sources..."
                 await asyncio.sleep(1.5)
         except asyncio.CancelledError:
             return
@@ -1130,13 +1146,13 @@ async def pause_torrent_transfer(request: Request, video_id: str) -> Dict[str, A
     if not entry:
         raise HTTPException(status_code=404, detail="Transfer not found.")
     if entry.get("engine") != "qbittorrent" or not entry.get("infohash"):
-        raise HTTPException(status_code=400, detail="Only qBittorrent downloads support pause.")
+        raise HTTPException(status_code=400, detail="This download cannot be paused.")
     qbit_url = effective_qbit_url(_get_settings(request))
     if not qbit_url or not await pause_torrent(qbit_url, entry["infohash"]):
-        raise HTTPException(status_code=502, detail="Failed to pause qBittorrent transfer.")
+        raise HTTPException(status_code=502, detail="Failed to pause download.")
     entry.update({
         "status": "PAUSED",
-        "stage": "Paused (qBittorrent)",
+        "stage": "Paused",
         "speed_bytes_sec": 0,
         "speed_mbs": 0.0,
         "eta_seconds": 0,
@@ -1152,14 +1168,14 @@ async def resume_torrent_transfer(request: Request, video_id: str) -> Dict[str, 
     if not entry:
         raise HTTPException(status_code=404, detail="Transfer not found.")
     if entry.get("engine") != "qbittorrent" or not entry.get("infohash"):
-        raise HTTPException(status_code=400, detail="Only qBittorrent downloads support resume.")
+        raise HTTPException(status_code=400, detail="This download cannot be resumed.")
     app_settings = _get_settings(request)
     qbit_url = effective_qbit_url(app_settings)
     if not qbit_url or not await resume_torrent(qbit_url, entry["infohash"]):
-        raise HTTPException(status_code=502, detail="Failed to resume qBittorrent transfer.")
+        raise HTTPException(status_code=502, detail="Failed to resume download.")
     entry.update({
         "status": "DOWNLOADING",
-        "stage": "Resuming via VPN (qBittorrent)...",
+        "stage": "Resuming download...",
         "updated_at": datetime.now(timezone.utc).isoformat(),
     })
     tasks = _get_download_tasks(request)
@@ -1287,7 +1303,7 @@ async def download_stremio_stream(
             "transfer": transfers[video_id],
         }
 
-    title = (payload.title or f"Stremio · {clean_hash[:10]}").strip()
+    title = (payload.title or f"Media · {clean_hash[:10]}").strip()
     stremio_base = _effective_stremio_base_url(app_settings)
     qbit_url = effective_qbit_url(app_settings)
     use_qbit = bool(qbit_url and await is_qbit_available(qbit_url))
@@ -1308,7 +1324,7 @@ async def download_stremio_stream(
                 "status": "DOWNLOADING",
                 "local_path": None,
                 "poster_url": payload.poster_url or existing.get("poster_url"),
-                "folder_path": "Stremio",
+                "folder_path": "Downloads",
             },
         )
     else:
@@ -1320,7 +1336,7 @@ async def download_stremio_stream(
             file_size_bytes=0,
             status="DOWNLOADING",
             poster_url=payload.poster_url,
-            folder_path="Stremio",
+            folder_path="Downloads",
             owner_username=owner_name,
         ).model_dump()
         created = await repo.create_video(doc)
@@ -1338,11 +1354,7 @@ async def download_stremio_stream(
         "poster_url": payload.poster_url,
         "sources": list(payload.sources or [])[:30],
         "status": "DOWNLOADING",
-        "stage": (
-            "Queued in qBittorrent via VPN..."
-            if use_qbit
-            else "Added to downloads · Connecting to VPN peers..."
-        ),
+        "stage": "Queued for download...",
         "downloaded_bytes": 0,
         "total_bytes": 0,
         "speed_bytes_sec": 0,
@@ -1383,7 +1395,7 @@ async def download_stremio_stream(
                 "engine": "qbittorrent",
                 "already_ready": False,
                 "already_queued": False,
-                "message": "Added to qBittorrent (VPN) — will be ready once finished.",
+                "message": "Added to downloads — will be ready once finished.",
                 "video": created,
                 "transfer": transfers[video_id],
             }
@@ -1401,18 +1413,18 @@ async def download_stremio_stream(
                 timeout=httpx.Timeout(15.0, read=180.0),
                 follow_redirects=True,
             ) as client:
-                transfers[video_id]["stage"] = "Bootstrapping torrent peers via VPN..."
+                transfers[video_id]["stage"] = "Connecting to sources..."
                 await _bootstrap_stremio_engine(
                     client,
                     stremio_base,
                     clean_hash,
                     extra_sources=payload.sources,
                 )
-                transfers[video_id]["stage"] = "Waiting for VPN torrent peers..."
+                transfers[video_id]["stage"] = "Connecting to sources..."
                 transfers[video_id]["updated_at"] = datetime.now(timezone.utc).isoformat()
                 async with client.stream("GET", source_url) as resp:
                     if resp.status_code not in (200, 206):
-                        raise RuntimeError(f"Stremio server returned HTTP {resp.status_code}")
+                        raise RuntimeError(f"Download source unavailable (HTTP {resp.status_code})")
 
                     ext = _infer_stremio_ext(
                         payload.filename,

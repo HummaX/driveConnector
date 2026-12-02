@@ -24,6 +24,16 @@ interface TransfersDrawerProps {
   onCancel: (videoId: string) => void;
 }
 
+function sanitizeStageText(raw?: string): string {
+  if (!raw) return '';
+  return raw
+    .replace(/\b(?:qbittorrent|stremio|torrentio)\b/gi, '')
+    .replace(/\(\s*\)/g, '')
+    .replace(/\s*·\s*(?=$|\))/g, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
 export const TransfersDrawer: React.FC<TransfersDrawerProps> = ({
   isOpen,
   onClose,
@@ -125,7 +135,7 @@ export const TransfersDrawer: React.FC<TransfersDrawerProps> = ({
                       </p>
                       <p className="text-[10px] font-mono text-neutral-400 truncate">
                         {t.owner_username && t.owner_username !== 'admin' ? `@${t.owner_username} • ` : ''}
-                        {t.stage || t.status}
+                        {sanitizeStageText(t.stage) || t.status}
                       </p>
                     </div>
                     <span className="text-[10px] font-mono font-bold text-white shrink-0">

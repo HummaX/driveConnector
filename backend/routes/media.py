@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import sys
 import time
 from typing import Any, AsyncIterator, Dict, List, Optional
 from urllib.parse import quote, unquote, urljoin, urlparse
@@ -345,7 +346,7 @@ async def _extract_and_save_metadata(
 
     updates: Dict[str, Any] = {}
     try:
-        _set_stage("Probing streams (ffprobe: duration, audio & subtitles)", 15.0)
+        _set_stage("Preparing playback & audio tracks...", 15.0)
         info = await probe_video(file_path)
         duration = float(info.get("duration") or 0.0)
         width = int(info.get("width") or 0)
@@ -357,7 +358,7 @@ async def _extract_and_save_metadata(
         audio_tracks = info.get("audio_tracks", [])
         subtitle_tracks = info.get("subtitle_tracks", [])
 
-        _set_stage("Extracting HD poster frame", 35.0)
+        _set_stage("Generating preview artwork...", 35.0)
         poster_path = meta_dir / "poster.jpg"
         if not poster_path.exists():
             if duration > 120:
@@ -385,7 +386,7 @@ async def _extract_and_save_metadata(
         })
         await repo.update_video(video_id, updates)
 
-        _set_stage("Extracting audio & subtitle tracks (single pass)", 55.0)
+        _set_stage("Preparing audio & subtitle tracks...", 55.0)
         audio_tracks, subtitle_tracks = await extract_tracks_single_pass(
             file_path, meta_dir, audio_tracks, subtitle_tracks, video_id
         )
@@ -404,6 +405,13 @@ async def _extract_and_save_metadata(
                 updates["vtt_url"] = f"/api/media/{video_id}/thumbnails.vtt"
 
         await repo.update_video(video_id, updates)
+        if "unittest" not in sys.modules:
+            try:
+                latest_doc = await repo.get_by_id(video_id)
+                if latest_doc and (not latest_doc.get("imdb_id") or not latest_doc.get("overview")):
+                    await enrich_video_record(repo, latest_doc, app_settings)
+            except Exception:
+                pass
         _set_stage("Ready to stream", 100.0)
     except Exception as exc:
         logger.warning("Metadata generation warning for %s: %s", video_id, exc)

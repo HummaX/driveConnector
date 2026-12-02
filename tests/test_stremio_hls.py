@@ -1139,7 +1139,7 @@ class StremioHLSRouteTests(unittest.TestCase):
 
                 final_item = client.get(f"/api/media/{vid_id}").json()
                 self.assertEqual(final_item["status"], "LOCAL_READY")
-                self.assertEqual(final_item["folder_path"], "Stremio")
+                self.assertEqual(final_item["folder_path"], "Downloads")
                 self.assertTrue(Path(final_item["local_path"]).is_file())
                 self.assertEqual(final_item["file_size_bytes"], len(fake_payload))
 

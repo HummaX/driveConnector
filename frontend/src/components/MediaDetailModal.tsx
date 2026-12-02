@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect } from 'react';
 import {
   Cloud,
   CloudUpload,
@@ -8,14 +8,11 @@ import {
   Heart,
   Play,
   RotateCcw,
-  Search,
   Trash2,
   User,
-  Wand2,
   X,
 } from 'lucide-react';
-import { api } from '../api/client';
-import { MetadataCandidate, VideoItem } from '../types';
+import { VideoItem } from '../types';
 import {
   formatBytes,
   formatDisplayTitle,
@@ -43,31 +40,12 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({
   isAdmin = false,
   onClose,
   onPlay,
-  onVideoUpdated,
-  onNotify,
   onToggleFavorite,
   onDownloadDevice,
   onDownloadLocal,
   onUploadToDrive,
   onDelete,
 }) => {
-  const [fixMatchOpen, setFixMatchOpen] = useState(false);
-  const [matchQuery, setMatchQuery] = useState('');
-  const [matchType, setMatchType] = useState<'movie' | 'series'>('movie');
-  const [searchingMatch, setSearchingMatch] = useState(false);
-  const [matchCandidates, setMatchCandidates] = useState<MetadataCandidate[]>([]);
-  const [applyingIdx, setApplyingIdx] = useState<number | null>(null);
-
-  useEffect(() => {
-    setFixMatchOpen(false);
-    setMatchCandidates([]);
-    setApplyingIdx(null);
-    if (video) {
-      setMatchQuery(formatDisplayTitle(video.series_name || video.title));
-      setMatchType(video.media_type === 'series' ? 'series' : 'movie');
-    }
-  }, [video]);
-
   useEffect(() => {
     if (!video) return;
     const onKey = (e: KeyboardEvent) => {
@@ -95,49 +73,6 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({
     dur,
     formatBytes(video.file_size_bytes),
   ].filter(Boolean);
-
-  const runSearchMatch = async (e?: React.FormEvent) => {
-    if (e) e.preventDefault();
-    const q = matchQuery.trim();
-    if (!q) return;
-    setSearchingMatch(true);
-    try {
-      const results = await api.searchMetadataCandidates(video.video_id, { q, mediaType: matchType });
-      setMatchCandidates(results.slice(0, 6));
-      if (results.length === 0) {
-        onNotify?.(`No poster matches found for "${q}". Try simplifying the title.`, 'info');
-      }
-    } catch (err: unknown) {
-      onNotify?.(err instanceof Error ? err.message : 'Match search failed', 'error');
-    } finally {
-      setSearchingMatch(false);
-    }
-  };
-
-  const applyCandidate = async (cand: MetadataCandidate, idx: number) => {
-    setApplyingIdx(idx);
-    try {
-      const updated = await api.enrichVideo(video.video_id, {
-        force: true,
-        clean_title: cand.clean_title,
-        poster_url: cand.poster_url || null,
-        imdb_id: cand.imdb_id || null,
-        tmdb_id: cand.tmdb_id || null,
-        imdb_rating: cand.imdb_rating || null,
-        release_year: cand.release_year || null,
-        overview: cand.overview || null,
-        genres: cand.genres || [],
-        media_type: cand.media_type || matchType,
-      });
-      onVideoUpdated?.(updated);
-      setFixMatchOpen(false);
-      onNotify?.(`Updated match to "${cand.clean_title}"`, 'success');
-    } catch (err: unknown) {
-      onNotify?.(err instanceof Error ? err.message : 'Failed to apply match', 'error');
-    } finally {
-      setApplyingIdx(null);
-    }
-  };
 
   return (
     <div
@@ -212,10 +147,7 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({
         {/* Body & Actions */}
         <div className="p-5 sm:p-6 space-y-4 overflow-y-auto">
           <p className="text-xs sm:text-sm text-neutral-300 leading-relaxed">
-            {video.overview ||
-              (video.folder_path
-                ? `Stored in "${video.folder_path}". Ready for instant streaming or offline device download.`
-                : 'Ready for instant progressive playback with automatic codec adaptation and device downloads.')}
+            {video.overview || 'Ready for instant streaming or offline download.'}
           </p>
 
           <div className="flex flex-wrap items-center gap-2.5">
@@ -270,26 +202,6 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({
                 <span>{video.is_favorite ? 'Favorited' : 'Favorite'}</span>
               </button>
 
-              <button
-                type="button"
-                aria-expanded={fixMatchOpen}
-                onClick={() => {
-                  const next = !fixMatchOpen;
-                  setFixMatchOpen(next);
-                  if (next && matchCandidates.length === 0) {
-                    runSearchMatch();
-                  }
-                }}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs border transition ${
-                  fixMatchOpen
-                    ? 'btn-accent font-semibold border-transparent'
-                    : 'bg-white/5 hover:bg-white/10 text-neutral-300 border-white/10'
-                }`}
-              >
-                <Wand2 className="w-3.5 h-3.5" />
-                <span>Fix Match</span>
-              </button>
-
               {isRemoteOnly && (
                 <button
                   type="button"
@@ -331,86 +243,6 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({
               <span>Delete</span>
             </button>
           </div>
-
-          {fixMatchOpen && (
-            <div className="p-3.5 rounded-2xl bg-white/[0.04] border border-white/15 space-y-3">
-              <form onSubmit={runSearchMatch} className="flex flex-col sm:flex-row gap-2">
-                <div className="relative flex-1 min-w-0">
-                  <Search className="w-3.5 h-3.5 text-neutral-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    type="text"
-                    value={matchQuery}
-                    onChange={(e) => setMatchQuery(e.target.value)}
-                    placeholder="Movie or TV show title..."
-                    className="w-full h-9 pl-8 pr-3 rounded-xl bg-white/5 border border-white/10 text-xs text-white placeholder-neutral-500 focus:outline-none focus:border-white/40"
-                  />
-                </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <select
-                    aria-label="Match type"
-                    value={matchType}
-                    onChange={(e) => setMatchType(e.target.value === 'series' ? 'series' : 'movie')}
-                    className="py-2 px-2.5 leading-normal rounded-xl bg-white/5 border border-white/10 text-xs text-neutral-200"
-                  >
-                    <option value="movie">Movie</option>
-                    <option value="series">Series</option>
-                  </select>
-                  <button
-                    type="submit"
-                    disabled={searchingMatch}
-                    className="btn-accent h-9 px-3.5 rounded-xl text-xs font-semibold shrink-0 disabled:opacity-60"
-                  >
-                    {searchingMatch ? 'Searching...' : 'Search'}
-                  </button>
-                </div>
-              </form>
-
-              {matchCandidates.length > 0 && (
-                <div className="max-h-52 overflow-y-auto space-y-2">
-                  {matchCandidates.map((cand, idx) => (
-                    <div
-                      key={`${cand.imdb_id || cand.tmdb_id || cand.clean_title}-${idx}`}
-                      className="flex items-center justify-between gap-3 p-2 rounded-xl bg-white/[0.03] border border-white/10"
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        {cand.poster_url ? (
-                          <img
-                            src={cand.poster_url}
-                            alt={cand.clean_title}
-                            className="w-8 aspect-[2/3] rounded object-cover border border-white/15 shrink-0"
-                          />
-                        ) : (
-                          <div className="w-8 aspect-[2/3] rounded bg-white/5 border border-white/10 flex items-center justify-center shrink-0">
-                            <Film className="w-3.5 h-3.5 text-neutral-500" />
-                          </div>
-                        )}
-                        <div className="min-w-0">
-                          <p className="text-xs font-semibold text-white truncate">{cand.clean_title}</p>
-                          <p className="text-[11px] text-neutral-400 truncate">
-                            {[
-                              cand.release_year ? String(cand.release_year) : '',
-                              cand.imdb_rating ? `★ ${cand.imdb_rating}` : '',
-                              cand.imdb_id || '',
-                            ]
-                              .filter(Boolean)
-                              .join(' · ') || 'Catalog Match'}
-                          </p>
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        disabled={applyingIdx !== null}
-                        onClick={() => applyCandidate(cand, idx)}
-                        className="btn-accent px-3 py-1.5 rounded-lg text-[11px] font-semibold shrink-0 disabled:opacity-50"
-                      >
-                        {applyingIdx === idx ? 'Saving...' : 'Apply'}
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
         </div>
       </div>
     </div>

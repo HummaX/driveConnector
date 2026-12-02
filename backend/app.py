@@ -139,16 +139,40 @@ def create_app(
 
             async def _auto_sync_loop():
                 last_run = time.monotonic()
+                last_enrich = 0.0
                 while True:
                     await asyncio.sleep(60)
                     try:
+                        now_mono = time.monotonic()
+                        if (now_mono - last_enrich) >= 300:
+                            last_enrich = now_mono
+                            try:
+                                from backend.media_enrichment import enrich_video_record
+
+                                unmatched, _ = await app.state.repository.list_videos(skip=0, limit=100)
+                                todo = [
+                                    v
+                                    for v in unmatched
+                                    if not v.get("imdb_id")
+                                    or not v.get("poster_url")
+                                    or str(v.get("poster_url") or "").startswith("/metadata/")
+                                    or not v.get("media_type")
+                                ][:10]
+                                for vid_doc in todo:
+                                    try:
+                                        await enrich_video_record(app.state.repository, vid_doc, app_settings)
+                                    except Exception:
+                                        pass
+                            except Exception as exc:
+                                logger.debug("Background auto-match notice: %s", exc)
+
                         cfg = drive_catalog.get_active_drive_config()
                         interval = int(cfg.get("auto_sync_interval_minutes") or 0)
                         if interval <= 0:
                             continue
-                        if (time.monotonic() - last_run) < interval * 60:
+                        if (now_mono - last_run) < interval * 60:
                             continue
-                        last_run = time.monotonic()
+                        last_run = now_mono
                         sync_svc = getattr(app.state, "drive_sync_service", None)
                         if sync_svc is None:
                             sync_svc = drive_catalog.DriveCatalogService(
