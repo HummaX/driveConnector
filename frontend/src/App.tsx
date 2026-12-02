@@ -47,7 +47,6 @@ export const App: React.FC = () => {
   // Auth & Boot State
   const [bootChecked, setBootChecked] = useState(false);
   const [authRequired, setAuthRequired] = useState(true);
-  const [webCodeRequired, setWebCodeRequired] = useState(false);
   const [authMessage, setAuthMessage] = useState<string | null>(null);
   const [user, setUser] = useState<UserSession | null>(null);
 
@@ -334,7 +333,6 @@ export const App: React.FC = () => {
       }
       if (!active) return;
       setAuthRequired(required);
-      setWebCodeRequired(codeReq);
 
       try {
         const me = await api.getMe(codeReq);
@@ -698,26 +696,32 @@ export const App: React.FC = () => {
     return <div className="min-h-screen bg-[#09090b]" />;
   }
 
-  if (authRequired && !user) {
-    return (
-      <>
-        <AuthGate
-          initialError={authMessage}
-          webCodeRequired={webCodeRequired}
-          onSuccess={(u) => {
-            setAuthMessage(null);
-            setUser(u);
-          }}
-        />
-        <ToastContainer toasts={toasts} onDismiss={dismissToast} />
-      </>
-    );
-  }
-
+  const isAdminRoute = routePath.startsWith('/admin');
   const isAdmin = Boolean(user && user.role === 'admin');
   const combinedTransferCount = activeCount + localTransfers.filter((t) => t.status === 'DOWNLOADING').length;
 
-  if (routePath.startsWith('/admin') && isAdmin) {
+  if (isAdminRoute) {
+    if (!isAdmin) {
+      return (
+        <>
+          <AuthGate
+            mode="admin"
+            initialError={
+              user && user.role !== 'admin'
+                ? 'Administrator access required for /admin.'
+                : authMessage
+            }
+            onSuccess={(u) => {
+              setAuthMessage(null);
+              setUser(u);
+            }}
+            onBackToHome={() => navigateTo('/')}
+          />
+          <ToastContainer toasts={toasts} onDismiss={dismissToast} />
+        </>
+      );
+    }
+
     return (
       <>
         <Suspense fallback={<div className="min-h-screen bg-[#09090b]" />}>
@@ -736,6 +740,22 @@ export const App: React.FC = () => {
           confirmLabel={confirmState.confirmLabel}
           onConfirm={() => resolveConfirm(true)}
           onCancel={() => resolveConfirm(false)}
+        />
+        <ToastContainer toasts={toasts} onDismiss={dismissToast} />
+      </>
+    );
+  }
+
+  if (authRequired && !user) {
+    return (
+      <>
+        <AuthGate
+          mode="code"
+          initialError={authMessage}
+          onSuccess={(u) => {
+            setAuthMessage(null);
+            setUser(u);
+          }}
         />
         <ToastContainer toasts={toasts} onDismiss={dismissToast} />
       </>
