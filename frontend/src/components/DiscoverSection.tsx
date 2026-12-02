@@ -3,6 +3,7 @@ import { Check, Compass, Download, ExternalLink, Film, Play, ShieldAlert, Sparkl
 import { api } from '../api/client';
 import { CatalogEpisode, CatalogItem, CatalogStream, UserSession, VideoItem } from '../types';
 import { formatDisplayTitle } from '../utils/format';
+import { isPlayableVideo } from '../utils/libraryGrouping';
 
 interface DiscoverSectionProps {
   externalSelectedTitle: CatalogItem | null;
@@ -70,6 +71,7 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
   const [seasonPackLoading, setSeasonPackLoading] = useState(false);
   const [serviceOffline, setServiceOffline] = useState(false);
   const [sourceFilter, setSourceFilter] = useState<SourceFilter>('all');
+  const [brokenPosters, setBrokenPosters] = useState<Record<string, boolean>>({});
 
   const loadCatalog = useCallback(async () => {
     setLoading(true);
@@ -242,9 +244,10 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
     return (
       libraryVideos.find(
         (v) =>
-          (v.imdb_id && v.imdb_id === selectedTitle.id) ||
-          (v.series_name && v.series_name.trim().toLowerCase() === tName) ||
-          formatDisplayTitle(v.title).trim().toLowerCase() === tName
+          isPlayableVideo(v) &&
+          ((v.imdb_id && v.imdb_id === selectedTitle.id) ||
+            (v.series_name && v.series_name.trim().toLowerCase() === tName) ||
+            formatDisplayTitle(v.title).trim().toLowerCase() === tName)
       ) || null
     );
   }, [selectedTitle, libraryVideos]);
@@ -367,16 +370,20 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
               className="explore-card dc-card-enter group text-left flex flex-col select-none"
             >
               <div className="relative aspect-[2/3] w-full rounded-2xl bg-neutral-900 overflow-hidden border border-white/10 group-hover:border-white/35 shadow-lg">
-                {item.poster ? (
+                {item.poster && !brokenPosters[`${item.type}-${item.id}`] ? (
                   <img
                     src={item.poster}
                     alt={item.name}
                     loading="lazy"
+                    onError={() =>
+                      setBrokenPosters((prev) => ({ ...prev, [`${item.type}-${item.id}`]: true }))
+                    }
                     className="w-full h-full object-cover group-hover:scale-105 transition duration-500"
                   />
                 ) : (
-                  <div className="w-full h-full flex items-center justify-center text-neutral-600">
+                  <div className="w-full h-full flex flex-col items-center justify-center gap-2 p-3 text-center text-neutral-600">
                     <Film className="w-8 h-8" />
+                    <span className="text-[11px] font-medium text-neutral-400 line-clamp-2">{item.name}</span>
                   </div>
                 )}
                 <span
@@ -412,10 +419,13 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
           <div className="dc-modal-panel w-full sm:max-w-xl rounded-t-3xl sm:rounded-3xl bg-[#111114] border border-white/15 shadow-2xl overflow-hidden max-h-[90dvh] flex flex-col">
             <div className="px-5 py-4 border-b border-white/10 flex items-start justify-between gap-3">
               <div className="flex items-center gap-3.5 min-w-0">
-                {selectedTitle.poster && (
+                {selectedTitle.poster && !brokenPosters[`modal-${selectedTitle.id}`] && (
                   <img
                     src={selectedTitle.poster}
                     alt={selectedTitle.name}
+                    onError={() =>
+                      setBrokenPosters((prev) => ({ ...prev, [`modal-${selectedTitle.id}`]: true }))
+                    }
                     className="w-11 aspect-[2/3] rounded-lg object-cover border border-white/15 shrink-0"
                   />
                 )}

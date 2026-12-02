@@ -12,7 +12,7 @@ import shutil
 import socket
 import sys
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import quote, urlparse
 import uuid
 
@@ -45,8 +45,11 @@ try:
         normalize_torrent_transfer,
         pause_torrent,
         prioritize_single_video_file,
+        prioritize_torrent_files,
         resolve_downloaded_video_file,
         resume_torrent,
+        select_target_file_index,
+        set_torrent_file_priority,
     )
     from backend.sprite_worker import AnimatedSpriteQueue, validate_media_key
     from backend.torrent_parser import parse_torrent_filename
@@ -74,8 +77,11 @@ except ImportError:
         normalize_torrent_transfer,
         pause_torrent,
         prioritize_single_video_file,
+        prioritize_torrent_files,
         resolve_downloaded_video_file,
         resume_torrent,
+        select_target_file_index,
+        set_torrent_file_priority,
     )
     from sprite_worker import AnimatedSpriteQueue, validate_media_key
     from torrent_parser import parse_torrent_filename
@@ -1066,6 +1072,45 @@ async def _finalize_downloaded_video(
     })
 
 
+def _active_torrent_siblings(
+    transfers: Dict[str, Dict[str, Any]],
+    infohash: str,
+    exclude_video_id: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    """Return active/paused torrent transfers sharing the same infohash (season-pack siblings)."""
+    clean_hash = (infohash or "").strip().lower()
+    if not clean_hash:
+        return []
+    out: List[Dict[str, Any]] = []
+    for vid, tr in transfers.items():
+        if exclude_video_id and vid == exclude_video_id:
+            continue
+        if tr.get("engine") not in {"torrent_client", "qbittorrent"}:
+            continue
+        if str(tr.get("infohash") or "").strip().lower() != clean_hash:
+            continue
+        if tr.get("status") in {"DOWNLOADING", "PAUSED"}:
+            out.append(tr)
+    return out
+
+
+def _cleanup_torrent_save_dir(videos_dir: Path, save_path: Optional[str], exclude_dir: Path) -> None:
+    """Remove an empty/obsolete shared torrent job directory safely within videos_dir."""
+    if not save_path:
+        return
+    root = videos_dir.resolve()
+    leaf = Path(str(save_path).rstrip("/\\")).name
+    if not leaf:
+        return
+    candidate = (videos_dir / leaf).resolve()
+    try:
+        candidate.relative_to(root)
+    except ValueError:
+        return
+    if candidate != root and candidate != exclude_dir.resolve() and candidate.is_dir():
+        shutil.rmtree(str(candidate), ignore_errors=True)
+
+
 def _spawn_torrent_watcher(
     tasks_or_request: Any,
     repo: Any,
@@ -1083,11 +1128,15 @@ def _spawn_torrent_watcher(
         job_dir = app_settings.videos_dir / video_id
         try:
             stalled_missing = 0
-            prio_applied = False
+            last_wanted_indices: Tuple[int, ...] = ()
             while True:
                 if transfers.get(video_id, {}).get("status") == "CANCELLED":
                     return
-                infos = await get_torrents(torrent_url, hashes=infohash)
+                infos = [
+                    it
+                    for it in await get_torrents(torrent_url, hashes=infohash)
+                    if str(it.get("hash") or "").strip().lower() == infohash.strip().lower()
+                ]
                 if not infos:
                     stalled_missing += 1
                     if stalled_missing > 8:
@@ -1095,21 +1144,63 @@ def _spawn_torrent_watcher(
                     await asyncio.sleep(1.0)
                     continue
                 stalled_missing = 0
-                norm = normalize_torrent_transfer(infos[0])
-                if not prio_applied and not norm["is_complete"] and not norm["is_error"]:
-                    prio_applied = await prioritize_single_video_file(torrent_url, infohash, file_idx)
+                raw_info = infos[0]
+                norm = normalize_torrent_transfer(raw_info)
+                siblings = _active_torrent_siblings(transfers, infohash)
+                wanted_indices = tuple(
+                    sorted({int(tr.get("file_idx") or 0) for tr in siblings})
+                ) or (int(file_idx),)
+                if (
+                    wanted_indices != last_wanted_indices
+                    and not norm["is_complete"]
+                    and not norm["is_error"]
+                ):
+                    if await prioritize_torrent_files(torrent_url, infohash, list(wanted_indices)):
+                        last_wanted_indices = wanted_indices
+
+                files: Optional[List[Dict[str, Any]]] = None
+                file_complete = False
+                eff_downloaded = norm["downloaded_bytes"]
+                eff_total = norm["total_bytes"] or int(transfers[video_id].get("total_bytes") or 0)
+                eff_pct = norm["percentage"]
+
+                if len(siblings) > 1 or norm["is_complete"]:
+                    files = await get_torrent_files(torrent_url, infohash)
+                    if files:
+                        target_idx = select_target_file_index(files, file_idx)
+                        target_file = next(
+                            (
+                                fobj
+                                for pos, fobj in enumerate(files)
+                                if int(fobj.get("index") if fobj.get("index") is not None else pos) == target_idx
+                            ),
+                            None,
+                        )
+                        if target_file is not None:
+                            f_size = max(0, int(target_file.get("size") or 0))
+                            raw_fprog = target_file.get("progress")
+                            if f_size > 0 and raw_fprog is not None:
+                                f_prog = max(0.0, min(1.0, float(raw_fprog)))
+                                eff_total = f_size
+                                eff_downloaded = int(f_size * f_prog)
+                                eff_pct = round(f_prog * 100.0, 1)
+                                file_complete = f_prog >= 1.0
+
                 transfers[video_id].update({
-                    "downloaded_bytes": norm["downloaded_bytes"],
-                    "total_bytes": norm["total_bytes"] or int(transfers[video_id].get("total_bytes") or 0),
+                    "downloaded_bytes": eff_downloaded,
+                    "total_bytes": eff_total,
                     "speed_bytes_sec": norm["speed_bytes_sec"],
                     "speed_mbs": norm["speed_mbs"],
                     "eta_seconds": norm["eta_seconds"],
-                    "percentage": norm["percentage"],
+                    "percentage": eff_pct,
                     "peers": norm["peers"],
                     "seeds": norm["seeds"],
                     "leechers": norm["leechers"],
                     "updated_at": datetime.now(timezone.utc).isoformat(),
                 })
+                if raw_info.get("save_path"):
+                    transfers[video_id]["save_path"] = str(raw_info.get("save_path"))
+
                 if norm["is_error"]:
                     raise RuntimeError("Download failed unexpectedly.")
                 if norm["is_paused"]:
@@ -1117,24 +1208,45 @@ def _spawn_torrent_watcher(
                     transfers[video_id]["stage"] = "Paused"
                     await asyncio.sleep(2.0)
                     continue
-                if norm["is_complete"]:
-                    files = await get_torrent_files(torrent_url, infohash)
-                    await delete_torrent(torrent_url, infohash, delete_files=False)
+                if file_complete or norm["is_complete"]:
+                    files = files or await get_torrent_files(torrent_url, infohash)
+                    other_active = _active_torrent_siblings(transfers, infohash, exclude_video_id=video_id)
+                    eff_save_path = str(
+                        raw_info.get("save_path") or transfers.get(video_id, {}).get("save_path") or ""
+                    ).strip()
                     found = await asyncio.to_thread(
                         resolve_downloaded_video_file,
                         app_settings.videos_dir,
                         video_id,
                         files,
                         file_idx,
+                        save_path=eff_save_path or None,
                     )
                     if found is None or not found.is_file() or found.stat().st_size == 0:
+                        if file_complete and not norm["is_complete"]:
+                            await asyncio.sleep(1.0)
+                            continue
                         raise RuntimeError("Download finished, but no playable video file was found.")
                     ext = found.suffix.lower() or ".mkv"
                     final_dest = app_settings.videos_dir / f"{video_id}{ext}"
-                    if found.resolve() != final_dest.resolve():
-                        await asyncio.to_thread(os.replace, str(found), str(final_dest))
+                    if other_active:
+                        if found.resolve() != final_dest.resolve() and not final_dest.exists():
+                            try:
+                                await asyncio.to_thread(os.link, str(found), str(final_dest))
+                            except OSError:
+                                await asyncio.to_thread(shutil.copy2, str(found), str(final_dest))
+                    else:
+                        await delete_torrent(torrent_url, infohash, delete_files=False)
+                        if found.resolve() != final_dest.resolve():
+                            await asyncio.to_thread(os.replace, str(found), str(final_dest))
                         if job_dir.is_dir():
                             await asyncio.to_thread(shutil.rmtree, str(job_dir), True)
+                        await asyncio.to_thread(
+                            _cleanup_torrent_save_dir,
+                            app_settings.videos_dir,
+                            eff_save_path,
+                            job_dir,
+                        )
                     await _finalize_downloaded_video(
                         repo, app_settings, transfers, video_id, final_dest, poster_url=poster_url
                     )
@@ -1255,7 +1367,16 @@ async def cancel_torrent_transfer(request: Request, video_id: str) -> Dict[str, 
     if infohash:
         torrent_url = effective_torrent_client_url(app_settings)
         if engine in {"torrent_client", "qbittorrent"} and torrent_url:
-            await delete_torrent(torrent_url, infohash, delete_files=True)
+            other_active = _active_torrent_siblings(transfers, infohash, exclude_video_id=video_id)
+            if other_active:
+                await set_torrent_file_priority(
+                    torrent_url,
+                    infohash,
+                    [int((entry or {}).get("file_idx") or 0)],
+                    0,
+                )
+            else:
+                await delete_torrent(torrent_url, infohash, delete_files=True)
         elif engine not in {"torrent_client", "qbittorrent"}:
             try:
                 engine_base = _effective_stream_engine_url(app_settings)
@@ -1533,15 +1654,52 @@ async def download_discover_stream(
             or "/downloads"
         ).rstrip("/")
         torrent_save_path = f"{save_root}/{video_id}"
-        (app_settings.videos_dir / video_id).mkdir(parents=True, exist_ok=True)
         await apply_torrent_speed_preferences(torrent_url)
-        added = await add_magnet(
-            torrent_url,
-            source_url,
-            save_path=torrent_save_path,
-            tag=video_id,
-            category="driveconnector",
-        )
+        existing_torrents = [
+            it
+            for it in await get_torrents(torrent_url, hashes=clean_hash)
+            if str(it.get("hash") or "").strip().lower() == clean_hash.lower()
+        ]
+        if existing_torrents:
+            existing_save_path = str(existing_torrents[0].get("save_path") or torrent_save_path).strip()
+            transfers[video_id]["save_path"] = existing_save_path
+            wanted_indices = sorted(
+                {int(tr.get("file_idx") or 0) for tr in _active_torrent_siblings(transfers, clean_hash)}
+            ) or [file_idx]
+            await prioritize_torrent_files(torrent_url, clean_hash, wanted_indices)
+            if normalize_torrent_transfer(existing_torrents[0])["is_paused"]:
+                await resume_torrent(torrent_url, clean_hash)
+            added = True
+        else:
+            (app_settings.videos_dir / video_id).mkdir(parents=True, exist_ok=True)
+            transfers[video_id]["save_path"] = torrent_save_path
+            added = await add_magnet(
+                torrent_url,
+                source_url,
+                save_path=torrent_save_path,
+                tag=video_id,
+                category="driveconnector",
+            )
+            if not added:
+                await asyncio.sleep(1.0)
+                retry_existing = [
+                    it
+                    for it in await get_torrents(torrent_url, hashes=clean_hash)
+                    if str(it.get("hash") or "").strip().lower() == clean_hash.lower()
+                ]
+                if retry_existing:
+                    transfers[video_id]["save_path"] = str(
+                        retry_existing[0].get("save_path") or torrent_save_path
+                    ).strip()
+                    added = True
+                else:
+                    added = await add_magnet(
+                        torrent_url,
+                        source_url,
+                        save_path=torrent_save_path,
+                        tag=video_id,
+                        category="driveconnector",
+                    )
         if added:
             _spawn_torrent_watcher(
                 request,

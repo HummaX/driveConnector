@@ -628,7 +628,18 @@ async def scan_local_media(request: Request) -> Dict[str, Any]:
         stat = await asyncio.to_thread(fpath.stat)
         try:
             rel_parent = fpath.relative_to(videos_dir).parent.as_posix()
-            folder_path = "" if rel_parent == "." else rel_parent
+            if rel_parent == ".":
+                folder_path = ""
+            else:
+                top_seg = rel_parent.split("/", 1)[0]
+                if top_seg.startswith(("discover-", "stremio-")) or re.fullmatch(
+                    r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+                    top_seg,
+                    re.IGNORECASE,
+                ):
+                    folder_path = "Downloads"
+                else:
+                    folder_path = rel_parent
         except ValueError:
             folder_path = ""
         vid_id = str(uuid.uuid4())

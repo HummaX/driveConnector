@@ -1775,6 +1775,184 @@ class DiscoverHLSRouteTests(unittest.TestCase):
         self.assertEqual(prio_calls[0], {"hash": "a" * 40, "id": "0|1|3", "priority": "0"})
         self.assertEqual(prio_calls[1], {"hash": "a" * 40, "id": "2", "priority": "7"})
 
+    def test_season_pack_shared_infohash_multiple_episodes_and_selective_cancel(self):
+        cfg = Settings(
+            _env_file=None,
+            STORAGE_DIR=str(Path(self.tmp.name) / "pack_storage"),
+            HLS_RAM_DIR=str(Path(self.tmp.name) / "pack_ram"),
+            SPRITES_DIR=str(Path(self.tmp.name) / "pack_sprites"),
+            TORRENT_CLIENT_URL="http://gluetun:8080",
+            REQUIRE_VPN_FOR_DISCOVER=False,
+            DISABLE_AUTH=True,
+        )
+        ih_pack = "b" * 40
+        vid_ep1 = f"discover-{ih_pack[:16]}-0"
+        vid_ep2 = f"discover-{ih_pack[:16]}-1"
+        pack_dir = cfg.videos_dir / vid_ep1 / "Blade.Runner.2099.S01"
+        pack_dir.mkdir(parents=True, exist_ok=True)
+        ep1_path = pack_dir / "S01E01.mkv"
+        ep2_path = pack_dir / "S01E02.mkv"
+        ep1_path.write_bytes(b"EP1_DATA" * 64)
+        ep2_path.write_bytes(b"EP2_DATA" * 64)
+
+        state: Dict[str, Any] = {
+            "torrents": {},
+            "add_calls": 0,
+            "prio_calls": [],
+            "skip_calls": [],
+            "deleted": [],
+            "ep1_prog": 0.5,
+            "ep2_prog": 0.2,
+        }
+
+        async def _fake_add_magnet(url, magnet, save_path="", tag="", category=""):
+            state["add_calls"] += 1
+            ih = magnet.split("btih:")[1].split("&")[0].lower()
+            state["torrents"][ih] = {
+                "hash": ih,
+                "save_path": save_path,
+                "completed": 500,
+                "size": 1000,
+                "dlspeed": 1024,
+                "progress": 0.5,
+                "num_seeds": 10,
+                "num_leechs": 1,
+                "state": "downloading",
+            }
+            return True
+
+        async def _fake_get_torrents(url, hashes=None, category=None):
+            if hashes:
+                t = state["torrents"].get(hashes.lower())
+                if not t:
+                    return []
+                if hashes.lower() == ih_pack:
+                    all_done = state["ep1_prog"] >= 1.0 and state["ep2_prog"] >= 1.0
+                    t = {
+                        **t,
+                        "progress": 1.0 if all_done else 0.7,
+                        "state": "uploading" if all_done else "downloading",
+                    }
+                return [t]
+            return list(state["torrents"].values())
+
+        async def _fake_get_files(url, ih):
+            if ih.lower() == ih_pack:
+                return [
+                    {
+                        "index": 0,
+                        "name": "Blade.Runner.2099.S01/S01E01.mkv",
+                        "size": ep1_path.stat().st_size,
+                        "progress": state["ep1_prog"],
+                    },
+                    {
+                        "index": 1,
+                        "name": "Blade.Runner.2099.S01/S01E02.mkv",
+                        "size": ep2_path.stat().st_size,
+                        "progress": state["ep2_prog"],
+                    },
+                ]
+            return [{"index": 0, "name": "Other.S01E01.mkv", "size": 100, "progress": 0.1}]
+
+        async def _fake_prioritize(url, ih, indices):
+            state["prio_calls"].append((ih.lower(), list(indices)))
+            return True
+
+        async def _fake_set_prio(url, ih, file_ids, priority):
+            state["skip_calls"].append((ih.lower(), list(file_ids), priority))
+            return True
+
+        async def _fake_delete(url, ih, delete_files=False):
+            state["deleted"].append((ih.lower(), delete_files))
+            state["torrents"].pop(ih.lower(), None)
+            return True
+
+        async def _fake_extract(repo, app_settings, video_id, dest_path, transfer_entry=None):
+            return {"duration": 1800.0}
+
+        app = create_app(settings=cfg, db=self.repo, testing=True)
+        with patch("backend.routes.discover.is_torrent_client_available", return_value=True), patch(
+            "backend.routes.discover.add_magnet", side_effect=_fake_add_magnet
+        ), patch("backend.routes.discover.get_torrents", side_effect=_fake_get_torrents), patch(
+            "backend.routes.discover.get_torrent_files", side_effect=_fake_get_files
+        ), patch("backend.routes.discover.prioritize_torrent_files", side_effect=_fake_prioritize), patch(
+            "backend.routes.discover.set_torrent_file_priority", side_effect=_fake_set_prio
+        ), patch("backend.routes.discover.delete_torrent", side_effect=_fake_delete), patch(
+            "backend.routes.media._extract_and_save_metadata", side_effect=_fake_extract
+        ):
+            with TestClient(app) as client:
+                r1 = client.post(
+                    "/api/discover/download",
+                    json={
+                        "infohash": ih_pack,
+                        "file_idx": 0,
+                        "title": "Blade Runner 2099 S01E01",
+                        "imdb_id": "tt18224594",
+                        "media_type": "series",
+                        "series_name": "Blade Runner 2099",
+                        "season_number": 1,
+                        "episode_number": 1,
+                    },
+                )
+                r2 = client.post(
+                    "/api/discover/download",
+                    json={
+                        "infohash": ih_pack,
+                        "file_idx": 1,
+                        "title": "Blade Runner 2099 S01E02",
+                        "imdb_id": "tt18224594",
+                        "media_type": "series",
+                        "series_name": "Blade Runner 2099",
+                        "season_number": 1,
+                        "episode_number": 2,
+                    },
+                )
+                self.assertEqual(r1.status_code, 200)
+                self.assertEqual(r2.status_code, 200)
+                self.assertEqual(state["add_calls"], 1)
+                self.assertTrue(any(idxs == [0, 1] for ih, idxs in state["prio_calls"] if ih == ih_pack))
+
+                # Finish Episode 1 first while Episode 2 is still active -> torrent must NOT be deleted yet
+                state["ep1_prog"] = 1.0
+                for _ in range(80):
+                    doc1 = client.get(f"/api/media/{vid_ep1}").json()
+                    if doc1.get("status") == "LOCAL_READY":
+                        break
+                    time.sleep(0.05)
+                self.assertEqual(client.get(f"/api/media/{vid_ep1}").json()["status"], "LOCAL_READY")
+                self.assertEqual(state["deleted"], [])
+
+                # Now finish Episode 2 -> both ready, torrent deleted cleanly without deleting files
+                state["ep2_prog"] = 1.0
+                for _ in range(80):
+                    doc2 = client.get(f"/api/media/{vid_ep2}").json()
+                    if doc2.get("status") == "LOCAL_READY":
+                        break
+                    time.sleep(0.05)
+                self.assertEqual(client.get(f"/api/media/{vid_ep2}").json()["status"], "LOCAL_READY")
+                self.assertTrue((cfg.videos_dir / f"{vid_ep1}.mkv").is_file())
+                self.assertTrue((cfg.videos_dir / f"{vid_ep2}.mkv").is_file())
+                self.assertIn((ih_pack, False), state["deleted"])
+
+                # Selective cancellation of 1 episode in a 2-episode pack only skips its file priority
+                ih_cancel = "c" * 40
+                client.post(
+                    "/api/discover/download",
+                    json={"infohash": ih_cancel, "file_idx": 0, "title": "Pack Ep 1", "season_number": 1, "episode_number": 1},
+                )
+                client.post(
+                    "/api/discover/download",
+                    json={"infohash": ih_cancel, "file_idx": 1, "title": "Pack Ep 2", "season_number": 1, "episode_number": 2},
+                )
+                del_ep1 = client.delete(f"/api/media/transfers/discover-{ih_cancel[:16]}-0")
+                self.assertEqual(del_ep1.status_code, 200)
+                self.assertIn((ih_cancel, [0], 0), state["skip_calls"])
+                self.assertNotIn((ih_cancel, True), state["deleted"])
+                # Cancel remaining episode cleans up the torrent
+                del_ep2 = client.delete(f"/api/media/transfers/discover-{ih_cancel[:16]}-1")
+                self.assertEqual(del_ep2.status_code, 200)
+                self.assertIn((ih_cancel, True), state["deleted"])
+
 
 if __name__ == "__main__":
     unittest.main()

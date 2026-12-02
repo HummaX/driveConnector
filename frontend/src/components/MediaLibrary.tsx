@@ -10,11 +10,13 @@ import {
   Play,
   Plus,
   Search,
+  Trash2,
   Tv,
   X,
 } from 'lucide-react';
 import { PlaylistItem, VideoItem } from '../types';
 import { formatBytes, formatDisplayTitle, formatDuration } from '../utils/format';
+import { isPlayableVideo } from '../utils/libraryGrouping';
 import { MediaCard } from './MediaCard';
 
 export type FilterType = 'all' | 'REMOTE_ONLY' | 'LOCAL_READY' | 'favorites';
@@ -539,7 +541,7 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
                     {[
                       entry.episodes[0]?.release_year ? String(entry.episodes[0].release_year) : '',
                       entry.episodes[0]?.imdb_rating ? `★ ${entry.episodes[0].imdb_rating}` : '',
-                      `${entry.episodes.length} episodes`,
+                      entry.episodes.length === 1 ? '1 episode' : `${entry.episodes.length} episodes`,
                     ]
                       .filter(Boolean)
                       .join(' · ')}
@@ -586,7 +588,8 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
                 </h2>
                 <p className="text-[11px] font-mono text-neutral-400">
                   {activeSeriesSeasons.length} {activeSeriesSeasons.length === 1 ? 'Season' : 'Seasons'} •{' '}
-                  {activeSeriesEntry.episodes.length} Episodes
+                  {activeSeriesEntry.episodes.length}{' '}
+                  {activeSeriesEntry.episodes.length === 1 ? 'Episode' : 'Episodes'}
                 </p>
               </div>
               <button
@@ -626,17 +629,29 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
                     ep.episode_number != null
                       ? `E${String(ep.episode_number).padStart(2, '0')}`
                       : 'EP';
+                  const playable = isPlayableVideo(ep);
+                  const isFailed = ep.status === 'FAILED';
+                  const isPending = ep.status === 'DOWNLOADING' || ep.status === 'PROCESSING';
+                  const statusLabel =
+                    ep.status === 'REMOTE_ONLY'
+                      ? 'CLOUD'
+                      : playable
+                      ? 'LOCAL'
+                      : ep.status || 'UNAVAILABLE';
                   return (
                     <div
                       key={ep.video_id}
-                      className="p-3 rounded-xl bg-white/[0.04] border border-white/10 flex items-center justify-between gap-3"
+                      className={`p-3 rounded-xl bg-white/[0.04] border flex items-center justify-between gap-3 ${
+                        isFailed ? 'border-rose-500/25 opacity-85' : 'border-white/10'
+                      }`}
                     >
                       <div
                         onClick={() => {
+                          if (!playable) return;
                           setActiveSeriesKey(null);
                           onPlay(ep);
                         }}
-                        className="min-w-0 flex-1 cursor-pointer"
+                        className={`min-w-0 flex-1 ${playable ? 'cursor-pointer' : ''}`}
                       >
                         <div className="flex items-center gap-2 min-w-0">
                           <span className="px-2 py-0.5 rounded bg-white/10 border border-white/15 text-[10px] font-mono font-bold text-white shrink-0">
@@ -645,11 +660,21 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
                           <p className="text-xs sm:text-sm font-medium text-white truncate">
                             {formatDisplayTitle(ep.title)}
                           </p>
+                          {isFailed && (
+                            <span className="px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-400/35 text-[10px] font-mono font-bold uppercase shrink-0">
+                              FAILED
+                            </span>
+                          )}
+                          {isPending && (
+                            <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-400/35 text-[10px] font-mono font-bold uppercase shrink-0">
+                              {ep.status === 'PROCESSING' ? 'PROCESSING' : 'DOWNLOADING'}
+                            </span>
+                          )}
                         </div>
                         <p className="text-[11px] font-mono text-neutral-400 mt-1">
                           {[
-                            ep.status === 'REMOTE_ONLY' ? 'CLOUD' : 'LOCAL',
-                            formatBytes(ep.file_size_bytes),
+                            statusLabel,
+                            ep.file_size_bytes ? formatBytes(ep.file_size_bytes) : '',
                             formatDuration(ep.duration_seconds),
                           ]
                             .filter(Boolean)
@@ -657,26 +682,41 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
                         </p>
                       </div>
                       <div className="flex items-center gap-1.5 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setActiveSeriesKey(null);
-                            onPlay(ep);
-                          }}
-                          className="btn-accent inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold"
-                        >
-                          <Play className="w-3.5 h-3.5 fill-current" />
-                          <span>Play</span>
-                        </button>
-                        <button
-                          type="button"
-                          title="Download to device"
-                          aria-label="Download episode to device"
-                          onClick={() => onDownloadDevice(ep)}
-                          className="p-2 rounded-lg bg-white/5 hover:bg-white/10 text-neutral-300 border border-white/10"
-                        >
-                          <Download className="w-3.5 h-3.5" />
-                        </button>
+                        {playable ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setActiveSeriesKey(null);
+                                onPlay(ep);
+                              }}
+                              className="btn-accent inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold"
+                            >
+                              <Play className="w-3.5 h-3.5 fill-current" />
+                              <span>Play</span>
+                            </button>
+                            <button
+                              type="button"
+                              title="Download to device"
+                              aria-label="Download episode to device"
+                              onClick={() => onDownloadDevice(ep)}
+                              className="p-2 rounded-lg bg-white/5 hover:bg-white/10 text-neutral-300 border border-white/10"
+                            >
+                              <Download className="w-3.5 h-3.5" />
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            title="Delete failed episode"
+                            aria-label="Delete failed episode"
+                            onClick={() => onDelete(ep.video_id, formatDisplayTitle(ep.title))}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-400/30 text-xs font-semibold transition"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>Delete</span>
+                          </button>
+                        )}
                       </div>
                     </div>
                   );

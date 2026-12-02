@@ -161,25 +161,38 @@ async def set_torrent_file_priority(
         return False
 
 
-async def prioritize_single_video_file(base_url: str, infohash: str, file_idx: int = 0) -> bool:
-    """Skip non-target files in multi-file torrents so only the selected video downloads."""
+async def prioritize_torrent_files(
+    base_url: str,
+    infohash: str,
+    file_indices: List[int],
+) -> bool:
+    """Keep selected video files active in multi-file torrents and skip unselected files."""
     files = await get_torrent_files(base_url, infohash)
     if not files:
         return False
     if len(files) <= 1:
         return True
-    target = select_target_file_index(files, file_idx)
-    if target is None:
+    wanted: set[int] = set()
+    for raw_idx in file_indices:
+        target = select_target_file_index(files, int(raw_idx))
+        if target is not None:
+            wanted.add(target)
+    if not wanted:
         return True
     all_ids = [
         int(f.get("index") if f.get("index") is not None else pos)
         for pos, f in enumerate(files)
     ]
-    skip_ids = [idx for idx in all_ids if idx != target]
+    skip_ids = [idx for idx in all_ids if idx not in wanted]
     if skip_ids:
         await set_torrent_file_priority(base_url, infohash, skip_ids, 0)
-    await set_torrent_file_priority(base_url, infohash, [target], 7)
+    await set_torrent_file_priority(base_url, infohash, sorted(wanted), 7)
     return True
+
+
+async def prioritize_single_video_file(base_url: str, infohash: str, file_idx: int = 0) -> bool:
+    """Skip non-target files in multi-file torrents so only the selected video downloads."""
+    return await prioritize_torrent_files(base_url, infohash, [file_idx])
 
 
 async def add_magnet(
@@ -346,6 +359,7 @@ def resolve_downloaded_video_file(
     video_id: str,
     files: Optional[List[Dict[str, Any]]] = None,
     file_idx: int = 0,
+    save_path: Optional[str] = None,
 ) -> Optional[Path]:
     """Locate the primary downloaded video file safely inside videos_dir."""
     root = videos_dir.resolve()
@@ -355,11 +369,23 @@ def resolve_downloaded_video_file(
     except ValueError:
         return None
 
+    search_dirs: List[Path] = [job_dir]
+    if save_path:
+        leaf = Path(str(save_path).rstrip("/\\")).name
+        if leaf:
+            extra_dir = (videos_dir / leaf).resolve()
+            try:
+                extra_dir.relative_to(root)
+                if extra_dir not in search_dirs and extra_dir != root:
+                    search_dirs.append(extra_dir)
+            except ValueError:
+                pass
+
     def _safe_candidate(rel_name: str) -> Optional[Path]:
         clean_rel = (rel_name or "").lstrip("/\\")
         if not clean_rel:
             return None
-        for base in (job_dir, root):
+        for base in (*search_dirs, root):
             cand = (base / clean_rel).resolve()
             try:
                 cand.relative_to(root)
@@ -378,13 +404,14 @@ def resolve_downloaded_video_file(
                 if cand is not None:
                     return cand
 
-    # 2. Largest non-sample media file inside job_dir (or falling back to any media file inside job_dir)
+    # 2. Largest non-sample media file inside job_dir/extra_dir (or from files list)
     candidates: List[Path] = []
-    if job_dir.is_dir():
-        for entry in job_dir.rglob("*"):
-            if entry.is_file() and entry.suffix.lower() in MEDIA_EXTENSIONS:
-                candidates.append(entry.resolve())
-    elif files:
+    for base_dir in search_dirs:
+        if base_dir.is_dir():
+            for entry in base_dir.rglob("*"):
+                if entry.is_file() and entry.suffix.lower() in MEDIA_EXTENSIONS:
+                    candidates.append(entry.resolve())
+    if not candidates and files:
         for fobj in files:
             cand = _safe_candidate(str(fobj.get("name") or ""))
             if cand is not None:

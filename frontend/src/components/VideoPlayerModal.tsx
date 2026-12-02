@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  AlertCircle,
   ArrowLeft,
   Cast,
   Cloud,
@@ -110,6 +111,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
   const [signedUrls, setSignedUrls] = useState<SignedMediaUrls | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [isBuffering, setIsBuffering] = useState(true);
+  const [playbackError, setPlaybackError] = useState<string | null>(null);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(Number(video.duration_seconds || 0));
   const [bufferedPct, setBufferedPct] = useState(0);
@@ -231,6 +233,8 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
   useEffect(() => {
     setActiveVideo(video);
     resumeAppliedRef.current = false;
+    setPlaybackError(null);
+    setIsBuffering(true);
     setSpriteCues([]);
     setSpriteReady(false);
     setSettingsOpen(false);
@@ -530,6 +534,9 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
         preload="auto"
         onClick={handleViewportTap}
         onError={() => {
+          setIsBuffering(false);
+          setIsPlaying(false);
+          setPlaybackError('This video file could not be loaded. It may be missing from storage or still downloading.');
           api
             .reportPlaybackTelemetry({
               video_id: activeVideo.video_id,
@@ -681,12 +688,33 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
         </div>
       </div>
 
-      {/* Buffering Pill */}
-      {isBuffering && (
-        <div className="pointer-events-none absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-20 flex items-center gap-2 px-4 py-2 rounded-full bg-black/80 border border-white/20 text-xs font-mono text-white shadow-xl backdrop-blur-md">
-          <Loader2 className="w-4 h-4 animate-spin" />
-          <span>Buffering...</span>
+      {/* Playback Error State */}
+      {playbackError ? (
+        <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/85 backdrop-blur-md p-6">
+          <div className="max-w-sm w-full rounded-2xl bg-[#111114] border border-rose-500/35 p-5 text-center space-y-3 shadow-2xl">
+            <div className="w-11 h-11 mx-auto rounded-full bg-rose-500/15 border border-rose-400/30 flex items-center justify-center text-rose-300">
+              <AlertCircle className="w-5 h-5" />
+            </div>
+            <div className="space-y-1">
+              <h3 className="text-sm font-bold text-white">Playback Unavailable</h3>
+              <p className="text-xs text-neutral-300 leading-relaxed">{playbackError}</p>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              className="btn-accent px-4 py-2 rounded-xl text-xs font-semibold"
+            >
+              Close Player
+            </button>
+          </div>
         </div>
+      ) : (
+        isBuffering && (
+          <div className="pointer-events-none absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-20 flex items-center gap-2 px-4 py-2 rounded-full bg-black/80 border border-white/20 text-xs font-mono text-white shadow-xl backdrop-blur-md">
+            <Loader2 className="w-4 h-4 animate-spin" />
+            <span>Buffering...</span>
+          </div>
+        )
       )}
 
       {/* Double-Tap Seek Feedback */}

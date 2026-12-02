@@ -57,6 +57,8 @@ export const MediaCard: React.FC<MediaCardProps> = ({
   const fromCloud = isCloudVideo(video);
   const isRemoteOnly = video.status === 'REMOTE_ONLY';
   const isLocalReady = video.status === 'LOCAL_READY' || video.status === 'READY';
+  const isPlayable = isLocalReady || isRemoteOnly;
+  const isFailed = video.status === 'FAILED';
   const displayTitle = formatDisplayTitle(video.title);
   const dur = formatDuration(video.duration_seconds);
   const resTag = inferResolutionTag(video);
@@ -97,7 +99,15 @@ export const MediaCard: React.FC<MediaCardProps> = ({
           )}
 
           <div
-            onClick={() => (bulkMode ? onToggleSelect(video.video_id) : onPlay(video))}
+            onClick={() => {
+              if (bulkMode) {
+                onToggleSelect(video.video_id);
+              } else if (!isPlayable && onInspect) {
+                onInspect(video);
+              } else if (isPlayable) {
+                onPlay(video);
+              }
+            }}
             className="flex items-center gap-3 min-w-0 flex-1 cursor-pointer"
           >
             <div className="relative w-24 aspect-video rounded-lg bg-neutral-900 overflow-hidden shrink-0 flex items-center justify-center border border-white/10">
@@ -133,7 +143,13 @@ export const MediaCard: React.FC<MediaCardProps> = ({
                 >
                   {isSeriesItem ? 'Series' : 'Movie'}
                 </span>
-                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] bg-black/80 text-white border-white/25">
+                <span
+                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] ${
+                    isFailed
+                      ? 'bg-rose-500/20 text-rose-300 border-rose-400/35 font-bold'
+                      : 'bg-black/80 text-white border-white/25'
+                  }`}
+                >
                   {fromCloud && <Cloud className="w-3 h-3 shrink-0" />}
                   <span>{badgeLabel}</span>
                 </span>
@@ -186,23 +202,27 @@ export const MediaCard: React.FC<MediaCardProps> = ({
             <Heart className={`w-4 h-4 sm:w-3.5 sm:h-3.5 ${video.is_favorite ? 'fill-current' : ''}`} />
           </button>
 
-          <button
-            type="button"
-            onClick={() => onPlay(video)}
-            className="btn-accent flex-1 sm:flex-initial min-h-[38px] sm:min-h-0 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition"
-          >
-            Play
-          </button>
+          {isPlayable && (
+            <>
+              <button
+                type="button"
+                onClick={() => onPlay(video)}
+                className="btn-accent flex-1 sm:flex-initial min-h-[38px] sm:min-h-0 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition"
+              >
+                Play
+              </button>
 
-          <button
-            type="button"
-            onClick={() => onDownloadDevice(video)}
-            title="Download to this device"
-            aria-label="Download to device"
-            className="min-h-[38px] sm:min-h-0 p-2 rounded-lg bg-white/5 hover:bg-white/10 text-neutral-300 hover:text-white border border-white/10"
-          >
-            <Download className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
-          </button>
+              <button
+                type="button"
+                onClick={() => onDownloadDevice(video)}
+                title="Download to this device"
+                aria-label="Download to device"
+                className="min-h-[38px] sm:min-h-0 p-2 rounded-lg bg-white/5 hover:bg-white/10 text-neutral-300 hover:text-white border border-white/10"
+              >
+                <Download className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+              </button>
+            </>
+          )}
 
           {isRemoteOnly && (
             <button
@@ -288,7 +308,7 @@ export const MediaCard: React.FC<MediaCardProps> = ({
         <div className="absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-black/75 via-black/20 to-transparent pointer-events-none" />
 
         {/* Desktop Centered 1-Click Play Overlay */}
-        {!bulkMode && (
+        {!bulkMode && isPlayable && (
           <div className="card-overlay opacity-0 hidden sm:flex absolute inset-0 bg-black/35 items-center justify-center">
             <button
               type="button"
@@ -326,6 +346,11 @@ export const MediaCard: React.FC<MediaCardProps> = ({
           {epTag && (
             <span className="dc-poster-overlay-pill px-1.5 py-0.5 rounded-md border text-[10px] font-mono font-bold backdrop-blur-md bg-black/75 text-white border-white/20">
               {epTag}
+            </span>
+          )}
+          {isFailed && (
+            <span className="dc-poster-overlay-pill px-1.5 py-0.5 rounded-md border text-[10px] font-mono font-bold backdrop-blur-md bg-rose-500/85 text-white border-rose-300/40">
+              FAILED
             </span>
           )}
         </div>
@@ -367,7 +392,9 @@ export const MediaCard: React.FC<MediaCardProps> = ({
           {displayTitle}
         </h3>
         <div className="flex items-center justify-between gap-1.5 text-[11px] text-neutral-400">
-          <span className="truncate">{metaLine || (isRemoteOnly ? 'Cloud' : 'Local')}</span>
+          <span className="truncate">
+            {metaLine || (isFailed ? 'Failed' : isRemoteOnly ? 'Cloud' : isLocalReady ? 'Local' : video.status || 'Media')}
+          </span>
           {isAdmin && video.owner_username && video.owner_username !== 'admin' && (
             <span className="font-mono text-[10px] text-neutral-400 shrink-0">@{video.owner_username}</span>
           )}

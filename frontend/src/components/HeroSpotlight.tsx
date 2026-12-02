@@ -30,8 +30,11 @@ export const HeroSpotlight: React.FC<HeroSpotlightProps> = ({
   const [paused, setPaused] = useState(false);
   const touchStartX = useRef<number | null>(null);
 
-  const libPool = videos.filter((v) => v.poster_url).slice(0, 3);
-  const fallbackLib = libPool.length ? libPool : videos.slice(0, 2);
+  const playableVideos = videos.filter(
+    (v) => v.status === 'LOCAL_READY' || v.status === 'READY' || v.status === 'REMOTE_ONLY'
+  );
+  const libPool = playableVideos.filter((v) => v.poster_url).slice(0, 3);
+  const fallbackLib = libPool.length ? libPool : playableVideos.slice(0, 2);
 
   // Put slides with backdrop/poster art first so Slide 1 never opens on a blank dark gradient
   const rawSlides: Slide[] = [

@@ -125,7 +125,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   return (
     <>
       <header
-        className={`sticky top-0 z-40 border-b border-white/10 bg-[#09090b]/85 backdrop-blur-xl ${
+        className={`sticky top-0 z-40 overflow-x-clip border-b border-white/10 bg-[#09090b]/85 backdrop-blur-xl ${
           scrolled ? 'dc-header-scrolled' : ''
         }`}
       >
@@ -177,7 +177,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             </div>
 
             {/* Center: Unified Spotlight Search */}
-            <div className="hidden md:flex flex-1 max-w-xs lg:max-w-sm mx-2">
+            <div className="hidden md:flex flex-1 min-w-0 max-w-xs lg:max-w-sm mx-2">
               <button
                 type="button"
                 onClick={onOpenSearch}

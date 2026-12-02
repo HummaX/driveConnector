@@ -1537,6 +1537,7 @@ export const App: React.FC = () => {
           setInspectedSeries(null);
           handlePlay(ep, sec);
         }}
+        onDelete={handleDeleteVideo}
       />
 
       <ActiveDevicesModal

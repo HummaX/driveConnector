@@ -27,6 +27,10 @@ export interface SmartShelf {
   entries?: MixedShelfEntry[];
 }
 
+export function isPlayableVideo(video: VideoItem): boolean {
+  return video.status === 'LOCAL_READY' || video.status === 'READY' || video.status === 'REMOTE_ONLY';
+}
+
 export function sortEpisodes(list: VideoItem[]): VideoItem[] {
   return [...list].sort(
     (a, b) =>
@@ -93,7 +97,9 @@ export function groupSeriesFromVideos(videos: VideoItem[]): SeriesGroup[] {
 export function findNextEpisode(current: VideoItem, allVideos: VideoItem[]): VideoItem | null {
   const curSeries = inferSeriesName(current).toLowerCase();
   if (!curSeries) return null;
-  const eps = sortEpisodes(allVideos.filter((v) => inferSeriesName(v).toLowerCase() === curSeries));
+  const eps = sortEpisodes(
+    allVideos.filter((v) => isPlayableVideo(v) && inferSeriesName(v).toLowerCase() === curSeries)
+  );
   const idx = eps.findIndex((e) => e.video_id === current.video_id);
   if (idx >= 0 && idx + 1 < eps.length) {
     return eps[idx + 1];
@@ -130,6 +136,7 @@ export function canonicalTitleKey(video: VideoItem): string {
 export function dedupeVideosForShelf(videos: VideoItem[]): VideoItem[] {
   const bestByKey = new Map<string, VideoItem>();
   const rank = (v: VideoItem) =>
+    (isPlayableVideo(v) ? 5000 : 0) +
     (v.poster_url ? 1000 : 0) +
     (Number(v.last_position_seconds || 0) > 10 ? 100 : 0) +
     (v.status === 'LOCAL_READY' || v.status === 'READY' ? 50 : 0);
@@ -158,7 +165,8 @@ export function buildSmartShelves(videos: VideoItem[]): SmartShelf[] {
   const shelves: SmartShelf[] = [];
   if (!videos.length) return shelves;
 
-  const cleanVideos = dedupeVideosForShelf(videos);
+  const cleanVideos = dedupeVideosForShelf(videos.filter((v) => isPlayableVideo(v)));
+  if (!cleanVideos.length) return shelves;
   const seenFingerprints = new Set<string>();
   const pushVideoShelf = (id: string, title: string, list: VideoItem[], allowDuplicate = false) => {
     const deduped = dedupeVideosForShelf(list);

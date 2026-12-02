@@ -42,6 +42,7 @@ import {
   buildSmartShelves,
   findNextEpisode,
   findSimilarVideos,
+  isPlayableVideo,
 } from '../utils/libraryGrouping';
 import { BrandLogo } from '../components/BrandLogo';
 
@@ -834,29 +835,59 @@ export const CinemaScreen: React.FC<CinemaScreenProps> = ({
               </View>
 
               <View style={styles.detailActions}>
-                <TouchableOpacity
-                  onPress={() => {
-                    const target = selectedVideo;
-                    setSelectedVideo(null);
-                    openVideoInPlayer(target);
-                  }}
-                  style={[styles.primaryBtn, { flex: 1 }]}
-                >
-                  <Play size={14} color="#09090b" />
-                  <Text style={styles.primaryBtnText}>Play Now</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  onPress={() => {
-                    const dl = api.getDeviceDownloadUrl(selectedVideo.video_id);
-                    const name = formatDisplayTitle(selectedVideo.title);
-                    setSelectedVideo(null);
-                    onStartDownload(dl, name);
-                  }}
-                  style={styles.secondaryBtn}
-                >
-                  <Download size={14} color="#fafafa" />
-                  <Text style={styles.secondaryBtnText}>Save Offline</Text>
-                </TouchableOpacity>
+                {isPlayableVideo(selectedVideo) ? (
+                  <>
+                    <TouchableOpacity
+                      onPress={() => {
+                        const target = selectedVideo;
+                        setSelectedVideo(null);
+                        openVideoInPlayer(target);
+                      }}
+                      style={[styles.primaryBtn, { flex: 1 }]}
+                    >
+                      <Play size={14} color="#09090b" />
+                      <Text style={styles.primaryBtnText}>Play Now</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      onPress={() => {
+                        const dl = api.getDeviceDownloadUrl(selectedVideo.video_id);
+                        const name = formatDisplayTitle(selectedVideo.title);
+                        setSelectedVideo(null);
+                        onStartDownload(dl, name);
+                      }}
+                      style={styles.secondaryBtn}
+                    >
+                      <Download size={14} color="#fafafa" />
+                      <Text style={styles.secondaryBtnText}>Save Offline</Text>
+                    </TouchableOpacity>
+                  </>
+                ) : (
+                  <View
+                    style={[
+                      styles.secondaryBtn,
+                      {
+                        flex: 1,
+                        borderColor:
+                          selectedVideo.status === 'FAILED' ? 'rgba(244,63,94,0.45)' : 'rgba(245,158,11,0.45)',
+                        backgroundColor:
+                          selectedVideo.status === 'FAILED' ? 'rgba(244,63,94,0.12)' : 'rgba(245,158,11,0.12)',
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.secondaryBtnText,
+                        { color: selectedVideo.status === 'FAILED' ? '#fda4af' : '#fcd34d' },
+                      ]}
+                    >
+                      {selectedVideo.status === 'FAILED'
+                        ? 'Download Failed — Unavailable'
+                        : selectedVideo.status === 'PROCESSING'
+                        ? 'Processing Video...'
+                        : 'Downloading...'}
+                    </Text>
+                  </View>
+                )}
               </View>
 
               <View style={styles.detailSubActions}>
@@ -1012,20 +1043,38 @@ export const CinemaScreen: React.FC<CinemaScreenProps> = ({
                     const dur = Number(ep.duration_seconds || 0);
                     const pct = dur > 0 ? Math.min(100, Math.round((pos / dur) * 100)) : 0;
                     const watched = Boolean(ep.watched || pct >= 90);
+                    const playable = isPlayableVideo(ep);
+                    const isFailed = ep.status === 'FAILED';
                     return (
                       <TouchableOpacity
                         key={ep.video_id}
+                        disabled={!playable}
                         onPress={() => {
+                          if (!playable) return;
                           setSelectedSeries(null);
                           openVideoInPlayer(ep, pos > 5 && !watched ? pos : 0);
                         }}
-                        style={styles.epRow}
+                        style={[styles.epRow, !playable && { opacity: 0.72 }]}
                       >
                         <View style={{ flex: 1, gap: 4 }}>
                           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                            <Text style={styles.cardTitle} numberOfLines={1}>
+                            <Text style={[styles.cardTitle, { flex: 1 }]} numberOfLines={1}>
                               E{String(epNum).padStart(2, '0')} · {formatDisplayTitle(ep.title)}
                             </Text>
+                            {isFailed && (
+                              <View
+                                style={{
+                                  paddingHorizontal: 6,
+                                  paddingVertical: 2,
+                                  borderRadius: 6,
+                                  backgroundColor: 'rgba(244,63,94,0.2)',
+                                  borderWidth: 1,
+                                  borderColor: 'rgba(244,63,94,0.45)',
+                                }}
+                              >
+                                <Text style={{ color: '#fda4af', fontSize: 9, fontWeight: '700' }}>FAILED</Text>
+                              </View>
+                            )}
                             {watched && <Check size={14} color="#4ade80" />}
                           </View>
                           {pct > 0 && (
@@ -1034,7 +1083,7 @@ export const CinemaScreen: React.FC<CinemaScreenProps> = ({
                             </View>
                           )}
                         </View>
-                        <Play size={16} color="#fafafa" />
+                        {playable ? <Play size={16} color="#fafafa" /> : null}
                       </TouchableOpacity>
                     );
                   })}

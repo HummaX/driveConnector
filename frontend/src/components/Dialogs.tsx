@@ -4,6 +4,7 @@ import { AlertCircle, AlertTriangle, CheckCircle2, Command, Compass, Film, Info,
 import { CatalogItem, ToastMessage, VideoItem } from '../types';
 import { api } from '../api/client';
 import { formatDisplayTitle } from '../utils/format';
+import { isPlayableVideo } from '../utils/libraryGrouping';
 
 export type { ToastMessage };
 
@@ -297,22 +298,25 @@ export const CommandPalette: React.FC<{
     const cname = (c.name || '').trim().toLowerCase();
     return videos.find(
       (v) =>
-        (v.imdb_id && v.imdb_id === c.id) ||
-        (v.series_name && v.series_name.trim().toLowerCase() === cname) ||
-        formatDisplayTitle(v.title).trim().toLowerCase() === cname
+        isPlayableVideo(v) &&
+        ((v.imdb_id && v.imdb_id === c.id) ||
+          (v.series_name && v.series_name.trim().toLowerCase() === cname) ||
+          formatDisplayTitle(v.title).trim().toLowerCase() === cname)
     );
   };
 
-  const matchedVideos = videos
+  const matchedVideos = [...videos]
     .filter((v) => !term || (v.title || '').toLowerCase().includes(term) || (v.series_name || '').toLowerCase().includes(term))
+    .sort((a, b) => Number(isPlayableVideo(b)) - Number(isPlayableVideo(a)))
     .slice(0, 6);
 
   const localCatalogMatches = (term.length >= 2 && remoteCatalog.length > 0 ? remoteCatalog : catalogItems)
     .filter((c) => !term || (c.name || '').toLowerCase().includes(term))
     .slice(0, 8);
 
-  const firstEntry: (() => void) | null = matchedVideos[0]
-    ? () => onPlayVideo(matchedVideos[0])
+  const firstPlayableVideo = matchedVideos.find((v) => isPlayableVideo(v));
+  const firstEntry: (() => void) | null = firstPlayableVideo
+    ? () => onPlayVideo(firstPlayableVideo)
     : localCatalogMatches[0] && onSelectCatalog
     ? () => onSelectCatalog(localCatalogMatches[0])
     : actions[0]?.fn || null;
@@ -362,34 +366,56 @@ export const CommandPalette: React.FC<{
                   <p className="px-3 pt-1 text-[10px] font-semibold uppercase tracking-wider text-neutral-400">
                     In Your Library
                   </p>
-                  {matchedVideos.map((v) => (
-                    <button
-                      key={v.video_id}
-                      type="button"
-                      onClick={() => {
-                        onClose();
-                        onPlayVideo(v);
-                      }}
-                      className="w-full px-3 py-2 rounded-xl hover:bg-white/10 text-left flex items-center justify-between gap-2.5 text-neutral-200 transition"
-                    >
-                      <span className="flex items-center gap-2.5 min-w-0">
-                        {v.poster_url && !brokenImgs[`v-${v.video_id}`] ? (
-                          <img
-                            src={v.poster_url}
-                            alt=""
-                            onError={() => setBrokenImgs((p) => ({ ...p, [`v-${v.video_id}`]: true }))}
-                            className="w-5 h-7 rounded object-cover shrink-0"
-                          />
-                        ) : (
-                          <Film className="w-4 h-4 text-sky-400 shrink-0" />
-                        )}
-                        <span className="truncate font-medium">{formatDisplayTitle(v.title)}</span>
-                      </span>
-                      <span className="text-[10px] font-mono text-neutral-400 shrink-0">
-                        {v.status === 'REMOTE_ONLY' ? 'CLOUD' : 'PLAY'}
-                      </span>
-                    </button>
-                  ))}
+                  {matchedVideos.map((v) => {
+                    const playable = isPlayableVideo(v);
+                    const isFailed = v.status === 'FAILED';
+                    return (
+                      <button
+                        key={v.video_id}
+                        type="button"
+                        disabled={!playable}
+                        onClick={() => {
+                          if (!playable) return;
+                          onClose();
+                          onPlayVideo(v);
+                        }}
+                        className={`w-full px-3 py-2 rounded-xl text-left flex items-center justify-between gap-2.5 text-neutral-200 transition ${
+                          playable ? 'hover:bg-white/10' : 'opacity-65 cursor-not-allowed'
+                        }`}
+                      >
+                        <span className="flex items-center gap-2.5 min-w-0">
+                          {v.poster_url && !brokenImgs[`v-${v.video_id}`] ? (
+                            <img
+                              src={v.poster_url}
+                              alt=""
+                              onError={() => setBrokenImgs((p) => ({ ...p, [`v-${v.video_id}`]: true }))}
+                              className="w-5 h-7 rounded object-cover shrink-0"
+                            />
+                          ) : (
+                            <Film className="w-4 h-4 text-sky-400 shrink-0" />
+                          )}
+                          <span className="truncate font-medium">{formatDisplayTitle(v.title)}</span>
+                        </span>
+                        <span
+                          className={`text-[10px] font-mono shrink-0 ${
+                            isFailed
+                              ? 'text-rose-300 font-bold'
+                              : !playable
+                              ? 'text-amber-300 font-bold'
+                              : 'text-neutral-400'
+                          }`}
+                        >
+                          {v.status === 'REMOTE_ONLY'
+                            ? 'CLOUD'
+                            : playable
+                            ? 'PLAY'
+                            : isFailed
+                            ? 'FAILED'
+                            : v.status || 'PENDING'}
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
               )}
 
