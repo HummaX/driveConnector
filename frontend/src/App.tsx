@@ -1,6 +1,19 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { InfiniteData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowRight, Clapperboard, Compass, Film, SlidersHorizontal, UploadCloud } from 'lucide-react';
+import {
+  ArrowRight,
+  Clapperboard,
+  Clock,
+  Film,
+  Flame,
+  Heart,
+  Play,
+  SlidersHorizontal,
+  Sparkles,
+  Tv,
+  UploadCloud,
+  Zap,
+} from 'lucide-react';
 import { api } from './api/client';
 import {
   CatalogItem,
@@ -45,6 +58,56 @@ const SourcesModal = lazy(() =>
 const DiscoverSection = lazy(() =>
   import('./components/DiscoverSection').then((m) => ({ default: m.DiscoverSection }))
 );
+
+function renderShelfIcon(shelfId: string): React.ReactNode {
+  if (shelfId === 'continue') {
+    return (
+      <span className="w-6 h-6 rounded-lg bg-violet-500/15 border border-violet-400/25 flex items-center justify-center shrink-0">
+        <Play className="w-3.5 h-3.5 text-violet-400 fill-current" />
+      </span>
+    );
+  }
+  if (shelfId === 'recent') {
+    return (
+      <span className="w-6 h-6 rounded-lg bg-sky-500/15 border border-sky-400/25 flex items-center justify-center shrink-0">
+        <Clock className="w-3.5 h-3.5 text-sky-400" />
+      </span>
+    );
+  }
+  if (shelfId === 'shows') {
+    return (
+      <span className="w-6 h-6 rounded-lg bg-indigo-500/15 border border-indigo-400/25 flex items-center justify-center shrink-0">
+        <Tv className="w-3.5 h-3.5 text-indigo-400" />
+      </span>
+    );
+  }
+  if (shelfId === 'movies') {
+    return (
+      <span className="w-6 h-6 rounded-lg bg-amber-500/15 border border-amber-400/25 flex items-center justify-center shrink-0">
+        <Film className="w-3.5 h-3.5 text-amber-400" />
+      </span>
+    );
+  }
+  if (shelfId === 'instant') {
+    return (
+      <span className="w-6 h-6 rounded-lg bg-emerald-500/15 border border-emerald-400/25 flex items-center justify-center shrink-0">
+        <Zap className="w-3.5 h-3.5 text-emerald-400" />
+      </span>
+    );
+  }
+  if (shelfId === 'favorites') {
+    return (
+      <span className="w-6 h-6 rounded-lg bg-rose-500/15 border border-rose-400/25 flex items-center justify-center shrink-0">
+        <Heart className="w-3.5 h-3.5 text-rose-400" />
+      </span>
+    );
+  }
+  return (
+    <span className="w-6 h-6 rounded-lg bg-fuchsia-500/15 border border-fuchsia-400/25 flex items-center justify-center shrink-0">
+      <Sparkles className="w-3.5 h-3.5 text-fuchsia-400" />
+    </span>
+  );
+}
 
 export const App: React.FC = () => {
   const { theme, toggleTheme } = useTheme();
@@ -912,8 +975,8 @@ export const App: React.FC = () => {
                 smartShelves.map((shelf, sIdx) => (
                   <section key={shelf.id} className="space-y-3.5">
                     <div className="flex items-center justify-between gap-2">
-                      <h2 className="text-base sm:text-lg font-bold text-white tracking-tight inline-flex items-center gap-2">
-                        <Clapperboard className="w-4 h-4 text-accent" />
+                      <h2 className="text-base sm:text-lg font-bold text-white tracking-tight inline-flex items-center gap-2.5">
+                        {renderShelfIcon(shelf.id)}
                         <span>{shelf.title}</span>
                       </h2>
                       {sIdx === 0 && (
@@ -997,8 +1060,10 @@ export const App: React.FC = () => {
               {heroCatalogMovies.length > 0 && (
                 <section className="space-y-4">
                   <div className="flex items-center justify-between gap-2">
-                    <h2 className="text-base sm:text-lg font-bold text-white tracking-tight inline-flex items-center gap-2">
-                      <Compass className="w-4 h-4 text-accent" />
+                    <h2 className="text-base sm:text-lg font-bold text-white tracking-tight inline-flex items-center gap-2.5">
+                      <span className="w-6 h-6 rounded-lg bg-amber-500/15 border border-amber-400/25 flex items-center justify-center shrink-0">
+                        <Flame className="w-3.5 h-3.5 text-amber-400" />
+                      </span>
                       <span>Trending to Discover</span>
                     </h2>
                     <button

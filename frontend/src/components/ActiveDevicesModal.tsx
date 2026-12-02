@@ -102,11 +102,13 @@ export const ActiveDevicesModal: React.FC<ActiveDevicesModalProps> = ({
                   className="p-3 rounded-2xl bg-white/[0.04] border border-white/10 flex items-center justify-between gap-3"
                 >
                   <div className="flex items-center gap-3 min-w-0">
-                    <div className="w-8 h-8 rounded-xl bg-white/10 flex items-center justify-center shrink-0 text-white">
-                      {d.platform === 'android' || d.platform === 'ios' ? (
-                        <Smartphone className="w-4 h-4" />
+                    <div className="w-8 h-8 rounded-xl bg-white/10 flex items-center justify-center shrink-0">
+                      {d.platform === 'android' ||
+                      d.platform === 'ios' ||
+                      /pixel|android|iphone|ipad|mobile|cloud cinema app/i.test(d.device_label || '') ? (
+                        <Smartphone className="w-4 h-4 text-violet-400" />
                       ) : (
-                        <Monitor className="w-4 h-4" />
+                        <Monitor className="w-4 h-4 text-sky-400" />
                       )}
                     </div>
                     <div className="min-w-0">

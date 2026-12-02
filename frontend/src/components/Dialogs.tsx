@@ -251,6 +251,7 @@ export const CommandPalette: React.FC<{
 }) => {
   const [query, setQuery] = useState('');
   const [remoteCatalog, setRemoteCatalog] = useState<CatalogItem[]>([]);
+  const [brokenImgs, setBrokenImgs] = useState<Record<string, boolean>>({});
 
   const term = query.trim().toLowerCase();
 
@@ -372,10 +373,15 @@ export const CommandPalette: React.FC<{
                       className="w-full px-3 py-2 rounded-xl hover:bg-white/10 text-left flex items-center justify-between gap-2.5 text-neutral-200 transition"
                     >
                       <span className="flex items-center gap-2.5 min-w-0">
-                        {v.poster_url ? (
-                          <img src={v.poster_url} alt="" className="w-5 h-7 rounded object-cover shrink-0" />
+                        {v.poster_url && !brokenImgs[`v-${v.video_id}`] ? (
+                          <img
+                            src={v.poster_url}
+                            alt=""
+                            onError={() => setBrokenImgs((p) => ({ ...p, [`v-${v.video_id}`]: true }))}
+                            className="w-5 h-7 rounded object-cover shrink-0"
+                          />
                         ) : (
-                          <Film className="w-4 h-4 text-neutral-400 shrink-0" />
+                          <Film className="w-4 h-4 text-sky-400 shrink-0" />
                         )}
                         <span className="truncate font-medium">{formatDisplayTitle(v.title)}</span>
                       </span>
@@ -409,10 +415,15 @@ export const CommandPalette: React.FC<{
                         className="w-full px-3 py-2 rounded-xl hover:bg-white/10 text-left flex items-center justify-between gap-2.5 text-neutral-200 transition"
                       >
                         <span className="flex items-center gap-2.5 min-w-0">
-                          {c.poster ? (
-                            <img src={c.poster} alt="" className="w-5 h-7 rounded object-cover shrink-0" />
+                          {c.poster && !brokenImgs[`c-${c.id}`] ? (
+                            <img
+                              src={c.poster}
+                              alt=""
+                              onError={() => setBrokenImgs((p) => ({ ...p, [`c-${c.id}`]: true }))}
+                              className="w-5 h-7 rounded object-cover shrink-0"
+                            />
                           ) : (
-                            <Compass className="w-4 h-4 text-neutral-400 shrink-0" />
+                            <Compass className="w-4 h-4 text-amber-400 shrink-0" />
                           )}
                           <span className="truncate font-medium">{c.name}</span>
                         </span>

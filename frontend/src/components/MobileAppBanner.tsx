@@ -6,12 +6,12 @@ export const ANDROID_APK_DOWNLOAD_URL =
   'https://github.com/HummaX/driveConnector/releases/download/android-latest/CloudCinema-Android.apk';
 
 export function isMobileBrowser(): boolean {
+  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+    if (window.matchMedia('(max-width: 640px)').matches) return true;
+  }
   if (typeof navigator === 'undefined') return false;
   if (/Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile/i.test(navigator.userAgent)) {
     return true;
-  }
-  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
-    return window.matchMedia('(max-width: 768px)').matches && navigator.maxTouchPoints > 0;
   }
   return false;
 }

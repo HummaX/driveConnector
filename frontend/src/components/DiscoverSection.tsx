@@ -484,58 +484,60 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
                 </div>
               ) : (
                 <>
-                  {selectedTitle.type === 'series' && seasons.length > 0 && (
+                  {selectedTitle.type === 'series' && (
                     <div className="space-y-2">
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                        <select
-                          aria-label="Season"
-                          value={selectedSeason}
-                          onChange={(e) => {
-                            const sNum = Number(e.target.value);
-                            setSelectedSeason(sNum);
-                            const firstEp = episodes.find((ep) => ep.season === sNum);
-                            if (firstEp) {
-                              setSelectedEpisodeId(firstEp.id);
-                              fetchStreams('series', firstEp.id);
-                            }
-                          }}
-                          className="px-3 py-2 rounded-xl bg-black/40 border border-white/10 text-white text-xs"
-                        >
-                          {seasons.map((s) => (
-                            <option key={s} value={s}>
-                              Season {s}
-                            </option>
-                          ))}
-                        </select>
+                      {seasons.length > 0 && (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          <select
+                            aria-label="Season"
+                            value={selectedSeason}
+                            onChange={(e) => {
+                              const sNum = Number(e.target.value);
+                              setSelectedSeason(sNum);
+                              const firstEp = episodes.find((ep) => ep.season === sNum);
+                              if (firstEp) {
+                                setSelectedEpisodeId(firstEp.id);
+                                fetchStreams('series', firstEp.id);
+                              }
+                            }}
+                            className="px-3 py-2 rounded-xl bg-black/40 border border-white/10 text-white text-xs"
+                          >
+                            {seasons.map((s) => (
+                              <option key={s} value={s}>
+                                Season {s}
+                              </option>
+                            ))}
+                          </select>
 
-                        <select
-                          aria-label="Episode"
-                          value={selectedEpisodeId}
-                          onChange={(e) => {
-                            setSelectedEpisodeId(e.target.value);
-                            fetchStreams('series', e.target.value);
-                          }}
-                          className="px-3 py-2 rounded-xl bg-black/40 border border-white/10 text-white text-xs"
-                        >
-                          {seasonEpisodes.map((ep) => (
-                            <option key={ep.id} value={ep.id}>
-                              E{String(ep.episode).padStart(2, '0')} · {ep.title || `Episode ${ep.episode}`}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
+                          <select
+                            aria-label="Episode"
+                            value={selectedEpisodeId}
+                            onChange={(e) => {
+                              setSelectedEpisodeId(e.target.value);
+                              fetchStreams('series', e.target.value);
+                            }}
+                            className="px-3 py-2 rounded-xl bg-black/40 border border-white/10 text-white text-xs"
+                          >
+                            {seasonEpisodes.map((ep) => (
+                              <option key={ep.id} value={ep.id}>
+                                E{String(ep.episode).padStart(2, '0')} · {ep.title || `Episode ${ep.episode}`}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
 
                       <button
                         type="button"
                         disabled={seasonPackLoading}
                         onClick={handleDownloadSeasonPack}
-                        className="w-full py-2.5 px-4 rounded-xl bg-white/10 hover:bg-white/15 border border-white/20 text-white font-semibold flex items-center justify-center gap-2 transition disabled:opacity-50"
+                        className="w-full py-2.5 px-4 rounded-xl bg-violet-500/15 hover:bg-violet-500/25 border border-violet-400/30 text-white font-semibold flex items-center justify-center gap-2 transition disabled:opacity-50"
                       >
-                        <Download className="w-3.5 h-3.5" />
+                        <Download className="w-3.5 h-3.5 text-violet-300" />
                         <span>
                           {seasonPackLoading
                             ? `Queuing Season ${selectedSeason}...`
-                            : `Download Full Season ${selectedSeason} (${seasonEpisodes.length} eps)`}
+                            : `Download Full Season ${selectedSeason}${seasonEpisodes.length > 0 ? ` (${seasonEpisodes.length} eps)` : ''}`}
                         </span>
                       </button>
                     </div>

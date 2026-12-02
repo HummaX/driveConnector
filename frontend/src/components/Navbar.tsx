@@ -116,10 +116,10 @@ export const Navbar: React.FC<NavbarProps> = ({
     };
   }, [addMenuOpen, settingsOpen]);
 
-  const tabItems: Array<{ id: NavTab; label: string }> = [
-    { id: 'home', label: 'Home' },
-    { id: 'library', label: 'Library' },
-    { id: 'discover', label: 'Discover' },
+  const tabItems: Array<{ id: NavTab; label: string; Icon: typeof Home; activeColor: string }> = [
+    { id: 'home', label: 'Home', Icon: Home, activeColor: 'text-violet-400' },
+    { id: 'library', label: 'Library', Icon: Film, activeColor: 'text-sky-400' },
+    { id: 'discover', label: 'Discover', Icon: Compass, activeColor: 'text-amber-400' },
   ];
 
   return (
@@ -141,8 +141,8 @@ export const Navbar: React.FC<NavbarProps> = ({
                 }}
                 className="group flex items-center gap-2 focus:outline-none min-w-0 shrink-0"
               >
-                <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-white/5 border border-white/15 flex items-center justify-center shadow-lg transition-transform duration-300 group-hover:scale-105 shrink-0">
-                  <BrandLogo className="w-5 h-5 sm:w-6 sm:h-6 text-white" />
+                <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-gradient-to-br from-indigo-500/20 via-violet-500/15 to-sky-500/20 border border-indigo-400/30 flex items-center justify-center shadow-lg shadow-indigo-500/10 transition-transform duration-300 group-hover:scale-105 shrink-0">
+                  <BrandLogo className="w-5 h-5 sm:w-6 sm:h-6" />
                 </div>
                 <span className="text-sm sm:text-base font-bold tracking-tight text-white truncate">
                   Cloud Cinema
@@ -155,19 +155,21 @@ export const Navbar: React.FC<NavbarProps> = ({
               >
                 {tabItems.map((tab) => {
                   const isActive = activeTab === tab.id;
+                  const TabIcon = tab.Icon;
                   return (
                     <button
                       key={tab.id}
                       type="button"
                       aria-current={isActive ? 'page' : undefined}
                       onClick={() => onSelectTab(tab.id)}
-                      className={`px-3 py-1.5 rounded-lg text-xs transition ${
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs transition ${
                         isActive
-                          ? 'btn-accent font-semibold shadow-sm'
-                          : 'font-medium text-neutral-400 hover:text-white'
+                          ? 'bg-white/15 text-white border border-white/20 font-semibold shadow-sm'
+                          : 'font-medium text-neutral-400 hover:text-white border border-transparent'
                       }`}
                     >
-                      {tab.label}
+                      <TabIcon className={`w-3.5 h-3.5 ${isActive ? tab.activeColor : 'text-neutral-400'}`} />
+                      <span>{tab.label}</span>
                     </button>
                   );
                 })}
@@ -214,7 +216,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                     setAddMenuOpen((o) => !o);
                     setSettingsOpen(false);
                   }}
-                  className="btn-accent inline-flex items-center gap-1.5 h-9 px-3 rounded-xl text-xs font-semibold shadow-lg transition"
+                  className="btn-cinema inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl text-xs font-semibold transition"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   <span>Add</span>
@@ -223,7 +225,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                 {addMenuOpen && (
                   <div
                     role="menu"
-                    className="dc-glass-popover dc-modal-panel absolute right-0 mt-2 w-60 rounded-2xl p-1.5 shadow-2xl space-y-0.5 z-50"
+                    className="dc-glass-popover dc-modal-panel absolute right-0 mt-2 w-64 rounded-2xl p-1.5 shadow-2xl space-y-0.5 z-50"
                   >
                     <button
                       type="button"
@@ -232,9 +234,11 @@ export const Navbar: React.FC<NavbarProps> = ({
                         setAddMenuOpen(false);
                         onOpenUpload();
                       }}
-                      className="w-full px-3 py-2 rounded-xl hover:bg-white/10 text-left flex items-center gap-2.5 text-xs font-medium text-neutral-100 transition"
+                      className="w-full px-2.5 py-2 rounded-xl hover:bg-white/10 text-left flex items-center gap-2.5 text-xs font-medium text-neutral-100 transition"
                     >
-                      <Upload className="w-3.5 h-3.5 shrink-0 text-neutral-400" />
+                      <span className="w-6 h-6 rounded-lg bg-emerald-500/15 border border-emerald-400/25 flex items-center justify-center shrink-0">
+                        <Upload className="w-3.5 h-3.5 text-emerald-400" />
+                      </span>
                       <span>Upload Video Files</span>
                     </button>
                     <button
@@ -244,9 +248,11 @@ export const Navbar: React.FC<NavbarProps> = ({
                         setAddMenuOpen(false);
                         onOpenUrl();
                       }}
-                      className="w-full px-3 py-2 rounded-xl hover:bg-white/10 text-left flex items-center gap-2.5 text-xs font-medium text-neutral-100 transition"
+                      className="w-full px-2.5 py-2 rounded-xl hover:bg-white/10 text-left flex items-center gap-2.5 text-xs font-medium text-neutral-100 transition"
                     >
-                      <Link2 className="w-3.5 h-3.5 shrink-0 text-neutral-400" />
+                      <span className="w-6 h-6 rounded-lg bg-amber-500/15 border border-amber-400/25 flex items-center justify-center shrink-0">
+                        <Link2 className="w-3.5 h-3.5 text-amber-400" />
+                      </span>
                       <span>Paste Video or Magnet Link</span>
                     </button>
                     <button
@@ -256,9 +262,11 @@ export const Navbar: React.FC<NavbarProps> = ({
                         setAddMenuOpen(false);
                         onOpenDrive();
                       }}
-                      className="w-full px-3 py-2 rounded-xl hover:bg-white/10 text-left flex items-center gap-2.5 text-xs font-medium text-neutral-100 transition"
+                      className="w-full px-2.5 py-2 rounded-xl hover:bg-white/10 text-left flex items-center gap-2.5 text-xs font-medium text-neutral-100 transition"
                     >
-                      <Cloud className="w-3.5 h-3.5 shrink-0 text-neutral-400" />
+                      <span className="w-6 h-6 rounded-lg bg-sky-500/15 border border-sky-400/25 flex items-center justify-center shrink-0">
+                        <Cloud className="w-3.5 h-3.5 text-sky-400" />
+                      </span>
                       <span>Google Drive Sync</span>
                     </button>
                     {onEnrichLibrary && (
@@ -270,9 +278,11 @@ export const Navbar: React.FC<NavbarProps> = ({
                           setAddMenuOpen(false);
                           onEnrichLibrary();
                         }}
-                        className="w-full px-3 py-2 rounded-xl hover:bg-white/10 text-left flex items-center gap-2.5 text-xs font-medium text-neutral-100 transition disabled:opacity-50"
+                        className="w-full px-2.5 py-2 rounded-xl hover:bg-white/10 text-left flex items-center gap-2.5 text-xs font-medium text-neutral-100 transition disabled:opacity-50"
                       >
-                        <Sparkles className="w-3.5 h-3.5 shrink-0 text-neutral-400" />
+                        <span className="w-6 h-6 rounded-lg bg-fuchsia-500/15 border border-fuchsia-400/25 flex items-center justify-center shrink-0">
+                          <Sparkles className="w-3.5 h-3.5 text-fuchsia-400" />
+                        </span>
                         <span>{enrichingLibrary ? 'Matching Posters...' : 'Auto-Match Posters'}</span>
                       </button>
                     )}
@@ -285,9 +295,11 @@ export const Navbar: React.FC<NavbarProps> = ({
                           setAddMenuOpen(false);
                           onScanLocal();
                         }}
-                        className="w-full px-3 py-2 rounded-xl hover:bg-white/10 text-left flex items-center gap-2.5 text-xs font-medium text-neutral-100 transition"
+                        className="w-full px-2.5 py-2 rounded-xl hover:bg-white/10 text-left flex items-center gap-2.5 text-xs font-medium text-neutral-100 transition"
                       >
-                        <FolderSearch className="w-3.5 h-3.5 shrink-0 text-neutral-400" />
+                        <span className="w-6 h-6 rounded-lg bg-indigo-500/15 border border-indigo-400/25 flex items-center justify-center shrink-0">
+                          <FolderSearch className="w-3.5 h-3.5 text-indigo-400" />
+                        </span>
                         <span>Scan Server Folder</span>
                       </button>
                     )}
@@ -355,14 +367,16 @@ export const Navbar: React.FC<NavbarProps> = ({
                         setSettingsOpen(false);
                         onToggleTheme(e);
                       }}
-                      className="w-full px-3 py-2 rounded-xl hover:bg-white/10 text-left flex items-center justify-between gap-2 text-xs font-medium text-neutral-100 transition"
+                      className="w-full px-2.5 py-2 rounded-xl hover:bg-white/10 text-left flex items-center justify-between gap-2 text-xs font-medium text-neutral-100 transition"
                     >
-                      <span className="inline-flex items-center gap-2">
-                        {theme === 'dark' ? (
-                          <Sun className="w-3.5 h-3.5 text-neutral-400" />
-                        ) : (
-                          <Moon className="w-3.5 h-3.5 text-neutral-400" />
-                        )}
+                      <span className="inline-flex items-center gap-2.5">
+                        <span className="w-6 h-6 rounded-lg bg-amber-500/15 border border-amber-400/25 flex items-center justify-center shrink-0">
+                          {theme === 'dark' ? (
+                            <Sun className="w-3.5 h-3.5 text-amber-300" />
+                          ) : (
+                            <Moon className="w-3.5 h-3.5 text-indigo-400" />
+                          )}
+                        </span>
                         <span>{theme === 'dark' ? 'Switch to Light' : 'Switch to Dark'}</span>
                       </span>
                     </button>
@@ -375,9 +389,11 @@ export const Navbar: React.FC<NavbarProps> = ({
                           setSettingsOpen(false);
                           onOpenDevices();
                         }}
-                        className="w-full px-3 py-2 rounded-xl hover:bg-white/10 text-left flex items-center gap-2 text-xs font-medium text-neutral-100 transition"
+                        className="w-full px-2.5 py-2 rounded-xl hover:bg-white/10 text-left flex items-center gap-2.5 text-xs font-medium text-neutral-100 transition"
                       >
-                        <Smartphone className="w-3.5 h-3.5 text-neutral-400" />
+                        <span className="w-6 h-6 rounded-lg bg-violet-500/15 border border-violet-400/25 flex items-center justify-center shrink-0">
+                          <Smartphone className="w-3.5 h-3.5 text-violet-400" />
+                        </span>
                         <span>Devices &amp; Playback</span>
                       </button>
                     )}
@@ -389,9 +405,11 @@ export const Navbar: React.FC<NavbarProps> = ({
                         rel="noopener noreferrer"
                         role="menuitem"
                         onClick={() => setSettingsOpen(false)}
-                        className="w-full px-3 py-2 rounded-xl hover:bg-white/10 text-left flex items-center gap-2 text-xs font-medium text-neutral-100 transition"
+                        className="w-full px-2.5 py-2 rounded-xl hover:bg-white/10 text-left flex items-center gap-2.5 text-xs font-medium text-neutral-100 transition"
                       >
-                        <Download className="w-3.5 h-3.5 text-neutral-400" />
+                        <span className="w-6 h-6 rounded-lg bg-sky-500/15 border border-sky-400/25 flex items-center justify-center shrink-0">
+                          <Download className="w-3.5 h-3.5 text-sky-400" />
+                        </span>
                         <span>Download App</span>
                       </a>
                     )}
@@ -407,9 +425,11 @@ export const Navbar: React.FC<NavbarProps> = ({
                             onNavigateAdmin();
                           }
                         }}
-                        className="w-full px-3 py-2 rounded-xl hover:bg-white/10 text-left flex items-center gap-2 text-xs font-medium text-neutral-100 transition"
+                        className="w-full px-2.5 py-2 rounded-xl hover:bg-white/10 text-left flex items-center gap-2.5 text-xs font-medium text-neutral-100 transition"
                       >
-                        <SlidersHorizontal className="w-3.5 h-3.5 text-neutral-400" />
+                        <span className="w-6 h-6 rounded-lg bg-indigo-500/15 border border-indigo-400/25 flex items-center justify-center shrink-0">
+                          <SlidersHorizontal className="w-3.5 h-3.5 text-indigo-400" />
+                        </span>
                         <span>Server Admin</span>
                       </a>
                     )}
@@ -422,9 +442,11 @@ export const Navbar: React.FC<NavbarProps> = ({
                           setSettingsOpen(false);
                           onLogout();
                         }}
-                        className="w-full px-3 py-2 rounded-xl hover:bg-white/10 text-left flex items-center gap-2 text-xs font-medium text-neutral-100 transition"
+                        className="w-full px-2.5 py-2 rounded-xl hover:bg-rose-500/10 text-left flex items-center gap-2.5 text-xs font-medium text-rose-200 transition"
                       >
-                        <LogOut className="w-3.5 h-3.5 text-neutral-400" />
+                        <span className="w-6 h-6 rounded-lg bg-rose-500/15 border border-rose-400/25 flex items-center justify-center shrink-0">
+                          <LogOut className="w-3.5 h-3.5 text-rose-400" />
+                        </span>
                         <span>Sign Out</span>
                       </button>
                     )}
@@ -554,7 +576,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             activeTab === 'home' ? 'text-white font-semibold' : ''
           }`}
         >
-          <Home className="w-5 h-5" />
+          <Home className={`w-5 h-5 ${activeTab === 'home' ? 'text-violet-400' : ''}`} />
           <span>Home</span>
         </button>
         <button
@@ -564,7 +586,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             activeTab === 'library' ? 'text-white font-semibold' : ''
           }`}
         >
-          <Film className="w-5 h-5" />
+          <Film className={`w-5 h-5 ${activeTab === 'library' ? 'text-sky-400' : ''}`} />
           <span>Library</span>
         </button>
         <button
@@ -574,7 +596,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             activeTab === 'discover' ? 'text-white font-semibold' : ''
           }`}
         >
-          <Compass className="w-5 h-5" />
+          <Compass className={`w-5 h-5 ${activeTab === 'discover' ? 'text-amber-400' : ''}`} />
           <span>Discover</span>
         </button>
         <button
@@ -582,7 +604,9 @@ export const Navbar: React.FC<NavbarProps> = ({
           onClick={() => setMobileAddOpen(true)}
           className="flex flex-col items-center justify-center gap-0.5 min-h-[48px] rounded-xl text-neutral-300"
         >
-          <Plus className="w-5 h-5" />
+          <span className="w-7 h-5 rounded-full bg-gradient-to-r from-indigo-500 to-violet-500 flex items-center justify-center text-white">
+            <Plus className="w-4 h-4" />
+          </span>
           <span>Add</span>
         </button>
       </nav>

@@ -100,12 +100,23 @@ export function buildSmartShelves(videos: VideoItem[]): SmartShelf[] {
   const shelves: SmartShelf[] = [];
   if (!videos.length) return shelves;
 
-  shelves.push({
-    id: 'recent',
-    title: 'Recently Added',
-    kind: 'videos',
-    videos: videos.slice(0, 12),
+  const seenFingerprints = new Set<string>();
+  const pushVideoShelf = (id: string, title: string, list: VideoItem[], allowDuplicate = false) => {
+    if (list.length === 0) return;
+    const fp = list.map((v) => v.video_id).join(',');
+    if (!allowDuplicate && seenFingerprints.has(fp)) return;
+    seenFingerprints.add(fp);
+    shelves.push({ id, title, kind: 'videos', videos: list });
+  };
+
+  const continueWatching = videos.filter((v) => {
+    const pos = Number(v.last_position_seconds || 0);
+    const dur = Number(v.duration_seconds || 0);
+    return pos > 10 && !v.watched && (dur === 0 || pos / dur < 0.9);
   });
+  pushVideoShelf('continue', 'Continue Watching', continueWatching.slice(0, 12), true);
+
+  pushVideoShelf('recent', 'Recently Added', videos.slice(0, 12), true);
 
   const seriesGroups = groupSeriesFromVideos(videos);
   if (seriesGroups.length > 0) {
@@ -118,34 +129,13 @@ export function buildSmartShelves(videos: VideoItem[]): SmartShelf[] {
   }
 
   const movies = videos.filter((v) => !inferSeriesName(v) && v.media_type !== 'series');
-  if (movies.length > 0) {
-    shelves.push({
-      id: 'movies',
-      title: 'Movies',
-      kind: 'videos',
-      videos: movies.slice(0, 14),
-    });
-  }
+  pushVideoShelf('movies', 'Movies', movies.slice(0, 14));
 
   const instantReady = videos.filter((v) => v.status === 'LOCAL_READY' || v.status === 'READY');
-  if (instantReady.length > 0) {
-    shelves.push({
-      id: 'instant',
-      title: 'Ready Instant Play',
-      kind: 'videos',
-      videos: instantReady.slice(0, 12),
-    });
-  }
+  pushVideoShelf('instant', 'Ready Instant Play', instantReady.slice(0, 12));
 
   const favorites = videos.filter((v) => Boolean(v.is_favorite));
-  if (favorites.length > 0) {
-    shelves.push({
-      id: 'favorites',
-      title: 'Favorites',
-      kind: 'videos',
-      videos: favorites.slice(0, 12),
-    });
-  }
+  pushVideoShelf('favorites', 'Favorites', favorites.slice(0, 12), true);
 
   // Top 3 dynamic genre shelves
   const genreMap = new Map<string, VideoItem[]>();
@@ -163,12 +153,7 @@ export function buildSmartShelves(videos: VideoItem[]): SmartShelf[] {
     .sort((a, b) => b[1].length - a[1].length)
     .slice(0, 3)
     .forEach(([genre, list]) => {
-      shelves.push({
-        id: `genre-${genre.toLowerCase()}`,
-        title: genre,
-        kind: 'videos',
-        videos: list.slice(0, 12),
-      });
+      pushVideoShelf(`genre-${genre.toLowerCase()}`, genre, list.slice(0, 12));
     });
 
   return shelves;

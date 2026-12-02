@@ -33,9 +33,14 @@ export const HeroSpotlight: React.FC<HeroSpotlightProps> = ({
   const libPool = videos.filter((v) => v.poster_url).slice(0, 3);
   const fallbackLib = libPool.length ? libPool : videos.slice(0, 2);
 
-  const slides: Slide[] = [
+  // Put slides with backdrop/poster art first so Slide 1 never opens on a blank dark gradient
+  const rawSlides: Slide[] = [
     ...fallbackLib.map((video): Slide => ({ kind: 'library', video })),
     ...catalogMovies.slice(0, 4).map((catalog): Slide => ({ kind: 'catalog', catalog })),
+  ];
+  const slides: Slide[] = [
+    ...rawSlides.filter((s) => (s.kind === 'library' ? Boolean(s.video.poster_url) : Boolean(s.catalog.poster))),
+    ...rawSlides.filter((s) => !(s.kind === 'library' ? Boolean(s.video.poster_url) : Boolean(s.catalog.poster))),
   ];
 
   useEffect(() => {
@@ -136,12 +141,13 @@ export const HeroSpotlight: React.FC<HeroSpotlightProps> = ({
       <div className="relative z-10 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-10 flex flex-col md:flex-row md:items-end justify-between gap-5">
         <div className="max-w-2xl space-y-2.5 sm:space-y-3">
           <div className="flex flex-wrap items-center gap-2 text-[11px] font-medium text-neutral-300">
-            <span className="px-2.5 py-0.5 rounded-full bg-white/10 border border-white/15 text-white font-semibold uppercase tracking-wider text-[10px]">
-              {isLib ? 'In Your Library' : active.catalog.type === 'series' ? 'Featured Series' : 'Featured Movie'}
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/10 border border-white/15 text-white font-semibold uppercase tracking-wider text-[10px]">
+              <span className={`w-1.5 h-1.5 rounded-full ${isLib ? 'bg-emerald-400' : 'bg-amber-400'}`} />
+              <span>{isLib ? 'In Your Library' : active.catalog.type === 'series' ? 'Featured Series' : 'Featured Movie'}</span>
             </span>
             {isLib && isCloudVideo(active.video) && (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/10 border border-white/15 text-neutral-200 text-[10px]">
-                <Cloud className="w-3 h-3" />
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-sky-500/15 border border-sky-400/25 text-sky-200 text-[10px]">
+                <Cloud className="w-3 h-3 text-sky-400" />
                 <span>Google Drive</span>
               </span>
             )}
@@ -186,7 +192,7 @@ export const HeroSpotlight: React.FC<HeroSpotlightProps> = ({
                   onClick={() => onToggleFavorite(active.video.video_id, !active.video.is_favorite)}
                   className="min-h-[42px] min-w-[42px] inline-flex items-center justify-center rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-white backdrop-blur-md transition"
                 >
-                  <Heart className={`w-4 h-4 ${active.video.is_favorite ? 'fill-current' : ''}`} />
+                  <Heart className={`w-4 h-4 ${active.video.is_favorite ? 'fill-current text-rose-400' : ''}`} />
                 </button>
               </>
             ) : (

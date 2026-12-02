@@ -257,7 +257,7 @@ export const MediaCard: React.FC<MediaCardProps> = ({
     >
       <div
         className={`relative aspect-[2/3] w-full rounded-2xl bg-neutral-900 overflow-hidden border ${
-          selected ? 'border-white ring-2 ring-white/40' : 'border-white/10 group-hover:border-white/30'
+          selected ? 'border-violet-400 ring-2 ring-violet-400/40' : 'border-white/10 group-hover:border-violet-400/45'
         } shadow-lg flex items-center justify-center`}
       >
         {video.poster_url ? (
@@ -300,7 +300,7 @@ export const MediaCard: React.FC<MediaCardProps> = ({
             {fromCloud && (
               <span
                 title={isRemoteOnly ? 'Cloud Stream' : 'Synced with Google Drive'}
-                className="dc-poster-overlay-pill inline-flex items-center justify-center w-6 h-6 rounded-full border backdrop-blur-md bg-black/75 text-white border-white/20"
+                className="dc-poster-overlay-pill inline-flex items-center justify-center w-6 h-6 rounded-full border backdrop-blur-md bg-black/75 text-sky-400 border-white/20"
               >
                 <Cloud className="w-3 h-3" />
               </span>
