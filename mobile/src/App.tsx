@@ -142,13 +142,20 @@ export default function App() {
             setReadyBanner({ videoId: id, title: cleanTitle });
           }
         }
-        // Also detect items that finished and left active transfers list
-        for (const [oldId, oldTitle] of prev.entries()) {
-          const stillInList = list.some((t) => (t.video_id || t.id) === oldId);
-          if (!stillInList) {
-            const cleanTitle = formatDisplayTitle(oldTitle);
-            notifyDownloadComplete(oldId, cleanTitle);
-            setReadyBanner({ videoId: oldId, title: cleanTitle });
+        // Also verify items that left active transfers finished cleanly before notifying
+        const disappeared = Array.from(prev.entries()).filter(
+          ([oldId]) => !list.some((t) => (t.video_id || t.id) === oldId)
+        );
+        if (disappeared.length > 0) {
+          const mediaRes = await api.listMedia({ page: 1, limit: 100 }).catch(() => ({ items: [] }));
+          if (!mounted) return;
+          for (const [oldId, oldTitle] of disappeared) {
+            const match = (mediaRes.items || []).find((m) => m.video_id === oldId);
+            if (match && (match.status === 'LOCAL_READY' || match.status === 'READY')) {
+              const cleanTitle = formatDisplayTitle(match.title || oldTitle);
+              notifyDownloadComplete(oldId, cleanTitle);
+              setReadyBanner({ videoId: oldId, title: cleanTitle });
+            }
           }
         }
         activeTransfersMapRef.current = nextMap;
@@ -172,8 +179,8 @@ export default function App() {
   }, [notify]);
 
   const handleStartPhoneDownload = useCallback(
-    async (url: string, title: string) => {
-      await startDownload(url, title);
+    async (url: string, title: string, headers?: Record<string, string>) => {
+      await startDownload(url, title, headers);
       notify(`Downloading "${title}"`);
       setActiveTab('downloads');
     },
@@ -217,13 +224,14 @@ export default function App() {
                   onNotify={notify}
                 />
               )}
-              {activeTab === 'browser' && (
+              <View style={activeTab === 'browser' ? { flex: 1 } : { display: 'none' }}>
                 <BrowserScreen
+                  isActive={activeTab === 'browser'}
                   onLaunchPlayer={setPlayerRequest}
                   onStartDownload={handleStartPhoneDownload}
                   onNotify={notify}
                 />
-              )}
+              </View>
               {activeTab === 'downloads' && (
                 <DownloadsScreen onLaunchPlayer={setPlayerRequest} onNotify={notify} />
               )}

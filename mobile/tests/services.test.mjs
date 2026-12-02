@@ -19,9 +19,15 @@ test('isDomainBlocked catches exact tracker domains and subdomains', () => {
 });
 
 test('isBlockedRequest blocks hijack intents, ad networks, and ad URL paths while allowing video streams', () => {
+  // Block dangerous or non-HTTP(S) schemes
+  assert.equal(isBlockedRequest('javascript:alert(1)'), true);
+  assert.equal(isBlockedRequest('file:///etc/passwd'), true);
+  assert.equal(isBlockedRequest('content://media/external/file/1'), true);
+  assert.equal(isBlockedRequest('data:text/html,<script>alert(1)</script>'), true);
   assert.equal(isBlockedRequest('intent://scan/#Intent;scheme=zxing;end'), true);
   assert.equal(isBlockedRequest('market://details?id=com.fake.app'), true);
   assert.equal(isBlockedRequest('tel:+1234567890'), true);
+  assert.equal(isBlockedRequest('about:blank'), false);
   assert.equal(isBlockedRequest('https://stats.doubleclick.net/pixel'), true);
   assert.equal(isBlockedRequest('https://example.com/pagead/show_ads.js'), true);
   assert.equal(isBlockedRequest('https://example.com/vast.xml'), true);
@@ -48,6 +54,9 @@ test('buildAdblockAndSnifferScript emits valid JS toggling ADBLOCK_ENABLED flag'
   const onScript = buildAdblockAndSnifferScript(true);
   assert.match(onScript, /var ADBLOCK_ENABLED = true;/);
   assert.match(onScript, /window\.__ccInjected/);
+  assert.match(onScript, /type:\s*'OPEN_TAB'/);
+  assert.match(onScript, /XMLHttpRequest\.prototype\.send/);
+  assert.match(onScript, /pageUrl:\s*location\.href/);
   assert.doesNotThrow(() => new Function(onScript));
 
   const offScript = buildAdblockAndSnifferScript(false);

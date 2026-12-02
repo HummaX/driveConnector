@@ -1,4 +1,4 @@
-import { VideoItem } from '../types';
+import type { VideoItem } from '../types';
 
 export interface SeriesGroup {
   key: string;

@@ -210,15 +210,11 @@ export const api = {
   },
 
   getStreamUrl(videoId: string): string {
-    const token = getAuthToken();
-    const qs = token ? `?token=${encodeURIComponent(token)}` : '';
-    return `${getServerUrl()}/api/media/${encodeURIComponent(videoId)}/stream${qs}`;
+    return `${getServerUrl()}/api/media/${encodeURIComponent(videoId)}/stream`;
   },
 
   getDeviceDownloadUrl(videoId: string): string {
-    const token = getAuthToken();
-    const qs = token ? `?download=1&token=${encodeURIComponent(token)}` : '?download=1';
-    return `${getServerUrl()}/api/media/${encodeURIComponent(videoId)}/stream${qs}`;
+    return `${getServerUrl()}/api/media/${encodeURIComponent(videoId)}/stream?download=1`;
   },
 
   // Catalog / Discover

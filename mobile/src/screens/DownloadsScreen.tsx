@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   FlatList,
-  SafeAreaView,
   StyleSheet,
   Text,
   TextInput,
@@ -82,6 +81,10 @@ export const DownloadsScreen: React.FC<DownloadsScreenProps> = ({ onLaunchPlayer
       }
       return;
     }
+    if (!/^https?:\/\//i.test(clean)) {
+      onNotify('Enter a valid http:// or https:// link');
+      return;
+    }
     const guessTitle = clean.split('/').pop()?.split('?')[0] || 'Download.mp4';
     setPasteUrl('');
     await startDownload(clean, guessTitle);
@@ -89,7 +92,7 @@ export const DownloadsScreen: React.FC<DownloadsScreenProps> = ({ onLaunchPlayer
   };
 
   return (
-    <SafeAreaView style={styles.root}>
+    <View style={styles.root}>
       {/* Header + Phone / Cloud Queue Switcher */}
       <View style={styles.header}>
         <Text style={styles.title}>Downloads</Text>
@@ -350,7 +353,7 @@ export const DownloadsScreen: React.FC<DownloadsScreenProps> = ({ onLaunchPlayer
           }}
         />
       )}
-    </SafeAreaView>
+    </View>
   );
 };
 

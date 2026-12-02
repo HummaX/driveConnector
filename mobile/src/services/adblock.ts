@@ -3,6 +3,9 @@
  * Zero native/RN imports so it runs in both React Native WebView and Node unit tests.
  */
 
+export const MOBILE_CHROME_UA =
+  'Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
+
 export const AD_TRACKER_DOMAINS = new Set<string>([
   'doubleclick.net',
   'googlesyndication.com',
@@ -170,24 +173,16 @@ export function isDomainBlocked(hostname: string): boolean {
 
 /**
  * Determine if a WebView navigation or subresource URL should be blocked by the ad blocker.
+ * Strictly allows only http://, https://, and about:blank schemes.
  */
 export function isBlockedRequest(url: string, currentPageHost?: string): boolean {
   const raw = String(url || '').trim();
   if (!raw || raw === 'about:blank') return false;
   const low = raw.toLowerCase();
 
-  // Block dangerous external app-hijack/redirect intents commonly triggered by fake video players
-  if (
-    low.startsWith('intent://') ||
-    low.startsWith('market://') ||
-    low.startsWith('tel:') ||
-    low.startsWith('sms:')
-  ) {
-    return true;
-  }
-
+  // Only allow safe HTTP(S) navigations/subresources; block javascript:, file:, content:, data:, blob:, intent:, market:, tel:, sms:, etc.
   if (!low.startsWith('http://') && !low.startsWith('https://')) {
-    return false;
+    return true;
   }
 
   const host = extractHostname(raw);
@@ -276,16 +271,28 @@ export function buildAdblockAndSnifferScript(adblockEnabled: boolean): string {
       else if (/\\.(?:mp4|m4v|webm|mkv|mov)(?:[?#]|$)/i.test(abs)) kind = 'mp4';
       if (kind && !seenMedia.has(abs)) {
         seenMedia.add(abs);
-        post({ type: 'MEDIA_FOUND', url: abs, kind: kind, title: document.title || 'Web Video' });
+        post({ type: 'MEDIA_FOUND', url: abs, kind: kind, title: document.title || 'Web Video', pageUrl: location.href });
       }
     } catch (e) {}
   }
 
   if (ADBLOCK_ENABLED) {
-    // 1. Block popunder / popup tabs
-    var origOpen = window.open;
+    // 1. Filter window.open: block popup ads, forward legitimate HTTP(S) tabs via OPEN_TAB
     window.open = function(u) {
-      post({ type: 'BLOCKED', url: String(u || 'popup') });
+      try {
+        if (!u) {
+          post({ type: 'BLOCKED', url: 'popup' });
+          return null;
+        }
+        var abs = new URL(String(u), location.href).href;
+        if (!/^https?:/i.test(abs) || isAdUrl(abs)) {
+          post({ type: 'BLOCKED', url: abs || String(u) });
+          return null;
+        }
+        post({ type: 'OPEN_TAB', url: abs });
+      } catch (e) {
+        post({ type: 'BLOCKED', url: String(u || 'popup') });
+      }
       return null;
     };
 
@@ -318,7 +325,7 @@ export function buildAdblockAndSnifferScript(adblockEnabled: boolean): string {
             if (!seenMedia.has(resp.url) && /^https?:/i.test(resp.url)) {
               seenMedia.add(resp.url);
               var k = ct.indexOf('mpegurl') !== -1 ? 'hls' : ct.indexOf('dash') !== -1 ? 'dash' : 'video';
-              post({ type: 'MEDIA_FOUND', url: resp.url, kind: k, title: document.title || 'Web Stream' });
+              post({ type: 'MEDIA_FOUND', url: resp.url, kind: k, title: document.title || 'Web Stream', pageUrl: location.href });
             }
           }
         } catch (e) {}
@@ -328,15 +335,23 @@ export function buildAdblockAndSnifferScript(adblockEnabled: boolean): string {
   }
 
   var origXhrOpen = XMLHttpRequest.prototype.open;
+  var origXhrSend = XMLHttpRequest.prototype.send;
   XMLHttpRequest.prototype.open = function(method, url) {
     this.__ccUrl = url;
+    this.__ccBlocked = false;
     if (isAdUrl(url)) {
       post({ type: 'BLOCKED', url: String(url) });
       this.__ccBlocked = true;
-      return origXhrOpen.call(this, method, 'about:blank');
+      return;
     }
     sniffUrl(String(url || ''));
     return origXhrOpen.apply(this, arguments);
+  };
+  XMLHttpRequest.prototype.send = function() {
+    if (this.__ccBlocked) {
+      return;
+    }
+    return origXhrSend.apply(this, arguments);
   };
 
   // 4. Scan <video> & <source> elements continuously
@@ -349,7 +364,7 @@ export function buildAdblockAndSnifferScript(adblockEnabled: boolean): string {
       if (/^https?:/i.test(src) && !isAdUrl(src) && !seenMedia.has(src)) {
         seenMedia.add(src);
         var kind = /\\.m3u8/i.test(src) ? 'hls' : /\\.mpd/i.test(src) ? 'dash' : 'video';
-        post({ type: 'MEDIA_FOUND', url: src, kind: kind, title: document.title || 'Video' });
+        post({ type: 'MEDIA_FOUND', url: src, kind: kind, title: document.title || 'Video', pageUrl: location.href });
       }
     }
   }

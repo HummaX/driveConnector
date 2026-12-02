@@ -166,14 +166,21 @@ export interface SniffedMediaItem {
   title: string;
   pageUrl: string;
   detectedAt: number;
+  headers?: Record<string, string>;
 }
 
 export interface BrowserTab {
   id: string;
+  initialUrl: string;
   url: string;
   title: string;
   blockedCount: number;
   adblockEnabled: boolean;
+  canGoBack?: boolean;
+  canGoForward?: boolean;
+  loading?: boolean;
+  error?: string | null;
+  reloadNonce?: number;
 }
 
 export interface PlayerLaunchRequest {
@@ -185,6 +192,7 @@ export interface PlayerLaunchRequest {
   posterUrl?: string | null;
   isLocalFile?: boolean;
   downloadUrl?: string;
+  headers?: Record<string, string>;
   audioTracks?: AudioTrack[];
   nextEpisode?: VideoItem | null;
   onPlayNext?: (video: VideoItem) => void;

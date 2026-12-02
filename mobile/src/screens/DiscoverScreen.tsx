@@ -5,7 +5,6 @@ import {
   Image,
   Linking,
   Modal,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
@@ -229,7 +228,7 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = ({
   };
 
   return (
-    <SafeAreaView style={styles.root}>
+    <View style={styles.root}>
       <View style={styles.header}>
         <View style={{ flex: 1 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
@@ -543,7 +542,7 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = ({
           </View>
         )}
       </Modal>
-    </SafeAreaView>
+    </View>
   );
 };
 

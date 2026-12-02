@@ -1,9 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  BackHandler,
   FlatList,
   Modal,
-  SafeAreaView,
   StyleSheet,
   Text,
   TextInput,
@@ -21,15 +21,18 @@ import {
   Play,
   Plus,
   RotateCw,
+  Shield,
+  ShieldOff,
   X,
 } from 'lucide-react-native';
 import { BrowserTab, PlayerLaunchRequest, SniffedMediaItem } from '../types';
-import { buildAdblockAndSnifferScript, isBlockedRequest } from '../services/adblock';
+import { buildAdblockAndSnifferScript, isBlockedRequest, MOBILE_CHROME_UA } from '../services/adblock';
 import { api } from '../services/api';
 
 interface BrowserScreenProps {
+  isActive?: boolean;
   onLaunchPlayer: (req: PlayerLaunchRequest) => void;
-  onStartDownload: (url: string, title: string) => void;
+  onStartDownload: (url: string, title: string, headers?: Record<string, string>) => void;
   onNotify: (msg: string) => void;
 }
 
@@ -43,30 +46,71 @@ function normalizeInputToUrl(raw: string): string {
   return `https://www.google.com/search?q=${encodeURIComponent(clean)}`;
 }
 
+function pageIdentity(rawUrl: string): string {
+  const m = String(rawUrl || '').match(/^https?:\/\/([^/?#]+)(\/[^?#]*)?/i);
+  if (!m) return rawUrl;
+  return `${m[1].toLowerCase()}${m[2] || '/'}`;
+}
+
 export const BrowserScreen: React.FC<BrowserScreenProps> = ({
+  isActive = true,
   onLaunchPlayer,
   onStartDownload,
   onNotify,
 }) => {
-  const webViewRef = useRef<WebView>(null);
+  const webViewRefs = useRef<Record<string, WebView | null>>({});
+  const lastPageByTabRef = useRef<Record<string, string>>({});
+
   const [tabs, setTabs] = useState<BrowserTab[]>([
-    { id: 'tab_1', url: HOME_URL, title: 'Google', blockedCount: 0, adblockEnabled: true },
+    {
+      id: 'tab_1',
+      initialUrl: HOME_URL,
+      url: HOME_URL,
+      title: 'Google',
+      blockedCount: 0,
+      adblockEnabled: true,
+      canGoBack: false,
+      canGoForward: false,
+      loading: false,
+      error: null,
+      reloadNonce: 0,
+    },
   ]);
   const [activeTabId, setActiveTabId] = useState('tab_1');
   const activeTab = useMemo(() => tabs.find((t) => t.id === activeTabId) || tabs[0], [tabs, activeTabId]);
 
   const [urlInput, setUrlInput] = useState(HOME_URL);
-  const [canGoBack, setCanGoBack] = useState(false);
-  const [canGoForward, setCanGoForward] = useState(false);
-  const [loading, setLoading] = useState(false);
+  const [urlFocused, setUrlFocused] = useState(false);
 
   const [sniffedByTab, setSniffedByTab] = useState<Record<string, SniffedMediaItem[]>>({});
   const [snifferModalOpen, setSnifferModalOpen] = useState(false);
   const [tabsModalOpen, setTabsModalOpen] = useState(false);
 
   useEffect(() => {
+    if (urlFocused) return;
     setUrlInput(activeTab.url === 'about:blank' ? HOME_URL : activeTab.url);
-  }, [activeTab.id, activeTab.url]);
+  }, [activeTab.id, activeTab.url, urlFocused]);
+
+  // Android hardware / gesture Back button navigates back inside WebView before leaving app
+  useEffect(() => {
+    if (!isActive) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (snifferModalOpen) {
+        setSnifferModalOpen(false);
+        return true;
+      }
+      if (tabsModalOpen) {
+        setTabsModalOpen(false);
+        return true;
+      }
+      if (activeTab.canGoBack) {
+        webViewRefs.current[activeTab.id]?.goBack();
+        return true;
+      }
+      return false;
+    });
+    return () => sub.remove();
+  }, [isActive, activeTab.id, activeTab.canGoBack, snifferModalOpen, tabsModalOpen]);
 
   const currentSniffed = sniffedByTab[activeTab.id] || [];
 
@@ -80,64 +124,151 @@ export const BrowserScreen: React.FC<BrowserScreenProps> = ({
 
   const navigateTo = (raw: string) => {
     const nextUrl = normalizeInputToUrl(raw);
+    lastPageByTabRef.current[activeTab.id] = pageIdentity(nextUrl);
     setSniffedByTab((prev) => ({ ...prev, [activeTab.id]: [] }));
-    updateTab(activeTab.id, { url: nextUrl });
+    updateTab(activeTab.id, {
+      initialUrl: nextUrl,
+      url: nextUrl,
+      error: null,
+      loading: true,
+      reloadNonce: (activeTab.reloadNonce || 0) + 1,
+    });
   };
 
-  const openNewTab = (initialUrl = HOME_URL) => {
-    const id = `tab_${Date.now()}`;
+  const openNewTab = useCallback((initialUrl = HOME_URL) => {
+    const safeUrl = /^https?:\/\//i.test(initialUrl) ? initialUrl : HOME_URL;
+    const id = `tab_${Date.now()}_${Math.random().toString(16).slice(2, 5)}`;
+    lastPageByTabRef.current[id] = pageIdentity(safeUrl);
     setTabs((prev) => [
       ...prev,
-      { id, url: initialUrl, title: initialUrl === HOME_URL ? 'Google' : initialUrl, blockedCount: 0, adblockEnabled: true },
+      {
+        id,
+        initialUrl: safeUrl,
+        url: safeUrl,
+        title: safeUrl === HOME_URL ? 'Google' : safeUrl,
+        blockedCount: 0,
+        adblockEnabled: true,
+        canGoBack: false,
+        canGoForward: false,
+        loading: false,
+        error: null,
+        reloadNonce: 0,
+      },
     ]);
     setActiveTabId(id);
     setTabsModalOpen(false);
-  };
+  }, []);
 
   const closeTab = (id: string) => {
     if (tabs.length <= 1) {
-      updateTab(id, { url: HOME_URL, title: 'Google', blockedCount: 0 });
+      lastPageByTabRef.current[id] = pageIdentity(HOME_URL);
       setSniffedByTab((prev) => ({ ...prev, [id]: [] }));
+      updateTab(id, {
+        initialUrl: HOME_URL,
+        url: HOME_URL,
+        title: 'Google',
+        blockedCount: 0,
+        canGoBack: false,
+        canGoForward: false,
+        error: null,
+        reloadNonce: (tabs[0].reloadNonce || 0) + 1,
+      });
       return;
     }
+    delete webViewRefs.current[id];
+    delete lastPageByTabRef.current[id];
     const next = tabs.filter((t) => t.id !== id);
     setTabs(next);
     if (activeTabId === id) setActiveTabId(next[0].id);
   };
 
-  const handleShouldStartLoad = (req: { url: string }): boolean => {
-    if (!activeTab.adblockEnabled) return true;
+  const retryTab = (tab: BrowserTab) => {
+    const target = /^https?:\/\//i.test(tab.url) ? tab.url : tab.initialUrl;
+    updateTab(tab.id, {
+      initialUrl: target,
+      error: null,
+      loading: true,
+      reloadNonce: (tab.reloadNonce || 0) + 1,
+    });
+  };
+
+  const toggleAdblockForTab = (tab: BrowserTab) => {
+    const nextAdblock = !tab.adblockEnabled;
+    const target = /^https?:\/\//i.test(tab.url) ? tab.url : tab.initialUrl;
+    updateTab(tab.id, {
+      adblockEnabled: nextAdblock,
+      initialUrl: target,
+      error: null,
+      reloadNonce: (tab.reloadNonce || 0) + 1,
+    });
+    onNotify(nextAdblock ? 'Ad blocker enabled for this tab' : 'Ad blocker paused for this tab');
+  };
+
+  const handleShouldStartLoad = (tab: BrowserTab, req: { url: string }): boolean => {
+    const raw = String(req.url || '');
     const pageHost = (() => {
       try {
-        return activeTab.url.split('/')[2] || '';
+        return tab.url.split('/')[2] || '';
       } catch {
         return '';
       }
     })();
-    if (isBlockedRequest(req.url, pageHost)) {
-      incrementBlocked(activeTab.id);
+    if (tab.adblockEnabled) {
+      if (isBlockedRequest(raw, pageHost)) {
+        incrementBlocked(tab.id);
+        return false;
+      }
+    } else if (raw && raw !== 'about:blank' && !/^https?:\/\//i.test(raw)) {
+      // Even with ad-block off, never allow non-HTTP(S) schemes like intent:// or javascript:
+      incrementBlocked(tab.id);
       return false;
     }
     return true;
   };
 
-  const handleMessage = (ev: WebViewMessageEvent) => {
+  const handleMessage = (tab: BrowserTab, ev: WebViewMessageEvent) => {
     try {
       const msg = JSON.parse(ev.nativeEvent.data || '{}');
+      const pageHost = (() => {
+        try {
+          return tab.url.split('/')[2] || '';
+        } catch {
+          return '';
+        }
+      })();
+
       if (msg.type === 'BLOCKED') {
-        incrementBlocked(activeTab.id);
-      } else if (msg.type === 'MEDIA_FOUND' && msg.url) {
+        incrementBlocked(tab.id);
+      } else if (msg.type === 'OPEN_TAB' && typeof msg.url === 'string') {
+        const cleanUrl = msg.url.trim();
+        if (!/^https?:\/\//i.test(cleanUrl)) return;
+        if (tab.adblockEnabled && isBlockedRequest(cleanUrl, pageHost)) {
+          incrementBlocked(tab.id);
+          return;
+        }
+        openNewTab(cleanUrl);
+      } else if (msg.type === 'MEDIA_FOUND' && typeof msg.url === 'string') {
+        const mediaUrl = msg.url.trim();
+        if (!/^https?:\/\//i.test(mediaUrl) || isBlockedRequest(mediaUrl, pageHost)) {
+          return;
+        }
+        const pageRef =
+          typeof msg.pageUrl === 'string' && /^https?:\/\//i.test(msg.pageUrl) ? msg.pageUrl : tab.url;
         const item: SniffedMediaItem = {
-          url: String(msg.url),
+          url: mediaUrl,
           kind: msg.kind || 'video',
-          title: String(msg.title || activeTab.title || 'Video'),
-          pageUrl: activeTab.url,
+          title: String(msg.title || tab.title || 'Video'),
+          pageUrl: pageRef,
           detectedAt: Date.now(),
+          headers: {
+            Referer: pageRef,
+            'User-Agent': MOBILE_CHROME_UA,
+          },
         };
         setSniffedByTab((prev) => {
-          const list = prev[activeTab.id] || [];
+          const list = prev[tab.id] || [];
           if (list.some((x) => x.url === item.url)) return prev;
-          return { ...prev, [activeTab.id]: [item, ...list].slice(0, 20) };
+          return { ...prev, [tab.id]: [item, ...list].slice(0, 20) };
         });
       }
     } catch {
@@ -145,26 +276,43 @@ export const BrowserScreen: React.FC<BrowserScreenProps> = ({
     }
   };
 
-  const injectedScript = useMemo(
-    () => buildAdblockAndSnifferScript(activeTab.adblockEnabled),
-    [activeTab.adblockEnabled]
-  );
+  const handleNavigationStateChange = (tabId: string, nav: WebViewNavigation) => {
+    const nextUrl = nav.url || '';
+    if (nextUrl && /^https?:\/\//i.test(nextUrl)) {
+      const prevIdentity = lastPageByTabRef.current[tabId];
+      const nextIdentity = pageIdentity(nextUrl);
+      if (prevIdentity && nextIdentity !== prevIdentity) {
+        setSniffedByTab((prev) => ({ ...prev, [tabId]: [] }));
+      }
+      lastPageByTabRef.current[tabId] = nextIdentity;
+    }
+    updateTab(tabId, {
+      ...(nextUrl ? { url: nextUrl } : {}),
+      ...(nav.title || nextUrl ? { title: nav.title || nextUrl } : {}),
+      canGoBack: Boolean(nav.canGoBack),
+      canGoForward: Boolean(nav.canGoForward),
+      loading: Boolean(nav.loading),
+    });
+  };
+
+  const adblockOnScript = useMemo(() => buildAdblockAndSnifferScript(true), []);
+  const adblockOffScript = useMemo(() => buildAdblockAndSnifferScript(false), []);
 
   return (
-    <SafeAreaView style={styles.root}>
-      {/* Clean Address Bar (ad blocker + video detector active silently) */}
+    <View style={styles.root}>
+      {/* Address Bar + Stop/Reload + Ad-block Indicator + Tabs */}
       <View style={styles.addressBar}>
         <TouchableOpacity
-          disabled={!canGoBack}
-          onPress={() => webViewRef.current?.goBack()}
-          style={[styles.navIconBtn, !canGoBack && styles.disabledBtn]}
+          disabled={!activeTab.canGoBack}
+          onPress={() => webViewRefs.current[activeTab.id]?.goBack()}
+          style={[styles.navIconBtn, !activeTab.canGoBack && styles.disabledBtn]}
         >
           <ArrowLeft size={17} color="#e4e4e7" />
         </TouchableOpacity>
         <TouchableOpacity
-          disabled={!canGoForward}
-          onPress={() => webViewRef.current?.goForward()}
-          style={[styles.navIconBtn, !canGoForward && styles.disabledBtn]}
+          disabled={!activeTab.canGoForward}
+          onPress={() => webViewRefs.current[activeTab.id]?.goForward()}
+          style={[styles.navIconBtn, !activeTab.canGoForward && styles.disabledBtn]}
         >
           <ArrowRight size={17} color="#e4e4e7" />
         </TouchableOpacity>
@@ -172,6 +320,8 @@ export const BrowserScreen: React.FC<BrowserScreenProps> = ({
         <TextInput
           value={urlInput}
           onChangeText={setUrlInput}
+          onFocus={() => setUrlFocused(true)}
+          onBlur={() => setUrlFocused(false)}
           onSubmitEditing={() => navigateTo(urlInput)}
           placeholder="Search Google or enter URL..."
           placeholderTextColor="#71717a"
@@ -183,10 +333,22 @@ export const BrowserScreen: React.FC<BrowserScreenProps> = ({
         />
 
         <TouchableOpacity
-          onPress={() => webViewRef.current?.reload()}
+          onPress={() => {
+            if (activeTab.loading) {
+              webViewRefs.current[activeTab.id]?.stopLoading();
+              updateTab(activeTab.id, { loading: false });
+            } else {
+              retryTab(activeTab);
+            }
+          }}
+          accessibilityLabel={activeTab.loading ? 'Stop loading' : 'Reload page'}
           style={styles.navIconBtn}
         >
-          {loading ? <ActivityIndicator size="small" color="#fafafa" /> : <RotateCw size={15} color="#e4e4e7" />}
+          {activeTab.loading ? (
+            <X size={15} color="#fafafa" />
+          ) : (
+            <RotateCw size={15} color="#e4e4e7" />
+          )}
         </TouchableOpacity>
 
         {/* Multi-Tab Switcher Button */}
@@ -196,29 +358,76 @@ export const BrowserScreen: React.FC<BrowserScreenProps> = ({
         </TouchableOpacity>
       </View>
 
-      <WebView
-        ref={webViewRef}
-        source={{ uri: activeTab.url }}
-        style={styles.webview}
-        injectedJavaScriptBeforeContentLoaded={injectedScript}
-        onMessage={handleMessage}
-        onShouldStartLoadWithRequest={handleShouldStartLoad}
-        setSupportMultipleWindows={false}
-        allowsFullscreenVideo
-        mediaPlaybackRequiresUserAction={false}
-        javaScriptEnabled
-        domStorageEnabled
-        onLoadStart={() => setLoading(true)}
-        onLoadEnd={() => setLoading(false)}
-        onNavigationStateChange={(nav: WebViewNavigation) => {
-          setCanGoBack(nav.canGoBack);
-          setCanGoForward(nav.canGoForward);
-          updateTab(activeTab.id, {
-            url: nav.url || activeTab.url,
-            title: nav.title || nav.url || 'Tab',
-          });
-        }}
-      />
+      {/* Per-Tab WebViews preserved cleanly while switching tabs */}
+      <View style={styles.webviewContainer}>
+        {tabs.map((tab) => {
+          const visible = tab.id === activeTab.id;
+          return (
+            <View key={`${tab.id}-${tab.reloadNonce || 0}`} style={visible ? styles.webviewWrap : styles.hiddenWebviewWrap}>
+              <WebView
+                ref={(el) => {
+                  webViewRefs.current[tab.id] = el;
+                }}
+                source={{ uri: tab.initialUrl }}
+                style={styles.webview}
+                userAgent={MOBILE_CHROME_UA}
+                originWhitelist={['http://*', 'https://*', 'about:blank']}
+                injectedJavaScriptBeforeContentLoaded={tab.adblockEnabled ? adblockOnScript : adblockOffScript}
+                injectedJavaScriptBeforeContentLoadedForMainFrameOnly={false}
+                onMessage={(ev) => handleMessage(tab, ev)}
+                onShouldStartLoadWithRequest={(req) => handleShouldStartLoad(tab, req)}
+                setSupportMultipleWindows={false}
+                thirdPartyCookiesEnabled
+                sharedCookiesEnabled
+                allowsBackForwardNavigationGestures
+                allowsFullscreenVideo
+                mediaPlaybackRequiresUserAction={false}
+                javaScriptEnabled
+                domStorageEnabled
+                onFileDownload={({ nativeEvent }) => {
+                  const dlUrl = nativeEvent?.downloadUrl;
+                  if (dlUrl && /^https?:\/\//i.test(dlUrl)) {
+                    const name = dlUrl.split('/').pop()?.split('?')[0] || 'Download';
+                    onStartDownload(dlUrl, name, {
+                      Referer: tab.url,
+                      'User-Agent': MOBILE_CHROME_UA,
+                    });
+                  }
+                }}
+                onLoadStart={() => updateTab(tab.id, { loading: true, error: null })}
+                onLoadEnd={() => updateTab(tab.id, { loading: false })}
+                onError={(syntheticEvent) => {
+                  const desc = syntheticEvent.nativeEvent?.description || 'Page failed to load';
+                  updateTab(tab.id, { loading: false, error: desc });
+                }}
+                onRenderProcessGone={() => {
+                  updateTab(tab.id, { loading: false, error: 'Browser page stopped responding' });
+                }}
+                onNavigationStateChange={(nav) => handleNavigationStateChange(tab.id, nav)}
+              />
+
+              {tab.loading && visible && (
+                <View style={styles.loadingBar}>
+                  <ActivityIndicator size="small" color="#fafafa" />
+                </View>
+              )}
+
+              {tab.error && visible && (
+                <View style={styles.errorOverlay}>
+                  <Text style={styles.errorTitle}>Unable to load page</Text>
+                  <Text numberOfLines={3} style={styles.errorDesc}>
+                    {tab.error}
+                  </Text>
+                  <TouchableOpacity onPress={() => retryTab(tab)} style={styles.retryBtn}>
+                    <RotateCw size={14} color="#09090b" />
+                    <Text style={styles.primaryPillText}>Try Again</Text>
+                  </TouchableOpacity>
+                </View>
+              )}
+            </View>
+          );
+        })}
+      </View>
 
       {/* Floating Detected Video Pill */}
       {currentSniffed.length > 0 && (
@@ -256,7 +465,12 @@ export const BrowserScreen: React.FC<BrowserScreenProps> = ({
                     <TouchableOpacity
                       onPress={() => {
                         setSnifferModalOpen(false);
-                        onLaunchPlayer({ uri: item.url, title: item.title, downloadUrl: item.url });
+                        onLaunchPlayer({
+                          uri: item.url,
+                          title: item.title,
+                          downloadUrl: item.url,
+                          headers: item.headers,
+                        });
                       }}
                       style={styles.primaryPill}
                     >
@@ -266,7 +480,7 @@ export const BrowserScreen: React.FC<BrowserScreenProps> = ({
                     <TouchableOpacity
                       onPress={() => {
                         setSnifferModalOpen(false);
-                        onStartDownload(item.url, item.title);
+                        onStartDownload(item.url, item.title, item.headers);
                       }}
                       style={styles.secondaryPill}
                     >
@@ -296,13 +510,23 @@ export const BrowserScreen: React.FC<BrowserScreenProps> = ({
         </View>
       </Modal>
 
-      {/* Multi-Tab Switcher Modal */}
+      {/* Multi-Tab Switcher Modal + Per-Tab Ad Blocker Toggle */}
       <Modal visible={tabsModalOpen} animationType="slide" transparent onRequestClose={() => setTabsModalOpen(false)}>
         <View style={styles.sheetBackdrop}>
           <View style={styles.sheet}>
             <View style={styles.sheetHeader}>
               <Text style={styles.sheetTitle}>Tabs ({tabs.length})</Text>
-              <View style={{ flexDirection: 'row', gap: 12, alignItems: 'center' }}>
+              <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+                <TouchableOpacity onPress={() => toggleAdblockForTab(activeTab)} style={styles.secondaryPill}>
+                  {activeTab.adblockEnabled ? (
+                    <Shield size={13} color="#4ade80" />
+                  ) : (
+                    <ShieldOff size={13} color="#a1a1aa" />
+                  )}
+                  <Text style={styles.secondaryPillText}>
+                    {activeTab.adblockEnabled ? `Shield On (${activeTab.blockedCount})` : 'Shield Off'}
+                  </Text>
+                </TouchableOpacity>
                 <TouchableOpacity onPress={() => openNewTab()} style={styles.newTabBtn}>
                   <Plus size={14} color="#09090b" />
                   <Text style={styles.primaryPillText}>New Tab</Text>
@@ -341,7 +565,7 @@ export const BrowserScreen: React.FC<BrowserScreenProps> = ({
           </View>
         </View>
       </Modal>
-    </SafeAreaView>
+    </View>
   );
 };
 
@@ -387,7 +611,38 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(255,255,255,0.08)',
   },
   tabCountText: { color: '#fafafa', fontSize: 11, fontWeight: '700' },
+  webviewContainer: { flex: 1, position: 'relative' },
+  webviewWrap: { flex: 1 },
+  hiddenWebviewWrap: { display: 'none', width: 0, height: 0 },
   webview: { flex: 1, backgroundColor: '#09090b' },
+  loadingBar: {
+    position: 'absolute',
+    top: 10,
+    right: 12,
+    backgroundColor: 'rgba(17,17,20,0.85)',
+    borderRadius: 999,
+    padding: 6,
+  },
+  errorOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: '#09090b',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 24,
+    gap: 10,
+  },
+  errorTitle: { color: '#fafafa', fontSize: 16, fontWeight: '800' },
+  errorDesc: { color: '#a1a1aa', fontSize: 12, textAlign: 'center' },
+  retryBtn: {
+    marginTop: 6,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 12,
+    backgroundColor: '#fafafa',
+  },
   snifferFab: {
     position: 'absolute',
     bottom: 14,

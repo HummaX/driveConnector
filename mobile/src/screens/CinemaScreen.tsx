@@ -7,7 +7,6 @@ import {
   Linking,
   Modal,
   RefreshControl,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
@@ -220,7 +219,7 @@ export const CinemaScreen: React.FC<CinemaScreenProps> = ({
   };
 
   return (
-    <SafeAreaView style={styles.root}>
+    <View style={styles.root}>
       {/* Clean Header */}
       <View style={styles.header}>
         <View style={styles.brandRow}>
@@ -930,7 +929,7 @@ export const CinemaScreen: React.FC<CinemaScreenProps> = ({
           </View>
         )}
       </Modal>
-    </SafeAreaView>
+    </View>
   );
 };
 

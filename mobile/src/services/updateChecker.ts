@@ -31,7 +31,16 @@ export async function checkForAppUpdate(): Promise<AppUpdateStatus> {
     };
 
     const apkAsset = (data.assets || []).find((a) => (a.name || '').toLowerCase().endsWith('.apk'));
-    const downloadUrl = apkAsset?.browser_download_url || data.html_url || null;
+    const rawDownloadUrl = apkAsset?.browser_download_url || data.html_url || null;
+    const isSafeGithubUrl = Boolean(
+      rawDownloadUrl &&
+        /^https:\/\/(?:github\.com\/HummaX\/driveConnector\/|objects\.githubusercontent\.com\/|release-assets\.githubusercontent\.com\/)/i.test(
+          rawDownloadUrl
+        )
+    );
+    const downloadUrl = isSafeGithubUrl
+      ? rawDownloadUrl
+      : 'https://github.com/HummaX/driveConnector/releases/tag/android-latest';
 
     const searchBlob = `${data.name || ''} ${data.body || ''} ${data.tag_name || ''}`;
     const commitMatch = searchBlob.match(/\b([0-9a-f]{7,40})\b/i);

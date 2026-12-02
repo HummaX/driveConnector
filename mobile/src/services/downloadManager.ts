@@ -3,6 +3,8 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as FileSystem from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 import { LocalDownloadItem } from '../types';
+import { getAuthToken } from './authStorage';
+import { getServerUrl } from './serverConfig';
 
 const DOWNLOADS_STORAGE_KEY = 'cc_mobile_downloads_v1';
 const DOWNLOAD_DIR = `${FileSystem.documentDirectory || ''}downloads/`;
@@ -66,7 +68,11 @@ class DownloadManager {
     return `${stem || 'video'}_${Date.now().toString(36)}${ext}`;
   }
 
-  async startDownload(url: string, title: string): Promise<LocalDownloadItem> {
+  async startDownload(
+    url: string,
+    title: string,
+    headers?: Record<string, string>
+  ): Promise<LocalDownloadItem> {
     await this.init();
     const id = `dl_${Date.now()}_${Math.random().toString(16).slice(2, 6)}`;
     const filename = this.sanitizeFilename(title, url);
@@ -85,16 +91,28 @@ class DownloadManager {
     };
     this.items = [item, ...this.items];
     this.emit();
-    this.runDownload(id, url, fileUri);
+    this.runDownload(id, url, fileUri, undefined, headers);
     return item;
   }
 
-  private runDownload(id: string, url: string, fileUri: string, resumeData?: string): void {
+  private runDownload(
+    id: string,
+    url: string,
+    fileUri: string,
+    resumeData?: string,
+    extraHeaders?: Record<string, string>
+  ): void {
     this.speedTrack.set(id, { lastBytes: 0, lastTime: Date.now() });
+    const reqHeaders: Record<string, string> = { ...(extraHeaders || {}) };
+    const serverBase = getServerUrl().replace(/\/+$/, '');
+    const token = getAuthToken();
+    if (token && serverBase && url.startsWith(serverBase)) {
+      reqHeaders.Authorization = `Bearer ${token}`;
+    }
     const resumable = FileSystem.createDownloadResumable(
       url,
       fileUri,
-      {},
+      Object.keys(reqHeaders).length > 0 ? { headers: reqHeaders } : {},
       (prog) => {
         const now = Date.now();
         const tracker = this.speedTrack.get(id) || { lastBytes: 0, lastTime: now };
@@ -132,11 +150,24 @@ class DownloadManager {
     this.activeResumables.set(id, resumable);
     const runPromise = resumeData ? resumable.resumeAsync() : resumable.downloadAsync();
     runPromise
-      .then((result) => {
+      .then(async (result) => {
         this.activeResumables.delete(id);
         this.speedTrack.delete(id);
         const cur = this.items.find((x) => x.id === id);
         if (!cur || cur.status === 'paused') return;
+        const status = result && typeof result.status === 'number' ? result.status : 200;
+        if (status < 200 || status >= 300) {
+          if (result?.uri) {
+            await FileSystem.deleteAsync(result.uri, { idempotent: true }).catch(() => {});
+          }
+          this.items = this.items.map((it) =>
+            it.id === id
+              ? { ...it, status: 'failed', speedBps: 0, etaSeconds: 0, error: `HTTP ${status}` }
+              : it
+          );
+          this.emit();
+          return;
+        }
         if (result && result.uri) {
           this.items = this.items.map((it) =>
             it.id === id
@@ -249,7 +280,8 @@ export function useDownloads() {
 
   return {
     items,
-    startDownload: (url: string, title: string) => downloadManager.startDownload(url, title),
+    startDownload: (url: string, title: string, headers?: Record<string, string>) =>
+      downloadManager.startDownload(url, title, headers),
     pauseDownload: (id: string) => downloadManager.pauseDownload(id),
     resumeDownload: (id: string) => downloadManager.resumeDownload(id),
     retryDownload: (id: string) => downloadManager.retryDownload(id),

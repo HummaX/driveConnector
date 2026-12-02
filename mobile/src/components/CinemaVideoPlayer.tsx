@@ -135,6 +135,10 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
 
   const displayTime = hlsSessionId ? streamOffsetSec + currentTime : currentTime;
   const displayDuration = Math.max(duration, knownDurationSec);
+  const displayTimeRef = useRef(0);
+  const displayDurationRef = useRef(0);
+  displayTimeRef.current = displayTime;
+  displayDurationRef.current = displayDuration;
 
   const flashBanner = useCallback(
     (kind: 'brightness' | 'volume' | 'seek' | 'speed' | 'skip' | 'quality', text: string) => {
@@ -257,14 +261,18 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
     if (!resolvedUri) return null;
     const token = getAuthToken();
     const serverBase = getServerUrl().replace(/\/+$/, '');
+    const mergedHeaders: Record<string, string> = { ...(request?.headers || {}) };
     if (token && serverBase && resolvedUri.startsWith(serverBase)) {
+      mergedHeaders.Authorization = `Bearer ${token}`;
+    }
+    if (Object.keys(mergedHeaders).length > 0) {
       return {
         uri: resolvedUri,
-        headers: { Authorization: `Bearer ${token}` },
+        headers: mergedHeaders,
       };
     }
     return resolvedUri;
-  }, [resolvedUri]);
+  }, [resolvedUri, request?.headers]);
 
   const player = useVideoPlayer(videoSource, (p) => {
     p.loop = false;
@@ -339,32 +347,28 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
     };
   }, [player]);
 
-  // Periodically persist watch progress to Cloud Cinema backend
+  // Periodically persist watch progress to Cloud Cinema backend (10s interval + unmount)
   useEffect(() => {
     if (!request?.videoId) return;
     const vidId = request.videoId;
-    const iv = setInterval(() => {
-      if (displayTime > 3) {
+    const saveCur = () => {
+      const t = displayTimeRef.current;
+      const d = displayDurationRef.current;
+      if (t > 3) {
         api
           .saveProgress(vidId, {
-            positionSeconds: displayTime,
-            durationSeconds: displayDuration || undefined,
-          })
-          .catch(() => {});
-      }
-    }, 10000);
-    return () => {
-      clearInterval(iv);
-      if (displayTime > 3) {
-        api
-          .saveProgress(vidId, {
-            positionSeconds: displayTime,
-            durationSeconds: displayDuration || undefined,
+            positionSeconds: t,
+            durationSeconds: d || undefined,
           })
           .catch(() => {});
       }
     };
-  }, [request?.videoId, displayTime, displayDuration]);
+    const iv = setInterval(saveCur, 10000);
+    return () => {
+      clearInterval(iv);
+      saveCur();
+    };
+  }, [request?.videoId]);
 
   const wakeHud = useCallback(() => {
     setHudVisible(true);
