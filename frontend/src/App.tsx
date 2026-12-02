@@ -27,6 +27,7 @@ import { CommandPalette, ConfirmModal, PlaylistModal, ToastContainer } from './c
 import { OnboardingWelcome } from './components/OnboardingWelcome';
 import { SeriesDetailModal } from './components/SeriesDetailModal';
 import { ActiveDevicesModal } from './components/ActiveDevicesModal';
+import { MobileAppBanner } from './components/MobileAppBanner';
 import { SeriesGroup, buildSmartShelves, findNextEpisode } from './utils/libraryGrouping';
 
 const VideoPlayerModal = lazy(() =>
@@ -816,6 +817,8 @@ export const App: React.FC = () => {
           queryClient.clear();
         }}
       />
+
+      <MobileAppBanner />
 
       <main className="flex-1 w-full">
         {activeTab === 'home' && (

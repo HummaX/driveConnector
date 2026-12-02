@@ -3,6 +3,7 @@ import {
   Activity,
   Cloud,
   Compass,
+  Download,
   Film,
   FolderSearch,
   Home,
@@ -22,6 +23,7 @@ import {
 import { UserSession } from '../types';
 import { Theme } from '../hooks/useTheme';
 import { BrandLogo } from './BrandLogo';
+import { ANDROID_APK_DOWNLOAD_URL, isMobileBrowser } from './MobileAppBanner';
 
 export type NavTab = 'home' | 'library' | 'discover';
 
@@ -378,6 +380,20 @@ export const Navbar: React.FC<NavbarProps> = ({
                         <Smartphone className="w-3.5 h-3.5 text-neutral-400" />
                         <span>Devices &amp; Playback</span>
                       </button>
+                    )}
+
+                    {isMobileBrowser() && (
+                      <a
+                        href={ANDROID_APK_DOWNLOAD_URL}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        role="menuitem"
+                        onClick={() => setSettingsOpen(false)}
+                        className="w-full px-3 py-2 rounded-xl hover:bg-white/10 text-left flex items-center gap-2 text-xs font-medium text-neutral-100 transition"
+                      >
+                        <Download className="w-3.5 h-3.5 text-neutral-400" />
+                        <span>Download App</span>
+                      </a>
                     )}
 
                     {isAdmin && (

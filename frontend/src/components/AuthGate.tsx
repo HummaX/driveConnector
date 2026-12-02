@@ -1,8 +1,9 @@
 import React, { useRef, useState } from 'react';
-import { ArrowLeft, KeyRound, Shield } from 'lucide-react';
+import { ArrowLeft, Download, KeyRound, Shield, Smartphone } from 'lucide-react';
 import { api } from '../api/client';
 import { UserSession } from '../types';
 import { BrandLogo } from './BrandLogo';
+import { ANDROID_APK_DOWNLOAD_URL, isMobileBrowser } from './MobileAppBanner';
 
 interface AuthGateProps {
   mode: 'code' | 'admin';
@@ -125,7 +126,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
             <p className="text-xs text-neutral-400 mt-1">
               {mode === 'admin'
                 ? 'Sign in with an administrator username and password.'
-                : 'Open the Cloud Cinema app on your phone, tap Web Code, and enter the 6-digit code.'}
+                : 'Open the Cloud Cinema app on your phone, open Settings → Login on Browser, and enter the 6-digit code.'}
             </p>
           </div>
         </div>
@@ -174,6 +175,24 @@ export const AuthGate: React.FC<AuthGateProps> = ({
             >
               {isLoading ? 'Verifying Code...' : 'Unlock Website'}
             </button>
+
+            {isMobileBrowser() && (
+              <div className="pt-4 border-t border-white/10 space-y-2 text-center">
+                <p className="text-[11px] text-neutral-400 flex items-center justify-center gap-1.5">
+                  <Smartphone className="w-3.5 h-3.5 text-neutral-400" />
+                  <span>Don&apos;t have the app yet? Download the latest APK</span>
+                </p>
+                <a
+                  href={ANDROID_APK_DOWNLOAD_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-full py-2.5 px-4 rounded-xl bg-white/10 hover:bg-white/15 border border-white/20 text-xs font-bold text-white inline-flex items-center justify-center gap-2 transition"
+                >
+                  <Download className="w-4 h-4" />
+                  <span>Download Android App</span>
+                </a>
+              </div>
+            )}
           </form>
         ) : (
           <form onSubmit={handleAdminSubmit} className="space-y-4">
