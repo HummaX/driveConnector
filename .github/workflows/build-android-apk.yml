@@ -38,6 +38,20 @@ jobs:
       - name: Install mobile dependencies
         run: npm ci --legacy-peer-deps
 
+      - name: Stamp Git version into buildInfo.ts
+        run: |
+          APP_VER=$(node -p "require('./app.json').expo.version || '2.1.0'")
+          GIT_SHA="${GITHUB_SHA::7}"
+          GIT_BRANCH="${GITHUB_REF_NAME:-main}"
+          BUILD_UTC=$(date -u '+%Y-%m-%d %H:%M UTC')
+          cat > src/buildInfo.ts <<EOF
+          // Auto-updated during APK build.
+          export const APP_VERSION = '${APP_VER}';
+          export const APP_GIT_COMMIT = '${GIT_SHA}';
+          export const APP_GIT_BRANCH = '${GIT_BRANCH}';
+          export const APP_BUILD_DATE = '${BUILD_UTC}';
+          EOF
+
       - name: TypeScript typecheck
         run: npx tsc --noEmit
 

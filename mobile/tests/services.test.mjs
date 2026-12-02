@@ -5,7 +5,7 @@ import {
   isDomainBlocked,
   isBlockedRequest,
   classifySniffedMediaKind,
-  buildShieldsAndSnifferScript,
+  buildAdblockAndSnifferScript,
 } from '../src/services/adblock.ts';
 
 test('isDomainBlocked catches exact tracker domains and subdomains', () => {
@@ -44,13 +44,13 @@ test('classifySniffedMediaKind detects HLS, DASH, and MP4 while ignoring small T
   assert.equal(classifySniffedMediaKind('blob:https://example.com/1234-5678'), null);
 });
 
-test('buildShieldsAndSnifferScript emits valid JS toggling SHIELDS flag', () => {
-  const onScript = buildShieldsAndSnifferScript(true);
-  assert.match(onScript, /var SHIELDS = true;/);
+test('buildAdblockAndSnifferScript emits valid JS toggling ADBLOCK_ENABLED flag', () => {
+  const onScript = buildAdblockAndSnifferScript(true);
+  assert.match(onScript, /var ADBLOCK_ENABLED = true;/);
   assert.match(onScript, /window\.__ccInjected/);
   assert.doesNotThrow(() => new Function(onScript));
 
-  const offScript = buildShieldsAndSnifferScript(false);
-  assert.match(offScript, /var SHIELDS = false;/);
+  const offScript = buildAdblockAndSnifferScript(false);
+  assert.match(offScript, /var ADBLOCK_ENABLED = false;/);
   assert.doesNotThrow(() => new Function(offScript));
 });

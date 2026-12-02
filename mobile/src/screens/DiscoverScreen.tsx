@@ -28,6 +28,13 @@ function matchesQuality(s: CatalogStream, tag: '4k' | '1080p'): boolean {
   return tag === '4k' ? /(?:4k|2160p)/i.test(text) : /1080p/i.test(text);
 }
 
+function getSpeedLabel(seeds: number): { text: string; good: boolean } {
+  if (seeds >= 30) return { text: 'Fast', good: true };
+  if (seeds >= 5) return { text: 'Good', good: true };
+  if (seeds > 0) return { text: 'Slow', good: false };
+  return { text: 'No sources', good: false };
+}
+
 export const DiscoverScreen: React.FC<DiscoverScreenProps> = ({ onQueued, onNotify }) => {
   const [mediaType, setMediaType] = useState<'movie' | 'series'>('movie');
   const [searchInput, setSearchInput] = useState('');
@@ -112,9 +119,14 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = ({ onQueued, onNoti
   return (
     <SafeAreaView style={styles.root}>
       <View style={styles.header}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-          <Compass size={20} color="#fafafa" />
-          <Text style={styles.title}>Discover</Text>
+        <View style={{ flex: 1 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <Compass size={20} color="#fafafa" />
+            <Text style={styles.title}>Discover</Text>
+          </View>
+          <Text style={{ color: '#a1a1aa', fontSize: 11, marginTop: 2 }}>
+            Tap any movie or show to add it to your library
+          </Text>
         </View>
         <View style={styles.toggleRow}>
           {(['movie', 'series'] as const).map((t) => (
@@ -200,38 +212,46 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = ({ onQueued, onNoti
                 </TouchableOpacity>
               </View>
 
-              {!loadingStreams && bestStream && (
-                <View style={styles.smartBox}>
-                  <View style={{ flex: 1, gap: 4 }}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                      <Sparkles size={12} color="#e4e4e7" />
-                      <Text style={styles.smartEyebrow}>RECOMMENDED BEST MATCH</Text>
-                    </View>
-                    <Text numberOfLines={1} style={styles.cardTitle}>
-                      {bestStream.clean_name || selectedTitle.name}
-                    </Text>
-                    <View style={styles.badgeRow}>
-                      <View style={styles.seedBadge}>
-                        <Text style={styles.seedText}>▲ {Number(bestStream.seeds ?? 0)} Seeds</Text>
+              {!loadingStreams && bestStream && (() => {
+                const bestSeeds = Number(bestStream.seeds ?? 0);
+                const bestSpeed = getSpeedLabel(bestSeeds);
+                return (
+                  <View style={styles.smartBox}>
+                    <View style={{ flex: 1, gap: 4 }}>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                        <Sparkles size={12} color="#e4e4e7" />
+                        <Text style={styles.smartEyebrow}>BEST QUALITY (RECOMMENDED)</Text>
                       </View>
-                      <View style={styles.leechBadge}>
-                        <Text style={styles.leechText}>▼ {Number(bestStream.leechers ?? 0)} Leechers</Text>
+                      <Text numberOfLines={1} style={styles.cardTitle}>
+                        {bestStream.clean_name || selectedTitle.name}
+                      </Text>
+                      <View style={styles.badgeRow}>
+                        <View style={bestSpeed.good ? styles.seedBadge : styles.leechBadge}>
+                          <Text style={bestSpeed.good ? styles.seedText : styles.leechText}>
+                            {bestSpeed.text} · ▲ {bestSeeds}
+                          </Text>
+                        </View>
+                        {bestStream.size ? (
+                          <View style={styles.neutralBadge}>
+                            <Text style={styles.neutralText}>{bestStream.size}</Text>
+                          </View>
+                        ) : null}
                       </View>
                     </View>
+                    <TouchableOpacity onPress={() => queueStream(bestStream)} style={styles.smartBtn}>
+                      <Download size={14} color="#09090b" />
+                      <Text style={styles.toggleTextActive}>Get Best</Text>
+                    </TouchableOpacity>
                   </View>
-                  <TouchableOpacity onPress={() => queueStream(bestStream)} style={styles.smartBtn}>
-                    <Download size={14} color="#09090b" />
-                    <Text style={styles.toggleTextActive}>Smart</Text>
-                  </TouchableOpacity>
-                </View>
-              )}
+                );
+              })()}
 
               {!loadingStreams && streams.length > 0 && (
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
                   {(
                     [
                       { id: 'all', label: `All (${streams.length})` },
-                      { id: 'healthy', label: 'Healthy' },
+                      { id: 'healthy', label: 'Fast & Healthy' },
                       { id: '4k', label: '4K' },
                       { id: '1080p', label: '1080p' },
                     ] as const
@@ -260,6 +280,7 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = ({ onQueued, onNoti
                     const seeds = Math.max(0, Number(item.seeds ?? 0));
                     const leechers = Math.max(0, Number(item.leechers ?? 0));
                     const healthy = seeds > 0;
+                    const speedTag = getSpeedLabel(seeds);
                     return (
                       <View style={[styles.sourceRow, healthy ? styles.rowOk : styles.rowDead]}>
                         <View style={{ flex: 1, gap: 5 }}>
@@ -270,11 +291,13 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = ({ onQueued, onNoti
                             </Text>
                           </View>
                           <View style={styles.badgeRow}>
-                            <View style={healthy ? styles.seedBadge : styles.leechBadge}>
-                              <Text style={healthy ? styles.seedText : styles.leechText}>▲ {seeds} Seeds</Text>
+                            <View style={speedTag.good ? styles.seedBadge : styles.leechBadge}>
+                              <Text style={speedTag.good ? styles.seedText : styles.leechText}>
+                                {speedTag.text} · ▲ {seeds}
+                              </Text>
                             </View>
                             <View style={styles.leechBadge}>
-                              <Text style={styles.leechText}>▼ {leechers} Leechers</Text>
+                              <Text style={styles.leechText}>▼ {leechers}</Text>
                             </View>
                             {item.size ? (
                               <View style={styles.neutralBadge}>

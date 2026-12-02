@@ -9,29 +9,20 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { Lock, Server, User } from 'lucide-react-native';
+import { Lock, User } from 'lucide-react-native';
 import { UserSession } from '../types';
 import { api } from '../services/api';
-import { getServerUrl } from '../services/serverConfig';
 import { BrandLogo } from './BrandLogo';
 
 interface LoginScreenProps {
-  serverOnline: boolean | null;
-  onOpenServerSetup: () => void;
   onSuccess: (user: UserSession) => void;
 }
 
-export const LoginScreen: React.FC<LoginScreenProps> = ({
-  serverOnline,
-  onOpenServerSetup,
-  onSuccess,
-}) => {
+export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess }) => {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-
-  const serverUrl = getServerUrl();
 
   const handleSubmit = async () => {
     const cleanUser = username.trim();
@@ -45,7 +36,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
       const user = await api.login(cleanUser, password);
       onSuccess(user);
     } catch (err: unknown) {
-      setErrorMsg(err instanceof Error ? err.message : 'Unable to sign in. Check credentials or server URL.');
+      setErrorMsg(err instanceof Error ? err.message : 'Incorrect username or password.');
     } finally {
       setSubmitting(false);
     }
@@ -63,23 +54,9 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
           </View>
           <Text style={styles.title}>Cloud Cinema</Text>
           <Text style={styles.subtitle}>
-            Sign in with your account to stream, download, and unlock the website.
+            Sign in to stream and download your personal library.
           </Text>
         </View>
-
-        <TouchableOpacity onPress={onOpenServerSetup} style={styles.serverBar}>
-          <View
-            style={[
-              styles.dot,
-              serverOnline === true ? styles.dotOk : serverOnline === false ? styles.dotErr : styles.dotIdle,
-            ]}
-          />
-          <Server size={14} color="#a1a1aa" />
-          <Text numberOfLines={1} style={styles.serverText}>
-            {serverUrl}
-          </Text>
-          <Text style={styles.serverChange}>Change</Text>
-        </TouchableOpacity>
 
         <View style={styles.field}>
           <Text style={styles.label}>Username</Text>
@@ -167,23 +144,6 @@ const styles = StyleSheet.create({
   },
   title: { color: '#fafafa', fontSize: 22, fontWeight: '800' },
   subtitle: { color: '#a1a1aa', fontSize: 12, textAlign: 'center', lineHeight: 18 },
-  serverBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    backgroundColor: 'rgba(255,255,255,0.05)',
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.1)',
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-  },
-  dot: { width: 7, height: 7, borderRadius: 4 },
-  dotOk: { backgroundColor: '#22c55e' },
-  dotErr: { backgroundColor: '#ef4444' },
-  dotIdle: { backgroundColor: '#71717a' },
-  serverText: { flex: 1, color: '#e4e4e7', fontSize: 12 },
-  serverChange: { color: '#fafafa', fontSize: 11, fontWeight: '700' },
   field: { gap: 6 },
   label: { color: '#d4d4d8', fontSize: 12, fontWeight: '600' },
   inputRow: {

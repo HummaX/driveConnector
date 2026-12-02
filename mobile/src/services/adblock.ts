@@ -1,5 +1,5 @@
 /**
- * Pure Brave-style Shields Ad/Tracker/Popup/Miner blocker + UC-style Video Sniffer.
+ * Pure Ad/Tracker/Popup/Miner blocker + Video Stream Sniffer.
  * Zero native/RN imports so it runs in both React Native WebView and Node unit tests.
  */
 
@@ -169,7 +169,7 @@ export function isDomainBlocked(hostname: string): boolean {
 }
 
 /**
- * Determine if a WebView navigation or subresource URL should be blocked by Brave Shields.
+ * Determine if a WebView navigation or subresource URL should be blocked by the ad blocker.
  */
 export function isBlockedRequest(url: string, currentPageHost?: string): boolean {
   const raw = String(url || '').trim();
@@ -223,15 +223,15 @@ export function classifySniffedMediaKind(url: string): 'mp4' | 'hls' | 'dash' | 
 
 /**
  * Generates pre-content JavaScript injected into the WebView:
- * - Brave Shields: blocks popup `window.open`, cosmetic ad containers, and known ad/tracker fetches
- * - UC Video Sniffer: hooks `<video>`, `fetch`, `XHR`, and DOM mutations to capture direct `.mp4`/`.m3u8` URLs
+ * - Ad Blocker: blocks popup `window.open`, cosmetic ad containers, and known ad/tracker fetches
+ * - Video Sniffer: hooks `<video>`, `fetch`, `XHR`, and DOM mutations to capture direct `.mp4`/`.m3u8` URLs
  */
-export function buildShieldsAndSnifferScript(shieldsEnabled: boolean): string {
+export function buildAdblockAndSnifferScript(adblockEnabled: boolean): string {
   const adDomainsJson = JSON.stringify(Array.from(AD_TRACKER_DOMAINS));
   return `(function() {
   if (window.__ccInjected) return;
   window.__ccInjected = true;
-  var SHIELDS = ${shieldsEnabled ? 'true' : 'false'};
+  var ADBLOCK_ENABLED = ${adblockEnabled ? 'true' : 'false'};
   var AD_HOSTS = new Set(${adDomainsJson});
   var seenMedia = new Set();
 
@@ -249,7 +249,7 @@ export function buildShieldsAndSnifferScript(shieldsEnabled: boolean): string {
   }
 
   function isAdUrl(u) {
-    if (!SHIELDS || !u) return false;
+    if (!ADBLOCK_ENABLED || !u) return false;
     var s = String(u);
     if (/^(intent:|market:)/i.test(s)) return true;
     var h = hostOf(s);
@@ -281,7 +281,7 @@ export function buildShieldsAndSnifferScript(shieldsEnabled: boolean): string {
     } catch (e) {}
   }
 
-  if (SHIELDS) {
+  if (ADBLOCK_ENABLED) {
     // 1. Block popunder / popup tabs
     var origOpen = window.open;
     window.open = function(u) {

@@ -1,0 +1,360 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  ActivityIndicator,
+  Modal,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from 'react-native';
+import {
+  ChevronRight,
+  CircleUserRound,
+  GitBranch,
+  Globe,
+  KeyRound,
+  LogOut,
+  RefreshCw,
+  Settings,
+  X,
+} from 'lucide-react-native';
+import { APP_BUILD_DATE, APP_GIT_COMMIT, APP_VERSION } from '../buildInfo';
+import { UserSession, WebLoginCodeInfo } from '../types';
+import { api } from '../services/api';
+import { checkServerHealth, getServerUrl } from '../services/serverConfig';
+
+interface AccountSettingsModalProps {
+  visible: boolean;
+  user: UserSession | null;
+  onClose: () => void;
+  onLogout: () => void;
+}
+
+export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
+  visible,
+  user,
+  onClose,
+  onLogout,
+}) => {
+  const [browserLoginOpen, setBrowserLoginOpen] = useState(false);
+  const [info, setInfo] = useState<WebLoginCodeInfo | null>(null);
+  const [secondsLeft, setSecondsLeft] = useState(0);
+  const [loading, setLoading] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [serverCommit, setServerCommit] = useState<string | null>(null);
+
+  const fetchCode = useCallback(async () => {
+    setLoading(true);
+    setErrorMsg(null);
+    try {
+      const res = await api.generateWebCode();
+      setInfo(res);
+      setSecondsLeft(Math.max(1, Number(res.expires_in || 180)));
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to generate code');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!visible) {
+      setBrowserLoginOpen(false);
+      setInfo(null);
+      setSecondsLeft(0);
+      setErrorMsg(null);
+      return;
+    }
+    let active = true;
+    checkServerHealth(getServerUrl(), 4000)
+      .then((res) => {
+        if (!active) return;
+        const commit = res.health?.build?.git_commit;
+        setServerCommit(commit ? String(commit).slice(0, 8) : null);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [visible]);
+
+  useEffect(() => {
+    if (!visible || !browserLoginOpen || secondsLeft <= 0) return;
+    const timer = setInterval(() => {
+      setSecondsLeft((cur) => (cur > 0 ? cur - 1 : 0));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [visible, browserLoginOpen, secondsLeft]);
+
+  const mins = Math.floor(secondsLeft / 60);
+  const secs = String(secondsLeft % 60).padStart(2, '0');
+  const formattedCode = info?.code ? `${info.code.slice(0, 3)} ${info.code.slice(3)}` : '--- ---';
+  const progressPct =
+    info && info.expires_in > 0 ? Math.max(0, Math.min(100, (secondsLeft / info.expires_in) * 100)) : 0;
+
+  return (
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+      <View style={styles.backdrop}>
+        <View style={styles.card}>
+          <View style={styles.header}>
+            <View style={styles.headerLeft}>
+              <Settings size={17} color="#fafafa" />
+              <Text style={styles.title}>Account &amp; Settings</Text>
+            </View>
+            <TouchableOpacity onPress={onClose} style={styles.closeBtn} accessibilityLabel="Close settings">
+              <X size={18} color="#a1a1aa" />
+            </TouchableOpacity>
+          </View>
+
+          <ScrollView bounces={false} showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollBody}>
+            {user && (
+              <View style={styles.profileRow}>
+                <View style={styles.avatarCircle}>
+                  <CircleUserRound size={22} color="#fafafa" />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.profileName}>{user.display_name || user.username}</Text>
+                  <Text style={styles.profileMeta}>
+                    @{user.username} · {user.role === 'admin' ? 'Admin' : 'Member'}
+                  </Text>
+                </View>
+              </View>
+            )}
+
+            {/* Settings Option: Login on Browser */}
+            <TouchableOpacity
+              onPress={() => {
+                const next = !browserLoginOpen;
+                setBrowserLoginOpen(next);
+                if (next && !info) {
+                  fetchCode();
+                }
+              }}
+              style={styles.settingItem}
+            >
+              <View style={styles.settingIcon}>
+                <Globe size={16} color="#fafafa" />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.settingTitle}>Login on Browser</Text>
+                <Text style={styles.settingSub}>Sign in on your computer using a quick 6-digit code</Text>
+              </View>
+              <ChevronRight
+                size={16}
+                color="#a1a1aa"
+                style={browserLoginOpen ? { transform: [{ rotate: '90deg' }] } : undefined}
+              />
+            </TouchableOpacity>
+
+            {browserLoginOpen && (
+              <View style={styles.codeSection}>
+                <View style={styles.stepList}>
+                  <View style={styles.codeHeader}>
+                    <KeyRound size={13} color="#d4d4d8" />
+                    <Text style={styles.codeStepTitle}>How to sign in on browser:</Text>
+                  </View>
+                  <Text style={styles.codeStep}>1. Open app.driveconnector.site in any web browser</Text>
+                  <Text style={styles.codeStep}>2. Type this 6-digit code on the login page</Text>
+                </View>
+
+                <View style={styles.codeBox}>
+                  {loading ? (
+                    <ActivityIndicator size="large" color="#fafafa" />
+                  ) : errorMsg ? (
+                    <Text style={styles.errText}>{errorMsg}</Text>
+                  ) : (
+                    <>
+                      <Text style={[styles.codeDigits, secondsLeft === 0 && { opacity: 0.35 }]}>
+                        {formattedCode}
+                      </Text>
+                      <Text style={styles.timerText}>
+                        {secondsLeft > 0 ? `Expires in ${mins}:${secs}` : 'Code expired — tap New Code below'}
+                      </Text>
+                      <View style={styles.progressTrack}>
+                        <View style={[styles.progressFill, { width: `${progressPct}%` }]} />
+                      </View>
+                    </>
+                  )}
+                </View>
+
+                <TouchableOpacity onPress={fetchCode} disabled={loading} style={styles.refreshBtn}>
+                  <RefreshCw size={14} color="#09090b" />
+                  <Text style={styles.refreshText}>New Code</Text>
+                </TouchableOpacity>
+              </View>
+            )}
+
+            {/* Version & Git Build Info */}
+            <View style={styles.buildCard}>
+              <View style={styles.buildRow}>
+                <View style={styles.buildLabelRow}>
+                  <GitBranch size={13} color="#a1a1aa" />
+                  <Text style={styles.buildLabel}>App Version</Text>
+                </View>
+                <Text style={styles.buildVal}>
+                  v{APP_VERSION} · git {APP_GIT_COMMIT}
+                </Text>
+              </View>
+              <View style={styles.buildRow}>
+                <Text style={styles.buildLabel}>Built</Text>
+                <Text style={styles.buildVal}>{APP_BUILD_DATE}</Text>
+              </View>
+              {serverCommit ? (
+                <View style={styles.buildRow}>
+                  <Text style={styles.buildLabel}>Cloud Build</Text>
+                  <Text style={styles.buildVal}>git {serverCommit}</Text>
+                </View>
+              ) : null}
+            </View>
+
+            <TouchableOpacity onPress={onLogout} style={styles.logoutBtn}>
+              <LogOut size={15} color="#fca5a5" />
+              <Text style={styles.logoutText}>Sign Out</Text>
+            </TouchableOpacity>
+          </ScrollView>
+        </View>
+      </View>
+    </Modal>
+  );
+};
+
+const styles = StyleSheet.create({
+  backdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.82)',
+    justifyContent: 'center',
+    padding: 20,
+  },
+  card: {
+    maxHeight: '88%',
+    backgroundColor: '#111114',
+    borderRadius: 22,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.14)',
+    padding: 18,
+    gap: 14,
+  },
+  scrollBody: {
+    gap: 12,
+  },
+  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  headerLeft: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  title: { color: '#fafafa', fontSize: 17, fontWeight: '800' },
+  closeBtn: { padding: 4 },
+  profileRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    backgroundColor: 'rgba(255,255,255,0.05)',
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.1)',
+    padding: 12,
+  },
+  avatarCircle: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    backgroundColor: 'rgba(255,255,255,0.12)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  profileName: { color: '#fafafa', fontSize: 14, fontWeight: '700' },
+  profileMeta: { color: '#a1a1aa', fontSize: 12, marginTop: 1 },
+  settingItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    backgroundColor: 'rgba(255,255,255,0.04)',
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.1)',
+    padding: 12,
+  },
+  settingIcon: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    backgroundColor: 'rgba(255,255,255,0.08)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  settingTitle: { color: '#fafafa', fontSize: 13, fontWeight: '700' },
+  settingSub: { color: '#a1a1aa', fontSize: 11, marginTop: 1 },
+  codeSection: {
+    backgroundColor: '#09090b',
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.1)',
+    padding: 14,
+    gap: 12,
+  },
+  stepList: { gap: 4 },
+  codeHeader: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 2 },
+  codeStepTitle: { color: '#fafafa', fontSize: 12, fontWeight: '700' },
+  codeStep: { color: '#a1a1aa', fontSize: 11, lineHeight: 16 },
+  codeBox: { alignItems: 'center', gap: 8, paddingVertical: 6 },
+  codeDigits: {
+    color: '#fafafa',
+    fontSize: 34,
+    fontWeight: '900',
+    letterSpacing: 6,
+    fontVariant: ['tabular-nums'],
+  },
+  timerText: { color: '#a1a1aa', fontSize: 11 },
+  progressTrack: {
+    width: '100%',
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: 'rgba(255,255,255,0.08)',
+    overflow: 'hidden',
+  },
+  progressFill: { height: '100%', backgroundColor: '#22c55e' },
+  errText: { color: '#fca5a5', fontSize: 12, textAlign: 'center' },
+  refreshBtn: {
+    height: 40,
+    borderRadius: 11,
+    backgroundColor: '#fafafa',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  refreshText: { color: '#09090b', fontSize: 13, fontWeight: '800' },
+  buildCard: {
+    backgroundColor: 'rgba(255,255,255,0.03)',
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.08)',
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    gap: 6,
+  },
+  buildRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  buildLabelRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  buildLabel: { color: '#71717a', fontSize: 11, fontWeight: '600' },
+  buildVal: {
+    color: '#d4d4d8',
+    fontSize: 11,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  logoutBtn: {
+    height: 44,
+    borderRadius: 12,
+    backgroundColor: 'rgba(239,68,68,0.12)',
+    borderWidth: 1,
+    borderColor: 'rgba(239,68,68,0.35)',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+  },
+  logoutText: { color: '#fca5a5', fontSize: 13, fontWeight: '700' },
+});

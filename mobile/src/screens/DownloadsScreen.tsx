@@ -9,7 +9,7 @@ import {
   View,
 } from 'react-native';
 import {
-  Cloud,
+  CloudDownload,
   Download,
   Pause,
   Play,
@@ -26,6 +26,15 @@ import { formatBytes, formatDisplayTitle, formatEta, formatSpeed } from '../util
 interface DownloadsScreenProps {
   onLaunchPlayer: (req: PlayerLaunchRequest) => void;
   onNotify: (msg: string) => void;
+}
+
+export function sanitizeStageText(raw?: string): string {
+  if (!raw) return '';
+  return raw
+    .replace(/\(\s*\)/g, '')
+    .replace(/\s*·\s*(?=$|\))/g, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
 }
 
 export const DownloadsScreen: React.FC<DownloadsScreenProps> = ({ onLaunchPlayer, onNotify }) => {
@@ -67,9 +76,9 @@ export const DownloadsScreen: React.FC<DownloadsScreenProps> = ({ onLaunchPlayer
         setPasteUrl('');
         setSubTab('server');
         loadServerTransfers();
-        onNotify('Queued on Cloud Cinema server');
+        onNotify('Queued for download');
       } catch (err: unknown) {
-        onNotify(err instanceof Error ? err.message : 'Server unreachable');
+        onNotify(err instanceof Error ? err.message : 'Unable to connect');
       }
       return;
     }
@@ -81,7 +90,7 @@ export const DownloadsScreen: React.FC<DownloadsScreenProps> = ({ onLaunchPlayer
 
   return (
     <SafeAreaView style={styles.root}>
-      {/* Header + Phone / Server Switcher */}
+      {/* Header + Phone / Cloud Queue Switcher */}
       <View style={styles.header}>
         <Text style={styles.title}>Downloads</Text>
         <View style={styles.switcher}>
@@ -91,28 +100,28 @@ export const DownloadsScreen: React.FC<DownloadsScreenProps> = ({ onLaunchPlayer
           >
             <Smartphone size={13} color={subTab === 'phone' ? '#09090b' : '#a1a1aa'} />
             <Text style={[styles.switchText, subTab === 'phone' && styles.switchTextActive]}>
-              Phone ({localItems.length})
+              On Phone ({localItems.length})
             </Text>
           </TouchableOpacity>
           <TouchableOpacity
             onPress={() => setSubTab('server')}
             style={[styles.switchBtn, subTab === 'server' && styles.switchActive]}
           >
-            <Cloud size={13} color={subTab === 'server' ? '#09090b' : '#a1a1aa'} />
+            <CloudDownload size={13} color={subTab === 'server' ? '#09090b' : '#a1a1aa'} />
             <Text style={[styles.switchText, subTab === 'server' && styles.switchTextActive]}>
-              Server ({serverTransfers.length})
+              Cloud Queue ({serverTransfers.length})
             </Text>
           </TouchableOpacity>
         </View>
       </View>
 
-      {/* UC-Style Quick Paste URL Bar */}
+      {/* Quick Paste URL Bar */}
       <View style={styles.pasteRow}>
         <TextInput
           value={pasteUrl}
           onChangeText={setPasteUrl}
           onSubmitEditing={handleQuickAdd}
-          placeholder={subTab === 'server' ? 'Paste video or magnet link...' : 'Paste direct .mp4 / file link...'}
+          placeholder={subTab === 'server' ? 'Paste any video or magnet link...' : 'Paste a direct video link to save on phone...'}
           placeholderTextColor="#71717a"
           autoCapitalize="none"
           autoCorrect={false}
@@ -131,10 +140,10 @@ export const DownloadsScreen: React.FC<DownloadsScreenProps> = ({ onLaunchPlayer
           contentContainerStyle={styles.listContent}
           ListEmptyComponent={
             <View style={styles.emptyBox}>
-              <Download size={28} color="#52525b" />
-              <Text style={styles.emptyTitle}>No phone downloads yet</Text>
+              <Smartphone size={28} color="#52525b" />
+              <Text style={styles.emptyTitle}>No videos saved on this phone yet</Text>
               <Text style={styles.emptySub}>
-                Download movies offline from Cinema, paste a direct URL above, or sniff videos inside the Brave Browser tab.
+                Tap Save Offline on any movie to watch anytime — even without internet.
               </Text>
             </View>
           }
@@ -239,21 +248,22 @@ export const DownloadsScreen: React.FC<DownloadsScreenProps> = ({ onLaunchPlayer
                 }}
                 style={styles.clearBtn}
               >
-                <Text style={styles.secondaryPillText}>Clear Finished Server Tasks</Text>
+                <Text style={styles.secondaryPillText}>Clear Finished Downloads</Text>
               </TouchableOpacity>
             ) : null
           }
           ListEmptyComponent={
             <View style={styles.emptyBox}>
-              <Cloud size={28} color="#52525b" />
-              <Text style={styles.emptyTitle}>No active server tasks</Text>
-              <Text style={styles.emptySub}>Queue a movie from Discover or paste a magnet/link above.</Text>
+              <CloudDownload size={28} color="#52525b" />
+              <Text style={styles.emptyTitle}>Cloud queue is empty</Text>
+              <Text style={styles.emptySub}>Pick a movie from Discover or paste a link above to start downloading.</Text>
             </View>
           }
           renderItem={({ item }) => {
             const pct = Math.min(100, Math.max(0, Number(item.percentage || 0)));
             const isTorrent =
               item.source === 'TORRENT' ||
+              item.source === 'DISCOVER_VPN' ||
               item.source === 'STREMIO_VPN' ||
               item.seeds !== undefined ||
               item.leechers !== undefined;
@@ -269,7 +279,7 @@ export const DownloadsScreen: React.FC<DownloadsScreenProps> = ({ onLaunchPlayer
                 </View>
 
                 <Text numberOfLines={1} style={styles.metaText}>
-                  {item.stage || item.status}
+                  {sanitizeStageText(item.stage) || item.status}
                 </Text>
 
                 <View style={styles.progressTrack}>

@@ -173,7 +173,7 @@ export interface BrowserTab {
   url: string;
   title: string;
   blockedCount: number;
-  shieldsEnabled: boolean;
+  adblockEnabled: boolean;
 }
 
 export interface PlayerLaunchRequest {

@@ -14,7 +14,6 @@ import WebView, { WebViewMessageEvent, WebViewNavigation } from 'react-native-we
 import {
   ArrowLeft,
   ArrowRight,
-  Bookmark,
   Cloud,
   Download,
   Film,
@@ -22,12 +21,10 @@ import {
   Play,
   Plus,
   RotateCw,
-  Shield,
-  ShieldAlert,
   X,
 } from 'lucide-react-native';
 import { BrowserTab, PlayerLaunchRequest, SniffedMediaItem } from '../types';
-import { buildShieldsAndSnifferScript, isBlockedRequest } from '../services/adblock';
+import { buildAdblockAndSnifferScript, isBlockedRequest } from '../services/adblock';
 import { api } from '../services/api';
 
 interface BrowserScreenProps {
@@ -36,20 +33,14 @@ interface BrowserScreenProps {
   onNotify: (msg: string) => void;
 }
 
-const SPEED_DIAL = [
-  { label: 'Google', url: 'https://www.google.com' },
-  { label: 'DuckDuckGo', url: 'https://duckduckgo.com' },
-  { label: 'Internet Archive', url: 'https://archive.org/details/movies' },
-  { label: 'YTS / Public Catalog', url: 'https://yts.mx' },
-  { label: 'Wikipedia', url: 'https://en.wikipedia.org' },
-];
+const HOME_URL = 'https://www.google.com';
 
 function normalizeInputToUrl(raw: string): string {
   const clean = raw.trim();
-  if (!clean) return 'about:blank';
+  if (!clean) return HOME_URL;
   if (/^https?:\/\//i.test(clean)) return clean;
   if (clean.includes('.') && !clean.includes(' ')) return `https://${clean}`;
-  return `https://duckduckgo.com/?q=${encodeURIComponent(clean)}`;
+  return `https://www.google.com/search?q=${encodeURIComponent(clean)}`;
 }
 
 export const BrowserScreen: React.FC<BrowserScreenProps> = ({
@@ -59,12 +50,12 @@ export const BrowserScreen: React.FC<BrowserScreenProps> = ({
 }) => {
   const webViewRef = useRef<WebView>(null);
   const [tabs, setTabs] = useState<BrowserTab[]>([
-    { id: 'tab_1', url: 'about:blank', title: 'New Tab', blockedCount: 0, shieldsEnabled: true },
+    { id: 'tab_1', url: HOME_URL, title: 'Google', blockedCount: 0, adblockEnabled: true },
   ]);
   const [activeTabId, setActiveTabId] = useState('tab_1');
   const activeTab = useMemo(() => tabs.find((t) => t.id === activeTabId) || tabs[0], [tabs, activeTabId]);
 
-  const [urlInput, setUrlInput] = useState('');
+  const [urlInput, setUrlInput] = useState(HOME_URL);
   const [canGoBack, setCanGoBack] = useState(false);
   const [canGoForward, setCanGoForward] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -72,10 +63,9 @@ export const BrowserScreen: React.FC<BrowserScreenProps> = ({
   const [sniffedByTab, setSniffedByTab] = useState<Record<string, SniffedMediaItem[]>>({});
   const [snifferModalOpen, setSnifferModalOpen] = useState(false);
   const [tabsModalOpen, setTabsModalOpen] = useState(false);
-  const [shieldsModalOpen, setShieldsModalOpen] = useState(false);
 
   useEffect(() => {
-    setUrlInput(activeTab.url === 'about:blank' ? '' : activeTab.url);
+    setUrlInput(activeTab.url === 'about:blank' ? HOME_URL : activeTab.url);
   }, [activeTab.id, activeTab.url]);
 
   const currentSniffed = sniffedByTab[activeTab.id] || [];
@@ -94,11 +84,11 @@ export const BrowserScreen: React.FC<BrowserScreenProps> = ({
     updateTab(activeTab.id, { url: nextUrl });
   };
 
-  const openNewTab = (initialUrl = 'about:blank') => {
+  const openNewTab = (initialUrl = HOME_URL) => {
     const id = `tab_${Date.now()}`;
     setTabs((prev) => [
       ...prev,
-      { id, url: initialUrl, title: initialUrl === 'about:blank' ? 'New Tab' : initialUrl, blockedCount: 0, shieldsEnabled: true },
+      { id, url: initialUrl, title: initialUrl === HOME_URL ? 'Google' : initialUrl, blockedCount: 0, adblockEnabled: true },
     ]);
     setActiveTabId(id);
     setTabsModalOpen(false);
@@ -106,7 +96,7 @@ export const BrowserScreen: React.FC<BrowserScreenProps> = ({
 
   const closeTab = (id: string) => {
     if (tabs.length <= 1) {
-      updateTab(id, { url: 'about:blank', title: 'New Tab', blockedCount: 0 });
+      updateTab(id, { url: HOME_URL, title: 'Google', blockedCount: 0 });
       setSniffedByTab((prev) => ({ ...prev, [id]: [] }));
       return;
     }
@@ -116,7 +106,7 @@ export const BrowserScreen: React.FC<BrowserScreenProps> = ({
   };
 
   const handleShouldStartLoad = (req: { url: string }): boolean => {
-    if (!activeTab.shieldsEnabled) return true;
+    if (!activeTab.adblockEnabled) return true;
     const pageHost = (() => {
       try {
         return activeTab.url.split('/')[2] || '';
@@ -140,7 +130,7 @@ export const BrowserScreen: React.FC<BrowserScreenProps> = ({
         const item: SniffedMediaItem = {
           url: String(msg.url),
           kind: msg.kind || 'video',
-          title: String(msg.title || activeTab.title || 'Web Video'),
+          title: String(msg.title || activeTab.title || 'Video'),
           pageUrl: activeTab.url,
           detectedAt: Date.now(),
         };
@@ -156,13 +146,13 @@ export const BrowserScreen: React.FC<BrowserScreenProps> = ({
   };
 
   const injectedScript = useMemo(
-    () => buildShieldsAndSnifferScript(activeTab.shieldsEnabled),
-    [activeTab.shieldsEnabled]
+    () => buildAdblockAndSnifferScript(activeTab.adblockEnabled),
+    [activeTab.adblockEnabled]
   );
 
   return (
     <SafeAreaView style={styles.root}>
-      {/* Brave-Style Address Bar */}
+      {/* Clean Address Bar (ad blocker + video detector active silently) */}
       <View style={styles.addressBar}>
         <TouchableOpacity
           disabled={!canGoBack}
@@ -183,7 +173,7 @@ export const BrowserScreen: React.FC<BrowserScreenProps> = ({
           value={urlInput}
           onChangeText={setUrlInput}
           onSubmitEditing={() => navigateTo(urlInput)}
-          placeholder="Search or enter website URL..."
+          placeholder="Search Google or enter URL..."
           placeholderTextColor="#71717a"
           autoCapitalize="none"
           autoCorrect={false}
@@ -193,27 +183,10 @@ export const BrowserScreen: React.FC<BrowserScreenProps> = ({
         />
 
         <TouchableOpacity
-          onPress={() => {
-            if (activeTab.url === 'about:blank') navigateTo(urlInput);
-            else webViewRef.current?.reload();
-          }}
+          onPress={() => webViewRef.current?.reload()}
           style={styles.navIconBtn}
         >
           {loading ? <ActivityIndicator size="small" color="#fafafa" /> : <RotateCw size={15} color="#e4e4e7" />}
-        </TouchableOpacity>
-
-        {/* Brave Shields Counter Pill */}
-        <TouchableOpacity
-          onPress={() => setShieldsModalOpen(true)}
-          style={[styles.shieldBtn, !activeTab.shieldsEnabled && styles.shieldOff]}
-          accessibilityLabel="Brave Shields"
-        >
-          {activeTab.shieldsEnabled ? (
-            <Shield size={15} color="#22c55e" />
-          ) : (
-            <ShieldAlert size={15} color="#ef4444" />
-          )}
-          <Text style={styles.shieldCount}>{activeTab.blockedCount}</Text>
         </TouchableOpacity>
 
         {/* Multi-Tab Switcher Button */}
@@ -223,65 +196,36 @@ export const BrowserScreen: React.FC<BrowserScreenProps> = ({
         </TouchableOpacity>
       </View>
 
-      {/* Speed Dial Home OR Live WebView */}
-      {activeTab.url === 'about:blank' ? (
-        <View style={styles.homeWrap}>
-          <View style={styles.homeShieldHero}>
-            <Shield size={34} color="#22c55e" />
-            <Text style={styles.homeTitle}>Brave Shields + UC Video Sniffer</Text>
-            <Text style={styles.homeSubtitle}>
-              Blocks popups, ad networks, and crypto-miners while auto-detecting videos for UC Player &amp; fast downloads.
-            </Text>
-          </View>
+      <WebView
+        ref={webViewRef}
+        source={{ uri: activeTab.url }}
+        style={styles.webview}
+        injectedJavaScriptBeforeContentLoaded={injectedScript}
+        onMessage={handleMessage}
+        onShouldStartLoadWithRequest={handleShouldStartLoad}
+        setSupportMultipleWindows={false}
+        allowsFullscreenVideo
+        mediaPlaybackRequiresUserAction={false}
+        javaScriptEnabled
+        domStorageEnabled
+        onLoadStart={() => setLoading(true)}
+        onLoadEnd={() => setLoading(false)}
+        onNavigationStateChange={(nav: WebViewNavigation) => {
+          setCanGoBack(nav.canGoBack);
+          setCanGoForward(nav.canGoForward);
+          updateTab(activeTab.id, {
+            url: nav.url || activeTab.url,
+            title: nav.title || nav.url || 'Tab',
+          });
+        }}
+      />
 
-          <Text style={styles.sectionLabel}>QUICK BOOKMARKS</Text>
-          <View style={styles.speedDialGrid}>
-            {SPEED_DIAL.map((item) => (
-              <TouchableOpacity
-                key={item.url}
-                onPress={() => navigateTo(item.url)}
-                style={styles.speedDialCard}
-              >
-                <Bookmark size={16} color="#fafafa" />
-                <Text numberOfLines={1} style={styles.speedDialLabel}>
-                  {item.label}
-                </Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-        </View>
-      ) : (
-        <WebView
-          ref={webViewRef}
-          source={{ uri: activeTab.url }}
-          style={styles.webview}
-          injectedJavaScriptBeforeContentLoaded={injectedScript}
-          onMessage={handleMessage}
-          onShouldStartLoadWithRequest={handleShouldStartLoad}
-          setSupportMultipleWindows={false}
-          allowsFullscreenVideo
-          mediaPlaybackRequiresUserAction={false}
-          javaScriptEnabled
-          domStorageEnabled
-          onLoadStart={() => setLoading(true)}
-          onLoadEnd={() => setLoading(false)}
-          onNavigationStateChange={(nav: WebViewNavigation) => {
-            setCanGoBack(nav.canGoBack);
-            setCanGoForward(nav.canGoForward);
-            updateTab(activeTab.id, {
-              url: nav.url || activeTab.url,
-              title: nav.title || nav.url || 'Tab',
-            });
-          }}
-        />
-      )}
-
-      {/* Floating UC-Style Detected Video Pill */}
+      {/* Floating Detected Video Pill */}
       {currentSniffed.length > 0 && (
         <TouchableOpacity onPress={() => setSnifferModalOpen(true)} style={styles.snifferFab}>
           <Film size={16} color="#09090b" />
           <Text style={styles.snifferFabText}>
-            {currentSniffed.length} {currentSniffed.length === 1 ? 'Video Detected' : 'Videos Detected'} · Play / Save
+            {currentSniffed.length} {currentSniffed.length === 1 ? 'Video Ready' : 'Videos Ready'} · Play / Save
           </Text>
         </TouchableOpacity>
       )}
@@ -317,7 +261,7 @@ export const BrowserScreen: React.FC<BrowserScreenProps> = ({
                       style={styles.primaryPill}
                     >
                       <Play size={13} color="#09090b" />
-                      <Text style={styles.primaryPillText}>UC Player</Text>
+                      <Text style={styles.primaryPillText}>Play</Text>
                     </TouchableOpacity>
                     <TouchableOpacity
                       onPress={() => {
@@ -327,22 +271,22 @@ export const BrowserScreen: React.FC<BrowserScreenProps> = ({
                       style={styles.secondaryPill}
                     >
                       <Download size={13} color="#fafafa" />
-                      <Text style={styles.secondaryPillText}>Phone</Text>
+                      <Text style={styles.secondaryPillText}>Download</Text>
                     </TouchableOpacity>
                     <TouchableOpacity
                       onPress={async () => {
                         try {
                           await api.ingestUrl(item.url, item.title);
                           setSnifferModalOpen(false);
-                          onNotify('Sent video to Cloud Cinema server');
+                          onNotify('Saved to your library');
                         } catch (err: unknown) {
-                          onNotify(err instanceof Error ? err.message : 'Server unreachable');
+                          onNotify(err instanceof Error ? err.message : 'Unable to connect');
                         }
                       }}
                       style={styles.secondaryPill}
                     >
                       <Cloud size={13} color="#fafafa" />
-                      <Text style={styles.secondaryPillText}>Server</Text>
+                      <Text style={styles.secondaryPillText}>Save to Library</Text>
                     </TouchableOpacity>
                   </View>
                 </View>
@@ -352,37 +296,12 @@ export const BrowserScreen: React.FC<BrowserScreenProps> = ({
         </View>
       </Modal>
 
-      {/* Brave Shields Toggle Modal */}
-      <Modal visible={shieldsModalOpen} animationType="fade" transparent onRequestClose={() => setShieldsModalOpen(false)}>
-        <View style={styles.sheetBackdrop}>
-          <View style={styles.shieldSheet}>
-            <View style={styles.sheetHeader}>
-              <Text style={styles.sheetTitle}>Brave Shields</Text>
-              <TouchableOpacity onPress={() => setShieldsModalOpen(false)}>
-                <X size={20} color="#a1a1aa" />
-              </TouchableOpacity>
-            </View>
-            <Text style={styles.shieldStat}>
-              {activeTab.blockedCount} ads, popups &amp; trackers blocked on this tab
-            </Text>
-            <TouchableOpacity
-              onPress={() => updateTab(activeTab.id, { shieldsEnabled: !activeTab.shieldsEnabled })}
-              style={[styles.primaryPill, { alignSelf: 'stretch', justifyContent: 'center', height: 42 }]}
-            >
-              <Text style={styles.primaryPillText}>
-                {activeTab.shieldsEnabled ? 'Shields UP (Tap to Pause)' : 'Shields DOWN (Tap to Enable)'}
-              </Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-      </Modal>
-
       {/* Multi-Tab Switcher Modal */}
       <Modal visible={tabsModalOpen} animationType="slide" transparent onRequestClose={() => setTabsModalOpen(false)}>
         <View style={styles.sheetBackdrop}>
           <View style={styles.sheet}>
             <View style={styles.sheetHeader}>
-              <Text style={styles.sheetTitle}>Browser Tabs ({tabs.length})</Text>
+              <Text style={styles.sheetTitle}>Tabs ({tabs.length})</Text>
               <View style={{ flexDirection: 'row', gap: 12, alignItems: 'center' }}>
                 <TouchableOpacity onPress={() => openNewTab()} style={styles.newTabBtn}>
                   <Plus size={14} color="#09090b" />
@@ -410,7 +329,7 @@ export const BrowserScreen: React.FC<BrowserScreenProps> = ({
                       {item.title}
                     </Text>
                     <Text numberOfLines={1} style={styles.mediaUrl}>
-                      {item.url} · {item.blockedCount} blocked
+                      {item.url}
                     </Text>
                   </View>
                   <TouchableOpacity onPress={() => closeTab(item.id)} style={{ padding: 6 }}>
@@ -458,22 +377,6 @@ const styles = StyleSheet.create({
     color: '#fafafa',
     fontSize: 13,
   },
-  shieldBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    height: 36,
-    paddingHorizontal: 8,
-    borderRadius: 10,
-    backgroundColor: 'rgba(34,197,94,0.12)',
-    borderWidth: 1,
-    borderColor: 'rgba(34,197,94,0.3)',
-  },
-  shieldOff: {
-    backgroundColor: 'rgba(239,68,68,0.12)',
-    borderColor: 'rgba(239,68,68,0.35)',
-  },
-  shieldCount: { color: '#fafafa', fontSize: 11, fontWeight: '700' },
   tabCountBtn: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -485,32 +388,6 @@ const styles = StyleSheet.create({
   },
   tabCountText: { color: '#fafafa', fontSize: 11, fontWeight: '700' },
   webview: { flex: 1, backgroundColor: '#09090b' },
-  homeWrap: { flex: 1, padding: 18, gap: 16 },
-  homeShieldHero: {
-    padding: 18,
-    borderRadius: 20,
-    backgroundColor: '#111114',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.12)',
-    alignItems: 'center',
-    gap: 8,
-  },
-  homeTitle: { color: '#fafafa', fontSize: 16, fontWeight: '700', textAlign: 'center' },
-  homeSubtitle: { color: '#a1a1aa', fontSize: 12, textAlign: 'center', lineHeight: 18 },
-  sectionLabel: { color: '#71717a', fontSize: 11, fontWeight: '700', letterSpacing: 1 },
-  speedDialGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
-  speedDialCard: {
-    width: '48%',
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    padding: 14,
-    borderRadius: 14,
-    backgroundColor: '#111114',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.1)',
-  },
-  speedDialLabel: { color: '#fafafa', fontSize: 13, fontWeight: '600', flex: 1 },
   snifferFab: {
     position: 'absolute',
     bottom: 14,
@@ -543,16 +420,8 @@ const styles = StyleSheet.create({
     maxHeight: '72%',
     gap: 12,
   },
-  shieldSheet: {
-    backgroundColor: '#111114',
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    padding: 20,
-    gap: 14,
-  },
   sheetHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   sheetTitle: { color: '#fafafa', fontSize: 16, fontWeight: '700' },
-  shieldStat: { color: '#4ade80', fontSize: 13, fontWeight: '600' },
   mediaCard: {
     padding: 12,
     borderRadius: 14,

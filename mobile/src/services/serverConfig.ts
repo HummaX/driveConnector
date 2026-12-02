@@ -1,8 +1,13 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { HealthInfo } from '../types';
 
-export const DEFAULT_SERVER_URL = 'https://www.driveconnector.site';
+export const DEFAULT_SERVER_URL = 'https://app.driveconnector.site';
 const STORAGE_KEY = 'cc_mobile_server_url_v1';
+const LEGACY_URLS = new Set([
+  'http://51.195.233.244',
+  'https://www.driveconnector.site',
+  'http://www.driveconnector.site',
+]);
 
 let _currentServerUrl = DEFAULT_SERVER_URL;
 const _listeners = new Set<(url: string) => void>();
@@ -39,7 +44,13 @@ export async function loadServerUrl(): Promise<string> {
   try {
     const saved = await AsyncStorage.getItem(STORAGE_KEY);
     if (saved && saved.trim()) {
-      _currentServerUrl = normalizeServerUrl(saved);
+      const normalized = normalizeServerUrl(saved);
+      if (LEGACY_URLS.has(normalized)) {
+        _currentServerUrl = DEFAULT_SERVER_URL;
+        await AsyncStorage.setItem(STORAGE_KEY, DEFAULT_SERVER_URL).catch(() => {});
+      } else {
+        _currentServerUrl = normalized;
+      }
     }
   } catch {
     // ignore storage read error

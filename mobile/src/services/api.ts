@@ -167,13 +167,23 @@ export const api = {
   async startLocalHls(
     videoId: string,
     opts: { startSeconds?: number; quality?: string } = {}
-  ): Promise<{ session_id: string; playlist_url: string; duration_seconds: number }> {
+  ): Promise<{ session_id: string; playlist_url: string; quality?: string; duration_seconds: number }> {
     return request(`/api/media/${encodeURIComponent(videoId)}/hls/start`, {
       method: 'POST',
       body: JSON.stringify({
         start_seconds: opts.startSeconds || 0,
         quality: opts.quality || 'auto',
       }),
+    });
+  },
+
+  async seekHlsSession(
+    sessionId: string,
+    startSeconds: number
+  ): Promise<{ session_id: string; playlist_url: string; stream_offset_sec: number; duration_seconds: number }> {
+    return request(`/api/hls/${encodeURIComponent(sessionId)}/seek`, {
+      method: 'POST',
+      body: JSON.stringify({ start: Math.max(0, Math.floor(startSeconds)) }),
     });
   },
 
@@ -203,13 +213,13 @@ export const api = {
       limit: String(params.limit || 24),
     });
     if (params.search?.trim()) qs.set('search', params.search.trim());
-    return request(`/api/stremio/catalog?${qs.toString()}`);
+    return request(`/api/discover/catalog?${qs.toString()}`);
   },
 
   async getCatalogMeta(type: 'movie' | 'series', id: string): Promise<{
     videos?: Array<{ id: string; season: number; episode: number; title?: string; name?: string }>;
   }> {
-    return request(`/api/stremio/meta/${encodeURIComponent(type)}/${encodeURIComponent(id)}`);
+    return request(`/api/discover/meta/${encodeURIComponent(type)}/${encodeURIComponent(id)}`);
   },
 
   async getCatalogStreams(params: { type: 'movie' | 'series'; id: string }): Promise<{
@@ -217,7 +227,7 @@ export const api = {
     vpn_required?: boolean;
   }> {
     const qs = new URLSearchParams({ type: params.type, id: params.id });
-    return request(`/api/stremio/streams?${qs.toString()}`);
+    return request(`/api/discover/streams?${qs.toString()}`);
   },
 
   async downloadCatalogStream(payload: {
@@ -228,7 +238,7 @@ export const api = {
     poster_url?: string;
     sources?: string[];
   }): Promise<{ status: string; video_id?: string }> {
-    return request('/api/stremio/download', {
+    return request('/api/discover/download', {
       method: 'POST',
       body: JSON.stringify(payload),
     });

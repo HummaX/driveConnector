@@ -15,30 +15,29 @@ import {
   View,
 } from 'react-native';
 import {
+  CircleUserRound,
   Cloud,
+  Compass,
   Download,
   Film,
+  HardDrive,
   Heart,
-  KeyRound,
+  LayoutGrid,
   Play,
   RefreshCw,
   Search,
-  Server,
-  Sparkles,
   Trash2,
-  Wand2,
   X,
 } from 'lucide-react-native';
-import { MetadataCandidate, PlayerLaunchRequest, VideoItem } from '../types';
+import { PlayerLaunchRequest, VideoItem } from '../types';
 import { api } from '../services/api';
 import { getServerUrl } from '../services/serverConfig';
 import { formatBytes, formatDisplayTitle, formatDuration, resolveAbsoluteUrl } from '../utils/format';
 import { BrandLogo } from '../components/BrandLogo';
 
 interface CinemaScreenProps {
-  serverOnline: boolean | null;
-  onOpenServerSetup: () => void;
-  onOpenWebCode: () => void;
+  onOpenAccount: () => void;
+  onOpenDiscover?: () => void;
   onLaunchPlayer: (req: PlayerLaunchRequest) => void;
   onStartDownload: (url: string, title: string) => void;
   onNotify: (msg: string) => void;
@@ -47,9 +46,8 @@ interface CinemaScreenProps {
 type FilterType = 'all' | 'REMOTE_ONLY' | 'LOCAL_READY' | 'favorites';
 
 export const CinemaScreen: React.FC<CinemaScreenProps> = ({
-  serverOnline,
-  onOpenServerSetup,
-  onOpenWebCode,
+  onOpenAccount,
+  onOpenDiscover,
   onLaunchPlayer,
   onStartDownload,
   onNotify,
@@ -57,15 +55,10 @@ export const CinemaScreen: React.FC<CinemaScreenProps> = ({
   const [videos, setVideos] = useState<VideoItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState(false);
   const [filter, setFilter] = useState<FilterType>('all');
   const [search, setSearch] = useState('');
   const [selectedVideo, setSelectedVideo] = useState<VideoItem | null>(null);
-
-  // Fix Match state
-  const [fixOpen, setFixOpen] = useState(false);
-  const [matchQuery, setMatchQuery] = useState('');
-  const [searchingMatch, setSearchingMatch] = useState(false);
-  const [candidates, setCandidates] = useState<MetadataCandidate[]>([]);
 
   const loadVideos = useCallback(async () => {
     try {
@@ -78,8 +71,9 @@ export const CinemaScreen: React.FC<CinemaScreenProps> = ({
       let items = res.items || [];
       if (filter === 'favorites') items = items.filter((v) => v.is_favorite);
       setVideos(items);
+      setLoadError(false);
     } catch {
-      // handled silently via serverOnline banner
+      setLoadError(true);
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -109,48 +103,6 @@ export const CinemaScreen: React.FC<CinemaScreenProps> = ({
 
   const openDetail = (v: VideoItem) => {
     setSelectedVideo(v);
-    setFixOpen(false);
-    setCandidates([]);
-    setMatchQuery(formatDisplayTitle(v.series_name || v.title));
-  };
-
-  const runSearchMatch = async () => {
-    if (!selectedVideo || !matchQuery.trim()) return;
-    setSearchingMatch(true);
-    try {
-      const res = await api.searchMetadataCandidates(selectedVideo.video_id, {
-        q: matchQuery.trim(),
-        mediaType: selectedVideo.media_type === 'series' ? 'series' : 'movie',
-      });
-      setCandidates(res.slice(0, 6));
-    } catch (err: unknown) {
-      onNotify(err instanceof Error ? err.message : 'Match search failed');
-    } finally {
-      setSearchingMatch(false);
-    }
-  };
-
-  const applyMatch = async (cand: MetadataCandidate) => {
-    if (!selectedVideo) return;
-    try {
-      const updated = await api.enrichVideo(selectedVideo.video_id, {
-        force: true,
-        clean_title: cand.clean_title,
-        poster_url: cand.poster_url || null,
-        imdb_id: cand.imdb_id || null,
-        imdb_rating: cand.imdb_rating || null,
-        release_year: cand.release_year || null,
-        overview: cand.overview || null,
-        genres: cand.genres || [],
-        media_type: cand.media_type || 'movie',
-      });
-      setSelectedVideo(updated);
-      setFixOpen(false);
-      onNotify(`Matched "${cand.clean_title}"`);
-      loadVideos();
-    } catch (err: unknown) {
-      onNotify(err instanceof Error ? err.message : 'Failed to apply match');
-    }
   };
 
   return (
@@ -165,36 +117,12 @@ export const CinemaScreen: React.FC<CinemaScreenProps> = ({
         </View>
 
         <View style={styles.headerRight}>
-          <TouchableOpacity onPress={onOpenWebCode} style={styles.serverPill}>
-            <KeyRound size={13} color="#22c55e" />
-            <Text style={styles.serverPillText}>Web Code</Text>
-          </TouchableOpacity>
-          <TouchableOpacity onPress={onOpenServerSetup} style={styles.serverPill}>
-            <View
-              style={[
-                styles.statusDot,
-                serverOnline === true ? styles.dotOk : serverOnline === false ? styles.dotErr : styles.dotIdle,
-              ]}
-            />
-            <Server size={13} color="#e4e4e7" />
-            <Text style={styles.serverPillText}>
-              {serverOnline === true ? 'Server' : serverOnline === false ? 'Offline' : 'Check'}
-            </Text>
-          </TouchableOpacity>
           <TouchableOpacity
-            onPress={async () => {
-              try {
-                const res = await api.enrichLibrary();
-                onNotify(`Matched ${res.enriched} titles`);
-                loadVideos();
-              } catch {
-                onNotify('Server unreachable');
-              }
-            }}
-            style={styles.iconBtn}
-            accessibilityLabel="Auto-match posters"
+            onPress={onOpenAccount}
+            style={styles.userBtn}
+            accessibilityLabel="Account and settings"
           >
-            <Sparkles size={16} color="#fafafa" />
+            <CircleUserRound size={20} color="#fafafa" />
           </TouchableOpacity>
         </View>
       </View>
@@ -220,43 +148,44 @@ export const CinemaScreen: React.FC<CinemaScreenProps> = ({
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
           {(
             [
-              { id: 'all', label: 'All' },
-              { id: 'REMOTE_ONLY', label: 'Cloud' },
-              { id: 'LOCAL_READY', label: 'Local' },
-              { id: 'favorites', label: 'Favorites' },
+              { id: 'all', label: 'All', Icon: LayoutGrid },
+              { id: 'REMOTE_ONLY', label: 'Online', Icon: Cloud },
+              { id: 'LOCAL_READY', label: 'Ready', Icon: HardDrive },
+              { id: 'favorites', label: 'Favorites', Icon: Heart },
             ] as const
-          ).map((c) => (
-            <TouchableOpacity
-              key={c.id}
-              onPress={() => setFilter(c.id)}
-              style={[styles.chip, filter === c.id && styles.chipActive]}
-            >
-              <Text style={[styles.chipText, filter === c.id && styles.chipTextActive]}>{c.label}</Text>
-            </TouchableOpacity>
-          ))}
+          ).map(({ id, label, Icon }) => {
+            const active = filter === id;
+            return (
+              <TouchableOpacity
+                key={id}
+                onPress={() => setFilter(id)}
+                style={[styles.chip, active && styles.chipActive]}
+              >
+                <Icon size={12} color={active ? '#09090b' : '#a1a1aa'} />
+                <Text style={[styles.chipText, active && styles.chipTextActive]}>{label}</Text>
+              </TouchableOpacity>
+            );
+          })}
         </ScrollView>
       </View>
 
       {/* Main Content */}
-      {serverOnline === false && videos.length === 0 ? (
+      {loadError && videos.length === 0 ? (
         <View style={styles.offlineCard}>
-          <Text style={styles.offlineTitle}>Server Unreachable</Text>
+          <Text style={styles.offlineTitle}>Couldn&apos;t load library</Text>
           <Text style={styles.offlineText}>
-            Your VM may be migrating or offline. Update your domain/IP or use the Brave Browser &amp; Offline Downloads tabs.
+            Check your internet connection and tap Retry, or use Browser &amp; Downloads tabs.
           </Text>
           <View style={styles.offlineBtns}>
-            <TouchableOpacity onPress={onOpenServerSetup} style={styles.primaryBtn}>
-              <Text style={styles.primaryBtnText}>Change Server URL</Text>
-            </TouchableOpacity>
             <TouchableOpacity
               onPress={() => {
                 setRefreshing(true);
                 loadVideos();
               }}
-              style={styles.secondaryBtn}
+              style={styles.primaryBtn}
             >
-              <RefreshCw size={14} color="#fafafa" />
-              <Text style={styles.secondaryBtnText}>Retry</Text>
+              <RefreshCw size={14} color="#09090b" />
+              <Text style={styles.primaryBtnText}>Retry</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -280,6 +209,26 @@ export const CinemaScreen: React.FC<CinemaScreenProps> = ({
               }}
               tintColor="#fafafa"
             />
+          }
+          ListEmptyComponent={
+            <View style={styles.offlineCard}>
+              <Text style={styles.offlineTitle}>
+                {search.trim() || filter !== 'all' ? 'No matching videos' : 'Your library is empty'}
+              </Text>
+              <Text style={styles.offlineText}>
+                {search.trim() || filter !== 'all'
+                  ? 'Try clearing your search or switching back to All.'
+                  : 'Tap Browse Discover to find movies and shows and add them with one tap.'}
+              </Text>
+              {!search.trim() && filter === 'all' && onOpenDiscover ? (
+                <View style={styles.offlineBtns}>
+                  <TouchableOpacity onPress={onOpenDiscover} style={styles.primaryBtn}>
+                    <Compass size={15} color="#09090b" />
+                    <Text style={styles.primaryBtnText}>Browse Discover</Text>
+                  </TouchableOpacity>
+                </View>
+              ) : null}
+            </View>
           }
           ListHeaderComponent={
             hero ? (
@@ -313,7 +262,7 @@ export const CinemaScreen: React.FC<CinemaScreenProps> = ({
                       <Text style={styles.primaryBtnText}>
                         {Number(hero.last_position_seconds || 0) > 5
                           ? `Resume ${formatDuration(hero.last_position_seconds)}`
-                          : 'Play in UC Player'}
+                          : 'Play Now'}
                       </Text>
                     </TouchableOpacity>
                     <TouchableOpacity onPress={() => openDetail(hero)} style={styles.secondaryBtn}>
@@ -369,7 +318,7 @@ export const CinemaScreen: React.FC<CinemaScreenProps> = ({
         />
       )}
 
-      {/* Detail + Fix Match Modal */}
+      {/* Video Detail Modal */}
       <Modal
         visible={Boolean(selectedVideo)}
         animationType="slide"
@@ -405,7 +354,7 @@ export const CinemaScreen: React.FC<CinemaScreenProps> = ({
                       .join(' · ')}
                   </Text>
                   <Text numberOfLines={3} style={styles.overview}>
-                    {selectedVideo.overview || 'Stream in UC Gesture Player or save offline to your phone.'}
+                    {selectedVideo.overview || 'Stream now or save offline to your phone.'}
                   </Text>
                 </View>
                 <TouchableOpacity onPress={() => setSelectedVideo(null)} style={{ padding: 4 }}>
@@ -423,7 +372,7 @@ export const CinemaScreen: React.FC<CinemaScreenProps> = ({
                   style={[styles.primaryBtn, { flex: 1 }]}
                 >
                   <Play size={14} color="#09090b" />
-                  <Text style={styles.primaryBtnText}>Play in UC Player</Text>
+                  <Text style={styles.primaryBtnText}>Play Now</Text>
                 </TouchableOpacity>
                 <TouchableOpacity
                   onPress={() => {
@@ -457,19 +406,7 @@ export const CinemaScreen: React.FC<CinemaScreenProps> = ({
 
                 <TouchableOpacity
                   onPress={() => {
-                    const next = !fixOpen;
-                    setFixOpen(next);
-                    if (next && candidates.length === 0) runSearchMatch();
-                  }}
-                  style={styles.smallBtn}
-                >
-                  <Wand2 size={13} color="#fafafa" />
-                  <Text style={styles.smallBtnText}>Fix Match</Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  onPress={() => {
-                    Alert.alert('Delete Video', `Remove "${formatDisplayTitle(selectedVideo.title)}" from server?`, [
+                    Alert.alert('Delete Video', `Remove "${formatDisplayTitle(selectedVideo.title)}" from your library?`, [
                       { text: 'Cancel', style: 'cancel' },
                       {
                         text: 'Delete',
@@ -488,43 +425,6 @@ export const CinemaScreen: React.FC<CinemaScreenProps> = ({
                   <Text style={[styles.smallBtnText, { color: '#f87171' }]}>Delete</Text>
                 </TouchableOpacity>
               </View>
-
-              {fixOpen && (
-                <View style={styles.fixBox}>
-                  <View style={styles.fixSearchRow}>
-                    <TextInput
-                      value={matchQuery}
-                      onChangeText={setMatchQuery}
-                      placeholder="Movie or TV title..."
-                      placeholderTextColor="#71717a"
-                      style={styles.fixInput}
-                    />
-                    <TouchableOpacity onPress={runSearchMatch} disabled={searchingMatch} style={styles.smallPrimary}>
-                      <Text style={styles.primaryBtnText}>{searchingMatch ? '...' : 'Search'}</Text>
-                    </TouchableOpacity>
-                  </View>
-                  <ScrollView style={{ maxHeight: 160 }}>
-                    {candidates.map((c, idx) => (
-                      <View key={`${c.clean_title}-${idx}`} style={styles.candRow}>
-                        {c.poster_url ? (
-                          <Image source={{ uri: c.poster_url }} style={styles.candThumb} />
-                        ) : null}
-                        <View style={{ flex: 1 }}>
-                          <Text numberOfLines={1} style={styles.cardTitle}>
-                            {c.clean_title}
-                          </Text>
-                          <Text style={styles.cardMeta}>
-                            {[c.release_year || '', c.imdb_rating ? `★ ${c.imdb_rating}` : ''].filter(Boolean).join(' · ')}
-                          </Text>
-                        </View>
-                        <TouchableOpacity onPress={() => applyMatch(c)} style={styles.smallPrimary}>
-                          <Text style={styles.primaryBtnText}>Apply</Text>
-                        </TouchableOpacity>
-                      </View>
-                    ))}
-                  </ScrollView>
-                </View>
-              )}
             </View>
           </View>
         )}
@@ -555,6 +455,16 @@ const styles = StyleSheet.create({
   },
   brandTitle: { color: '#fafafa', fontSize: 16, fontWeight: '800' },
   headerRight: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  userBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: 'rgba(255,255,255,0.1)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.18)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   serverPill: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -594,7 +504,10 @@ const styles = StyleSheet.create({
   searchInput: { flex: 1, color: '#fafafa', fontSize: 13 },
   chipRow: { gap: 8 },
   chip: {
-    paddingHorizontal: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 13,
     paddingVertical: 7,
     borderRadius: 999,
     backgroundColor: 'rgba(255,255,255,0.05)',
