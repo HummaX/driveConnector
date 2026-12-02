@@ -58,6 +58,7 @@ class VideoModel(BaseModel):
     imdb_id: Optional[str] = None
     tmdb_id: Optional[str] = None
     imdb_rating: Optional[str] = None
+    network: Optional[str] = None
     genres: List[str] = Field(default_factory=list)
     overview: Optional[str] = None
     renditions: Dict[str, Any] = Field(default_factory=dict)

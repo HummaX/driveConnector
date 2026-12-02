@@ -17,6 +17,7 @@ import {
 import { PlaylistItem, VideoItem } from '../types';
 import { formatBytes, formatDisplayTitle, formatDuration } from '../utils/format';
 import { isPlayableVideo } from '../utils/libraryGrouping';
+import { inferNetworkFromTitle, PlatformBadge } from './PlatformBadge';
 import { MediaCard } from './MediaCard';
 
 export type FilterType = 'all' | 'REMOTE_ONLY' | 'LOCAL_READY' | 'favorites';
@@ -531,6 +532,16 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
                     <Tv className="w-3 h-3" />
                     <span>SERIES</span>
                   </span>
+                  {(() => {
+                    const seriesNet =
+                      entry.episodes.find((ep) => ep.network)?.network ||
+                      inferNetworkFromTitle(entry.episodes[0]?.title || entry.name);
+                    return seriesNet ? (
+                      <div className="absolute bottom-2.5 left-2.5 pointer-events-none">
+                        <PlatformBadge network={seriesNet} size="sm" />
+                      </div>
+                    ) : null;
+                  })()}
                   <span className="dc-poster-overlay-pill absolute bottom-2.5 right-2.5 px-2 py-0.5 rounded-md bg-black/80 text-[10px] font-mono text-white border border-white/20">
                     {new Set(entry.episodes.map((ep) => Number(ep.season_number || 1))).size}S · {entry.episodes.length} Ep
                   </span>

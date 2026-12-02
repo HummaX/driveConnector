@@ -45,6 +45,7 @@ export interface VideoItem {
   imdb_id?: string | null;
   tmdb_id?: string | null;
   imdb_rating?: string | null;
+  network?: string | null;
   genres?: string[];
   overview?: string | null;
   created_at?: string;
@@ -78,6 +79,7 @@ export interface MetadataCandidate {
   imdb_id?: string | null;
   tmdb_id?: string | null;
   imdb_rating?: string | null;
+  network?: string | null;
   release_year?: number | null;
   genres?: string[];
   overview?: string | null;
@@ -249,6 +251,7 @@ export interface CatalogItem {
   poster?: string | null;
   release_info?: string;
   imdb_rating?: string;
+  network?: string | null;
   genres?: string[];
   description?: string;
 }

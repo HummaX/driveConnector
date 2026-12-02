@@ -1,5 +1,6 @@
 """Tests for per-browser client session registration, IP history logging, and Continue Watching isolation."""
 
+import asyncio
 import tempfile
 import unittest
 from pathlib import Path
@@ -7,6 +8,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from backend.app import create_app
+from backend.auth import hash_password
 from backend.config import Settings
 from backend.database import InMemoryMediaRepository
 
@@ -133,6 +135,53 @@ class ClientSessionAndContinueWatchingTests(unittest.TestCase):
             self.assertEqual(client.post("/api/client/session", json={}).status_code, 401)
             self.assertEqual(client.get("/api/client/sessions").status_code, 401)
             self.assertEqual(client.get("/api/client/continue-watching").status_code, 401)
+
+    def test_authenticated_scoped_client_ids_persist_in_index(self):
+        strict = Settings(
+            _env_file=None,
+            STORAGE_DIR=str(Path(self.tmp.name) / "auth_idx_s"),
+            HLS_RAM_DIR=str(Path(self.tmp.name) / "auth_idx_r"),
+            SPRITES_DIR=str(Path(self.tmp.name) / "auth_idx_sp"),
+            DISABLE_AUTH=False,
+        )
+        asyncio.run(
+            self.repo.save_user(
+                {"username": "admin", "password_hash": hash_password("secret123"), "role": "admin"}
+            )
+        )
+        app = create_app(settings=strict, db=self.repo, testing=True)
+        with TestClient(app) as client:
+            adm_tok = client.post(
+                "/api/auth/token", json={"username": "admin", "password": "secret123"}
+            ).json()["access_token"]
+            u1_tok = client.post(
+                "/api/auth/register", json={"username": "alice_user", "password": "secret123"}
+            ).json()["access_token"]
+            u2_tok = client.post(
+                "/api/auth/register", json={"username": "bob_user", "password": "secret123"}
+            ).json()["access_token"]
+
+            r1 = client.post(
+                "/api/client/session",
+                headers={"Authorization": f"Bearer {u1_tok}", "X-Client-Id": "web-device-1111"},
+                json={},
+            )
+            r2 = client.post(
+                "/api/client/session",
+                headers={"Authorization": f"Bearer {u2_tok}", "X-Client-Id": "web-device-2222"},
+                json={},
+            )
+            self.assertEqual(r1.status_code, 200)
+            self.assertEqual(r2.status_code, 200)
+
+            all_sess = client.get(
+                "/api/client/sessions",
+                headers={"Authorization": f"Bearer {adm_tok}"},
+            ).json()
+            ids = [s["client_id"] for s in all_sess["sessions"]]
+            self.assertIn("alice_user:web-device-1111", ids)
+            self.assertIn("bob_user:web-device-2222", ids)
+            self.assertEqual(all_sess["count"], 2)
 
 
 if __name__ == "__main__":

@@ -234,6 +234,16 @@ async def get_storage_breakdown(request: Request) -> Dict[str, Any]:
         return dict(result)
 
     measured = await asyncio.to_thread(_measure_disk)
+    if repo is not None and hasattr(repo, "db"):
+        try:
+            stats = await repo.db.command("dbStats")
+            mongo_bytes = int(stats.get("storageSize") or 0) + int(stats.get("indexSize") or 0)
+            if mongo_bytes <= 0:
+                mongo_bytes = int(stats.get("dataSize") or 0) + int(stats.get("indexSize") or 0)
+            if mongo_bytes > 0:
+                measured["db_bytes"] = mongo_bytes
+        except Exception:
+            pass
     cloud_cached_bytes = 0
     cloud_cached_count = 0
     local_ready_count = 0

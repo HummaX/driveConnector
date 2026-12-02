@@ -22,6 +22,7 @@ import {
   isCloudVideo,
 } from '../utils/format';
 import { findSimilarVideos, isPlayableVideo } from '../utils/libraryGrouping';
+import { inferNetworkFromTitle, PlatformBadge } from './PlatformBadge';
 
 interface MediaDetailModalProps {
   video: VideoItem | null;
@@ -138,6 +139,9 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({
                   <User className="w-2.5 h-2.5" />
                   <span>@{video.owner_username}</span>
                 </span>
+              )}
+              {(video.network || inferNetworkFromTitle(video.title)) && (
+                <PlatformBadge network={video.network || inferNetworkFromTitle(video.title)} size="sm" />
               )}
             </div>
 

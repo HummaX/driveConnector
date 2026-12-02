@@ -84,6 +84,8 @@ def create_app(
             repo = InMemoryMediaRepository()
     elif testing:
         repo = InMemoryMediaRepository()
+        refresh_token_store.attach_repository(None)
+        device_session_store.attach_repository(None)
     else:
         repo = get_repository()
 
@@ -115,6 +117,9 @@ def create_app(
                 logger.warning(f"Failed to initialize DB: {e}.")
                 set_repository(app.state.repository)
 
+            device_session_store.attach_repository(app.state.repository)
+            refresh_token_store.attach_repository(app.state.repository)
+
             try:
                 await drive_catalog.load_drive_config_from_db()
             except Exception as e:
@@ -138,6 +143,8 @@ def create_app(
 
         # Seed Admin User if not testing
         if not testing:
+            device_session_store.attach_repository(app.state.repository)
+            refresh_token_store.attach_repository(app.state.repository)
             try:
                 from backend.auth import init_admin_user
                 await init_admin_user()
@@ -164,6 +171,7 @@ def create_app(
                                     or not v.get("poster_url")
                                     or str(v.get("poster_url") or "").startswith("/metadata/")
                                     or not v.get("media_type")
+                                    or v.get("network") is None
                                 ][:10]
                                 for vid_doc in todo:
                                     try:

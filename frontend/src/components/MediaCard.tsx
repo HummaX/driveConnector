@@ -20,6 +20,7 @@ import {
   inferResolutionTag,
   isCloudVideo,
 } from '../utils/format';
+import { inferNetworkFromTitle, PlatformBadge } from './PlatformBadge';
 
 interface MediaCardProps {
   video: VideoItem;
@@ -70,6 +71,7 @@ export const MediaCard: React.FC<MediaCardProps> = ({
       ? `S${String(video.season_number).padStart(2, '0')}E${String(video.episode_number).padStart(2, '0')}`
       : null;
   const isSeriesItem = Boolean(video.media_type === 'series' || epTag || (video.series_name && video.series_name.trim()));
+  const platformName = video.network || inferNetworkFromTitle(video.title);
 
   const badgeLabel =
     video.status === 'LOCAL_READY' || video.status === 'READY'
@@ -143,6 +145,7 @@ export const MediaCard: React.FC<MediaCardProps> = ({
                 >
                   {isSeriesItem ? 'Series' : 'Movie'}
                 </span>
+                {platformName && <PlatformBadge network={platformName} size="sm" />}
                 <span
                   className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] ${
                     isFailed
@@ -378,6 +381,12 @@ export const MediaCard: React.FC<MediaCardProps> = ({
               <MoreHorizontal className="w-3.5 h-3.5" />
             </button>
           )
+        )}
+
+        {platformName && (
+          <div className="absolute bottom-2.5 left-2.5 z-10 pointer-events-none">
+            <PlatformBadge network={platformName} size="sm" />
+          </div>
         )}
 
         {pct > 0 && (

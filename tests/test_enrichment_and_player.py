@@ -253,6 +253,84 @@ class EnrichmentAndPlayerTests(unittest.TestCase):
             brk = client.get("/api/health/storage-breakdown").json()
             self.assertGreaterEqual(brk["video_count"], 1)
 
+    def test_streaming_provider_detection_and_mocked_lookup(self):
+        from backend.media_enrichment import (
+            _PROVIDER_CACHE,
+            detect_provider_from_filename,
+            lookup_streaming_provider,
+            normalize_streaming_provider,
+        )
+
+        self.assertEqual(normalize_streaming_provider("Netflix Standard with Ads"), "Netflix")
+        self.assertEqual(normalize_streaming_provider("amzn"), "Prime Video")
+        self.assertEqual(normalize_streaming_provider("atvp"), "Apple TV+")
+        self.assertEqual(normalize_streaming_provider("dsnp"), "Disney+")
+        self.assertEqual(detect_provider_from_filename("Blade.Runner.2099.S01E01.1080p.AMZN.WEB-DL.mkv"), "Prime Video")
+        self.assertEqual(detect_provider_from_filename("Stranger.Things.S04E01.NF.1080p.WEB-DL.mkv"), "Netflix")
+        self.assertIsNone(detect_provider_from_filename("The.Odyssey.2026.1080p.BluRay.mkv"))
+
+        _PROVIDER_CACHE.clear()
+
+        class _FakeResp:
+            def __init__(self, status_code, payload):
+                self.status_code = status_code
+                self._payload = payload
+
+            def json(self):
+                return self._payload
+
+        class _FakeClient:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            async def get(self, url, **kwargs):
+                if "api.tvmaze.com" in url and "tt18224594" in url:
+                    return _FakeResp(200, {"webChannel": {"name": "Prime Video"}, "network": None})
+                return _FakeResp(404, {})
+
+            async def post(self, url, json=None, **kwargs):
+                if "apis.justwatch.com/graphql" in url:
+                    return _FakeResp(
+                        200,
+                        {
+                            "data": {
+                                "popularTitles": {
+                                    "edges": [
+                                        {
+                                            "node": {
+                                                "content": {
+                                                    "title": "The Mosquito Bowl",
+                                                    "externalIds": {"imdbId": "tt36413910"},
+                                                },
+                                                "offers": [
+                                                    {"package": {"clearName": "Netflix", "shortName": "nfx"}}
+                                                ],
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        },
+                    )
+                return _FakeResp(404, {})
+
+        with patch("backend.media_enrichment.httpx.AsyncClient", _FakeClient):
+            series_net = asyncio.run(
+                lookup_streaming_provider("Blade Runner 2099", media_type="series", imdb_id="tt18224594")
+            )
+            movie_net = asyncio.run(
+                lookup_streaming_provider("The Mosquito Bowl", media_type="movie", imdb_id="tt36413910")
+            )
+
+        self.assertEqual(series_net, "Prime Video")
+        self.assertEqual(movie_net, "Netflix")
+
 
 if __name__ == "__main__":
     unittest.main()

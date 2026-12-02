@@ -3,6 +3,7 @@ import { Check, Film, Play, Trash2, X } from 'lucide-react';
 import { VideoItem } from '../types';
 import { isPlayableVideo, SeriesGroup } from '../utils/libraryGrouping';
 import { formatBytes, formatDisplayTitle, formatDuration } from '../utils/format';
+import { inferNetworkFromTitle, PlatformBadge } from './PlatformBadge';
 
 interface SeriesDetailModalProps {
   series: SeriesGroup | null;
@@ -49,9 +50,17 @@ export const SeriesDetailModal: React.FC<SeriesDetailModalProps> = ({ series, on
             )}
           </div>
           <div className="relative z-10 min-w-0 flex-1 space-y-1.5">
-            <p className="text-[10px] font-semibold uppercase tracking-widest text-neutral-300">
-              TV Series · {series.totalCount} {series.totalCount === 1 ? 'Episode' : 'Episodes'} ({series.watchedCount} Watched)
-            </p>
+            <div className="flex items-center gap-2 flex-wrap">
+              <p className="text-[10px] font-semibold uppercase tracking-widest text-neutral-300">
+                TV Series · {series.totalCount} {series.totalCount === 1 ? 'Episode' : 'Episodes'} ({series.watchedCount} Watched)
+              </p>
+              {(series.network || inferNetworkFromTitle(series.episodes[0]?.title || series.name)) && (
+                <PlatformBadge
+                  network={series.network || inferNetworkFromTitle(series.episodes[0]?.title || series.name)}
+                  size="sm"
+                />
+              )}
+            </div>
             <h2 className="text-lg sm:text-2xl font-extrabold text-white truncate">{series.name}</h2>
             <p className="text-xs text-neutral-300">
               {[series.releaseYear ? String(series.releaseYear) : '', series.imdbRating ? `★ ${series.imdbRating}` : '']

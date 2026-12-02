@@ -16,6 +16,7 @@ import { Check, Compass, Download, ExternalLink, Film, Play, Search, Sparkles, X
 import { CatalogItem, CatalogStream, VideoItem } from '../types';
 import { api } from '../services/api';
 import { formatDisplayTitle } from '../utils/format';
+import { PlatformBadge } from '../components/PlatformBadge';
 
 interface DiscoverScreenProps {
   libraryVideos?: VideoItem[];
@@ -131,7 +132,10 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = ({
       if (item.type === 'series') {
         const meta = await api
           .getCatalogMeta('series', item.id)
-          .catch(() => ({ seasons: [], episodes: [], videos: [] }));
+          .catch(() => ({ seasons: [], episodes: [], videos: [], network: null }));
+        if (meta.network && !item.network) {
+          setSelectedTitle((prev) => (prev && prev.id === item.id ? { ...prev, network: meta.network } : prev));
+        }
         const rawEps = meta.episodes || meta.videos || [];
         let eps = rawEps
           .filter((v) => Number(v.season || 0) > 0)
@@ -266,6 +270,7 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = ({
         series_name: selectedTitle?.type === 'series' ? selectedTitle.name : undefined,
         season_number: epObj?.season,
         episode_number: epObj?.episode,
+        network: selectedTitle?.network || undefined,
         sources: Array.isArray(s.sources) ? s.sources : [],
       });
       if (res.already_ready || res.already_queued || res.duplicate) {
@@ -334,6 +339,11 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = ({
                 <View style={[styles.typeBadge, item.type === 'series' ? styles.typeBadgeSeries : styles.typeBadgeMovie]}>
                   <Text style={styles.typeBadgeText}>{item.type === 'series' ? 'Series' : 'Movie'}</Text>
                 </View>
+                {item.network ? (
+                  <View style={{ position: 'absolute', bottom: 7, left: 7 }}>
+                    <PlatformBadge network={item.network} compact />
+                  </View>
+                ) : null}
               </View>
               <Text numberOfLines={1} style={styles.cardTitle}>
                 {item.name}
@@ -358,9 +368,12 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = ({
             <View style={styles.sheet}>
               <View style={styles.sheetHeader}>
                 <View style={{ flex: 1 }}>
-                  <Text numberOfLines={1} style={styles.sheetTitle}>
-                    {selectedTitle.name}
-                  </Text>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                    <Text numberOfLines={1} style={[styles.sheetTitle, { flexShrink: 1 }]}>
+                      {selectedTitle.name}
+                    </Text>
+                    {selectedTitle.network ? <PlatformBadge network={selectedTitle.network} compact={false} /> : null}
+                  </View>
                   <Text style={styles.cardMeta}>
                     {[
                       selectedTitle.type.toUpperCase(),

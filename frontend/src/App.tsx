@@ -42,6 +42,7 @@ import { SeriesDetailModal } from './components/SeriesDetailModal';
 import { ActiveDevicesModal } from './components/ActiveDevicesModal';
 import { MobileAppBanner } from './components/MobileAppBanner';
 import { SeriesGroup, buildSmartShelves, findNextEpisode } from './utils/libraryGrouping';
+import { inferNetworkFromTitle, PlatformBadge } from './components/PlatformBadge';
 
 const VideoPlayerModal = lazy(() =>
   import('./components/VideoPlayerModal').then((m) => ({ default: m.VideoPlayerModal }))
@@ -1038,6 +1039,14 @@ export const App: React.FC = () => {
                                 <span className="dc-poster-overlay-pill absolute top-2.5 left-2.5 px-2 py-0.5 rounded-full bg-sky-500/85 text-[10px] font-bold uppercase text-white border border-sky-300/40 backdrop-blur-md">
                                   Series · {entry.series.totalCount} {entry.series.totalCount === 1 ? 'Ep' : 'Eps'}
                                 </span>
+                                {(entry.series.network || inferNetworkFromTitle(entry.series.episodes[0]?.title || entry.series.name)) && (
+                                  <div className="absolute bottom-2.5 left-2.5 pointer-events-none">
+                                    <PlatformBadge
+                                      network={entry.series.network || inferNetworkFromTitle(entry.series.episodes[0]?.title || entry.series.name)}
+                                      size="sm"
+                                    />
+                                  </div>
+                                )}
                               </div>
                               <div className="px-0.5 space-y-0.5 min-w-0">
                                 <p className="text-xs sm:text-sm font-semibold text-white truncate">{entry.series.name}</p>
@@ -1092,6 +1101,14 @@ export const App: React.FC = () => {
                               <span className="dc-poster-overlay-pill absolute top-2.5 left-2.5 px-2 py-0.5 rounded-full bg-black/80 text-[10px] font-semibold text-white border border-white/15">
                                 {sg.totalCount} {sg.totalCount === 1 ? 'Ep' : 'Eps'}
                               </span>
+                              {(sg.network || inferNetworkFromTitle(sg.episodes[0]?.title || sg.name)) && (
+                                <div className="absolute bottom-2.5 left-2.5 pointer-events-none">
+                                  <PlatformBadge
+                                    network={sg.network || inferNetworkFromTitle(sg.episodes[0]?.title || sg.name)}
+                                    size="sm"
+                                  />
+                                </div>
+                              )}
                             </div>
                             <div className="px-0.5 space-y-0.5 min-w-0">
                               <p className="text-xs sm:text-sm font-semibold text-white truncate">{sg.name}</p>
@@ -1184,6 +1201,11 @@ export const App: React.FC = () => {
                           >
                             {item.type === 'series' ? 'Series' : 'Movie'}
                           </span>
+                          {item.network && (
+                            <div className="absolute bottom-2.5 left-2.5 pointer-events-none">
+                              <PlatformBadge network={item.network} size="sm" />
+                            </div>
+                          )}
                         </div>
                         <div className="pt-2 px-0.5 space-y-0.5 w-full min-w-0">
                           <p className="text-xs sm:text-sm font-semibold text-white truncate">{item.name}</p>

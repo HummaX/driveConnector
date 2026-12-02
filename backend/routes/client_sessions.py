@@ -25,6 +25,7 @@ router = APIRouter(
 )
 
 _CLIENT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
+_SCOPED_CLIENT_ID_RE = re.compile(r"^(?:[a-z0-9_.-]{3,32}:)?[A-Za-z0-9_-]{8,64}$", re.IGNORECASE)
 _INDEX_KEY = "client_sessions_index"
 _PROFILE_PREFIX = "client_profile:"
 _MAX_PROFILES = 500
@@ -228,7 +229,7 @@ async def _load_or_create_profile(
     await repo.save_setting(f"{_PROFILE_PREFIX}{client_id}", profile)
 
     idx_doc = await repo.get_setting(_INDEX_KEY) or {}
-    ids = [str(cid) for cid in (idx_doc.get("client_ids") or []) if _CLIENT_ID_RE.match(str(cid))]
+    ids = [str(cid) for cid in (idx_doc.get("client_ids") or []) if _SCOPED_CLIENT_ID_RE.match(str(cid))]
     if client_id in ids:
         ids.remove(client_id)
     ids.append(client_id)

@@ -534,6 +534,7 @@ export const api = {
   },
 
   async getCatalogMeta(type: 'movie' | 'series', id: string): Promise<{
+    network?: string | null;
     seasons?: number[];
     episodes?: Array<{ id: string; season: number; episode: number; title?: string; name?: string; released?: string }>;
     videos?: Array<{ id: string; season: number; episode: number; title?: string; name?: string }>;
@@ -560,6 +561,7 @@ export const api = {
     series_name?: string;
     season_number?: number;
     episode_number?: number;
+    network?: string;
     sources?: string[];
   }): Promise<{
     status: string;

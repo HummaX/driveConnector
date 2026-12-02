@@ -127,14 +127,50 @@ rate_limiter = LoginRateLimiter()
 
 
 class RefreshTokenStore:
-    """Tracks active refresh token JTIs in Redis (with in-memory fallback) for rotation & revocation."""
+    """Tracks active refresh token JTIs in Redis & DB repository (with in-memory fallback)."""
 
     def __init__(self) -> None:
         self._redis: Any = None
+        self._repo: Any = None
         self._active: Dict[str, float] = {}
 
     def attach_redis(self, redis_client: Any) -> None:
         self._redis = redis_client
+
+    def attach_repository(self, repo: Any) -> None:
+        self._repo = repo
+
+    async def _load_repo_tokens(self) -> Dict[str, float]:
+        if self._repo is None:
+            return {}
+        try:
+            doc = await self._repo.get_setting("refresh_tokens_store") or {}
+            raw = doc.get("tokens")
+            if not isinstance(raw, dict):
+                return {}
+            now = time.time()
+            return {
+                str(k): float(v)
+                for k, v in raw.items()
+                if k and v is not None and float(v) >= now
+            }
+        except Exception:
+            return {}
+
+    async def _save_repo_tokens(self, tokens: Dict[str, float]) -> None:
+        if self._repo is None:
+            return
+        try:
+            now = time.time()
+            cleaned = {
+                k: v for k, v in tokens.items() if float(v) >= now
+            }
+            if len(cleaned) > 5000:
+                sorted_items = sorted(cleaned.items(), key=lambda kv: kv[1], reverse=True)[:5000]
+                cleaned = dict(sorted_items)
+            await self._repo.save_setting("refresh_tokens_store", {"tokens": cleaned})
+        except Exception:
+            pass
 
     async def issue(self, jti: str, username: str, ttl_seconds: int) -> None:
         exp_ts = time.time() + max(60, ttl_seconds)
@@ -144,6 +180,10 @@ class RefreshTokenStore:
                 await self._redis.set(f"dc:refresh:{jti}", username, ex=max(60, ttl_seconds))
             except Exception:
                 pass
+        if self._repo is not None:
+            tokens = await self._load_repo_tokens()
+            tokens[jti] = exp_ts
+            await self._save_repo_tokens(tokens)
 
     async def consume(self, jti: str) -> bool:
         """Atomically consume a refresh token JTI; returns False if missing, expired, or already rotated."""
@@ -157,11 +197,23 @@ class RefreshTokenStore:
                 pipe.delete(key)
                 val, _ = await pipe.execute()
                 self._active.pop(jti, None)
+                if self._repo is not None:
+                    tokens = await self._load_repo_tokens()
+                    if jti in tokens:
+                        tokens.pop(jti, None)
+                        await self._save_repo_tokens(tokens)
                 return bool(val)
             except Exception:
                 pass
         exp_ts = self._active.pop(jti, None)
-        return bool(exp_ts and exp_ts >= time.time())
+        if self._repo is not None:
+            tokens = await self._load_repo_tokens()
+            repo_exp = tokens.pop(jti, None)
+            if repo_exp is not None:
+                await self._save_repo_tokens(tokens)
+                if exp_ts is None:
+                    exp_ts = repo_exp
+        return bool(exp_ts and float(exp_ts) >= time.time())
 
     async def revoke(self, jti: str) -> None:
         self._active.pop(jti, None)
@@ -170,6 +222,11 @@ class RefreshTokenStore:
                 await self._redis.delete(f"dc:refresh:{jti}")
             except Exception:
                 pass
+        if self._repo is not None and jti:
+            tokens = await self._load_repo_tokens()
+            if jti in tokens:
+                tokens.pop(jti, None)
+                await self._save_repo_tokens(tokens)
 
 
 refresh_token_store = RefreshTokenStore()
@@ -201,15 +258,68 @@ def detect_device_info(request: Request) -> tuple[str, str]:
 
 
 class DeviceSessionStore:
-    """Tracks per-device authenticated sessions in Redis (or memory fallback) for instant remote sign-out."""
+    """Tracks per-device authenticated sessions in Redis & DB repository (with memory fallback)."""
 
     def __init__(self) -> None:
         self._redis: Any = None
+        self._repo: Any = None
         self._sessions: Dict[str, Dict[str, Any]] = {}
         self._revoked: Dict[str, float] = {}
 
     def attach_redis(self, redis_client: Any) -> None:
         self._redis = redis_client
+
+    def attach_repository(self, repo: Any) -> None:
+        self._repo = repo
+
+    async def _load_repo_state(self) -> tuple[Dict[str, Dict[str, Any]], Dict[str, float]]:
+        if self._repo is None:
+            return {}, {}
+        try:
+            doc = await self._repo.get_setting("device_sessions_store") or {}
+            now = time.time()
+            raw_sess = doc.get("sessions")
+            raw_rev = doc.get("revoked")
+            sessions: Dict[str, Dict[str, Any]] = {}
+            if isinstance(raw_sess, dict):
+                for sid, item in raw_sess.items():
+                    if isinstance(item, dict) and float(item.get("exp_ts") or 0) >= now:
+                        sessions[str(sid)] = dict(item)
+            revoked: Dict[str, float] = {}
+            if isinstance(raw_rev, dict):
+                for sid, exp in raw_rev.items():
+                    if exp is not None and float(exp) >= now:
+                        revoked[str(sid)] = float(exp)
+            return sessions, revoked
+        except Exception:
+            return {}, {}
+
+    async def _save_repo_state(
+        self, sessions: Dict[str, Dict[str, Any]], revoked: Dict[str, float]
+    ) -> None:
+        if self._repo is None:
+            return
+        try:
+            now = time.time()
+            clean_sess = {
+                sid: doc
+                for sid, doc in sessions.items()
+                if float(doc.get("exp_ts") or 0) >= now and sid not in revoked
+            }
+            if len(clean_sess) > 1000:
+                ordered = sorted(
+                    clean_sess.items(),
+                    key=lambda kv: str(kv[1].get("last_seen") or ""),
+                    reverse=True,
+                )[:1000]
+                clean_sess = dict(ordered)
+            clean_rev = {sid: float(exp) for sid, exp in revoked.items() if float(exp) >= now}
+            await self._repo.save_setting(
+                "device_sessions_store",
+                {"sessions": clean_sess, "revoked": clean_rev},
+            )
+        except Exception:
+            pass
 
     async def register(
         self,
@@ -246,6 +356,11 @@ class DeviceSessionStore:
                 await self._redis.delete(f"dc:sess_revoked:{session_id}")
             except Exception:
                 pass
+        if self._repo is not None:
+            sessions, revoked = await self._load_repo_state()
+            sessions[session_id] = doc
+            revoked.pop(session_id, None)
+            await self._save_repo_state(sessions, revoked)
         return doc
 
     async def get(self, session_id: str) -> Optional[Dict[str, Any]]:
@@ -265,11 +380,23 @@ class DeviceSessionStore:
             return doc
         if doc:
             self._sessions.pop(session_id, None)
+        if self._repo is not None:
+            sessions, revoked = await self._load_repo_state()
+            if session_id not in revoked:
+                repo_doc = sessions.get(session_id)
+                if repo_doc and float(repo_doc.get("exp_ts") or 0) >= time.time():
+                    self._sessions[session_id] = repo_doc
+                    return repo_doc
         return None
 
     async def list_all(self) -> List[Dict[str, Any]]:
         now = time.time()
         items: Dict[str, Dict[str, Any]] = {}
+        if self._repo is not None:
+            sessions, revoked = await self._load_repo_state()
+            for sid, doc in sessions.items():
+                if sid not in revoked and sid not in self._revoked and float(doc.get("exp_ts") or 0) >= now:
+                    items[sid] = doc
         for sid, doc in list(self._sessions.items()):
             if float(doc.get("exp_ts") or 0) >= now and sid not in self._revoked:
                 items[sid] = doc
@@ -320,7 +447,8 @@ class DeviceSessionStore:
             await refresh_token_store.revoke(str(doc["refresh_jti"]))
         self._sessions.pop(session_id, None)
         ttl = max(3600, settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60)
-        self._revoked[session_id] = time.time() + ttl
+        rev_exp = time.time() + ttl
+        self._revoked[session_id] = rev_exp
         if self._redis is not None:
             try:
                 await self._redis.delete(f"dc:sess:{session_id}")
@@ -328,6 +456,13 @@ class DeviceSessionStore:
                 await self._redis.set(f"dc:sess_revoked:{session_id}", "1", ex=ttl)
             except Exception:
                 pass
+        if self._repo is not None:
+            sessions, revoked = await self._load_repo_state()
+            if session_id in sessions:
+                existed = True
+                sessions.pop(session_id, None)
+            revoked[session_id] = rev_exp
+            await self._save_repo_state(sessions, revoked)
         return existed
 
     async def is_revoked(self, session_id: str) -> bool:
@@ -346,6 +481,12 @@ class DeviceSessionStore:
                     return True
             except Exception:
                 pass
+        if self._repo is not None:
+            _, revoked = await self._load_repo_state()
+            repo_exp = revoked.get(session_id)
+            if repo_exp is not None and repo_exp >= now:
+                self._revoked[session_id] = repo_exp
+                return True
         return False
 
 

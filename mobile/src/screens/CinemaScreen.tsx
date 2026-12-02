@@ -44,6 +44,7 @@ import {
   findSimilarVideos,
   isPlayableVideo,
 } from '../utils/libraryGrouping';
+import { inferNetworkFromTitle, PlatformBadge } from '../components/PlatformBadge';
 import { BrandLogo } from '../components/BrandLogo';
 
 const ONBOARDED_KEY = 'cc_onboarded_v1';
@@ -452,6 +453,14 @@ export const CinemaScreen: React.FC<CinemaScreenProps> = ({
                             <View style={[styles.typeBadge, styles.typeBadgeSeries]}>
                               <Text style={styles.typeBadgeText}>Series · {sg.totalCount}</Text>
                             </View>
+                            {(sg.network || inferNetworkFromTitle(sg.episodes[0]?.title || sg.name)) ? (
+                              <View style={{ position: 'absolute', bottom: 7, left: 7 }}>
+                                <PlatformBadge
+                                  network={sg.network || inferNetworkFromTitle(sg.episodes[0]?.title || sg.name)}
+                                  compact
+                                />
+                              </View>
+                            ) : null}
                           </View>
                           <Text numberOfLines={1} style={styles.cardTitle}>
                             {sg.name}
@@ -491,6 +500,11 @@ export const CinemaScreen: React.FC<CinemaScreenProps> = ({
                               <Cloud size={11} color="#fafafa" />
                             </View>
                           )}
+                          {(item.network || inferNetworkFromTitle(item.title)) ? (
+                            <View style={{ position: 'absolute', bottom: pct > 0 ? 10 : 7, left: 7 }}>
+                              <PlatformBadge network={item.network || inferNetworkFromTitle(item.title)} compact />
+                            </View>
+                          ) : null}
                           {pct > 0 && (
                             <View style={styles.progressTrack}>
                               <View style={[styles.progressFill, { width: `${pct}%` }]} />
@@ -530,6 +544,14 @@ export const CinemaScreen: React.FC<CinemaScreenProps> = ({
                           <View style={[styles.typeBadge, styles.typeBadgeSeries]}>
                             <Text style={styles.typeBadgeText}>Series · {sg.totalCount}</Text>
                           </View>
+                          {(sg.network || inferNetworkFromTitle(sg.episodes[0]?.title || sg.name)) ? (
+                            <View style={{ position: 'absolute', bottom: 7, left: 7 }}>
+                              <PlatformBadge
+                                network={sg.network || inferNetworkFromTitle(sg.episodes[0]?.title || sg.name)}
+                                compact
+                              />
+                            </View>
+                          ) : null}
                         </View>
                         <Text numberOfLines={1} style={styles.cardTitle}>
                           {sg.name}
@@ -572,6 +594,11 @@ export const CinemaScreen: React.FC<CinemaScreenProps> = ({
                               <Cloud size={11} color="#fafafa" />
                             </View>
                           )}
+                          {(item.network || inferNetworkFromTitle(item.title)) ? (
+                            <View style={{ position: 'absolute', bottom: pct > 0 ? 10 : 7, left: 7 }}>
+                              <PlatformBadge network={item.network || inferNetworkFromTitle(item.title)} compact />
+                            </View>
+                          ) : null}
                           {pct > 0 && (
                             <View style={styles.progressTrack}>
                               <View style={[styles.progressFill, { width: `${pct}%` }]} />
@@ -766,6 +793,11 @@ export const CinemaScreen: React.FC<CinemaScreenProps> = ({
                       <Cloud size={11} color="#fafafa" />
                     </View>
                   )}
+                  {(item.network || inferNetworkFromTitle(item.title)) ? (
+                    <View style={{ position: 'absolute', bottom: pct > 0 ? 10 : 7, left: 7 }}>
+                      <PlatformBadge network={item.network || inferNetworkFromTitle(item.title)} compact />
+                    </View>
+                  ) : null}
                   {pct > 0 && (
                     <View style={styles.progressTrack}>
                       <View style={[styles.progressFill, { width: `${pct}%` }]} />
@@ -812,9 +844,17 @@ export const CinemaScreen: React.FC<CinemaScreenProps> = ({
                   </View>
                 )}
                 <View style={{ flex: 1, gap: 4 }}>
-                  <Text numberOfLines={2} style={styles.sheetTitle}>
-                    {formatDisplayTitle(selectedVideo.title)}
-                  </Text>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                    <Text numberOfLines={2} style={[styles.sheetTitle, { flexShrink: 1 }]}>
+                      {formatDisplayTitle(selectedVideo.title)}
+                    </Text>
+                    {(selectedVideo.network || inferNetworkFromTitle(selectedVideo.title)) ? (
+                      <PlatformBadge
+                        network={selectedVideo.network || inferNetworkFromTitle(selectedVideo.title)}
+                        compact={false}
+                      />
+                    ) : null}
+                  </View>
                   <Text style={styles.cardMeta}>
                     {[
                       selectedVideo.release_year ? String(selectedVideo.release_year) : '',
@@ -1003,9 +1043,17 @@ export const CinemaScreen: React.FC<CinemaScreenProps> = ({
                   </View>
                 )}
                 <View style={{ flex: 1, gap: 4 }}>
-                  <Text style={styles.heroEyebrow}>
-                    TV SERIES · {selectedSeries.totalCount} EPS ({selectedSeries.watchedCount} WATCHED)
-                  </Text>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                    <Text style={styles.heroEyebrow}>
+                      TV SERIES · {selectedSeries.totalCount} EPS ({selectedSeries.watchedCount} WATCHED)
+                    </Text>
+                    {(selectedSeries.network || inferNetworkFromTitle(selectedSeries.episodes[0]?.title || selectedSeries.name)) ? (
+                      <PlatformBadge
+                        network={selectedSeries.network || inferNetworkFromTitle(selectedSeries.episodes[0]?.title || selectedSeries.name)}
+                        compact={false}
+                      />
+                    ) : null}
+                  </View>
                   <Text numberOfLines={2} style={styles.sheetTitle}>
                     {selectedSeries.name}
                   </Text>

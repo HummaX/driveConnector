@@ -2,6 +2,8 @@
 
 import logging
 import re
+import sys
+import time
 from typing import Any, Dict, List, Optional
 from urllib.parse import quote
 
@@ -61,8 +63,283 @@ def _is_opaque_title(title: str) -> bool:
     return False
 
 
+_PROVIDER_ALIAS_MAP: Dict[str, str] = {
+    "netflix": "Netflix",
+    "netflix standard with ads": "Netflix",
+    "netflix kids": "Netflix",
+    "nfx": "Netflix",
+    "nf": "Netflix",
+    "amazon prime video": "Prime Video",
+    "amazon prime": "Prime Video",
+    "prime video": "Prime Video",
+    "amazon": "Prime Video",
+    "amzn": "Prime Video",
+    "amp": "Prime Video",
+    "prv": "Prime Video",
+    "apple tv+": "Apple TV+",
+    "apple tv plus": "Apple TV+",
+    "apple tv": "Apple TV+",
+    "atvp": "Apple TV+",
+    "atp": "Apple TV+",
+    "apple": "Apple TV+",
+    "disney+": "Disney+",
+    "disney plus": "Disney+",
+    "dsnp": "Disney+",
+    "dnp": "Disney+",
+    "max": "Max",
+    "hbo max": "Max",
+    "hmax": "Max",
+    "hbo": "HBO",
+    "hulu": "Hulu",
+    "hlu": "Hulu",
+    "paramount+": "Paramount+",
+    "paramount plus": "Paramount+",
+    "paramount+ with showtime": "Paramount+",
+    "pmtp": "Paramount+",
+    "pmp": "Paramount+",
+    "peacock": "Peacock",
+    "peacock premium": "Peacock",
+    "pcok": "Peacock",
+    "pct": "Peacock",
+    "crunchyroll": "Crunchyroll",
+    "cru": "Crunchyroll",
+    "cr": "Crunchyroll",
+    "amc+": "AMC",
+    "amc": "AMC",
+    "showtime": "Showtime",
+    "sho": "Showtime",
+    "starz": "Starz",
+    "stz": "Starz",
+    "fx": "FX",
+    "fxx": "FX",
+    "bbc": "BBC",
+    "bbc one": "BBC",
+    "bbc two": "BBC",
+    "bbc three": "BBC",
+    "bbc iplayer": "BBC",
+    "mubi": "MUBI",
+    "mgm+": "MGM+",
+    "mgm plus": "MGM+",
+    "epix": "MGM+",
+}
+
+_PROVIDER_PRIORITY: tuple[str, ...] = (
+    "Netflix",
+    "Prime Video",
+    "Apple TV+",
+    "Disney+",
+    "Max",
+    "HBO",
+    "Hulu",
+    "Paramount+",
+    "Peacock",
+    "Crunchyroll",
+    "MGM+",
+    "AMC",
+    "Showtime",
+    "Starz",
+    "FX",
+    "BBC",
+    "MUBI",
+)
+
+_GENERIC_PROVIDER_WORDS = {
+    "web",
+    "web-dl",
+    "webdl",
+    "webrip",
+    "bluray",
+    "blu-ray",
+    "hd",
+    "uhd",
+    "4k",
+    "ads",
+    "channel",
+    "tv",
+}
+
+_FILENAME_PROVIDER_RE = re.compile(
+    r"(?:^|[.\s_\-\[(])(NETFLIX|AMZN|AMAZON|ATVP|DSNP|HMAX|HULU|PMTP|PCOK|CRUNCHYROLL|HBO|STARZ|MUBI|BBC|MGM\+?)(?=$|[.\s_\-\])])",
+    re.IGNORECASE,
+)
+_SHORT_RELEASE_PROVIDER_RE = re.compile(
+    r"(?:^|[.\s_\-\[(])(NF|CR)(?=[.\s_\-]+(?:2160p|1080p|720p|480p|WEB[\s._-]?DL|WEBDL|WEBRip|HDR|DV)\b)",
+)
+
+_PROVIDER_CACHE: Dict[str, tuple[float, Optional[str]]] = {}
+_PROVIDER_CACHE_TTL = 86400.0
+_JUSTWATCH_GQL = """
+query($q: String!) {
+  popularTitles(country: "US", first: 5, filter: {searchQuery: $q}) {
+    edges {
+      node {
+        content(country: "US", language: "en") {
+          title
+          externalIds { imdbId }
+        }
+        offers(country: "US", platform: WEB, filter: {monetizationTypes: [FLATRATE]}) {
+          package { clearName shortName }
+        }
+      }
+    }
+  }
+}
+""".strip()
+
+
+def normalize_streaming_provider(raw: Optional[str]) -> Optional[str]:
+    """Normalize streaming platform/network labels into canonical display names."""
+    clean = re.sub(r"\s+", " ", str(raw or "").strip())
+    if not clean:
+        return None
+    low = clean.lower()
+    if low in _PROVIDER_ALIAS_MAP:
+        return _PROVIDER_ALIAS_MAP[low]
+    for prefix, canon in (
+        ("netflix", "Netflix"),
+        ("amazon prime", "Prime Video"),
+        ("prime video", "Prime Video"),
+        ("apple tv", "Apple TV+"),
+        ("disney+", "Disney+"),
+        ("disney plus", "Disney+"),
+        ("paramount+", "Paramount+"),
+        ("paramount plus", "Paramount+"),
+        ("peacock", "Peacock"),
+        ("hbo max", "Max"),
+        ("mgm+", "MGM+"),
+        ("amc+", "AMC"),
+        ("crunchyroll", "Crunchyroll"),
+    ):
+        if low.startswith(prefix):
+            return canon
+    if low in _GENERIC_PROVIDER_WORDS or len(clean) > 32:
+        return None
+    return clean
+
+
+def detect_provider_from_filename(raw_text: Optional[str]) -> Optional[str]:
+    """Detect streaming platform tags like NF, AMZN, ATVP, DSNP, HMAX inside filenames."""
+    text = str(raw_text or "")
+    if not text.strip():
+        return None
+    m = _FILENAME_PROVIDER_RE.search(text)
+    if m:
+        return normalize_streaming_provider(m.group(1))
+    m_short = _SHORT_RELEASE_PROVIDER_RE.search(text)
+    if m_short:
+        return normalize_streaming_provider(m_short.group(1))
+    return None
+
+
+def _pick_best_provider(candidates: List[str]) -> Optional[str]:
+    normalized: List[str] = []
+    for raw in candidates:
+        canon = normalize_streaming_provider(raw)
+        if canon and canon not in normalized:
+            normalized.append(canon)
+    if not normalized:
+        return None
+    for pref in _PROVIDER_PRIORITY:
+        if pref in normalized:
+            return pref
+    return normalized[0]
+
+
+async def lookup_streaming_provider(
+    title: str,
+    media_type: str = "movie",
+    imdb_id: Optional[str] = None,
+    filename: Optional[str] = None,
+    tmdb_api_key: str = "",
+) -> Optional[str]:
+    """Resolve streaming platform (Netflix, Prime Video, Apple TV+, Disney+, Max, etc.) with caching."""
+    del tmdb_api_key  # reserved for future TMDB watch/providers extension
+    tag_hit = detect_provider_from_filename(f"{title or ''} {filename or ''}")
+    if tag_hit:
+        return tag_hit
+
+    clean_imdb = (imdb_id or "").strip().split(":")[0]
+    clean_title = _humanize(title or "") or str(title or "").strip()
+    if clean_title and len(clean_title) < 2 and not clean_imdb:
+        return None
+
+    cache_key = clean_imdb.lower() if clean_imdb else f"{media_type}:{(clean_title or '').lower()}"
+    now = time.monotonic()
+    cached = _PROVIDER_CACHE.get(cache_key)
+    if cached and (now - cached[0]) < _PROVIDER_CACHE_TTL:
+        return cached[1]
+
+    provider: Optional[str] = None
+    try:
+        async with httpx.AsyncClient(timeout=3.5, follow_redirects=True) as client:
+            if media_type == "series" and clean_imdb.startswith("tt"):
+                try:
+                    tv_resp = await client.get(
+                        f"https://api.tvmaze.com/lookup/shows?imdb={quote(clean_imdb)}"
+                    )
+                    if tv_resp.status_code == 200:
+                        tv_data = tv_resp.json() or {}
+                        web_ch = (tv_data.get("webChannel") or {}).get("name")
+                        net_ch = (tv_data.get("network") or {}).get("name")
+                        provider = _pick_best_provider([x for x in (web_ch, net_ch) if x])
+                except Exception:
+                    provider = None
+
+            if not provider and clean_title and not _is_opaque_title(clean_title):
+                try:
+                    jw_resp = await client.post(
+                        "https://apis.justwatch.com/graphql",
+                        json={"query": _JUSTWATCH_GQL, "variables": {"q": clean_title}},
+                    )
+                    if jw_resp.status_code == 200:
+                        edges = (
+                            ((jw_resp.json() or {}).get("data") or {})
+                            .get("popularTitles") or {}
+                        ).get("edges") or []
+                        matched_node: Optional[Dict[str, Any]] = None
+                        if clean_imdb:
+                            for edge in edges:
+                                node = edge.get("node") or {}
+                                ext_imdb = (
+                                    ((node.get("content") or {}).get("externalIds") or {}).get("imdbId") or ""
+                                ).strip()
+                                if ext_imdb and ext_imdb.lower() == clean_imdb.lower():
+                                    matched_node = node
+                                    break
+                        if matched_node is None and not clean_imdb and edges:
+                            nq = _normalize_match_text(clean_title)
+                            for edge in edges:
+                                node = edge.get("node") or {}
+                                jw_title = str((node.get("content") or {}).get("title") or "")
+                                if _normalize_match_text(jw_title) == nq:
+                                    matched_node = node
+                                    break
+                            if matched_node is None:
+                                matched_node = edges[0].get("node") or {}
+                        if matched_node:
+                            raw_offers: List[str] = []
+                            for off in matched_node.get("offers") or []:
+                                pkg = off.get("package") or {}
+                                if pkg.get("clearName"):
+                                    raw_offers.append(str(pkg["clearName"]))
+                                elif pkg.get("shortName"):
+                                    raw_offers.append(str(pkg["shortName"]))
+                            provider = _pick_best_provider(raw_offers)
+                except Exception:
+                    pass
+    except Exception:
+        provider = None
+
+    if len(_PROVIDER_CACHE) >= 1200:
+        oldest_key = min(_PROVIDER_CACHE, key=lambda k: _PROVIDER_CACHE[k][0])
+        _PROVIDER_CACHE.pop(oldest_key, None)
+    _PROVIDER_CACHE[cache_key] = (now, provider)
+    return provider
+
+
 def parse_media_filename(raw_title: str) -> Dict[str, Any]:
-    """Extract clean title, movie vs. TV series, season/episode numbers, and release year."""
+    """Extract clean title, movie vs. TV series, season/episode numbers, release year, and streaming network."""
+    detected_network = detect_provider_from_filename(raw_title)
     stem = _EXT_RE.sub("", str(raw_title or "").strip())
     if not stem:
         return {
@@ -72,6 +349,7 @@ def parse_media_filename(raw_title: str) -> Dict[str, Any]:
             "season_number": None,
             "episode_number": None,
             "release_year": None,
+            "network": detected_network,
         }
 
     # Strip release parentheses early while retaining year parens like "(1992)"
@@ -94,6 +372,7 @@ def parse_media_filename(raw_title: str) -> Dict[str, Any]:
                 "season_number": season,
                 "episode_number": episode,
                 "release_year": release_year,
+                "network": detected_network,
             }
 
     trimmed = _RELEASE_NOISE_RE.sub("", stem).strip(" ()-_.")
@@ -112,6 +391,7 @@ def parse_media_filename(raw_title: str) -> Dict[str, Any]:
         "season_number": None,
         "episode_number": None,
         "release_year": release_year,
+        "network": detected_network,
     }
 
 
@@ -396,10 +676,33 @@ async def enrich_video_record(
         is_local_frame = cur_poster.startswith("/metadata/")
         if fetched.get("poster_url") and (force or explicit_candidate is not None or not cur_poster or is_local_frame):
             updates["poster_url"] = fetched["poster_url"]
-        for key in ("imdb_id", "tmdb_id", "imdb_rating", "release_year", "overview", "genres"):
+        for key in ("imdb_id", "tmdb_id", "imdb_rating", "release_year", "overview", "genres", "network"):
             val = fetched.get(key)
             if val and (force or explicit_candidate is not None or not video.get(key)):
                 updates[key] = val
+
+    resolved_network = normalize_streaming_provider(
+        updates.get("network") or video.get("network") or parsed.get("network")
+    )
+    if not resolved_network and "unittest" not in sys.modules and (force or video.get("network") is None):
+        lookup_title = str(
+            updates.get("series_name")
+            or video.get("series_name")
+            or parsed.get("clean_title")
+            or video.get("title")
+            or ""
+        ).strip()
+        resolved_network = await lookup_streaming_provider(
+            lookup_title,
+            media_type=str(updates.get("media_type") or video.get("media_type") or "movie"),
+            imdb_id=updates.get("imdb_id") or video.get("imdb_id"),
+            filename=video.get("title"),
+            tmdb_api_key=getattr(app_settings, "TMDB_API_KEY", ""),
+        )
+    if resolved_network:
+        updates["network"] = resolved_network
+    elif force or video.get("network") is None:
+        updates["network"] = ""
 
     updated = await repo.update_video(video["video_id"], updates)
     return updated or {**video, **updates}

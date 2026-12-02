@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Cloud, Heart, Info, Play } from 'lucide-react';
 import { CatalogItem, VideoItem } from '../types';
 import { formatDisplayTitle, formatDuration, inferResolutionTag, isCloudVideo } from '../utils/format';
+import { inferNetworkFromTitle, PlatformBadge } from './PlatformBadge';
 
 interface HeroSpotlightProps {
   videos: VideoItem[];
@@ -154,6 +155,12 @@ export const HeroSpotlight: React.FC<HeroSpotlightProps> = ({
                 <span>Google Drive</span>
               </span>
             )}
+            {(() => {
+              const heroNet = isLib
+                ? active.video.network || inferNetworkFromTitle(active.video.title)
+                : active.catalog.network;
+              return heroNet ? <PlatformBadge network={heroNet} size="sm" /> : null;
+            })()}
           </div>
 
           <h1 className="text-2xl sm:text-4xl lg:text-5xl font-extrabold text-white tracking-tight leading-tight line-clamp-2">

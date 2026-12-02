@@ -4,6 +4,7 @@ import { api } from '../api/client';
 import { CatalogEpisode, CatalogItem, CatalogStream, UserSession, VideoItem } from '../types';
 import { formatDisplayTitle } from '../utils/format';
 import { isPlayableVideo } from '../utils/libraryGrouping';
+import { PlatformBadge } from './PlatformBadge';
 
 interface DiscoverSectionProps {
   externalSelectedTitle: CatalogItem | null;
@@ -139,6 +140,9 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
         setLoadingStreams(true);
         try {
           const meta = await api.getCatalogMeta('series', item.id);
+          if (meta.network && !item.network) {
+            setSelectedTitle((prev) => (prev && prev.id === item.id ? { ...prev, network: meta.network } : prev));
+          }
           const rawEps = meta.episodes || meta.videos || [];
           let eps = rawEps
             .filter((v) => Number(v.season || 0) > 0)
@@ -174,6 +178,16 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
         setSelectedEpisodeId(fallbackId);
         await fetchStreams('series', fallbackId);
       } else {
+        if (!item.network) {
+          api
+            .getCatalogMeta('movie', item.id)
+            .then((meta) => {
+              if (meta.network) {
+                setSelectedTitle((prev) => (prev && prev.id === item.id ? { ...prev, network: meta.network } : prev));
+              }
+            })
+            .catch(() => {});
+        }
         await fetchStreams('movie', item.id);
       }
     },
@@ -289,6 +303,7 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
         series_name: selectedTitle?.type === 'series' ? selectedTitle.name : undefined,
         season_number: selectedEpObj?.season,
         episode_number: selectedEpObj?.episode,
+        network: selectedTitle?.network || undefined,
         sources: Array.isArray(s.sources) ? s.sources : [],
       });
       if (res.already_ready || res.already_queued || res.duplicate) {
@@ -395,6 +410,11 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
                 >
                   {item.type === 'series' ? 'Series' : 'Movie'}
                 </span>
+                {item.network && (
+                  <div className="absolute bottom-2.5 left-2.5 pointer-events-none">
+                    <PlatformBadge network={item.network} size="sm" />
+                  </div>
+                )}
               </div>
               <div className="pt-2 px-0.5 space-y-0.5 w-full min-w-0">
                 <p className="text-xs sm:text-sm font-semibold text-white truncate">{item.name}</p>
@@ -430,7 +450,10 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
                   />
                 )}
                 <div className="min-w-0 space-y-0.5">
-                  <h2 className="text-sm sm:text-base font-bold text-white truncate">{selectedTitle.name}</h2>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h2 className="text-sm sm:text-base font-bold text-white truncate">{selectedTitle.name}</h2>
+                    {selectedTitle.network && <PlatformBadge network={selectedTitle.network} size="sm" />}
+                  </div>
                   <p className="text-xs text-neutral-400 truncate">
                     {[
                       selectedTitle.type.toUpperCase(),

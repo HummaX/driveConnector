@@ -9,6 +9,7 @@ export interface SeriesGroup {
   watchedCount: number;
   totalCount: number;
   imdbRating?: string | null;
+  network?: string | null;
   releaseYear?: number | null;
   genres: string[];
   overview?: string | null;
@@ -85,6 +86,7 @@ export function groupSeriesFromVideos(videos: VideoItem[]): SeriesGroup[] {
       watchedCount,
       totalCount: episodes.length,
       imdbRating: rep.imdb_rating,
+      network: episodes.find((e) => e.network && e.network.trim())?.network || null,
       releaseYear: rep.release_year,
       genres: Array.from(genreSet).slice(0, 4),
       overview: rep.overview,

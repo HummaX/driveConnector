@@ -32,6 +32,11 @@ try:
         validate_infohash,
         validate_session_id,
     )
+    from backend.media_enrichment import (
+        detect_provider_from_filename,
+        lookup_streaming_provider,
+        normalize_streaming_provider,
+    )
     from backend.metadata import validate_storage_path, validate_video_id
     from backend.torrent_client import (
         add_magnet,
@@ -63,6 +68,11 @@ except ImportError:
         validate_hls_filename,
         validate_infohash,
         validate_session_id,
+    )
+    from media_enrichment import (  # type: ignore
+        detect_provider_from_filename,
+        lookup_streaming_provider,
+        normalize_streaming_provider,
     )
     from metadata import validate_storage_path, validate_video_id
     from torrent_client import (
@@ -122,6 +132,7 @@ class DiscoverDownloadRequest(BaseModel):
     series_name: Optional[str] = None
     season_number: Optional[int] = None
     episode_number: Optional[int] = None
+    network: Optional[str] = None
     sources: Optional[List[str]] = None
     force: bool = False
 
@@ -521,8 +532,28 @@ async def list_discover_catalog(
                 "imdb_rating": str(meta.get("imdbRating") or "").strip(),
                 "genres": list(meta.get("genres") or [])[:3],
                 "description": str(meta.get("description") or "").strip(),
+                "network": None,
             }
         )
+
+    if "unittest" not in sys.modules and normalized:
+        sem = asyncio.Semaphore(6)
+
+        async def _tag_provider(entry: Dict[str, Any]) -> None:
+            async with sem:
+                try:
+                    entry["network"] = await asyncio.wait_for(
+                        lookup_streaming_provider(
+                            entry["name"],
+                            media_type=entry["type"],
+                            imdb_id=entry["id"],
+                        ),
+                        timeout=2.5,
+                    )
+                except Exception:
+                    pass
+
+        await asyncio.gather(*(_tag_provider(it) for it in normalized[:limit]))
 
     _store_catalog_cache(cache_key, now, normalized)
     items = normalized[:limit]
@@ -583,6 +614,19 @@ async def get_discover_meta(
         )
     episodes.sort(key=lambda e: (e["season"], e["episode"]))
     seasons = sorted(seasons_set)
+    network: Optional[str] = None
+    if "unittest" not in sys.modules:
+        try:
+            network = await asyncio.wait_for(
+                lookup_streaming_provider(
+                    str(meta.get("name") or clean_id),
+                    media_type=type,
+                    imdb_id=clean_id,
+                ),
+                timeout=2.5,
+            )
+        except Exception:
+            network = None
     return {
         "id": clean_id,
         "type": type,
@@ -590,6 +634,7 @@ async def get_discover_meta(
         "poster": meta.get("poster"),
         "release_info": str(meta.get("releaseInfo") or ""),
         "description": str(meta.get("description") or ""),
+        "network": network,
         "seasons": seasons,
         "episodes": episodes,
         "videos": episodes,
@@ -1584,6 +1629,11 @@ async def download_discover_stream(
     resolved_season = payload.season_number if payload.season_number is not None else (int(ep_match.group(1)) if ep_match else None)
     resolved_episode = payload.episode_number if payload.episode_number is not None else (int(ep_match.group(2)) if ep_match else None)
     resolved_type = payload.media_type or ("series" if (resolved_season is not None and resolved_episode is not None) else None)
+    resolved_network = (
+        normalize_streaming_provider(payload.network)
+        or detect_provider_from_filename(f"{title} {payload.filename or ''}")
+        or (existing.get("network") if existing else None)
+    )
 
     if existing:
         created = await repo.update_video(
@@ -1596,6 +1646,7 @@ async def download_discover_stream(
                 "local_path": None,
                 "poster_url": payload.poster_url or existing.get("poster_url"),
                 "imdb_id": payload.imdb_id or existing.get("imdb_id"),
+                "network": resolved_network,
                 "media_type": resolved_type or existing.get("media_type"),
                 "series_name": payload.series_name or existing.get("series_name"),
                 "season_number": resolved_season if resolved_season is not None else existing.get("season_number"),
@@ -1613,6 +1664,7 @@ async def download_discover_stream(
             status="DOWNLOADING",
             poster_url=payload.poster_url,
             imdb_id=payload.imdb_id,
+            network=resolved_network,
             media_type=resolved_type,
             series_name=payload.series_name,
             season_number=resolved_season,
@@ -1922,6 +1974,7 @@ async def download_discover_season(
                 filename=(best.get("behavior_hints") or {}).get("filename") or best.get("release_title") or "",
                 poster_url=payload.poster_url or meta.get("poster"),
                 imdb_id=clean_imdb,
+                network=meta.get("network"),
                 media_type="series",
                 series_name=payload.series_name.strip(),
                 season_number=season_num,
