@@ -1,0 +1,145 @@
+import React, { useMemo, useState } from 'react';
+import { Check, Film, Play, X } from 'lucide-react';
+import { VideoItem } from '../types';
+import { SeriesGroup } from '../utils/libraryGrouping';
+import { formatBytes, formatDisplayTitle, formatDuration } from '../utils/format';
+
+interface SeriesDetailModalProps {
+  series: SeriesGroup | null;
+  onClose: () => void;
+  onPlay: (episode: VideoItem, resumeSeconds?: number) => void;
+}
+
+export const SeriesDetailModal: React.FC<SeriesDetailModalProps> = ({ series, onClose, onPlay }) => {
+  const [selectedSeason, setSelectedSeason] = useState<number>(series?.seasons[0] || 1);
+
+  const activeSeason = useMemo(() => {
+    if (!series) return 1;
+    return series.seasons.includes(selectedSeason) ? selectedSeason : series.seasons[0] || 1;
+  }, [series, selectedSeason]);
+
+  const seasonEpisodes = useMemo(() => {
+    if (!series) return [];
+    return series.episodes.filter((e) => Math.max(1, Number(e.season_number || 1)) === activeSeason);
+  }, [series, activeSeason]);
+
+  if (!series) return null;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-5 dc-backdrop"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="dc-modal-panel w-full sm:max-w-2xl rounded-t-3xl sm:rounded-3xl bg-[#111114] border border-white/15 shadow-2xl overflow-hidden max-h-[90dvh] flex flex-col">
+        <div className="relative p-5 sm:p-6 bg-neutral-900/90 border-b border-white/10 flex items-end gap-4 overflow-hidden">
+          {series.posterUrl && (
+            <div
+              className="absolute inset-0 bg-cover bg-center opacity-25 blur-xl scale-110 pointer-events-none"
+              style={{ backgroundImage: `url(${series.posterUrl})` }}
+            />
+          )}
+          <div className="relative z-10 w-20 sm:w-28 aspect-[2/3] rounded-2xl bg-black/50 border border-white/15 overflow-hidden shrink-0 flex items-center justify-center">
+            {series.posterUrl ? (
+              <img src={series.posterUrl} alt={series.name} className="w-full h-full object-cover" />
+            ) : (
+              <Film className="w-7 h-7 text-neutral-600" />
+            )}
+          </div>
+          <div className="relative z-10 min-w-0 flex-1 space-y-1.5">
+            <p className="text-[10px] font-semibold uppercase tracking-widest text-neutral-300">
+              TV Series · {series.totalCount} Episodes ({series.watchedCount} Watched)
+            </p>
+            <h2 className="text-lg sm:text-2xl font-extrabold text-white truncate">{series.name}</h2>
+            <p className="text-xs text-neutral-300">
+              {[series.releaseYear ? String(series.releaseYear) : '', series.imdbRating ? `★ ${series.imdbRating}` : '']
+                .filter(Boolean)
+                .join(' · ')}
+            </p>
+          </div>
+          <button
+            type="button"
+            aria-label="Close series view"
+            onClick={onClose}
+            className="relative z-10 p-2 rounded-full bg-black/50 hover:bg-black/80 text-neutral-200 border border-white/15"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="p-4 sm:p-5 space-y-4 overflow-y-auto">
+          {series.overview && <p className="text-xs text-neutral-300 leading-relaxed">{series.overview}</p>}
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            {series.seasons.map((s) => (
+              <button
+                key={s}
+                type="button"
+                onClick={() => setSelectedSeason(s)}
+                className={`px-3.5 py-1.5 rounded-full text-xs font-semibold border transition ${
+                  activeSeason === s
+                    ? 'btn-accent border-transparent'
+                    : 'bg-white/5 hover:bg-white/10 text-neutral-300 border-white/10'
+                }`}
+              >
+                Season {s}
+              </button>
+            ))}
+          </div>
+
+          <div className="space-y-2">
+            {seasonEpisodes.map((ep, idx) => {
+              const epNum = ep.episode_number ?? idx + 1;
+              const dur = Number(ep.duration_seconds || 0);
+              const pos = Number(ep.last_position_seconds || 0);
+              const pct = dur > 0 ? Math.min(100, Math.round((pos / dur) * 100)) : 0;
+              const isWatched = Boolean(ep.watched || (dur > 0 && pos / dur >= 0.9));
+              return (
+                <button
+                  key={ep.video_id}
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onPlay(ep, pos > 5 && !isWatched ? pos : 0);
+                  }}
+                  className="w-full p-3 rounded-2xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/10 text-left flex items-center gap-3 transition group"
+                >
+                  <div className="w-9 h-9 rounded-xl bg-white/10 group-hover:bg-white group-hover:text-[#09090b] text-white flex items-center justify-center shrink-0 transition">
+                    <Play className="w-4 h-4 fill-current" />
+                  </div>
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex items-center gap-2">
+                      <span className="text-[11px] font-mono text-neutral-400">
+                        E{String(epNum).padStart(2, '0')}
+                      </span>
+                      <span className="text-xs sm:text-sm font-semibold text-white truncate">
+                        {formatDisplayTitle(ep.title)}
+                      </span>
+                      {isWatched && (
+                        <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-green-500/20 text-green-300 text-[10px] font-semibold shrink-0">
+                          <Check className="w-3 h-3" />
+                          Watched
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-2 text-[11px] text-neutral-400">
+                      {dur > 0 && <span>{formatDuration(dur)}</span>}
+                      {ep.file_size_bytes ? <span>· {formatBytes(ep.file_size_bytes)}</span> : null}
+                      {ep.resolution_tag ? <span>· {ep.resolution_tag}</span> : null}
+                    </div>
+                    {pct > 0 && !isWatched && (
+                      <div className="h-1 rounded-full bg-white/10 overflow-hidden">
+                        <div className="h-full bg-white" style={{ width: `${pct}%` }} />
+                      </div>
+                    )}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

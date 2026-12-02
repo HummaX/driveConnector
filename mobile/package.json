@@ -17,6 +17,7 @@
     "expo-build-properties": "~0.13.3",
     "expo-file-system": "~18.0.12",
     "expo-haptics": "~14.0.1",
+    "expo-notifications": "~0.29.14",
     "expo-screen-orientation": "~8.0.4",
     "expo-sharing": "~13.0.1",
     "expo-status-bar": "~2.0.1",

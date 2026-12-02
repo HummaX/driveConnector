@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   FlatList,
   Image,
+  Linking,
   Modal,
   SafeAreaView,
   ScrollView,
@@ -12,11 +13,14 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { Compass, Download, Film, Search, Sparkles, X } from 'lucide-react-native';
-import { CatalogItem, CatalogStream } from '../types';
+import { Check, Compass, Download, ExternalLink, Film, Play, Search, Sparkles, X } from 'lucide-react-native';
+import { CatalogItem, CatalogStream, VideoItem } from '../types';
 import { api } from '../services/api';
+import { formatDisplayTitle } from '../utils/format';
 
 interface DiscoverScreenProps {
+  libraryVideos?: VideoItem[];
+  onPlayLibraryVideo?: (v: VideoItem) => void;
   onQueued: (title: string) => void;
   onNotify: (msg: string) => void;
 }
@@ -35,17 +39,35 @@ function getSpeedLabel(seeds: number): { text: string; good: boolean } {
   return { text: 'No sources', good: false };
 }
 
-export const DiscoverScreen: React.FC<DiscoverScreenProps> = ({ onQueued, onNotify }) => {
+export const DiscoverScreen: React.FC<DiscoverScreenProps> = ({
+  libraryVideos = [],
+  onPlayLibraryVideo,
+  onQueued,
+  onNotify,
+}) => {
   const [mediaType, setMediaType] = useState<'movie' | 'series'>('movie');
   const [searchInput, setSearchInput] = useState('');
   const [activeSearch, setActiveSearch] = useState('');
   const [items, setItems] = useState<CatalogItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [fallbackLib, setFallbackLib] = useState<VideoItem[]>([]);
 
   const [selectedTitle, setSelectedTitle] = useState<CatalogItem | null>(null);
+  const [seriesEpisodes, setSeriesEpisodes] = useState<Array<{ id: string; season: number; episode: number; title?: string }>>([]);
+  const [selectedSeason, setSelectedSeason] = useState(1);
+  const [selectedEpId, setSelectedEpId] = useState('');
+  const [seasonPackLoading, setSeasonPackLoading] = useState(false);
   const [streams, setStreams] = useState<CatalogStream[]>([]);
   const [loadingStreams, setLoadingStreams] = useState(false);
   const [sourceFilter, setSourceFilter] = useState<SourceFilter>('all');
+
+  useEffect(() => {
+    if (libraryVideos.length === 0) {
+      api.listMedia({ page: 1, limit: 100 }).then((r) => setFallbackLib(r.items || [])).catch(() => {});
+    }
+  }, [libraryVideos.length]);
+
+  const effectiveLibrary = libraryVideos.length > 0 ? libraryVideos : fallbackLib;
 
   const loadCatalog = useCallback(async () => {
     setLoading(true);
@@ -63,24 +85,114 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = ({ onQueued, onNoti
     loadCatalog();
   }, [loadCatalog]);
 
+  const fetchStreamsFor = useCallback(
+    async (type: 'movie' | 'series', targetId: string) => {
+      setLoadingStreams(true);
+      setStreams([]);
+      try {
+        const res = await api.getCatalogStreams({ type, id: targetId });
+        setStreams((res.streams || []).slice(0, 30));
+      } catch (err: unknown) {
+        onNotify(err instanceof Error ? err.message : 'Could not load sources');
+      } finally {
+        setLoadingStreams(false);
+      }
+    },
+    [onNotify]
+  );
+
   const openTitle = async (item: CatalogItem) => {
     setSelectedTitle(item);
     setStreams([]);
+    setSeriesEpisodes([]);
+    setSelectedSeason(1);
+    setSelectedEpId('');
     setLoadingStreams(true);
     setSourceFilter('all');
     try {
       let targetId = item.id;
       if (item.type === 'series') {
         const meta = await api.getCatalogMeta('series', item.id).catch(() => ({ videos: [] }));
-        const firstEp = (meta.videos || []).find((v) => Number(v.season || 0) > 0);
-        targetId = firstEp?.id || `${item.id}:1:1`;
+        const eps = (meta.videos || [])
+          .filter((v) => Number(v.season || 0) > 0)
+          .map((v) => ({
+            id: v.id,
+            season: Number(v.season),
+            episode: Number(v.episode),
+            title: v.title || v.name,
+          }))
+          .sort((a, b) => a.season - b.season || a.episode - b.episode);
+        setSeriesEpisodes(eps);
+        if (eps.length > 0) {
+          setSelectedSeason(eps[0].season);
+          setSelectedEpId(eps[0].id);
+          targetId = eps[0].id;
+        } else {
+          targetId = `${item.id}:1:1`;
+          setSelectedEpId(targetId);
+        }
       }
-      const res = await api.getCatalogStreams({ type: item.type, id: targetId });
-      setStreams((res.streams || []).slice(0, 30));
+      await fetchStreamsFor(item.type, targetId);
     } catch (err: unknown) {
       onNotify(err instanceof Error ? err.message : 'Could not load sources');
-    } finally {
       setLoadingStreams(false);
+    }
+  };
+
+  const seriesSeasons = useMemo(
+    () => [...new Set(seriesEpisodes.map((e) => e.season))].sort((a, b) => a - b),
+    [seriesEpisodes]
+  );
+
+  const seasonEpCount = useMemo(
+    () => seriesEpisodes.filter((e) => e.season === selectedSeason).length,
+    [seriesEpisodes, selectedSeason]
+  );
+
+  const matchedLibraryItem = useMemo(() => {
+    if (!selectedTitle) return null;
+    const tName = selectedTitle.name.trim().toLowerCase();
+    return (
+      effectiveLibrary.find(
+        (v) =>
+          (v.imdb_id && v.imdb_id === selectedTitle.id) ||
+          (v.series_name && v.series_name.trim().toLowerCase() === tName) ||
+          formatDisplayTitle(v.title).trim().toLowerCase() === tName
+      ) || null
+    );
+  }, [selectedTitle, effectiveLibrary]);
+
+  const similarItems = useMemo(() => {
+    if (!selectedTitle) return [];
+    const targetGenres = new Set((selectedTitle.genres || []).map((g) => g.toLowerCase()));
+    const others = items.filter((i) => i.id !== selectedTitle.id);
+    if (targetGenres.size === 0) return others.slice(0, 6);
+    return others
+      .map((it) => ({
+        it,
+        score: (it.genres || []).filter((g) => targetGenres.has(g.toLowerCase())).length,
+      }))
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 6)
+      .map((x) => x.it);
+  }, [selectedTitle, items]);
+
+  const handleDownloadSeasonPack = async () => {
+    if (!selectedTitle) return;
+    setSeasonPackLoading(true);
+    try {
+      const res = await api.downloadSeasonPack({
+        imdb_id: selectedTitle.id,
+        series_name: selectedTitle.name,
+        season: selectedSeason,
+        poster_url: selectedTitle.poster || undefined,
+      });
+      setSelectedTitle(null);
+      onQueued(`${selectedTitle.name} Season ${selectedSeason} (${res.queued_count} eps)`);
+    } catch (err: unknown) {
+      onNotify(err instanceof Error ? err.message : 'Season pack failed');
+    } finally {
+      setSeasonPackLoading(false);
     }
   };
 
@@ -204,13 +316,97 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = ({ onQueued, onNoti
           <View style={styles.sheetBackdrop}>
             <View style={styles.sheet}>
               <View style={styles.sheetHeader}>
-                <Text numberOfLines={1} style={styles.sheetTitle}>
-                  {selectedTitle.name}
-                </Text>
+                <View style={{ flex: 1 }}>
+                  <Text numberOfLines={1} style={styles.sheetTitle}>
+                    {selectedTitle.name}
+                  </Text>
+                  <Text style={styles.cardMeta}>
+                    {[
+                      selectedTitle.type.toUpperCase(),
+                      selectedTitle.release_info,
+                      selectedTitle.imdb_rating ? `★ ${selectedTitle.imdb_rating}` : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </Text>
+                </View>
                 <TouchableOpacity onPress={() => setSelectedTitle(null)}>
                   <X size={20} color="#a1a1aa" />
                 </TouchableOpacity>
               </View>
+
+              <View style={styles.metaActionsRow}>
+                {matchedLibraryItem && (
+                  <TouchableOpacity
+                    onPress={() => {
+                      setSelectedTitle(null);
+                      onPlayLibraryVideo?.(matchedLibraryItem);
+                    }}
+                    style={styles.inLibPill}
+                  >
+                    <Check size={12} color="#4ade80" />
+                    <Text style={styles.inLibText}>In Library</Text>
+                    {onPlayLibraryVideo && (
+                      <>
+                        <Play size={11} color="#09090b" />
+                        <Text style={styles.inLibPlayText}>Play Now</Text>
+                      </>
+                    )}
+                  </TouchableOpacity>
+                )}
+
+                <TouchableOpacity
+                  onPress={() =>
+                    Linking.openURL(
+                      `https://www.youtube.com/results?search_query=${encodeURIComponent(
+                        `${selectedTitle.name} ${selectedTitle.release_info || ''} official trailer`.trim()
+                      )}`
+                    )
+                  }
+                  style={styles.trailerBtn}
+                >
+                  <ExternalLink size={12} color="#fafafa" />
+                  <Text style={styles.trailerBtnText}>Watch Trailer</Text>
+                </TouchableOpacity>
+              </View>
+
+              {selectedTitle.type === 'series' && seriesSeasons.length > 0 && (
+                <View style={{ gap: 8 }}>
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
+                    {seriesSeasons.map((s) => (
+                      <TouchableOpacity
+                        key={s}
+                        onPress={() => {
+                          setSelectedSeason(s);
+                          const firstEp = seriesEpisodes.find((e) => e.season === s);
+                          if (firstEp) {
+                            setSelectedEpId(firstEp.id);
+                            fetchStreamsFor('series', firstEp.id);
+                          }
+                        }}
+                        style={[styles.filterChip, selectedSeason === s && styles.toggleActive]}
+                      >
+                        <Text style={[styles.toggleText, selectedSeason === s && styles.toggleTextActive]}>
+                          Season {s}
+                        </Text>
+                      </TouchableOpacity>
+                    ))}
+                  </ScrollView>
+
+                  <TouchableOpacity
+                    disabled={seasonPackLoading}
+                    onPress={handleDownloadSeasonPack}
+                    style={styles.seasonPackBtn}
+                  >
+                    <Download size={14} color="#fafafa" />
+                    <Text style={styles.seasonPackText}>
+                      {seasonPackLoading
+                        ? `Queuing Season ${selectedSeason}...`
+                        : `Download Full Season ${selectedSeason}${seasonEpCount > 0 ? ` (${seasonEpCount} eps)` : ''}`}
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+              )}
 
               {!loadingStreams && bestStream && (() => {
                 const bestSeeds = Number(bestStream.seeds ?? 0);
@@ -275,7 +471,36 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = ({ onQueued, onNoti
                 <FlatList
                   data={filteredStreams}
                   keyExtractor={(_, idx) => String(idx)}
-                  contentContainerStyle={{ gap: 8 }}
+                  contentContainerStyle={{ gap: 8, paddingBottom: 8 }}
+                  ListFooterComponent={
+                    similarItems.length > 0 ? (
+                      <View style={{ marginTop: 10, gap: 8 }}>
+                        <Text style={styles.smartEyebrow}>SIMILAR TITLES</Text>
+                        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 10 }}>
+                          {similarItems.map((sim) => (
+                            <TouchableOpacity
+                              key={sim.id}
+                              onPress={() => openTitle(sim)}
+                              style={{ width: 84, gap: 4 }}
+                            >
+                              <View style={[styles.posterBox, { borderRadius: 10 }]}>
+                                {sim.poster ? (
+                                  <Image source={{ uri: sim.poster }} style={styles.posterImg} resizeMode="cover" />
+                                ) : (
+                                  <View style={styles.posterFallback}>
+                                    <Film size={18} color="#52525b" />
+                                  </View>
+                                )}
+                              </View>
+                              <Text numberOfLines={1} style={styles.cardMeta}>
+                                {sim.name}
+                              </Text>
+                            </TouchableOpacity>
+                          ))}
+                        </ScrollView>
+                      </View>
+                    ) : null
+                  }
                   renderItem={({ item }) => {
                     const seeds = Math.max(0, Number(item.seeds ?? 0));
                     const leechers = Math.max(0, Number(item.leechers ?? 0));
@@ -471,4 +696,51 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     backgroundColor: '#fafafa',
   },
+  metaActionsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, alignItems: 'center' },
+  inLibPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 10,
+    backgroundColor: 'rgba(34,197,94,0.16)',
+    borderWidth: 1,
+    borderColor: 'rgba(34,197,94,0.35)',
+  },
+  inLibText: { color: '#4ade80', fontSize: 11, fontWeight: '700' },
+  inLibPlayText: {
+    color: '#09090b',
+    backgroundColor: '#fafafa',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 6,
+    fontSize: 10,
+    fontWeight: '800',
+    overflow: 'hidden',
+  },
+  trailerBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 10,
+    backgroundColor: 'rgba(255,255,255,0.08)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.14)',
+  },
+  trailerBtnText: { color: '#fafafa', fontSize: 11, fontWeight: '600' },
+  seasonPackBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    height: 38,
+    borderRadius: 12,
+    backgroundColor: 'rgba(255,255,255,0.12)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.22)',
+  },
+  seasonPackText: { color: '#fafafa', fontSize: 12, fontWeight: '700' },
 });

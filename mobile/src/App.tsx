@@ -1,13 +1,20 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { StatusBar } from 'expo-status-bar';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
-import { ArrowDownToLine, Compass, Globe, House } from 'lucide-react-native';
-import { AppTab, PlayerLaunchRequest, UserSession } from './types';
+import { ArrowDownToLine, Compass, Globe, House, Play } from 'lucide-react-native';
+import { AppTab, PlayerLaunchRequest, UserSession, VideoItem } from './types';
 import { api, setApiUnauthorizedHandler } from './services/api';
 import { loadAuthSession } from './services/authStorage';
-import { loadServerUrl } from './services/serverConfig';
+import { getServerUrl, loadServerUrl } from './services/serverConfig';
 import { downloadManager, useDownloads } from './services/downloadManager';
+import {
+  addNotificationTapListener,
+  initNotifications,
+  notifyDownloadComplete,
+} from './services/notifications';
+import { formatBytes, formatDisplayTitle, resolveAbsoluteUrl } from './utils/format';
+import { findNextEpisode } from './utils/libraryGrouping';
 import { LoginScreen } from './components/LoginScreen';
 import { AccountSettingsModal } from './components/AccountSettingsModal';
 import { CinemaVideoPlayer } from './components/CinemaVideoPlayer';
@@ -23,6 +30,8 @@ export default function App() {
   const [accountOpen, setAccountOpen] = useState(false);
   const [playerRequest, setPlayerRequest] = useState<PlayerLaunchRequest | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [readyBanner, setReadyBanner] = useState<{ videoId: string; title: string } | null>(null);
+  const activeTransfersMapRef = useRef<Map<string, string>>(new Map());
 
   const { items: localDownloads, startDownload } = useDownloads();
   const activeDownloadsCount = localDownloads.filter((d) => d.status === 'downloading').length;
@@ -41,6 +50,52 @@ export default function App() {
     });
     return () => setApiUnauthorizedHandler(null);
   }, []);
+
+  const launchVideoById = useCallback(async (videoId: string, fallbackTitle?: string) => {
+    try {
+      const res = await api.listMedia({ page: 1, limit: 200 });
+      const list = res.items || [];
+      const found = list.find((v) => v.video_id === videoId);
+      const serverBase = getServerUrl();
+      if (found) {
+        setPlayerRequest({
+          uri: api.getStreamUrl(found.video_id),
+          title: formatDisplayTitle(found.title),
+          subtitle: `${found.resolution_tag || 'HD'} · ${formatBytes(found.file_size_bytes)}`,
+          videoId: found.video_id,
+          resumeSeconds: Number(found.last_position_seconds || 0),
+          posterUrl: resolveAbsoluteUrl(serverBase, found.poster_url),
+          downloadUrl: api.getDeviceDownloadUrl(found.video_id),
+          audioTracks: found.audio_tracks || [],
+          nextEpisode: findNextEpisode(found, list),
+          onPlayNext: (nxt) => launchVideoById(nxt.video_id, nxt.title),
+        });
+        return;
+      }
+      setPlayerRequest({
+        uri: api.getStreamUrl(videoId),
+        title: formatDisplayTitle(fallbackTitle || 'Video'),
+        videoId,
+        downloadUrl: api.getDeviceDownloadUrl(videoId),
+      });
+    } catch {
+      setPlayerRequest({
+        uri: api.getStreamUrl(videoId),
+        title: formatDisplayTitle(fallbackTitle || 'Video'),
+        videoId,
+        downloadUrl: api.getDeviceDownloadUrl(videoId),
+      });
+    }
+  }, []);
+
+  useEffect(() => {
+    initNotifications();
+    const unsub = addNotificationTapListener((videoId, title) => {
+      setReadyBanner(null);
+      launchVideoById(videoId, title);
+    });
+    return unsub;
+  }, [launchVideoById]);
 
   useEffect(() => {
     (async () => {
@@ -61,6 +116,53 @@ export default function App() {
       }
     })();
   }, []);
+
+  // Poll cloud transfers every 8s to alert & show Watch Now when download completes
+  useEffect(() => {
+    if (!user) {
+      activeTransfersMapRef.current.clear();
+      return;
+    }
+    let mounted = true;
+    const poll = async () => {
+      try {
+        const list = await api.getActiveTransfers();
+        if (!mounted) return;
+        const prev = activeTransfersMapRef.current;
+        const nextMap = new Map<string, string>();
+        for (const t of list) {
+          const id = t.video_id || t.id;
+          if (!id) continue;
+          const status = (t.status || '').toUpperCase();
+          if (status === 'DOWNLOADING' || status === 'PROCESSING' || status === 'UPLOADING') {
+            nextMap.set(id, t.title || 'Movie');
+          } else if (status === 'LOCAL_READY' && prev.has(id)) {
+            const cleanTitle = formatDisplayTitle(t.title || prev.get(id) || 'Video');
+            notifyDownloadComplete(id, cleanTitle);
+            setReadyBanner({ videoId: id, title: cleanTitle });
+          }
+        }
+        // Also detect items that finished and left active transfers list
+        for (const [oldId, oldTitle] of prev.entries()) {
+          const stillInList = list.some((t) => (t.video_id || t.id) === oldId);
+          if (!stillInList) {
+            const cleanTitle = formatDisplayTitle(oldTitle);
+            notifyDownloadComplete(oldId, cleanTitle);
+            setReadyBanner({ videoId: oldId, title: cleanTitle });
+          }
+        }
+        activeTransfersMapRef.current = nextMap;
+      } catch {
+        // ignore transient network errors
+      }
+    };
+    poll();
+    const iv = setInterval(poll, 8000);
+    return () => {
+      mounted = false;
+      clearInterval(iv);
+    };
+  }, [user]);
 
   const handleLogout = useCallback(async () => {
     setAccountOpen(false);
@@ -107,6 +209,7 @@ export default function App() {
               )}
               {activeTab === 'discover' && (
                 <DiscoverScreen
+                  onPlayLibraryVideo={(v: VideoItem) => launchVideoById(v.video_id, v.title)}
                   onQueued={(title) => {
                     notify(`Queued "${title}"`);
                     setActiveTab('downloads');
@@ -159,6 +262,29 @@ export default function App() {
               </TouchableOpacity>
             </View>
           </>
+        )}
+
+        {/* Interactive Download-Complete Watch Now Banner */}
+        {readyBanner && (
+          <TouchableOpacity
+            onPress={() => {
+              const target = readyBanner;
+              setReadyBanner(null);
+              launchVideoById(target.videoId, target.title);
+            }}
+            style={styles.readyBanner}
+          >
+            <View style={{ flex: 1 }}>
+              <Text style={styles.readyBannerEyebrow}>READY TO WATCH</Text>
+              <Text numberOfLines={1} style={styles.readyBannerTitle}>
+                {readyBanner.title}
+              </Text>
+            </View>
+            <View style={styles.readyWatchBtn}>
+              <Play size={12} color="#09090b" />
+              <Text style={styles.readyWatchText}>Watch Now</Text>
+            </View>
+          </TouchableOpacity>
         )}
 
         {/* Subtle Floating Toast */}
@@ -236,4 +362,31 @@ const styles = StyleSheet.create({
     maxWidth: '90%',
   },
   toastText: { color: '#fafafa', fontSize: 12, fontWeight: '600' },
+  readyBanner: {
+    position: 'absolute',
+    top: 44,
+    left: 14,
+    right: 14,
+    backgroundColor: '#18181b',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.24)',
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  readyBannerEyebrow: { color: '#4ade80', fontSize: 10, fontWeight: '800' },
+  readyBannerTitle: { color: '#fafafa', fontSize: 13, fontWeight: '700' },
+  readyWatchBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: '#fafafa',
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+    borderRadius: 9,
+  },
+  readyWatchText: { color: '#09090b', fontSize: 11, fontWeight: '800' },
 });

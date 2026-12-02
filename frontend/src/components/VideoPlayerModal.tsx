@@ -24,6 +24,8 @@ import { formatBytes, formatDisplayTitle, formatDuration, isCloudVideo } from '.
 interface VideoPlayerModalProps {
   video: VideoItem;
   resumeSeconds?: number;
+  nextEpisode?: VideoItem | null;
+  onPlayNext?: (video: VideoItem) => void;
   onClose: () => void;
   onVideoUpdated?: (video: VideoItem) => void;
   onDownloadDevice?: (video: VideoItem) => void;
@@ -78,6 +80,8 @@ function parseVttSpriteCues(vttText: string): VttSpriteCue[] {
 export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
   video,
   resumeSeconds = 0,
+  nextEpisode = null,
+  onPlayNext,
   onClose,
   onDownloadDevice,
   onDownloadLocal,
@@ -121,6 +125,45 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
     () => video.direct_play_compatible === false && video.status !== 'REMOTE_ONLY'
   );
   const [skipFeedback, setSkipFeedback] = useState<'left' | 'right' | null>(null);
+
+  const playStartRef = useRef<number>(Date.now());
+  const startupReportedRef = useRef(false);
+  const rebufferCountRef = useRef(0);
+  const [nextDismissed, setNextDismissed] = useState(false);
+  const [nextCountdown, setNextCountdown] = useState(5);
+
+  useEffect(() => {
+    playStartRef.current = Date.now();
+    startupReportedRef.current = false;
+    rebufferCountRef.current = 0;
+    setNextDismissed(false);
+    setNextCountdown(5);
+  }, [activeVideo.video_id]);
+
+  const showNextCard = Boolean(
+    nextEpisode &&
+      !nextDismissed &&
+      duration > 60 &&
+      duration - currentTime <= 30 &&
+      duration - currentTime > 0
+  );
+
+  useEffect(() => {
+    if (!showNextCard || !nextEpisode || !onPlayNext) return;
+    if (localStorage.getItem('dc_autoplay_next') === '0') return;
+    setNextCountdown(5);
+    const interval = window.setInterval(() => {
+      setNextCountdown((prev) => {
+        if (prev <= 1) {
+          window.clearInterval(interval);
+          onPlayNext(nextEpisode);
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(interval);
+  }, [showNextCard, nextEpisode, onPlayNext]);
 
   const persistProgress = useCallback(async () => {
     const vid = videoRef.current;
@@ -301,6 +344,14 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
           return;
         }
         // HLS playlist/transcode failed: cleanly fall back to direct playback
+        api
+          .reportPlaybackTelemetry({
+            video_id: activeVideo.video_id,
+            error_message: `HLS fatal: ${String(data.details || data.type)}`.slice(0, 200),
+            quality: autoTranscoded ? '720p' : 'auto',
+            platform: 'web',
+          })
+          .catch(() => {});
         errorFallbackRef.current = true;
         hls.destroy();
         hlsRef.current = null;
@@ -561,6 +612,14 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
         preload="auto"
         onClick={handleViewportTap}
         onError={() => {
+          api
+            .reportPlaybackTelemetry({
+              video_id: activeVideo.video_id,
+              error_message: hlsPlaylistUrl ? 'HLS playback error' : 'Direct playback error',
+              quality: autoTranscoded ? '720p' : 'auto',
+              platform: 'web',
+            })
+            .catch(() => {});
           if (!hlsPlaylistUrl && activeVideo.status !== 'REMOTE_ONLY' && !errorFallbackRef.current) {
             errorFallbackRef.current = true;
             setAutoTranscoded(true);
@@ -586,6 +645,19 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
         onPlaying={() => {
           setIsBuffering(false);
           syncCompanionAudio(0.35);
+          if (!startupReportedRef.current) {
+            startupReportedRef.current = true;
+            const startupMs = Math.max(0, Date.now() - playStartRef.current);
+            api
+              .reportPlaybackTelemetry({
+                video_id: activeVideo.video_id,
+                startup_ms: startupMs,
+                rebuffer_count: 0,
+                quality: autoTranscoded ? '720p' : 'auto',
+                platform: 'web',
+              })
+              .catch(() => {});
+          }
         }}
         onPause={() => {
           setIsPlaying(false);
@@ -596,6 +668,17 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
         onWaiting={() => {
           setIsBuffering(true);
           audioRef.current?.pause();
+          if (startupReportedRef.current) {
+            rebufferCountRef.current += 1;
+            api
+              .reportPlaybackTelemetry({
+                video_id: activeVideo.video_id,
+                rebuffer_count: 1,
+                quality: autoTranscoded ? '720p' : 'auto',
+                platform: 'web',
+              })
+              .catch(() => {});
+          }
         }}
         onCanPlay={() => setIsBuffering(false)}
         onTimeUpdate={() => {
@@ -919,6 +1002,55 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Netflix-Style Next Episode Countdown Overlay */}
+      {showNextCard && nextEpisode && (
+        <div className="absolute bottom-24 right-4 sm:right-8 z-30 w-72 sm:w-80 p-4 rounded-2xl bg-[#111114]/95 backdrop-blur-xl border border-white/20 shadow-2xl space-y-3">
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-neutral-400">
+                {localStorage.getItem('dc_autoplay_next') !== '0'
+                  ? `Next Episode in ${nextCountdown}s`
+                  : 'Up Next'}
+              </p>
+              <p className="text-sm font-bold text-white truncate mt-0.5">
+                {formatDisplayTitle(nextEpisode.title)}
+              </p>
+              {nextEpisode.season_number && nextEpisode.episode_number && (
+                <p className="text-[11px] text-neutral-400 font-mono">
+                  S{String(nextEpisode.season_number).padStart(2, '0')} · E
+                  {String(nextEpisode.episode_number).padStart(2, '0')}
+                </p>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => setNextDismissed(true)}
+              aria-label="Cancel next episode"
+              className="p-1 rounded-full hover:bg-white/10 text-neutral-400 hover:text-white"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => onPlayNext?.(nextEpisode)}
+              className="btn-accent flex-1 py-2 px-3 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5"
+            >
+              <Play className="w-3.5 h-3.5 fill-current" />
+              <span>Play Now</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setNextDismissed(true)}
+              className="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-medium text-neutral-200"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

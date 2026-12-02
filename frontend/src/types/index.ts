@@ -286,3 +286,53 @@ export interface ToastMessage {
   type: 'info' | 'success' | 'error';
   message: string;
 }
+
+export interface DeviceSessionItem {
+  session_id: string;
+  username: string;
+  role: string;
+  device_label: string;
+  platform: 'android' | 'ios' | 'web' | string;
+  ip?: string;
+  created_at?: string;
+  last_seen?: string;
+  is_current?: boolean;
+}
+
+export interface PlaybackAnalyticsData {
+  total_plays: number;
+  avg_startup_ms: number;
+  p95_startup_ms: number;
+  total_rebuffers: number;
+  total_errors: number;
+  active_hls_streams: number;
+  active_transfers: number;
+  bandwidth_mbs: number;
+  recent_events: Array<{
+    username: string;
+    video_id: string;
+    startup_ms?: number | null;
+    rebuffer_count: number;
+    error_message?: string | null;
+    quality: string;
+    platform: string;
+    timestamp: string;
+  }>;
+  user_storage: Array<{
+    username: string;
+    video_count: number;
+    local_bytes: number;
+    cloud_bytes: number;
+    total_bytes: number;
+    quota_bytes: number;
+  }>;
+}
+
+export interface SeasonPackResult {
+  series_name: string;
+  season: number;
+  total_episodes: number;
+  queued_count: number;
+  skipped_count: number;
+  failed_count: number;
+}

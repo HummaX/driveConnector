@@ -21,6 +21,7 @@ import httpx
 from pydantic import BaseModel
 
 try:
+    from backend.analytics import playback_analytics
     from backend.auth import create_signed_media_params, get_current_user, get_current_user_flexible, require_admin
     from backend.config import settings as global_settings
     from backend.database import VideoModel, get_repository
@@ -1900,6 +1901,16 @@ class SubtitleFetchRequest(BaseModel):
 class LocalHlsStartRequest(BaseModel):
     start_seconds: float = 0.0
     quality: str = "source"
+    audio_track: Optional[int] = None
+
+
+class PlaybackTelemetryRequest(BaseModel):
+    video_id: str
+    startup_ms: Optional[float] = None
+    rebuffer_count: int = 0
+    error_message: Optional[str] = None
+    quality: str = "auto"
+    platform: str = "web"
 
 
 class MetadataEnrichRequest(BaseModel):
@@ -2218,12 +2229,116 @@ async def start_local_abr_hls(
         known_duration=float(video.get("duration_seconds") or 0.0),
         quality=quality,
         video_codec=detected_codec or "unknown",
+        audio_track=payload.audio_track if payload else None,
     )
     return {
         "session_id": session.session_id,
         "playlist_url": f"/api/hls/{session.session_id}/playlist.m3u8",
         "quality": session.quality,
+        "audio_track": session.audio_track,
         "direct_play_compatible": is_direct_play_compatible(video),
         "hw_encoder": detect_hw_video_encoder() if quality != "source" else "copy",
         "duration_seconds": session.duration_seconds,
     }
+
+
+@router.post("/telemetry/playback")
+async def record_playback_telemetry(
+    payload: PlaybackTelemetryRequest,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Record client playback startup latency, rebuffer count, or errors for Admin analytics."""
+    event = playback_analytics.record_event(
+        username=str(current_user.get("username") or "user"),
+        video_id=payload.video_id,
+        startup_ms=payload.startup_ms,
+        rebuffer_count=payload.rebuffer_count,
+        error_message=payload.error_message,
+        quality=payload.quality,
+        platform=payload.platform,
+    )
+    return {"recorded": True, "event": event}
+
+
+@router.get("/admin/analytics")
+async def admin_playback_analytics(
+    request: Request,
+    _admin: Dict[str, Any] = Depends(require_admin),
+) -> Dict[str, Any]:
+    """Return server playback health metrics, bandwidth, and per-user storage quotas."""
+    hls_mgr = getattr(request.app.state, "hls_manager", None)
+    active_hls = len(getattr(hls_mgr, "sessions", {}) or {})
+    transfers = _get_transfers(request)
+    summary = playback_analytics.summary(active_hls_streams=active_hls, transfers=transfers)
+
+    app_settings = _get_settings(request)
+    repo = getattr(request.app.state, "repository", None) or get_repository()
+    default_quota = int(getattr(app_settings, "USER_STORAGE_QUOTA_BYTES", 50 * 1024 * 1024 * 1024) or (50 * 1024**3))
+    user_buckets: Dict[str, Dict[str, Any]] = {}
+    try:
+        items, _ = await repo.list_videos(skip=0, limit=5000)
+        for item in items:
+            owner = str(item.get("owner_username") or "admin")
+            bucket = user_buckets.setdefault(
+                owner,
+                {
+                    "username": owner,
+                    "video_count": 0,
+                    "local_bytes": 0,
+                    "cloud_bytes": 0,
+                    "total_bytes": 0,
+                    "quota_bytes": default_quota,
+                },
+            )
+            sz = max(0, int(item.get("file_size_bytes") or 0))
+            bucket["video_count"] += 1
+            bucket["total_bytes"] += sz
+            if item.get("status") == "LOCAL_READY":
+                bucket["local_bytes"] += sz
+            else:
+                bucket["cloud_bytes"] += sz
+    except Exception:
+        pass
+
+    user_storage = sorted(user_buckets.values(), key=lambda x: x["total_bytes"], reverse=True)
+    return {**summary, "user_storage": user_storage}
+
+
+@router.post("/{video_id}/prewarm")
+async def prewarm_video_startup(
+    video_id: str,
+    request: Request,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Pre-warm the first 4 MB of a video into OS page cache for sub-second Play startup."""
+    clean_id = validate_video_id(video_id)
+    app_settings = _get_settings(request)
+    repo = getattr(request.app.state, "repository", None) or get_repository()
+    video = await repo.get_by_id(clean_id)
+    if not video or not _video_belongs_to_user(video, current_user, app_settings):
+        raise HTTPException(status_code=404, detail=f"Video '{clean_id}' not found.")
+
+    local_path: Optional[Path] = None
+    if video.get("local_path"):
+        try:
+            cand = validate_storage_path(video["local_path"], storage_dir=app_settings.storage_dir)
+            if cand.is_file():
+                local_path = cand
+        except HTTPException:
+            local_path = None
+    if local_path is None:
+        for ext in MEDIA_EXTENSIONS:
+            cand = app_settings.videos_dir / f"{clean_id}{ext}"
+            if cand.is_file():
+                local_path = cand
+                break
+
+    if local_path is not None:
+        def _warm_head() -> int:
+            with open(local_path, "rb") as fh:
+                return len(fh.read(4 * 1024 * 1024))
+
+        warmed = await asyncio.to_thread(_warm_head)
+        return {"warmed": True, "mode": "local", "bytes_warmed": warmed, "video_id": clean_id}
+
+    return {"warmed": True, "mode": "cloud", "bytes_warmed": 0, "video_id": clean_id}

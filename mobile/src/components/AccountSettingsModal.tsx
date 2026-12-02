@@ -1,14 +1,18 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  Linking,
   Modal,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   TouchableOpacity,
   View,
 } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
+  ArrowDownToLine,
   ChevronRight,
   CircleUserRound,
   GitBranch,
@@ -17,12 +21,16 @@ import {
   LogOut,
   RefreshCw,
   Settings,
+  Smartphone,
   X,
 } from 'lucide-react-native';
 import { APP_BUILD_DATE, APP_GIT_COMMIT, APP_VERSION } from '../buildInfo';
-import { UserSession, WebLoginCodeInfo } from '../types';
+import { DeviceSessionItem, UserSession, WebLoginCodeInfo } from '../types';
 import { api } from '../services/api';
 import { checkServerHealth, getServerUrl } from '../services/serverConfig';
+import { AppUpdateStatus, checkForAppUpdate } from '../services/updateChecker';
+
+const AUTOPLAY_KEY = 'cc_autoplay_next';
 
 interface AccountSettingsModalProps {
   visible: boolean;
@@ -43,6 +51,34 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [serverCommit, setServerCommit] = useState<string | null>(null);
+  const [devicesOpen, setDevicesOpen] = useState(false);
+  const [devices, setDevices] = useState<DeviceSessionItem[]>([]);
+  const [devicesLoading, setDevicesLoading] = useState(false);
+  const [autoplayNext, setAutoplayNext] = useState(true);
+  const [updateChecking, setUpdateChecking] = useState(false);
+  const [updateInfo, setUpdateInfo] = useState<AppUpdateStatus | null>(null);
+
+  const loadDevices = useCallback(async () => {
+    setDevicesLoading(true);
+    try {
+      setDevices(await api.getDeviceSessions());
+    } catch {
+      setDevices([]);
+    } finally {
+      setDevicesLoading(false);
+    }
+  }, []);
+
+  const runUpdateCheck = useCallback(async () => {
+    setUpdateChecking(true);
+    try {
+      setUpdateInfo(await checkForAppUpdate());
+    } catch {
+      setUpdateInfo(null);
+    } finally {
+      setUpdateChecking(false);
+    }
+  }, []);
 
   const fetchCode = useCallback(async () => {
     setLoading(true);
@@ -61,12 +97,19 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
   useEffect(() => {
     if (!visible) {
       setBrowserLoginOpen(false);
+      setDevicesOpen(false);
       setInfo(null);
       setSecondsLeft(0);
       setErrorMsg(null);
       return;
     }
     let active = true;
+    AsyncStorage.getItem(AUTOPLAY_KEY)
+      .then((val) => {
+        if (active) setAutoplayNext(val !== '0');
+      })
+      .catch(() => {});
+    runUpdateCheck();
     checkServerHealth(getServerUrl(), 4000)
       .then((res) => {
         if (!active) return;
@@ -77,7 +120,7 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
     return () => {
       active = false;
     };
-  }, [visible]);
+  }, [visible, runUpdateCheck]);
 
   useEffect(() => {
     if (!visible || !browserLoginOpen || secondsLeft <= 0) return;
@@ -185,7 +228,83 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
               </View>
             )}
 
-            {/* Version & Git Build Info */}
+            {/* Auto-Play Next Episode Toggle */}
+            <View style={styles.settingItem}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.settingTitle}>Auto-Play Next Episode</Text>
+                <Text style={styles.settingSub}>5s countdown card near the end of TV episodes</Text>
+              </View>
+              <Switch
+                value={autoplayNext}
+                onValueChange={(next) => {
+                  setAutoplayNext(next);
+                  AsyncStorage.setItem(AUTOPLAY_KEY, next ? '1' : '0').catch(() => {});
+                }}
+                trackColor={{ false: '#27272a', true: '#fafafa' }}
+                thumbColor={autoplayNext ? '#09090b' : '#a1a1aa'}
+              />
+            </View>
+
+            {/* Active Devices & Per-Device Sign Out */}
+            <TouchableOpacity
+              onPress={() => {
+                const next = !devicesOpen;
+                setDevicesOpen(next);
+                if (next) loadDevices();
+              }}
+              style={styles.settingItem}
+            >
+              <View style={styles.settingIcon}>
+                <Smartphone size={16} color="#fafafa" />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.settingTitle}>Active Devices</Text>
+                <Text style={styles.settingSub}>View signed-in phones &amp; browsers or sign out remotely</Text>
+              </View>
+              <ChevronRight
+                size={16}
+                color="#a1a1aa"
+                style={devicesOpen ? { transform: [{ rotate: '90deg' }] } : undefined}
+              />
+            </TouchableOpacity>
+
+            {devicesOpen && (
+              <View style={styles.codeSection}>
+                {devicesLoading ? (
+                  <ActivityIndicator size="small" color="#fafafa" />
+                ) : devices.length === 0 ? (
+                  <Text style={styles.codeStep}>No active device sessions reported yet.</Text>
+                ) : (
+                  devices.map((d) => (
+                    <View key={d.session_id} style={styles.deviceRow}>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.deviceTitle}>
+                          {d.device_label} {d.is_current ? '(This device)' : ''}
+                        </Text>
+                        <Text style={styles.deviceMeta}>
+                          {d.platform.toUpperCase()} {d.ip ? `· ${d.ip}` : ''}
+                        </Text>
+                      </View>
+                      <TouchableOpacity
+                        onPress={async () => {
+                          await api.revokeDeviceSession(d.session_id).catch(() => {});
+                          if (d.is_current) {
+                            onLogout();
+                          } else {
+                            loadDevices();
+                          }
+                        }}
+                        style={styles.deviceSignOutBtn}
+                      >
+                        <Text style={styles.deviceSignOutText}>Sign Out</Text>
+                      </TouchableOpacity>
+                    </View>
+                  ))
+                )}
+              </View>
+            )}
+
+            {/* Version, Git Build Info & App Update Checker */}
             <View style={styles.buildCard}>
               <View style={styles.buildRow}>
                 <View style={styles.buildLabelRow}>
@@ -206,6 +325,29 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
                   <Text style={styles.buildVal}>git {serverCommit}</Text>
                 </View>
               ) : null}
+
+              <View style={styles.updateBar}>
+                {updateChecking ? (
+                  <Text style={styles.buildLabel}>Checking for app updates...</Text>
+                ) : updateInfo?.updateAvailable && updateInfo.downloadUrl ? (
+                  <TouchableOpacity
+                    onPress={() => Linking.openURL(updateInfo.downloadUrl!)}
+                    style={styles.updateAvailBtn}
+                  >
+                    <ArrowDownToLine size={14} color="#09090b" />
+                    <Text style={styles.updateAvailText}>Update Available ({updateInfo.latestLabel})</Text>
+                  </TouchableOpacity>
+                ) : (
+                  <View style={styles.buildRow}>
+                    <Text style={styles.buildLabel}>
+                      {updateInfo ? 'Up to date' : 'Update check unavailable offline'}
+                    </Text>
+                    <TouchableOpacity onPress={runUpdateCheck}>
+                      <Text style={styles.checkAgainText}>Check for Updates</Text>
+                    </TouchableOpacity>
+                  </View>
+                )}
+              </View>
             </View>
 
             <TouchableOpacity onPress={onLogout} style={styles.logoutBtn}>
@@ -357,4 +499,38 @@ const styles = StyleSheet.create({
     gap: 7,
   },
   logoutText: { color: '#fca5a5', fontSize: 13, fontWeight: '700' },
+  deviceRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingVertical: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(255,255,255,0.06)',
+  },
+  deviceTitle: { color: '#fafafa', fontSize: 12, fontWeight: '700' },
+  deviceMeta: { color: '#a1a1aa', fontSize: 10, marginTop: 1 },
+  deviceSignOutBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+    backgroundColor: 'rgba(255,255,255,0.1)',
+  },
+  deviceSignOutText: { color: '#fafafa', fontSize: 11, fontWeight: '700' },
+  updateBar: {
+    marginTop: 6,
+    paddingTop: 8,
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(255,255,255,0.08)',
+  },
+  updateAvailBtn: {
+    height: 36,
+    borderRadius: 10,
+    backgroundColor: '#fafafa',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  updateAvailText: { color: '#09090b', fontSize: 12, fontWeight: '800' },
+  checkAgainText: { color: '#fafafa', fontSize: 11, fontWeight: '700' },
 });

@@ -1,7 +1,10 @@
+import { Platform } from 'react-native';
 import {
   CatalogItem,
   CatalogStream,
+  DeviceSessionItem,
   MetadataCandidate,
+  SeasonPackResult,
   SignedMediaUrls,
   TransferItem,
   UserSession,
@@ -14,6 +17,16 @@ import { getServerUrl } from './serverConfig';
 let _clientId = `mobile-${Math.random().toString(16).slice(2, 10)}`;
 let _onUnauthorized: (() => void) | null = null;
 
+function getAsciiDeviceHeader(): string {
+  const consts = Platform.constants as Record<string, unknown> | undefined;
+  const rawModel =
+    (typeof consts?.Model === 'string' && consts.Model) ||
+    (typeof consts?.Brand === 'string' && consts.Brand) ||
+    Platform.OS;
+  const asciiModel = String(rawModel).replace(/[^\x20-\x7E]/g, '').trim() || Platform.OS;
+  return `${asciiModel} - Cloud Cinema App`.slice(0, 80);
+}
+
 export function setApiUnauthorizedHandler(cb: (() => void) | null): void {
   _onUnauthorized = cb;
 }
@@ -25,6 +38,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const headers: Record<string, string> = {
     Accept: 'application/json',
     'X-Client-Id': _clientId,
+    'X-Device-Name': getAsciiDeviceHeader(),
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
     ...(options.headers as Record<string, string> | undefined),
   };
@@ -166,14 +180,18 @@ export const api = {
 
   async startLocalHls(
     videoId: string,
-    opts: { startSeconds?: number; quality?: string } = {}
+    opts: { startSeconds?: number; quality?: string; audioTrack?: number } = {}
   ): Promise<{ session_id: string; playlist_url: string; quality?: string; duration_seconds: number }> {
+    const body: Record<string, unknown> = {
+      start_seconds: opts.startSeconds || 0,
+      quality: opts.quality || 'auto',
+    };
+    if (typeof opts.audioTrack === 'number') {
+      body.audio_track = opts.audioTrack;
+    }
     return request(`/api/media/${encodeURIComponent(videoId)}/hls/start`, {
       method: 'POST',
-      body: JSON.stringify({
-        start_seconds: opts.startSeconds || 0,
-        quality: opts.quality || 'auto',
-      }),
+      body: JSON.stringify(body),
     });
   },
 
@@ -264,5 +282,45 @@ export const api = {
 
   async clearFinishedTransfers(): Promise<void> {
     await request('/api/media/transfers/clear-finished', { method: 'POST' });
+  },
+
+  async getDeviceSessions(): Promise<DeviceSessionItem[]> {
+    const res = await request<{ sessions: DeviceSessionItem[] }>('/api/auth/sessions');
+    return res.sessions || [];
+  },
+
+  async revokeDeviceSession(sessionId: string): Promise<void> {
+    await request(`/api/auth/sessions/${encodeURIComponent(sessionId)}`, { method: 'DELETE' });
+  },
+
+  async reportPlaybackTelemetry(payload: {
+    video_id: string;
+    startup_ms?: number;
+    rebuffer_count?: number;
+    error_message?: string;
+    quality?: string;
+    platform?: string;
+  }): Promise<void> {
+    await request('/api/media/telemetry/playback', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async prewarmVideo(videoId: string): Promise<void> {
+    await request(`/api/media/${encodeURIComponent(videoId)}/prewarm`, { method: 'POST' });
+  },
+
+  async downloadSeasonPack(payload: {
+    imdb_id: string;
+    series_name: string;
+    season: number;
+    poster_url?: string;
+    max_episodes?: number;
+  }): Promise<SeasonPackResult> {
+    return request<SeasonPackResult>('/api/discover/download-season', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
   },
 };

@@ -11,6 +11,7 @@ import {
   View,
 } from 'react-native';
 import { VideoContentFit, VideoSource, VideoView, useVideoPlayer } from 'expo-video';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Brightness from 'expo-brightness';
 import * as Haptics from 'expo-haptics';
 import * as ScreenOrientation from 'expo-screen-orientation';
@@ -19,6 +20,7 @@ import {
   Check,
   CircleHelp,
   Download,
+  Languages,
   Lock,
   Maximize2,
   Pause,
@@ -95,13 +97,23 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
   const [volumeLevel, setVolumeLevel] = useState(1.0);
   const [brightnessLevel, setBrightnessLevel] = useState(0.7);
 
-  // Video quality + beginner help state
+  // Video quality, audio track, next-episode & telemetry state
   const [selectedQuality, setSelectedQuality] = useState<QualityId>('auto');
   const [activeQualityLabel, setActiveQualityLabel] = useState<string>('Auto');
   const [qualityMenuOpen, setQualityMenuOpen] = useState(false);
   const [switchingQuality, setSwitchingQuality] = useState(false);
   const [qualityNote, setQualityNote] = useState<string | null>(null);
+  const [selectedAudioTrack, setSelectedAudioTrack] = useState<number | null>(null);
+  const [audioMenuOpen, setAudioMenuOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
+  const [autoplayNextEnabled, setAutoplayNextEnabled] = useState(true);
+  const [nextDismissed, setNextDismissed] = useState(false);
+  const [nextCountdown, setNextCountdown] = useState(5);
+
+  const playStartRef = useRef<number>(Date.now());
+  const startupReportedRef = useRef(false);
+  const selectedQualityRef = useRef<QualityId>('auto');
+  selectedQualityRef.current = selectedQuality;
 
   // Gesture overlay indicators
   const [hudBanner, setHudBanner] = useState<{
@@ -163,7 +175,18 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
     hlsSessionIdRef.current = null;
     pendingSeekRef.current = resumeAt > 0 ? resumeAt : null;
     setQualityMenuOpen(false);
+    setAudioMenuOpen(false);
+    setSelectedAudioTrack(request.audioTracks?.[0]?.index ?? null);
     setHelpOpen(false);
+    setNextDismissed(false);
+    setNextCountdown(5);
+    playStartRef.current = Date.now();
+    startupReportedRef.current = false;
+    AsyncStorage.getItem('cc_autoplay_next')
+      .then((v) => {
+        if (active) setAutoplayNextEnabled(v !== '0');
+      })
+      .catch(() => {});
 
     if (request.isLocalFile || !request.videoId) {
       setSelectedQuality('source');
@@ -255,11 +278,45 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
     if (!player) return;
     const s1 = player.addListener('playingChange', (ev) => {
       setIsPlaying(ev.isPlaying);
-      if (ev.isPlaying) setIsBuffering(false);
+      if (ev.isPlaying) {
+        setIsBuffering(false);
+        if (request?.videoId && !startupReportedRef.current) {
+          startupReportedRef.current = true;
+          api
+            .reportPlaybackTelemetry({
+              video_id: request.videoId,
+              startup_ms: Math.max(0, Date.now() - playStartRef.current),
+              rebuffer_count: 0,
+              quality: selectedQualityRef.current,
+              platform: 'android',
+            })
+            .catch(() => {});
+        }
+      }
     });
     const s2 = player.addListener('statusChange', (ev) => {
-      if (ev.status === 'loading') setIsBuffering(true);
-      else if (ev.status === 'readyToPlay') {
+      if (ev.status === 'loading') {
+        setIsBuffering(true);
+        if (request?.videoId && startupReportedRef.current) {
+          api
+            .reportPlaybackTelemetry({
+              video_id: request.videoId,
+              rebuffer_count: 1,
+              quality: selectedQualityRef.current,
+              platform: 'android',
+            })
+            .catch(() => {});
+        }
+      } else if (ev.status === 'error' && request?.videoId) {
+        api
+          .reportPlaybackTelemetry({
+            video_id: request.videoId,
+            error_message: 'Android player error',
+            quality: selectedQualityRef.current,
+            platform: 'android',
+          })
+          .catch(() => {});
+      } else if (ev.status === 'readyToPlay') {
         setIsBuffering(false);
         if (player.duration > 0) setDuration(player.duration);
         if (pendingSeekRef.current !== null && !hlsSessionIdRef.current) {
@@ -312,10 +369,80 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
   const wakeHud = useCallback(() => {
     setHudVisible(true);
     if (hudTimerRef.current) clearTimeout(hudTimerRef.current);
-    if (!qualityMenuOpen && !helpOpen) {
+    if (!qualityMenuOpen && !audioMenuOpen && !helpOpen) {
       hudTimerRef.current = setTimeout(() => setHudVisible(false), 3800);
     }
-  }, [qualityMenuOpen, helpOpen]);
+  }, [qualityMenuOpen, audioMenuOpen, helpOpen]);
+
+  const showNextEpisodeCard = Boolean(
+    request?.nextEpisode &&
+      !nextDismissed &&
+      displayDuration > 60 &&
+      displayDuration - displayTime <= 30 &&
+      displayDuration - displayTime > 0
+  );
+
+  useEffect(() => {
+    const nextEp = request?.nextEpisode;
+    const onPlayNext = request?.onPlayNext;
+    if (!showNextEpisodeCard || !autoplayNextEnabled || !nextEp || !onPlayNext) return;
+    setNextCountdown(5);
+    const timer = setInterval(() => {
+      setNextCountdown((prev) => {
+        if (prev <= 1) {
+          clearInterval(timer);
+          onPlayNext(nextEp);
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [showNextEpisodeCard, autoplayNextEnabled, request?.nextEpisode, request?.onPlayNext]);
+
+  const handleSelectAudioTrack = useCallback(
+    async (trackIdx: number) => {
+      setAudioMenuOpen(false);
+      wakeHud();
+      if (!request?.videoId || request.isLocalFile) {
+        flashBanner('quality', 'Audio switch requires cloud streaming');
+        clearBannerSoon(1200);
+        return;
+      }
+      const resumeAt = Math.max(0, Math.floor(displayTime));
+      const hlsQuality = selectedQuality === 'source' ? 'auto' : selectedQuality;
+      setSwitchingQuality(true);
+      setIsBuffering(true);
+      flashBanner('quality', 'Switching audio track...');
+      try {
+        const hls = await api.startLocalHls(request.videoId, {
+          startSeconds: resumeAt,
+          quality: hlsQuality,
+          audioTrack: trackIdx,
+        });
+        const prevSid = hlsSessionIdRef.current;
+        hlsSessionIdRef.current = hls.session_id;
+        setHlsSessionId(hls.session_id);
+        setStreamOffsetSec(resumeAt);
+        setCurrentTime(0);
+        pendingSeekRef.current = null;
+        if (hls.duration_seconds > 0) setKnownDurationSec(hls.duration_seconds);
+        setSelectedAudioTrack(trackIdx);
+        setResolvedUri(buildHlsPlaylistUrl(hls.playlist_url, `aud-${trackIdx}-${Date.now()}`));
+        flashBanner('quality', 'Audio track updated');
+        if (prevSid && prevSid !== hls.session_id) {
+          api.stopHlsSession(prevSid).catch(() => {});
+        }
+      } catch {
+        flashBanner('quality', 'Audio track unavailable for direct cloud video');
+        setIsBuffering(false);
+      } finally {
+        setSwitchingQuality(false);
+        clearBannerSoon(1200);
+      }
+    },
+    [request, wakeHud, displayTime, selectedQuality, flashBanner, clearBannerSoon]
+  );
 
   useEffect(() => {
     if (request) wakeHud();
@@ -417,6 +544,7 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
         const hls = await api.startLocalHls(request.videoId, {
           startSeconds: resumeAt,
           quality: qualityId,
+          audioTrack: selectedAudioTrack ?? undefined,
         });
         const prevSid = hlsSessionIdRef.current;
         hlsSessionIdRef.current = hls.session_id;
@@ -784,9 +912,26 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
               </View>
 
               <View style={styles.bottomRight}>
+                {request?.audioTracks && request.audioTracks.length > 1 && (
+                  <TouchableOpacity
+                    onPress={() => {
+                      setHelpOpen(false);
+                      setQualityMenuOpen(false);
+                      setAudioMenuOpen(true);
+                      setHudVisible(true);
+                    }}
+                    style={styles.chipBtn}
+                    accessibilityLabel="Audio tracks"
+                  >
+                    <Languages size={13} color="#fafafa" />
+                    <Text style={styles.chipText}>Audio</Text>
+                  </TouchableOpacity>
+                )}
+
                 <TouchableOpacity
                   onPress={() => {
                     setHelpOpen(false);
+                    setAudioMenuOpen(false);
                     setQualityMenuOpen(true);
                     setHudVisible(true);
                   }}
@@ -899,6 +1044,86 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
                 <Text style={styles.helpItem}>• Press and hold anywhere for 2x fast playback</Text>
                 <Text style={styles.helpItem}>• Tap the Quality button at bottom right for HD / Data Saver</Text>
               </View>
+            </View>
+          </View>
+        )}
+
+        {/* Embedded Audio Track Picker Overlay */}
+        {audioMenuOpen && request?.audioTracks && (
+          <View style={styles.overlayBackdrop}>
+            <View style={styles.overlayCard}>
+              <View style={styles.overlayHeader}>
+                <View style={styles.overlayTitleRow}>
+                  <Languages size={16} color="#fafafa" />
+                  <Text style={styles.overlayTitle}>Audio Track</Text>
+                </View>
+                <TouchableOpacity
+                  onPress={() => {
+                    setAudioMenuOpen(false);
+                    wakeHud();
+                  }}
+                  style={styles.overlayClose}
+                >
+                  <X size={18} color="#a1a1aa" />
+                </TouchableOpacity>
+              </View>
+
+              <View style={styles.qualityList}>
+                {request.audioTracks.map((trk, i) => {
+                  const active = (selectedAudioTrack ?? request.audioTracks?.[0]?.index) === trk.index;
+                  const title =
+                    trk.title || trk.language?.toUpperCase() || `Audio Track ${i + 1}`;
+                  const desc = [trk.language?.toUpperCase(), trk.codec?.toUpperCase(), trk.channels ? `${trk.channels}ch` : '']
+                    .filter(Boolean)
+                    .join(' · ');
+                  return (
+                    <TouchableOpacity
+                      key={trk.index}
+                      onPress={() => handleSelectAudioTrack(trk.index)}
+                      style={[styles.qualityRow, active && styles.qualityRowActive]}
+                    >
+                      <View style={{ flex: 1 }}>
+                        <Text style={[styles.qualityLabel, active && styles.qualityLabelActive]}>
+                          {title}
+                        </Text>
+                        {desc ? <Text style={styles.qualityDesc}>{desc}</Text> : null}
+                      </View>
+                      {active ? <Check size={16} color="#fafafa" /> : null}
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            </View>
+          </View>
+        )}
+
+        {/* Netflix-Style Next Episode Countdown Card */}
+        {showNextEpisodeCard && request?.nextEpisode && (
+          <View style={styles.nextCard}>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.nextEyebrow}>
+                  {autoplayNextEnabled ? `Next Episode in ${nextCountdown}s` : 'Up Next'}
+                </Text>
+                <Text numberOfLines={1} style={styles.nextTitle}>
+                  {request.nextEpisode.title}
+                </Text>
+              </View>
+              <TouchableOpacity onPress={() => setNextDismissed(true)}>
+                <X size={16} color="#a1a1aa" />
+              </TouchableOpacity>
+            </View>
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              <TouchableOpacity
+                onPress={() => request.onPlayNext?.(request.nextEpisode!)}
+                style={styles.nextPlayBtn}
+              >
+                <Play size={13} color="#09090b" />
+                <Text style={styles.nextPlayText}>Play Now</Text>
+              </TouchableOpacity>
+              <TouchableOpacity onPress={() => setNextDismissed(true)} style={styles.nextCancelBtn}>
+                <Text style={styles.nextCancelText}>Cancel</Text>
+              </TouchableOpacity>
             </View>
           </View>
         )}
@@ -1156,5 +1381,57 @@ const styles = StyleSheet.create({
     color: '#d4d4d8',
     fontSize: 13,
     lineHeight: 19,
+  },
+  nextCard: {
+    position: 'absolute',
+    right: 16,
+    bottom: 84,
+    width: 265,
+    backgroundColor: 'rgba(17,17,20,0.95)',
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.2)',
+    padding: 12,
+    gap: 10,
+  },
+  nextEyebrow: {
+    color: '#a1a1aa',
+    fontSize: 10,
+    fontWeight: '700',
+    textTransform: 'uppercase',
+  },
+  nextTitle: {
+    color: '#fafafa',
+    fontSize: 13,
+    fontWeight: '800',
+    marginTop: 2,
+  },
+  nextPlayBtn: {
+    flex: 1,
+    height: 34,
+    borderRadius: 10,
+    backgroundColor: '#fafafa',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+  },
+  nextPlayText: {
+    color: '#09090b',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  nextCancelBtn: {
+    height: 34,
+    paddingHorizontal: 12,
+    borderRadius: 10,
+    backgroundColor: 'rgba(255,255,255,0.1)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  nextCancelText: {
+    color: '#e4e4e7',
+    fontSize: 12,
+    fontWeight: '600',
   },
 });

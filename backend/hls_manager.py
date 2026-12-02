@@ -100,6 +100,7 @@ def build_hls_ffmpeg_command(
     hw_encoder: Optional[str] = None,
     video_codec: Optional[str] = None,
     optional_audio: bool = False,
+    audio_track: Optional[int] = None,
 ) -> List[str]:
     """Build FFmpeg command producing 5-second fMP4 HLS chunks in RAM (Direct copy or ABR transcode)."""
     bin_path = ffmpeg_bin or shutil.which("ffmpeg") or "ffmpeg"
@@ -130,13 +131,14 @@ def build_hls_ffmpeg_command(
             "-keyint_min", "120",
         ])
 
+    audio_map = f"0:a:{int(audio_track)}?" if audio_track is not None and int(audio_track) >= 0 else ("0:a:0?" if optional_audio else "0:a:0")
     return [
         bin_path,
         "-y",
         "-ss", f"{offset:.3f}",
         "-i", str(source_url),
         "-map", "0:v:0",
-        "-map", "0:a:0?" if optional_audio else "0:a:0",
+        "-map", audio_map,
         *video_args,
         "-c:a", "aac",
         "-b:a", "192k",
@@ -250,6 +252,7 @@ class HLSSession:
     duration_seconds: float = 0.0
     quality: str = "source"
     video_codec: Optional[str] = None
+    audio_track: Optional[int] = None
     process: Optional[Any] = None
     last_activity: float = field(default_factory=time.monotonic)
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
@@ -286,6 +289,7 @@ class HLSSessionManager:
             quality=attempt_quality,
             video_codec=attempt_codec,
             optional_audio=True,
+            audio_track=session.audio_track,
         )
         try:
             proc = await asyncio.create_subprocess_exec(
@@ -366,6 +370,7 @@ class HLSSessionManager:
         wait_timeout: float = 16.0,
         quality: str = "source",
         video_codec: Optional[str] = None,
+        audio_track: Optional[int] = None,
     ) -> HLSSession:
         while len(self.sessions) >= self.max_sessions:
             oldest = min(self.sessions.values(), key=lambda s: s.last_activity)
@@ -388,6 +393,7 @@ class HLSSessionManager:
             duration_seconds=duration,
             quality=quality if quality in ABR_PROFILES else "source",
             video_codec=video_codec,
+            audio_track=audio_track,
         )
         self.sessions[session_id] = session
         ok = await self._spawn_ffmpeg(session, session.stream_offset_sec, wait_timeout=wait_timeout)

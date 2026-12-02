@@ -263,14 +263,14 @@ export const CommandPalette: React.FC<{
     }
     let active = true;
     const timer = window.setTimeout(() => {
-      api
-        .getCatalog({ type: 'movie', search: q, limit: 6 })
-        .then((res) => {
-          if (active) setRemoteCatalog(res.items || []);
-        })
-        .catch(() => {
-          if (active) setRemoteCatalog([]);
-        });
+      Promise.all([
+        api.getCatalog({ type: 'movie', search: q, limit: 5 }).catch(() => ({ items: [] as CatalogItem[] })),
+        api.getCatalog({ type: 'series', search: q, limit: 4 }).catch(() => ({ items: [] as CatalogItem[] })),
+      ]).then(([movRes, serRes]) => {
+        if (!active) return;
+        const merged = [...(movRes.items || []), ...(serRes.items || [])];
+        setRemoteCatalog(merged);
+      });
     }, 260);
     return () => {
       active = false;
@@ -292,13 +292,23 @@ export const CommandPalette: React.FC<{
     { label: 'Open Active Transfers', hint: 'Activity', fn: onOpenTransfers },
   ].filter((a) => !term || a.label.toLowerCase().includes(term));
 
+  const findMatchingLibraryVideo = (c: CatalogItem): VideoItem | undefined => {
+    const cname = (c.name || '').trim().toLowerCase();
+    return videos.find(
+      (v) =>
+        (v.imdb_id && v.imdb_id === c.id) ||
+        (v.series_name && v.series_name.trim().toLowerCase() === cname) ||
+        formatDisplayTitle(v.title).trim().toLowerCase() === cname
+    );
+  };
+
   const matchedVideos = videos
-    .filter((v) => !term || (v.title || '').toLowerCase().includes(term))
-    .slice(0, 5);
+    .filter((v) => !term || (v.title || '').toLowerCase().includes(term) || (v.series_name || '').toLowerCase().includes(term))
+    .slice(0, 6);
 
   const localCatalogMatches = (term.length >= 2 && remoteCatalog.length > 0 ? remoteCatalog : catalogItems)
     .filter((c) => !term || (c.name || '').toLowerCase().includes(term))
-    .slice(0, 5);
+    .slice(0, 8);
 
   const firstEntry: (() => void) | null = matchedVideos[0]
     ? () => onPlayVideo(matchedVideos[0])
@@ -349,7 +359,7 @@ export const CommandPalette: React.FC<{
               {matchedVideos.length > 0 && (
                 <div className="space-y-0.5">
                   <p className="px-3 pt-1 text-[10px] font-semibold uppercase tracking-wider text-neutral-400">
-                    Your Library
+                    In Your Library
                   </p>
                   {matchedVideos.map((v) => (
                     <button
@@ -380,31 +390,49 @@ export const CommandPalette: React.FC<{
               {localCatalogMatches.length > 0 && onSelectCatalog && (
                 <div className="space-y-0.5">
                   <p className="px-3 pt-1 text-[10px] font-semibold uppercase tracking-wider text-neutral-400">
-                    Discover Catalog
+                    Available to Add
                   </p>
-                  {localCatalogMatches.map((c) => (
-                    <button
-                      key={c.id}
-                      type="button"
-                      onClick={() => {
-                        onClose();
-                        onSelectCatalog(c);
-                      }}
-                      className="w-full px-3 py-2 rounded-xl hover:bg-white/10 text-left flex items-center justify-between gap-2.5 text-neutral-200 transition"
-                    >
-                      <span className="flex items-center gap-2.5 min-w-0">
-                        {c.poster ? (
-                          <img src={c.poster} alt="" className="w-5 h-7 rounded object-cover shrink-0" />
-                        ) : (
-                          <Compass className="w-4 h-4 text-neutral-400 shrink-0" />
-                        )}
-                        <span className="truncate font-medium">{c.name}</span>
-                      </span>
-                      <span className="text-[10px] font-mono text-neutral-400 shrink-0">
-                        {c.release_info || c.type.toUpperCase()}
-                      </span>
-                    </button>
-                  ))}
+                  {localCatalogMatches.map((c) => {
+                    const existing = findMatchingLibraryVideo(c);
+                    return (
+                      <button
+                        key={c.id}
+                        type="button"
+                        onClick={() => {
+                          onClose();
+                          if (existing) {
+                            onPlayVideo(existing);
+                          } else {
+                            onSelectCatalog(c);
+                          }
+                        }}
+                        className="w-full px-3 py-2 rounded-xl hover:bg-white/10 text-left flex items-center justify-between gap-2.5 text-neutral-200 transition"
+                      >
+                        <span className="flex items-center gap-2.5 min-w-0">
+                          {c.poster ? (
+                            <img src={c.poster} alt="" className="w-5 h-7 rounded object-cover shrink-0" />
+                          ) : (
+                            <Compass className="w-4 h-4 text-neutral-400 shrink-0" />
+                          )}
+                          <span className="truncate font-medium">{c.name}</span>
+                        </span>
+                        <span className="flex items-center gap-1.5 shrink-0">
+                          {existing ? (
+                            <span className="px-1.5 py-0.5 rounded bg-white/15 border border-white/25 text-[9px] font-bold text-white">
+                              IN LIBRARY
+                            </span>
+                          ) : (
+                            <span className="px-1.5 py-0.5 rounded bg-white/5 border border-white/10 text-[9px] font-semibold text-neutral-300">
+                              GET BEST
+                            </span>
+                          )}
+                          <span className="text-[10px] font-mono text-neutral-400">
+                            {c.release_info || c.type.toUpperCase()}
+                          </span>
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
               )}
 

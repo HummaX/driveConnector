@@ -17,7 +17,13 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from backend.auth import get_current_user_flexible, rate_limiter, refresh_token_store, web_code_store
+from backend.auth import (
+    device_session_store,
+    get_current_user_flexible,
+    rate_limiter,
+    refresh_token_store,
+    web_code_store,
+)
 from backend.config import Settings, settings as global_settings
 from backend.database import (
     AbstractMediaRepository,
@@ -98,6 +104,7 @@ def create_app(
                 rate_limiter.attach_redis(app.state.transfer_broker.redis)
                 refresh_token_store.attach_redis(app.state.transfer_broker.redis)
                 web_code_store.attach_redis(app.state.transfer_broker.redis)
+                device_session_store.attach_redis(app.state.transfer_broker.redis)
         except Exception as e:
             logger.info(f"Transfer broker notice: {e}")
         if not testing and db is None:

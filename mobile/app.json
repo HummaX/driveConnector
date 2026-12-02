@@ -24,7 +24,8 @@
         "ACCESS_NETWORK_STATE",
         "WAKE_LOCK",
         "WRITE_EXTERNAL_STORAGE",
-        "READ_EXTERNAL_STORAGE"
+        "READ_EXTERNAL_STORAGE",
+        "POST_NOTIFICATIONS"
       ]
     },
     "plugins": [

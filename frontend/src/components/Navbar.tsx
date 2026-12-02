@@ -13,6 +13,7 @@ import {
   Search,
   Settings,
   SlidersHorizontal,
+  Smartphone,
   Sparkles,
   Sun,
   Upload,
@@ -42,6 +43,7 @@ interface NavbarProps {
   onScanLocal: () => void;
   onEnrichLibrary?: () => void;
   onOpenTransfers: () => void;
+  onOpenDevices?: () => void;
   onNavigateAdmin?: () => void;
   onLogout: () => void;
 }
@@ -64,6 +66,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   onScanLocal,
   onEnrichLibrary,
   onOpenTransfers,
+  onOpenDevices,
   onNavigateAdmin,
   onLogout,
 }) => {
@@ -271,6 +274,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                         <span>{enrichingLibrary ? 'Matching Posters...' : 'Auto-Match Posters'}</span>
                       </button>
                     )}
+
                     {isAdmin && (
                       <button
                         type="button"
@@ -360,6 +364,21 @@ export const Navbar: React.FC<NavbarProps> = ({
                         <span>{theme === 'dark' ? 'Switch to Light' : 'Switch to Dark'}</span>
                       </span>
                     </button>
+
+                    {onOpenDevices && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setSettingsOpen(false);
+                          onOpenDevices();
+                        }}
+                        className="w-full px-3 py-2 rounded-xl hover:bg-white/10 text-left flex items-center gap-2 text-xs font-medium text-neutral-100 transition"
+                      >
+                        <Smartphone className="w-3.5 h-3.5 text-neutral-400" />
+                        <span>Devices &amp; Playback</span>
+                      </button>
+                    )}
 
                     {isAdmin && (
                       <a

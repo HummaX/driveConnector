@@ -3,6 +3,7 @@
 from datetime import datetime, timedelta
 import re
 from typing import Any, Dict, List, Optional
+import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -15,6 +16,8 @@ try:
         create_refresh_token,
         decode_access_token,
         decode_refresh_token,
+        detect_device_info,
+        device_session_store,
         generate_csrf_token,
         get_current_user,
         get_current_user_strict,
@@ -35,6 +38,8 @@ except ImportError:
         create_refresh_token,
         decode_access_token,
         decode_refresh_token,
+        detect_device_info,
+        device_session_store,
         generate_csrf_token,
         get_current_user,
         get_current_user_strict,
@@ -139,15 +144,29 @@ async def _issue_session_cookies(
     username: str,
     role: str,
     display_name: str,
+    existing_session_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     app_state = getattr(getattr(request, "app", None), "state", None)
     current_settings = getattr(app_state, "settings", settings) if app_state else settings
     is_secure = _is_https_request(request)
 
+    session_id = existing_session_id or uuid.uuid4().hex[:24]
     expires_in = current_settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60
-    access_token = create_access_token(data={"sub": username, "role": role})
-    refresh_token, jti, refresh_ttl = create_refresh_token(username, role)
+    access_token = create_access_token(data={"sub": username, "role": role, "sid": session_id})
+    refresh_token, jti, refresh_ttl = create_refresh_token(username, role, session_id=session_id)
     await refresh_token_store.issue(jti, username, refresh_ttl)
+    device_label, platform = detect_device_info(request)
+    client_ip = request.client.host if request.client else "unknown"
+    await device_session_store.register(
+        session_id=session_id,
+        username=username,
+        role=role,
+        device_label=device_label,
+        platform=platform,
+        ip=client_ip,
+        refresh_jti=jti,
+        ttl_seconds=refresh_ttl,
+    )
 
     csrf_token = generate_csrf_token()
     response.set_cookie(
@@ -182,6 +201,7 @@ async def _issue_session_cookies(
         "username": username,
         "role": role,
         "display_name": display_name,
+        "session_id": session_id,
     }
 
 
@@ -342,6 +362,12 @@ async def refresh_session(request: Request, response: Response) -> Dict[str, Any
     payload = decode_refresh_token(raw_refresh)
     jti = str(payload.get("jti") or "")
     username = str(payload.get("sub") or "")
+    sid = str(payload.get("sid") or "") or None
+    if sid and await device_session_store.is_revoked(sid):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="This device session has been signed out",
+        )
     if not await refresh_token_store.consume(jti):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -360,23 +386,98 @@ async def refresh_session(request: Request, response: Response) -> Dict[str, Any
 
     role = user.get("role", "user")
     display_name = user.get("display_name") or username
-    return await _issue_session_cookies(request, response, username, role, display_name)
+    return await _issue_session_cookies(
+        request, response, username, role, display_name, existing_session_id=sid
+    )
 
 
 @router.post("/logout")
 async def logout_user(request: Request, response: Response) -> Dict[str, Any]:
-    """Revoke refresh token, clear session cookies, and sign out."""
+    """Revoke refresh token, remove current device session, clear session cookies, and sign out."""
     raw_refresh = request.cookies.get("refresh_token")
     if raw_refresh:
         try:
             payload = decode_refresh_token(raw_refresh)
             await refresh_token_store.revoke(str(payload.get("jti") or ""))
+            if payload.get("sid"):
+                await device_session_store.revoke(str(payload["sid"]))
+        except Exception:
+            pass
+    auth_hdr = request.headers.get("authorization") or ""
+    raw_access = auth_hdr.split(" ", 1)[1].strip() if auth_hdr.lower().startswith("bearer ") else request.cookies.get("access_token")
+    if raw_access:
+        try:
+            acc_payload = decode_access_token(raw_access)
+            if acc_payload.get("sid"):
+                await device_session_store.revoke(str(acc_payload["sid"]))
         except Exception:
             pass
     response.delete_cookie("access_token")
     response.delete_cookie("refresh_token", path="/api/auth")
     response.delete_cookie("csrf_token")
     return {"logged_out": True}
+
+
+def _extract_caller_sid(request: Request, credentials: Optional[HTTPAuthorizationCredentials]) -> str:
+    raw = credentials.credentials if credentials else request.cookies.get("access_token")
+    if not raw:
+        return ""
+    try:
+        return str(decode_access_token(raw).get("sid") or "")
+    except Exception:
+        return ""
+
+
+@router.get("/sessions")
+async def list_my_device_sessions(
+    request: Request,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(_bearer_optional),
+) -> Dict[str, Any]:
+    """List signed-in devices for the current user."""
+    caller_sid = _extract_caller_sid(request, credentials)
+    items = await device_session_store.list_for_user(str(current_user["username"]))
+    return {
+        "sessions": [
+            {**it, "is_current": bool(caller_sid and it["session_id"] == caller_sid)}
+            for it in items
+        ]
+    }
+
+
+@router.delete("/sessions/{session_id}")
+async def revoke_device_session(
+    session_id: str,
+    request: Request,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Remotely sign out a single device session (owner or admin)."""
+    doc = await device_session_store.get(session_id)
+    if doc is not None:
+        is_owner = str(doc.get("username") or "").lower() == str(current_user.get("username") or "").lower()
+        if not is_owner and current_user.get("role") != "admin":
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not authorized to sign out this device.")
+    elif current_user.get("role") != "admin":
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Device session not found.")
+    revoked = await device_session_store.revoke(session_id)
+    return {"revoked": revoked, "session_id": session_id}
+
+
+@router.get("/admin/sessions")
+async def admin_list_device_sessions(
+    request: Request,
+    _admin: Dict[str, Any] = Depends(require_admin),
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(_bearer_optional),
+) -> Dict[str, Any]:
+    """List all active authenticated device sessions across all users."""
+    caller_sid = _extract_caller_sid(request, credentials)
+    items = await device_session_store.list_all()
+    return {
+        "sessions": [
+            {**it, "is_current": bool(caller_sid and it["session_id"] == caller_sid)}
+            for it in items
+        ]
+    }
 
 
 @router.get("/me")
@@ -481,7 +582,7 @@ async def admin_list_users(
     users = await repo.list_users()
     media_counts: Dict[str, int] = {}
     try:
-        items, _ = await repo.list_media(page=1, limit=5000)
+        items, _ = await repo.list_videos(skip=0, limit=5000)
         for item in items:
             owner = str(item.get("owner_username") or "")
             if owner:

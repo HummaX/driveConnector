@@ -5,12 +5,15 @@ import {
   CatalogStream,
   ClientSessionInfo,
   ContinueWatchingItem,
+  DeviceSessionItem,
   DriveAccountInfo,
   DriveConfig,
   ExternalSubtitleResult,
   HealthInfo,
   MetadataCandidate,
+  PlaybackAnalyticsData,
   PlaylistItem,
+  SeasonPackResult,
   SignedMediaUrls,
   StorageBreakdown,
   TransferItem,
@@ -707,5 +710,53 @@ export const api = {
   async getClientSessions(): Promise<ClientSessionInfo[]> {
     const res = await request<{ sessions: ClientSessionInfo[] }>('/api/client/sessions');
     return res.sessions || [];
+  },
+
+  async getDeviceSessions(): Promise<DeviceSessionItem[]> {
+    const res = await request<{ sessions: DeviceSessionItem[] }>('/api/auth/sessions');
+    return res.sessions || [];
+  },
+
+  async getAdminDeviceSessions(): Promise<DeviceSessionItem[]> {
+    const res = await request<{ sessions: DeviceSessionItem[] }>('/api/auth/admin/sessions');
+    return res.sessions || [];
+  },
+
+  async revokeDeviceSession(sessionId: string): Promise<void> {
+    await request(`/api/auth/sessions/${encodeURIComponent(sessionId)}`, { method: 'DELETE' });
+  },
+
+  async reportPlaybackTelemetry(payload: {
+    video_id: string;
+    startup_ms?: number;
+    rebuffer_count?: number;
+    error_message?: string;
+    quality?: string;
+    platform?: 'web' | 'android';
+  }): Promise<void> {
+    await request('/api/media/telemetry/playback', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async getAdminAnalytics(): Promise<PlaybackAnalyticsData> {
+    return await request<PlaybackAnalyticsData>('/api/media/admin/analytics');
+  },
+
+  async prewarmVideo(videoId: string): Promise<void> {
+    await request(`/api/media/${encodeURIComponent(videoId)}/prewarm`, { method: 'POST' });
+  },
+
+  async downloadSeasonPack(payload: {
+    imdb_id: string;
+    series_name: string;
+    season: number;
+    poster_url?: string;
+  }): Promise<SeasonPackResult> {
+    return await request<SeasonPackResult>('/api/discover/download-season', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
   },
 };

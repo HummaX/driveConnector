@@ -1,9 +1,10 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
   FlatList,
   Image,
+  Linking,
   Modal,
   RefreshControl,
   SafeAreaView,
@@ -14,11 +15,14 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
+  Check,
   CircleUserRound,
   Cloud,
   Compass,
   Download,
+  ExternalLink,
   Film,
   HardDrive,
   Heart,
@@ -26,14 +30,23 @@ import {
   Play,
   RefreshCw,
   Search,
+  Sparkles,
   Trash2,
   X,
 } from 'lucide-react-native';
-import { PlayerLaunchRequest, VideoItem } from '../types';
+import { CatalogItem, PlayerLaunchRequest, VideoItem } from '../types';
 import { api } from '../services/api';
 import { getServerUrl } from '../services/serverConfig';
 import { formatBytes, formatDisplayTitle, formatDuration, resolveAbsoluteUrl } from '../utils/format';
+import {
+  SeriesGroup,
+  buildSmartShelves,
+  findNextEpisode,
+  findSimilarVideos,
+} from '../utils/libraryGrouping';
 import { BrandLogo } from '../components/BrandLogo';
+
+const ONBOARDED_KEY = 'cc_onboarded_v1';
 
 interface CinemaScreenProps {
   onOpenAccount: () => void;
@@ -58,13 +71,30 @@ export const CinemaScreen: React.FC<CinemaScreenProps> = ({
   const [loadError, setLoadError] = useState(false);
   const [filter, setFilter] = useState<FilterType>('all');
   const [search, setSearch] = useState('');
+  const [discoverHits, setDiscoverHits] = useState<CatalogItem[]>([]);
+  const [queuingId, setQueuingId] = useState<string | null>(null);
   const [selectedVideo, setSelectedVideo] = useState<VideoItem | null>(null);
+  const [selectedSeries, setSelectedSeries] = useState<SeriesGroup | null>(null);
+  const [selectedSeason, setSelectedSeason] = useState(1);
+  const [onboarded, setOnboarded] = useState(true);
+  const prewarmedRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    AsyncStorage.getItem(ONBOARDED_KEY)
+      .then((val) => setOnboarded(val === '1'))
+      .catch(() => setOnboarded(false));
+  }, []);
+
+  const dismissOnboarding = useCallback(() => {
+    setOnboarded(true);
+    AsyncStorage.setItem(ONBOARDED_KEY, '1').catch(() => {});
+  }, []);
 
   const loadVideos = useCallback(async () => {
     try {
       const res = await api.listMedia({
         page: 1,
-        limit: 50,
+        limit: 200,
         status: filter === 'REMOTE_ONLY' || filter === 'LOCAL_READY' ? filter : undefined,
         search: search.trim() || undefined,
       });
@@ -84,25 +114,109 @@ export const CinemaScreen: React.FC<CinemaScreenProps> = ({
     loadVideos();
   }, [loadVideos]);
 
+  // Unified Search: query Discover catalog alongside library search
+  useEffect(() => {
+    const q = search.trim();
+    if (q.length < 2) {
+      setDiscoverHits([]);
+      return;
+    }
+    let active = true;
+    const timer = setTimeout(() => {
+      Promise.all([
+        api.getCatalog({ type: 'movie', search: q, limit: 6 }).catch(() => ({ items: [] as CatalogItem[] })),
+        api.getCatalog({ type: 'series', search: q, limit: 4 }).catch(() => ({ items: [] as CatalogItem[] })),
+      ]).then(([mRes, sRes]) => {
+        if (active) setDiscoverHits([...(mRes.items || []), ...(sRes.items || [])]);
+      });
+    }, 350);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [search]);
+
+  // Sub-second startup pre-warming on top Continue Watching video
+  useEffect(() => {
+    const topCw = videos.find((v) => {
+      const pos = Number(v.last_position_seconds || 0);
+      const dur = Number(v.duration_seconds || 0);
+      return pos > 10 && !v.watched && (dur === 0 || pos / dur < 0.9);
+    });
+    if (!topCw || prewarmedRef.current === topCw.video_id) return;
+    prewarmedRef.current = topCw.video_id;
+    api.prewarmVideo(topCw.video_id).catch(() => {});
+  }, [videos]);
+
+  const smartShelves = useMemo(() => buildSmartShelves(videos), [videos]);
+  const showShelvesMode = filter === 'all' && !search.trim() && videos.length > 0;
   const serverBase = getServerUrl();
   const hero = videos.find((v) => v.poster_url) || videos[0] || null;
 
-  const openVideoInPlayer = (v: VideoItem, resumeSec?: number) => {
-    const uri = api.getStreamUrl(v.video_id);
-    const dlUrl = api.getDeviceDownloadUrl(v.video_id);
-    onLaunchPlayer({
-      uri,
-      title: formatDisplayTitle(v.title),
-      subtitle: `${v.resolution_tag || 'HD'} · ${formatBytes(v.file_size_bytes)}`,
-      videoId: v.video_id,
-      resumeSeconds: resumeSec ?? Number(v.last_position_seconds || 0),
-      posterUrl: resolveAbsoluteUrl(serverBase, v.poster_url),
-      downloadUrl: dlUrl,
-    });
-  };
+  const openVideoInPlayer = useCallback(
+    (v: VideoItem, resumeSec?: number) => {
+      const uri = api.getStreamUrl(v.video_id);
+      const dlUrl = api.getDeviceDownloadUrl(v.video_id);
+      const nextEp = findNextEpisode(v, videos);
+      onLaunchPlayer({
+        uri,
+        title: formatDisplayTitle(v.title),
+        subtitle: `${v.resolution_tag || 'HD'} · ${formatBytes(v.file_size_bytes)}`,
+        videoId: v.video_id,
+        resumeSeconds: resumeSec ?? Number(v.last_position_seconds || 0),
+        posterUrl: resolveAbsoluteUrl(serverBase, v.poster_url),
+        downloadUrl: dlUrl,
+        audioTracks: v.audio_tracks || [],
+        nextEpisode: nextEp,
+        onPlayNext: (nxt) => openVideoInPlayer(nxt, 0),
+      });
+    },
+    [videos, serverBase, onLaunchPlayer]
+  );
 
   const openDetail = (v: VideoItem) => {
     setSelectedVideo(v);
+  };
+
+  const openSeriesModal = (sg: SeriesGroup) => {
+    setSelectedSeries(sg);
+    setSelectedSeason(sg.seasons[0] || 1);
+  };
+
+  const handleQuickGetBest = async (c: CatalogItem) => {
+    setQueuingId(c.id);
+    try {
+      let streamTargetId = c.id;
+      if (c.type === 'series') {
+        const meta = await api.getCatalogMeta('series', c.id).catch(() => ({ videos: [] }));
+        const firstEp = (meta.videos || []).find((ep) => Number(ep.season || 0) > 0);
+        streamTargetId = firstEp?.id || `${c.id}:1:1`;
+      }
+      const res = await api.getCatalogStreams({ type: c.type, id: streamTargetId });
+      const healthy = (res.streams || [])
+        .filter((s) => Number(s.seeds ?? 0) > 0 && s.infohash)
+        .sort((a, b) => Number(b.seeds ?? 0) - Number(a.seeds ?? 0));
+      const best = healthy[0];
+      if (!best || !best.infohash) {
+        onOpenDiscover?.();
+        return;
+      }
+      const title = `${c.name} (${best.quality || 'HD'})`;
+      await api.downloadCatalogStream({
+        infohash: best.infohash,
+        file_idx: Number(best.file_idx || 0),
+        title,
+        filename: best.behavior_hints?.filename || best.release_title || '',
+        poster_url: c.poster || undefined,
+        sources: Array.isArray(best.sources) ? best.sources : [],
+      });
+      onNotify(`Queued "${title}"`);
+    } catch {
+      onNotify('Could not queue title — opening Discover');
+      onOpenDiscover?.();
+    } finally {
+      setQueuingId(null);
+    }
   };
 
   return (
@@ -193,6 +307,187 @@ export const CinemaScreen: React.FC<CinemaScreenProps> = ({
         <View style={styles.center}>
           <ActivityIndicator size="large" color="#fafafa" />
         </View>
+      ) : showShelvesMode ? (
+        <ScrollView
+          contentContainerStyle={styles.gridContent}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={() => {
+                setRefreshing(true);
+                loadVideos();
+              }}
+              tintColor="#fafafa"
+            />
+          }
+        >
+          {(!onboarded || videos.length === 0) && (
+            <View style={styles.onboardCard}>
+              <View style={styles.onboardHeader}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  <Sparkles size={14} color="#fafafa" />
+                  <Text style={styles.onboardTitle}>Welcome to Cloud Cinema</Text>
+                </View>
+                <TouchableOpacity onPress={dismissOnboarding}>
+                  <X size={16} color="#a1a1aa" />
+                </TouchableOpacity>
+              </View>
+              <View style={styles.onboardSteps}>
+                <View style={styles.onboardStepCard}>
+                  <Text style={styles.onboardStepTitle}>1. Pick a movie in Discover</Text>
+                  <Text style={styles.onboardStepSub}>Search or browse trending movies &amp; shows and tap Get Best.</Text>
+                </View>
+                <View style={styles.onboardStepCard}>
+                  <Text style={styles.onboardStepTitle}>2. Watch anywhere on Phone or Web</Text>
+                  <Text style={styles.onboardStepSub}>Resume seamlessly across Android &amp; Chrome in one click.</Text>
+                </View>
+              </View>
+              <View style={styles.offlineBtns}>
+                {onOpenDiscover ? (
+                  <TouchableOpacity
+                    onPress={() => {
+                      dismissOnboarding();
+                      onOpenDiscover();
+                    }}
+                    style={styles.primaryBtn}
+                  >
+                    <Compass size={14} color="#09090b" />
+                    <Text style={styles.primaryBtnText}>Open Discover</Text>
+                  </TouchableOpacity>
+                ) : null}
+                <TouchableOpacity onPress={dismissOnboarding} style={styles.secondaryBtn}>
+                  <Text style={styles.secondaryBtnText}>Got it</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          )}
+
+          {hero ? (
+            <View style={styles.heroCard}>
+              {hero.poster_url ? (
+                <Image
+                  source={{ uri: resolveAbsoluteUrl(serverBase, hero.poster_url) || undefined }}
+                  style={styles.heroBg}
+                  blurRadius={8}
+                />
+              ) : null}
+              <View style={styles.heroScrim} />
+              <View style={styles.heroBody}>
+                <Text style={styles.heroEyebrow}>FEATURED</Text>
+                <Text numberOfLines={2} style={styles.heroTitle}>
+                  {formatDisplayTitle(hero.title)}
+                </Text>
+                <Text numberOfLines={1} style={styles.heroMeta}>
+                  {[
+                    hero.release_year ? String(hero.release_year) : '',
+                    hero.imdb_rating ? `★ ${hero.imdb_rating}` : '',
+                    hero.resolution_tag || '',
+                    formatDuration(hero.duration_seconds),
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </Text>
+                <View style={styles.heroActions}>
+                  <TouchableOpacity onPress={() => openVideoInPlayer(hero)} style={styles.primaryBtn}>
+                    <Play size={14} color="#09090b" />
+                    <Text style={styles.primaryBtnText}>
+                      {Number(hero.last_position_seconds || 0) > 5
+                        ? `Resume ${formatDuration(hero.last_position_seconds)}`
+                        : 'Play Now'}
+                    </Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity onPress={() => openDetail(hero)} style={styles.secondaryBtn}>
+                    <Text style={styles.secondaryBtnText}>Details</Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+            </View>
+          ) : null}
+
+          {smartShelves.map((shelf) => (
+            <View key={shelf.id} style={styles.shelfBlock}>
+              <Text style={styles.shelfTitle}>{shelf.title}</Text>
+              {shelf.kind === 'series' && shelf.series ? (
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.shelfRow}>
+                  {shelf.series.map((sg) => {
+                    const posterUri = resolveAbsoluteUrl(serverBase, sg.posterUrl);
+                    return (
+                      <TouchableOpacity key={sg.key} onPress={() => openSeriesModal(sg)} style={styles.shelfCard}>
+                        <View style={styles.posterBox}>
+                          {posterUri ? (
+                            <Image source={{ uri: posterUri }} style={styles.posterImg} resizeMode="cover" />
+                          ) : (
+                            <View style={styles.posterFallback}>
+                              <Film size={24} color="#52525b" />
+                            </View>
+                          )}
+                          <View style={styles.epBadge}>
+                            <Text style={styles.epBadgeText}>{sg.totalCount} Eps</Text>
+                          </View>
+                        </View>
+                        <Text numberOfLines={1} style={styles.cardTitle}>
+                          {sg.name}
+                        </Text>
+                        <Text numberOfLines={1} style={styles.cardMeta}>
+                          {sg.seasons.length} {sg.seasons.length === 1 ? 'Season' : 'Seasons'}
+                          {sg.watchedCount > 0 ? ` · ${sg.watchedCount}/${sg.totalCount}` : ''}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </ScrollView>
+              ) : (
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.shelfRow}>
+                  {(shelf.videos || []).map((item) => {
+                    const posterUri = resolveAbsoluteUrl(serverBase, item.poster_url);
+                    const pos = Number(item.last_position_seconds || 0);
+                    const dur = Number(item.duration_seconds || 0);
+                    const pct = dur > 0 ? Math.min(100, Math.round((pos / dur) * 100)) : 0;
+                    return (
+                      <TouchableOpacity
+                        key={`${shelf.id}-${item.video_id}`}
+                        onPress={() => openDetail(item)}
+                        style={styles.shelfCard}
+                      >
+                        <View style={styles.posterBox}>
+                          {posterUri ? (
+                            <Image source={{ uri: posterUri }} style={styles.posterImg} resizeMode="cover" />
+                          ) : (
+                            <View style={styles.posterFallback}>
+                              <Film size={24} color="#52525b" />
+                            </View>
+                          )}
+                          {(item.status === 'REMOTE_ONLY' || item.drive_file_id) && (
+                            <View style={styles.cloudBadge}>
+                              <Cloud size={11} color="#fafafa" />
+                            </View>
+                          )}
+                          {pct > 0 && (
+                            <View style={styles.progressTrack}>
+                              <View style={[styles.progressFill, { width: `${pct}%` }]} />
+                            </View>
+                          )}
+                        </View>
+                        <Text numberOfLines={1} style={styles.cardTitle}>
+                          {formatDisplayTitle(item.title)}
+                        </Text>
+                        <Text numberOfLines={1} style={styles.cardMeta}>
+                          {[
+                            item.release_year ? String(item.release_year) : '',
+                            item.imdb_rating ? `★ ${item.imdb_rating}` : '',
+                            item.resolution_tag || formatBytes(item.file_size_bytes),
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </ScrollView>
+              )}
+            </View>
+          ))}
+        </ScrollView>
       ) : (
         <FlatList
           data={videos}
@@ -231,7 +526,34 @@ export const CinemaScreen: React.FC<CinemaScreenProps> = ({
             </View>
           }
           ListHeaderComponent={
-            hero ? (
+            <>
+              {(!onboarded || videos.length === 0) && !search.trim() && (
+                <View style={styles.onboardCard}>
+                  <View style={styles.onboardHeader}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                      <Sparkles size={14} color="#fafafa" />
+                      <Text style={styles.onboardTitle}>Welcome to Cloud Cinema</Text>
+                    </View>
+                    <TouchableOpacity onPress={dismissOnboarding}>
+                      <X size={16} color="#a1a1aa" />
+                    </TouchableOpacity>
+                  </View>
+                  <View style={styles.onboardSteps}>
+                    <View style={styles.onboardStepCard}>
+                      <Text style={styles.onboardStepTitle}>1. Pick a movie in Discover</Text>
+                      <Text style={styles.onboardStepSub}>Search trending titles and tap Get Best.</Text>
+                    </View>
+                    <View style={styles.onboardStepCard}>
+                      <Text style={styles.onboardStepTitle}>2. Watch anywhere on Phone or Web</Text>
+                      <Text style={styles.onboardStepSub}>Progress syncs automatically across devices.</Text>
+                    </View>
+                  </View>
+                </View>
+              )}
+              {search.trim().length >= 2 && (
+                <Text style={styles.shelfTitle}>In Your Library</Text>
+              )}
+              {hero && !search.trim() ? (
               <View style={styles.heroCard}>
                 {hero.poster_url ? (
                   <Image
@@ -270,6 +592,42 @@ export const CinemaScreen: React.FC<CinemaScreenProps> = ({
                     </TouchableOpacity>
                   </View>
                 </View>
+              </View>
+              ) : null}
+            </>
+          }
+          ListFooterComponent={
+            search.trim().length >= 2 && discoverHits.length > 0 ? (
+              <View style={{ marginTop: 12, gap: 8 }}>
+                <Text style={styles.shelfTitle}>Available to Add</Text>
+                {discoverHits.map((c) => (
+                  <View key={c.id} style={styles.discoverHitRow}>
+                    {c.poster ? (
+                      <Image source={{ uri: c.poster }} style={styles.candThumb} />
+                    ) : (
+                      <View style={[styles.candThumb, styles.posterFallback]}>
+                        <Film size={14} color="#52525b" />
+                      </View>
+                    )}
+                    <View style={{ flex: 1 }}>
+                      <Text numberOfLines={1} style={styles.cardTitle}>
+                        {c.name}
+                      </Text>
+                      <Text numberOfLines={1} style={styles.cardMeta}>
+                        {[c.type.toUpperCase(), c.release_info, c.imdb_rating ? `★ ${c.imdb_rating}` : '']
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </Text>
+                    </View>
+                    <TouchableOpacity
+                      disabled={queuingId === c.id}
+                      onPress={() => handleQuickGetBest(c)}
+                      style={styles.getBestBtn}
+                    >
+                      <Text style={styles.primaryBtnText}>{queuingId === c.id ? '...' : 'Get Best'}</Text>
+                    </TouchableOpacity>
+                  </View>
+                ))}
               </View>
             ) : null
           }
@@ -404,27 +762,170 @@ export const CinemaScreen: React.FC<CinemaScreenProps> = ({
                   <Text style={styles.smallBtnText}>{selectedVideo.is_favorite ? 'Favorited' : 'Favorite'}</Text>
                 </TouchableOpacity>
 
-                <TouchableOpacity
-                  onPress={() => {
-                    Alert.alert('Delete Video', `Remove "${formatDisplayTitle(selectedVideo.title)}" from your library?`, [
-                      { text: 'Cancel', style: 'cancel' },
-                      {
-                        text: 'Delete',
-                        style: 'destructive',
-                        onPress: async () => {
-                          await api.deleteMedia(selectedVideo.video_id).catch(() => {});
-                          setSelectedVideo(null);
-                          loadVideos();
+                  <TouchableOpacity
+                    onPress={() =>
+                      Linking.openURL(
+                        `https://www.youtube.com/results?search_query=${encodeURIComponent(
+                          `${formatDisplayTitle(selectedVideo.title)} ${selectedVideo.release_year || ''} official trailer`.trim()
+                        )}`
+                      )
+                    }
+                    style={styles.smallBtn}
+                  >
+                    <ExternalLink size={13} color="#fafafa" />
+                    <Text style={styles.smallBtnText}>Watch Trailer</Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    onPress={() => {
+                      Alert.alert('Delete Video', `Remove "${formatDisplayTitle(selectedVideo.title)}" from your library?`, [
+                        { text: 'Cancel', style: 'cancel' },
+                        {
+                          text: 'Delete',
+                          style: 'destructive',
+                          onPress: async () => {
+                            await api.deleteMedia(selectedVideo.video_id).catch(() => {});
+                            setSelectedVideo(null);
+                            loadVideos();
+                          },
                         },
-                      },
-                    ]);
-                  }}
-                  style={styles.smallBtn}
-                >
-                  <Trash2 size={13} color="#ef4444" />
-                  <Text style={[styles.smallBtnText, { color: '#f87171' }]}>Delete</Text>
+                      ]);
+                    }}
+                    style={styles.smallBtn}
+                  >
+                    <Trash2 size={13} color="#ef4444" />
+                    <Text style={[styles.smallBtnText, { color: '#f87171' }]}>Delete</Text>
+                  </TouchableOpacity>
+                </View>
+
+                {(() => {
+                  const similar = findSimilarVideos(selectedVideo, videos, 6);
+                  if (similar.length === 0) return null;
+                  return (
+                    <View style={{ gap: 8, paddingTop: 4 }}>
+                      <Text style={styles.heroEyebrow}>SIMILAR TITLES</Text>
+                      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 10 }}>
+                        {similar.map((sim) => {
+                          const simPoster = resolveAbsoluteUrl(serverBase, sim.poster_url);
+                          return (
+                            <TouchableOpacity
+                              key={sim.video_id}
+                              onPress={() => setSelectedVideo(sim)}
+                              style={{ width: 84, gap: 4 }}
+                            >
+                              <View style={[styles.posterBox, { borderRadius: 10 }]}>
+                                {simPoster ? (
+                                  <Image source={{ uri: simPoster }} style={styles.posterImg} resizeMode="cover" />
+                                ) : (
+                                  <View style={styles.posterFallback}>
+                                    <Film size={18} color="#52525b" />
+                                  </View>
+                                )}
+                              </View>
+                              <Text numberOfLines={1} style={styles.cardMeta}>
+                                {formatDisplayTitle(sim.title)}
+                              </Text>
+                            </TouchableOpacity>
+                          );
+                        })}
+                      </ScrollView>
+                    </View>
+                  );
+                })()}
+            </View>
+          </View>
+        )}
+      </Modal>
+
+      {/* Grouped TV Series Detail Modal */}
+      <Modal
+        visible={Boolean(selectedSeries)}
+        animationType="slide"
+        transparent
+        onRequestClose={() => setSelectedSeries(null)}
+      >
+        {selectedSeries && (
+          <View style={styles.sheetBackdrop}>
+            <View style={styles.sheet}>
+              <View style={styles.detailHeader}>
+                {selectedSeries.posterUrl ? (
+                  <Image
+                    source={{ uri: resolveAbsoluteUrl(serverBase, selectedSeries.posterUrl) || undefined }}
+                    style={styles.detailPoster}
+                  />
+                ) : (
+                  <View style={[styles.detailPoster, styles.posterFallback]}>
+                    <Film size={24} color="#52525b" />
+                  </View>
+                )}
+                <View style={{ flex: 1, gap: 4 }}>
+                  <Text style={styles.heroEyebrow}>
+                    TV SERIES · {selectedSeries.totalCount} EPS ({selectedSeries.watchedCount} WATCHED)
+                  </Text>
+                  <Text numberOfLines={2} style={styles.sheetTitle}>
+                    {selectedSeries.name}
+                  </Text>
+                  {selectedSeries.overview ? (
+                    <Text numberOfLines={2} style={styles.overview}>
+                      {selectedSeries.overview}
+                    </Text>
+                  ) : null}
+                </View>
+                <TouchableOpacity onPress={() => setSelectedSeries(null)} style={{ padding: 4 }}>
+                  <X size={20} color="#a1a1aa" />
                 </TouchableOpacity>
               </View>
+
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+                {selectedSeries.seasons.map((s) => (
+                  <TouchableOpacity
+                    key={s}
+                    onPress={() => setSelectedSeason(s)}
+                    style={[styles.chip, selectedSeason === s && styles.chipActive]}
+                  >
+                    <Text style={[styles.chipText, selectedSeason === s && styles.chipTextActive]}>
+                      Season {s}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </ScrollView>
+
+              <ScrollView style={{ maxHeight: 320 }} contentContainerStyle={{ gap: 8 }}>
+                {selectedSeries.episodes
+                  .filter((e) => Math.max(1, Number(e.season_number || 1)) === selectedSeason)
+                  .map((ep, idx) => {
+                    const epNum = ep.episode_number || idx + 1;
+                    const pos = Number(ep.last_position_seconds || 0);
+                    const dur = Number(ep.duration_seconds || 0);
+                    const pct = dur > 0 ? Math.min(100, Math.round((pos / dur) * 100)) : 0;
+                    const watched = Boolean(ep.watched || pct >= 90);
+                    return (
+                      <TouchableOpacity
+                        key={ep.video_id}
+                        onPress={() => {
+                          setSelectedSeries(null);
+                          openVideoInPlayer(ep, pos > 5 && !watched ? pos : 0);
+                        }}
+                        style={styles.epRow}
+                      >
+                        <View style={{ flex: 1, gap: 4 }}>
+                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                            <Text style={styles.cardTitle} numberOfLines={1}>
+                              E{String(epNum).padStart(2, '0')} · {formatDisplayTitle(ep.title)}
+                            </Text>
+                            {watched && <Check size={14} color="#4ade80" />}
+                          </View>
+                          {pct > 0 && (
+                            <View style={styles.epProgressTrack}>
+                              <View style={[styles.progressFill, { width: `${pct}%` }]} />
+                            </View>
+                          )}
+                        </View>
+                        <Play size={16} color="#fafafa" />
+                      </TouchableOpacity>
+                    );
+                  })}
+              </ScrollView>
             </View>
           </View>
         )}
@@ -656,4 +1157,71 @@ const styles = StyleSheet.create({
   },
   candRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 6 },
   candThumb: { width: 34, aspectRatio: 2 / 3, borderRadius: 6 },
+  shelfBlock: { gap: 10 },
+  shelfTitle: { color: '#fafafa', fontSize: 16, fontWeight: '800' },
+  shelfRow: { gap: 12 },
+  shelfCard: { width: 122, gap: 5 },
+  epBadge: {
+    position: 'absolute',
+    top: 7,
+    left: 7,
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+    borderRadius: 999,
+    backgroundColor: 'rgba(0,0,0,0.8)',
+  },
+  epBadgeText: { color: '#fafafa', fontSize: 10, fontWeight: '700' },
+  onboardCard: {
+    padding: 16,
+    borderRadius: 20,
+    backgroundColor: '#111114',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.16)',
+    gap: 12,
+  },
+  onboardHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  onboardTitle: { color: '#fafafa', fontSize: 15, fontWeight: '800' },
+  onboardSteps: { gap: 8 },
+  onboardStepCard: {
+    padding: 12,
+    borderRadius: 14,
+    backgroundColor: 'rgba(255,255,255,0.04)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.08)',
+    gap: 3,
+  },
+  onboardStepTitle: { color: '#fafafa', fontSize: 13, fontWeight: '700' },
+  onboardStepSub: { color: '#a1a1aa', fontSize: 11, lineHeight: 16 },
+  discoverHitRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    padding: 10,
+    borderRadius: 14,
+    backgroundColor: 'rgba(255,255,255,0.04)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.1)',
+  },
+  getBestBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 10,
+    backgroundColor: '#fafafa',
+  },
+  epRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    padding: 12,
+    borderRadius: 14,
+    backgroundColor: 'rgba(255,255,255,0.05)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.1)',
+  },
+  epProgressTrack: {
+    height: 3,
+    borderRadius: 2,
+    backgroundColor: 'rgba(255,255,255,0.15)',
+    overflow: 'hidden',
+  },
 });

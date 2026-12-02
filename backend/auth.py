@@ -175,6 +175,183 @@ class RefreshTokenStore:
 refresh_token_store = RefreshTokenStore()
 
 
+def detect_device_info(request: Request) -> tuple[str, str]:
+    """Infer human-readable device name and platform ('android' | 'ios' | 'web') from request."""
+    explicit = str(request.headers.get("x-device-name") or "").strip()[:80]
+    ua = str(request.headers.get("user-agent") or "")
+    low = ua.lower()
+    if explicit:
+        platform = "android" if "android" in explicit.lower() else ("ios" if "ios" in explicit.lower() else "web")
+        return explicit, platform
+    if "android" in low:
+        return "Android · Browser", "android"
+    if "iphone" in low or "ipad" in low or "ios" in low:
+        return "iPhone/iPad · Safari", "ios"
+    browser = "Browser"
+    if "edg/" in low:
+        browser = "Edge"
+    elif "firefox" in low:
+        browser = "Firefox"
+    elif "chrome" in low or "crios" in low:
+        browser = "Chrome"
+    elif "safari" in low:
+        browser = "Safari"
+    os_name = "Windows" if "windows" in low else ("macOS" if "macintosh" in low or "mac os" in low else ("Linux" if "linux" in low else "Web"))
+    return f"{browser} · {os_name}", "web"
+
+
+class DeviceSessionStore:
+    """Tracks per-device authenticated sessions in Redis (or memory fallback) for instant remote sign-out."""
+
+    def __init__(self) -> None:
+        self._redis: Any = None
+        self._sessions: Dict[str, Dict[str, Any]] = {}
+        self._revoked: Dict[str, float] = {}
+
+    def attach_redis(self, redis_client: Any) -> None:
+        self._redis = redis_client
+
+    async def register(
+        self,
+        *,
+        session_id: str,
+        username: str,
+        role: str,
+        device_label: str,
+        platform: str,
+        ip: str,
+        refresh_jti: str,
+        ttl_seconds: int,
+    ) -> Dict[str, Any]:
+        now_iso = datetime.utcnow().isoformat()
+        exp_ts = time.time() + max(60, int(ttl_seconds))
+        doc: Dict[str, Any] = {
+            "session_id": session_id,
+            "username": username,
+            "role": role,
+            "device_label": device_label[:80] or "Device",
+            "platform": platform or "web",
+            "ip": ip or "unknown",
+            "refresh_jti": refresh_jti,
+            "created_at": now_iso,
+            "last_seen": now_iso,
+            "exp_ts": exp_ts,
+        }
+        self._sessions[session_id] = doc
+        self._revoked.pop(session_id, None)
+        if self._redis is not None:
+            try:
+                await self._redis.set(f"dc:sess:{session_id}", json.dumps(doc), ex=max(60, int(ttl_seconds)))
+                await self._redis.sadd("dc:sess_ids", session_id)
+                await self._redis.delete(f"dc:sess_revoked:{session_id}")
+            except Exception:
+                pass
+        return doc
+
+    async def get(self, session_id: str) -> Optional[Dict[str, Any]]:
+        if not session_id:
+            return None
+        if self._redis is not None:
+            try:
+                raw = await self._redis.get(f"dc:sess:{session_id}")
+                if raw:
+                    if isinstance(raw, bytes):
+                        raw = raw.decode("utf-8")
+                    return json.loads(raw)
+            except Exception:
+                pass
+        doc = self._sessions.get(session_id)
+        if doc and float(doc.get("exp_ts") or 0) >= time.time():
+            return doc
+        if doc:
+            self._sessions.pop(session_id, None)
+        return None
+
+    async def list_all(self) -> List[Dict[str, Any]]:
+        now = time.time()
+        items: Dict[str, Dict[str, Any]] = {}
+        for sid, doc in list(self._sessions.items()):
+            if float(doc.get("exp_ts") or 0) >= now and sid not in self._revoked:
+                items[sid] = doc
+            elif float(doc.get("exp_ts") or 0) < now:
+                self._sessions.pop(sid, None)
+        if self._redis is not None:
+            try:
+                sids = await self._redis.smembers("dc:sess_ids")
+                for raw_sid in sids or []:
+                    sid = raw_sid.decode("utf-8") if isinstance(raw_sid, bytes) else str(raw_sid)
+                    raw = await self._redis.get(f"dc:sess:{sid}")
+                    if not raw:
+                        await self._redis.srem("dc:sess_ids", sid)
+                        continue
+                    if isinstance(raw, bytes):
+                        raw = raw.decode("utf-8")
+                    doc = json.loads(raw)
+                    items[sid] = doc
+            except Exception:
+                pass
+        out = [
+            {
+                "session_id": d["session_id"],
+                "username": d["username"],
+                "role": d.get("role", "user"),
+                "device_label": d.get("device_label", "Device"),
+                "platform": d.get("platform", "web"),
+                "ip": d.get("ip", "unknown"),
+                "created_at": d.get("created_at"),
+                "last_seen": d.get("last_seen"),
+            }
+            for d in items.values()
+        ]
+        out.sort(key=lambda x: str(x.get("last_seen") or ""), reverse=True)
+        return out
+
+    async def list_for_user(self, username: str) -> List[Dict[str, Any]]:
+        all_items = await self.list_all()
+        clean = str(username or "").strip().lower()
+        return [d for d in all_items if str(d.get("username") or "").lower() == clean]
+
+    async def revoke(self, session_id: str) -> bool:
+        if not session_id:
+            return False
+        doc = await self.get(session_id)
+        existed = doc is not None or session_id in self._sessions
+        if doc and doc.get("refresh_jti"):
+            await refresh_token_store.revoke(str(doc["refresh_jti"]))
+        self._sessions.pop(session_id, None)
+        ttl = max(3600, settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60)
+        self._revoked[session_id] = time.time() + ttl
+        if self._redis is not None:
+            try:
+                await self._redis.delete(f"dc:sess:{session_id}")
+                await self._redis.srem("dc:sess_ids", session_id)
+                await self._redis.set(f"dc:sess_revoked:{session_id}", "1", ex=ttl)
+            except Exception:
+                pass
+        return existed
+
+    async def is_revoked(self, session_id: str) -> bool:
+        if not session_id:
+            return False
+        now = time.time()
+        exp = self._revoked.get(session_id)
+        if exp is not None:
+            if exp >= now:
+                return True
+            self._revoked.pop(session_id, None)
+        if self._redis is not None:
+            try:
+                flag = await self._redis.get(f"dc:sess_revoked:{session_id}")
+                if flag is not None:
+                    return True
+            except Exception:
+                pass
+        return False
+
+
+device_session_store = DeviceSessionStore()
+
+
 class WebLoginCodeStore:
     """Short-lived single-use 6-digit login code store (Redis-backed with in-memory fallback)."""
 
@@ -298,13 +475,18 @@ def create_access_token(data: Dict[str, Any], expires_delta: Optional[timedelta]
     return jwt.encode(to_encode, settings.JWT_SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
 
 
-def create_refresh_token(username: str, role: str, expires_days: Optional[int] = None) -> tuple[str, str, int]:
+def create_refresh_token(
+    username: str,
+    role: str,
+    expires_days: Optional[int] = None,
+    session_id: Optional[str] = None,
+) -> tuple[str, str, int]:
     """Create a rotating JWT refresh token and return (token_str, jti, ttl_seconds)."""
     days = int(expires_days or getattr(settings, "REFRESH_TOKEN_EXPIRE_DAYS", 30))
     ttl_seconds = max(300, days * 86400)
     jti = uuid.uuid4().hex
     now = datetime.utcnow()
-    payload = {
+    payload: Dict[str, Any] = {
         "sub": username,
         "role": role,
         "typ": "refresh",
@@ -312,6 +494,8 @@ def create_refresh_token(username: str, role: str, expires_days: Optional[int] =
         "iat": now,
         "exp": now + timedelta(seconds=ttl_seconds),
     }
+    if session_id:
+        payload["sid"] = session_id
     token = jwt.encode(payload, settings.JWT_SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
     return token, jti, ttl_seconds
 
@@ -468,6 +652,13 @@ async def get_current_user(
             headers={"WWW-Authenticate": "Bearer"},
         )
     payload = decode_access_token(raw_token)
+    sid = str(payload.get("sid") or "")
+    if sid and await device_session_store.is_revoked(sid):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="This device session has been signed out",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
     username = payload.get("sub")
     if not username:
         raise HTTPException(
@@ -502,6 +693,13 @@ async def get_current_user_strict(
             headers={"WWW-Authenticate": "Bearer"},
         )
     payload = decode_access_token(raw_token)
+    sid = str(payload.get("sid") or "")
+    if sid and await device_session_store.is_revoked(sid):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="This device session has been signed out",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
     username = payload.get("sub")
     if not username:
         raise HTTPException(
@@ -576,6 +774,13 @@ async def get_current_user_flexible(
         )
 
     payload = decode_access_token(raw_token)
+    sid = str(payload.get("sid") or "")
+    if sid and await device_session_store.is_revoked(sid):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="This device session has been signed out",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
     username = payload.get("sub")
     if not username:
         raise HTTPException(

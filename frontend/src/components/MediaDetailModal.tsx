@@ -3,6 +3,7 @@ import {
   Cloud,
   CloudUpload,
   Download,
+  ExternalLink,
   Film,
   HardDriveDownload,
   Heart,
@@ -20,12 +21,15 @@ import {
   inferResolutionTag,
   isCloudVideo,
 } from '../utils/format';
+import { findSimilarVideos } from '../utils/libraryGrouping';
 
 interface MediaDetailModalProps {
   video: VideoItem | null;
+  allVideos?: VideoItem[];
   isAdmin?: boolean;
   onClose: () => void;
   onPlay: (video: VideoItem, resumeSeconds?: number) => void;
+  onSelectVideo?: (video: VideoItem) => void;
   onVideoUpdated?: (video: VideoItem) => void;
   onNotify?: (message: string, type?: 'info' | 'success' | 'error') => void;
   onToggleFavorite: (videoId: string, nextVal: boolean) => void;
@@ -37,9 +41,11 @@ interface MediaDetailModalProps {
 
 export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({
   video,
+  allVideos = [],
   isAdmin = false,
   onClose,
   onPlay,
+  onSelectVideo,
   onToggleFavorite,
   onDownloadDevice,
   onDownloadLocal,
@@ -73,6 +79,10 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({
     dur,
     formatBytes(video.file_size_bytes),
   ].filter(Boolean);
+  const trailerUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(
+    `${displayTitle} ${video.release_year || ''} official trailer`.trim()
+  )}`;
+  const similarVideos = findSimilarVideos(video, allVideos, 6);
 
   return (
     <div
@@ -185,6 +195,16 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({
               <Download className="w-3.5 h-3.5" />
               <span>Download</span>
             </button>
+
+            <a
+              href={trailerUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 min-h-[42px] px-4 py-2 rounded-xl bg-white/5 hover:bg-white/10 text-neutral-200 border border-white/10 text-xs font-medium transition"
+            >
+              <ExternalLink className="w-3.5 h-3.5" />
+              <span>Watch Trailer</span>
+            </a>
           </div>
 
           <div className="pt-3 border-t border-white/10 flex flex-wrap items-center justify-between gap-2">
@@ -243,6 +263,36 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({
               <span>Delete</span>
             </button>
           </div>
+
+          {similarVideos.length > 0 && (
+            <div className="pt-3 border-t border-white/10 space-y-2.5">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-neutral-400">Similar Titles</h3>
+              <div className="grid grid-cols-3 sm:grid-cols-6 gap-2.5">
+                {similarVideos.map((sim) => {
+                  const simTitle = formatDisplayTitle(sim.title);
+                  return (
+                    <button
+                      key={sim.video_id}
+                      type="button"
+                      onClick={() => onSelectVideo?.(sim)}
+                      className="text-left group space-y-1 focus:outline-none"
+                    >
+                      <div className="aspect-[2/3] rounded-xl overflow-hidden bg-white/5 border border-white/10 group-hover:border-white/30 transition flex items-center justify-center">
+                        {sim.poster_url ? (
+                          <img src={sim.poster_url} alt={simTitle} className="w-full h-full object-cover" />
+                        ) : (
+                          <Film className="w-5 h-5 text-neutral-600" />
+                        )}
+                      </div>
+                      <p className="text-[11px] font-medium text-neutral-200 truncate group-hover:text-white">
+                        {simTitle}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </div>

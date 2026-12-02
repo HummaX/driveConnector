@@ -185,6 +185,30 @@ export interface PlayerLaunchRequest {
   posterUrl?: string | null;
   isLocalFile?: boolean;
   downloadUrl?: string;
+  audioTracks?: AudioTrack[];
+  nextEpisode?: VideoItem | null;
+  onPlayNext?: (video: VideoItem) => void;
+}
+
+export interface DeviceSessionItem {
+  session_id: string;
+  username: string;
+  role: string;
+  device_label: string;
+  platform: 'android' | 'ios' | 'web' | string;
+  ip?: string;
+  created_at?: string;
+  last_seen?: string;
+  is_current?: boolean;
+}
+
+export interface SeasonPackResult {
+  series_name: string;
+  season: number;
+  total_episodes: number;
+  queued_count: number;
+  skipped_count: number;
+  failed_count: number;
 }
 
 export type AppTab = 'cinema' | 'discover' | 'browser' | 'downloads';

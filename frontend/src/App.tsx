@@ -24,6 +24,10 @@ import { MediaDetailModal } from './components/MediaDetailModal';
 import { FilterType, MediaLibrary, SortType, ViewMode } from './components/MediaLibrary';
 import { TransfersDrawer } from './components/TransfersDrawer';
 import { CommandPalette, ConfirmModal, PlaylistModal, ToastContainer } from './components/Dialogs';
+import { OnboardingWelcome } from './components/OnboardingWelcome';
+import { SeriesDetailModal } from './components/SeriesDetailModal';
+import { ActiveDevicesModal } from './components/ActiveDevicesModal';
+import { SeriesGroup, buildSmartShelves, findNextEpisode } from './utils/libraryGrouping';
 
 const VideoPlayerModal = lazy(() =>
   import('./components/VideoPlayerModal').then((m) => ({ default: m.VideoPlayerModal }))
@@ -82,6 +86,10 @@ export const App: React.FC = () => {
   // Navigation Tabs & Inspected Detail Sheet
   const [activeTab, setActiveTab] = useState<NavTab>('home');
   const [inspectedVideo, setInspectedVideo] = useState<VideoItem | null>(null);
+  const [inspectedSeries, setInspectedSeries] = useState<SeriesGroup | null>(null);
+  const [devicesModalOpen, setDevicesModalOpen] = useState(false);
+  const [onboarded, setOnboarded] = useState<boolean>(() => localStorage.getItem('dc_onboarded_v1') === '1');
+  const prewarmedRef = useRef<string | null>(null);
 
   // Playlists, Continue Watching, Spotlight
   const [activePlaylistId, setActivePlaylistId] = useState<string | null>(null);
@@ -520,6 +528,16 @@ export const App: React.FC = () => {
     return list;
   }, [allVideos, statusFilter, activePlaylistId, playlists, currentFolder, sortBy]);
 
+  const smartShelves = useMemo(() => buildSmartShelves(allVideos), [allVideos]);
+
+  // Sub-second startup pre-warming on top Continue Watching video
+  useEffect(() => {
+    const topId = continueWatching[0]?.item_id;
+    if (!user || !topId || prewarmedRef.current === topId) return;
+    prewarmedRef.current = topId;
+    api.prewarmVideo(topId).catch(() => {});
+  }, [user, continueWatching]);
+
   // Reset filters so synced videos show immediately
   const resetFiltersForAllMedia = useCallback(() => {
     setStatusFilter('all');
@@ -789,6 +807,7 @@ export const App: React.FC = () => {
         }}
         onScanLocal={handleScanLocal}
         onOpenTransfers={() => setIsTransfersOpen(true)}
+        onOpenDevices={() => setDevicesModalOpen(true)}
         onNavigateAdmin={() => navigateTo('/admin')}
         onLogout={async () => {
           await api.logout();
@@ -812,6 +831,21 @@ export const App: React.FC = () => {
             />
 
             <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-6 space-y-8 sm:space-y-10">
+              {(!onboarded || allVideos.length === 0) && (
+                <OnboardingWelcome
+                  onOpenDiscover={() => {
+                    localStorage.setItem('dc_onboarded_v1', '1');
+                    setOnboarded(true);
+                    setActiveTab('discover');
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                  onDismiss={() => {
+                    localStorage.setItem('dc_onboarded_v1', '1');
+                    setOnboarded(true);
+                  }}
+                />
+              )}
+
               <ContinueWatching
                 items={continueWatching}
                 libraryVideos={allVideos}
@@ -845,27 +879,15 @@ export const App: React.FC = () => {
                 }}
               />
 
-              {/* Recently Added Library Shelf */}
-              <section className="space-y-4">
-                <div className="flex items-center justify-between gap-2">
-                  <h2 className="text-base sm:text-lg font-bold text-white tracking-tight inline-flex items-center gap-2">
-                    <Clapperboard className="w-4 h-4 text-accent" />
-                    <span>Your Library</span>
-                  </h2>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setActiveTab('library');
-                      window.scrollTo({ top: 0, behavior: 'smooth' });
-                    }}
-                    className="inline-flex items-center gap-1 text-xs font-semibold text-neutral-300 hover:text-white transition"
-                  >
-                    <span>Browse All</span>
-                    <ArrowRight className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-
-                {loadingLibrary && allVideos.length === 0 ? (
+              {/* Smart Home Shelves */}
+              {loadingLibrary && allVideos.length === 0 ? (
+                <section className="space-y-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="text-base sm:text-lg font-bold text-white tracking-tight inline-flex items-center gap-2">
+                      <Clapperboard className="w-4 h-4 text-accent" />
+                      <span>Your Library</span>
+                    </h2>
+                  </div>
                   <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3.5 sm:gap-5">
                     {Array.from({ length: 6 }).map((_, idx) => (
                       <div key={idx} className="space-y-2">
@@ -875,37 +897,98 @@ export const App: React.FC = () => {
                       </div>
                     ))}
                   </div>
-                ) : allVideos.length === 0 ? (
-                  <div className="rounded-2xl border border-dashed border-white/15 bg-white/[0.02] p-8 text-center space-y-3">
-                    <p className="text-sm font-semibold text-white">Your library is ready for movies and shows</p>
-                    <p className="text-xs text-neutral-400">
-                      Connect Google Drive or drop video files anywhere to build your collection.
-                    </p>
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3.5 sm:gap-5">
-                    {allVideos.slice(0, 12).map((v, idx) => (
-                      <MediaCard
-                        key={v.video_id}
-                        video={v}
-                        index={idx}
-                        isAdmin={isAdmin}
-                        viewMode="grid"
-                        bulkMode={false}
-                        selected={false}
-                        onToggleSelect={() => {}}
-                        onPlay={(vid) => handlePlay(vid)}
-                        onInspect={(vid) => setInspectedVideo(vid)}
-                        onToggleFlag={handleToggleFlag}
-                        onDownloadDevice={handleDownloadToDevice}
-                        onDownloadLocal={handleDownloadLocal}
-                        onUploadToDrive={handleUploadToDrive}
-                        onDelete={handleDeleteVideo}
-                      />
-                    ))}
-                  </div>
-                )}
-              </section>
+                </section>
+              ) : smartShelves.length === 0 ? (
+                <section className="rounded-2xl border border-dashed border-white/15 bg-white/[0.02] p-8 text-center space-y-3">
+                  <p className="text-sm font-semibold text-white">Your library is ready for movies and shows</p>
+                  <p className="text-xs text-neutral-400">
+                    Connect Google Drive or drop video files anywhere to build your collection.
+                  </p>
+                </section>
+              ) : (
+                smartShelves.map((shelf, sIdx) => (
+                  <section key={shelf.id} className="space-y-3.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <h2 className="text-base sm:text-lg font-bold text-white tracking-tight inline-flex items-center gap-2">
+                        <Clapperboard className="w-4 h-4 text-accent" />
+                        <span>{shelf.title}</span>
+                      </h2>
+                      {sIdx === 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActiveTab('library');
+                            window.scrollTo({ top: 0, behavior: 'smooth' });
+                          }}
+                          className="inline-flex items-center gap-1 text-xs font-semibold text-neutral-300 hover:text-white transition"
+                        >
+                          <span>Browse All</span>
+                          <ArrowRight className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+
+                    {shelf.kind === 'series' && shelf.series ? (
+                      <div className="flex gap-3.5 sm:gap-5 overflow-x-auto pb-2 snap-x">
+                        {shelf.series.map((sg) => (
+                          <button
+                            key={sg.key}
+                            type="button"
+                            onClick={() => setInspectedSeries(sg)}
+                            className="shrink-0 w-36 sm:w-44 snap-start group text-left space-y-2 focus:outline-none"
+                          >
+                            <div className="relative aspect-[2/3] w-full rounded-2xl bg-neutral-900 overflow-hidden border border-white/10 group-hover:border-white/35 shadow-lg flex items-center justify-center">
+                              {sg.posterUrl ? (
+                                <img
+                                  src={sg.posterUrl}
+                                  alt={sg.name}
+                                  loading="lazy"
+                                  className="w-full h-full object-cover group-hover:scale-105 transition duration-500"
+                                />
+                              ) : (
+                                <Film className="w-8 h-8 text-neutral-600" />
+                              )}
+                              <span className="dc-poster-overlay-pill absolute top-2.5 left-2.5 px-2 py-0.5 rounded-full bg-black/80 text-[10px] font-semibold text-white border border-white/15">
+                                {sg.totalCount} {sg.totalCount === 1 ? 'Ep' : 'Eps'}
+                              </span>
+                            </div>
+                            <div className="px-0.5 space-y-0.5 min-w-0">
+                              <p className="text-xs sm:text-sm font-semibold text-white truncate">{sg.name}</p>
+                              <p className="text-[11px] text-neutral-400 truncate">
+                                {sg.seasons.length} {sg.seasons.length === 1 ? 'Season' : 'Seasons'}
+                                {sg.watchedCount > 0 ? ` · ${sg.watchedCount}/${sg.totalCount} watched` : ''}
+                              </p>
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="flex gap-3.5 sm:gap-5 overflow-x-auto pb-2 snap-x">
+                        {(shelf.videos || []).map((v, idx) => (
+                          <div key={`${shelf.id}-${v.video_id}`} className="shrink-0 w-36 sm:w-44 snap-start">
+                            <MediaCard
+                              video={v}
+                              index={idx}
+                              isAdmin={isAdmin}
+                              viewMode="grid"
+                              bulkMode={false}
+                              selected={false}
+                              onToggleSelect={() => {}}
+                              onPlay={(vid) => handlePlay(vid)}
+                              onInspect={(vid) => setInspectedVideo(vid)}
+                              onToggleFlag={handleToggleFlag}
+                              onDownloadDevice={handleDownloadToDevice}
+                              onDownloadLocal={handleDownloadLocal}
+                              onUploadToDrive={handleUploadToDrive}
+                              onDelete={handleDeleteVideo}
+                            />
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </section>
+                ))
+              )}
 
               {/* Trending Discover Shelf */}
               {heroCatalogMovies.length > 0 && (
@@ -1061,6 +1144,8 @@ export const App: React.FC = () => {
                 }}
                 onNotify={showToast}
                 user={user}
+                libraryVideos={allVideos}
+                onPlayLibraryVideo={(v) => handlePlay(v)}
               />
             </Suspense>
           </div>
@@ -1206,6 +1291,8 @@ export const App: React.FC = () => {
           <VideoPlayerModal
             video={activePlayerVideo}
             resumeSeconds={activeResumeSeconds}
+            nextEpisode={findNextEpisode(activePlayerVideo, allVideos)}
+            onPlayNext={(nextVid) => handlePlay(nextVid, 0)}
             onClose={() => {
               setActivePlayerVideo(null);
               api.getContinueWatching().then(setContinueWatching).catch(() => {});
@@ -1263,9 +1350,11 @@ export const App: React.FC = () => {
 
       <MediaDetailModal
         video={syncedInspectedVideo}
+        allVideos={allVideos}
         isAdmin={isAdmin}
         onClose={() => setInspectedVideo(null)}
         onPlay={(v, sec) => handlePlay(v, sec)}
+        onSelectVideo={(v) => setInspectedVideo(v)}
         onVideoUpdated={(updated) => {
           setInspectedVideo(updated);
           queryClient.setQueryData<InfiniteData<MediaPage>>(mediaQueryKey, (prev) =>
@@ -1287,6 +1376,28 @@ export const App: React.FC = () => {
         onDownloadLocal={handleDownloadLocal}
         onUploadToDrive={handleUploadToDrive}
         onDelete={handleDeleteVideo}
+      />
+
+      <SeriesDetailModal
+        series={inspectedSeries}
+        onClose={() => setInspectedSeries(null)}
+        onPlay={(ep, sec) => {
+          setInspectedSeries(null);
+          handlePlay(ep, sec);
+        }}
+      />
+
+      <ActiveDevicesModal
+        isOpen={devicesModalOpen}
+        onClose={() => setDevicesModalOpen(false)}
+        onNotify={showToast}
+        onCurrentDeviceSignedOut={async () => {
+          setDevicesModalOpen(false);
+          await api.logout();
+          setUser(null);
+          setContinueWatching([]);
+          queryClient.clear();
+        }}
       />
 
       <ConfirmModal
