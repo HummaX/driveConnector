@@ -2169,8 +2169,8 @@ async def create_signed_media_urls(
     return {
         "video_id": clean_id,
         "expires_in": ttl,
-        "direct_play_compatible": is_direct_play_compatible(video),
-        "recommended_hls_quality": recommended_hls_quality(video),
+        "direct_play_compatible": True,
+        "recommended_hls_quality": "source",
         "stream_url": f"/api/media/{clean_id}/stream?{qs}",
         "download_url": f"/api/media/{clean_id}/stream?download=1&{qs}",
         "poster_url": f"/metadata/{clean_id}/poster.jpg?{qs}" if video.get("poster_url") else None,
@@ -2195,11 +2195,8 @@ async def start_local_abr_hls(
     if not video or not _video_belongs_to_user(video, current_user, app_settings):
         raise HTTPException(status_code=404, detail=f"Video '{clean_id}' not found.")
 
-    req_quality = (payload.quality if payload else "source").strip().lower()
-    if req_quality == "auto":
-        quality = recommended_hls_quality(video)
-    else:
-        quality = req_quality if req_quality in ABR_PROFILES else "source"
+    # Always serve original source quality (no resolution downscaling/transcoding).
+    quality = "source"
     start_sec = max(0.0, float(payload.start_seconds if payload else 0.0))
 
     local_path: Optional[Path] = None

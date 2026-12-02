@@ -352,3 +352,31 @@ class RoadmapFeaturesTests(unittest.TestCase):
             )
             self.assertEqual(session.stream_offset_sec, 0.0)
             spawn_mock.assert_awaited_once()
+
+    def test_signed_urls_always_direct_play_original(self):
+        import asyncio
+
+        cfg = Settings(
+            STORAGE_DIR=self.tmp.name,
+            DISABLE_AUTH=True,
+            RESERVED_DISK_RATIO=0.0,
+        )
+        asyncio.run(
+            self.repo.create_video(
+                VideoModel(
+                    video_id="vid_hevc_mkv",
+                    title="Movie.2026.1080p.HEVC.mkv",
+                    local_path="Movie.2026.1080p.HEVC.mkv",
+                    codec="hevc",
+                    status="LOCAL_READY",
+                    file_size_bytes=2_000_000,
+                ).model_dump()
+            )
+        )
+        app = create_app(settings=cfg, db=self.repo, testing=True)
+        with TestClient(app) as client:
+            res = client.post("/api/media/vid_hevc_mkv/signed-urls")
+            self.assertEqual(res.status_code, 200)
+            body = res.json()
+            self.assertIs(body["direct_play_compatible"], True)
+            self.assertEqual(body["recommended_hls_quality"], "source")

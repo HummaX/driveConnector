@@ -28,7 +28,6 @@ import {
   Play,
   RotateCcw,
   RotateCw,
-  SlidersHorizontal,
   Sun,
   Unlock,
   Volume2,
@@ -46,21 +45,6 @@ interface CinemaVideoPlayerProps {
   onClose: () => void;
   onStartDownload?: (url: string, title: string) => void;
 }
-
-type QualityId = 'auto' | 'source' | '1080p' | '720p' | '480p';
-
-const QUALITY_OPTIONS: Array<{
-  id: QualityId;
-  label: string;
-  shortLabel: string;
-  desc: string;
-}> = [
-  { id: 'auto', label: 'Auto', shortLabel: 'Auto', desc: 'Best quality for your device' },
-  { id: 'source', label: 'Original', shortLabel: 'Original', desc: 'Direct stream · No conversion' },
-  { id: '1080p', label: '1080p HD', shortLabel: '1080p', desc: 'Full HD · Sharp picture' },
-  { id: '720p', label: '720p', shortLabel: '720p', desc: 'HD · Balanced speed & data' },
-  { id: '480p', label: '480p', shortLabel: '480p', desc: 'Data saver · Smooth on slow Wi-Fi' },
-];
 
 const SPEED_OPTIONS = [0.75, 1.0, 1.25, 1.5, 2.0];
 const ASPECT_OPTIONS: Array<{ key: VideoContentFit; label: string }> = [
@@ -97,12 +81,8 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
   const [volumeLevel, setVolumeLevel] = useState(1.0);
   const [brightnessLevel, setBrightnessLevel] = useState(0.7);
 
-  // Video quality, audio track, next-episode & telemetry state
-  const [selectedQuality, setSelectedQuality] = useState<QualityId>('auto');
-  const [activeQualityLabel, setActiveQualityLabel] = useState<string>('Auto');
-  const [qualityMenuOpen, setQualityMenuOpen] = useState(false);
-  const [switchingQuality, setSwitchingQuality] = useState(false);
-  const [qualityNote, setQualityNote] = useState<string | null>(null);
+  // Audio track, next-episode & telemetry state
+  const [switchingAudio, setSwitchingAudio] = useState(false);
   const [selectedAudioTrack, setSelectedAudioTrack] = useState<number | null>(null);
   const [audioMenuOpen, setAudioMenuOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
@@ -112,12 +92,10 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
 
   const playStartRef = useRef<number>(Date.now());
   const startupReportedRef = useRef(false);
-  const selectedQualityRef = useRef<QualityId>('auto');
-  selectedQualityRef.current = selectedQuality;
 
   // Gesture overlay indicators
   const [hudBanner, setHudBanner] = useState<{
-    kind: 'brightness' | 'volume' | 'seek' | 'speed' | 'skip' | 'quality';
+    kind: 'brightness' | 'volume' | 'seek' | 'speed' | 'skip' | 'audio';
     text: string;
   } | null>(null);
   const [boost2x, setBoost2x] = useState(false);
@@ -141,7 +119,7 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
   displayDurationRef.current = displayDuration;
 
   const flashBanner = useCallback(
-    (kind: 'brightness' | 'volume' | 'seek' | 'speed' | 'skip' | 'quality', text: string) => {
+    (kind: 'brightness' | 'volume' | 'seek' | 'speed' | 'skip' | 'audio', text: string) => {
       if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
       setHudBanner({ kind, text });
     },
@@ -153,7 +131,7 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
     bannerTimerRef.current = setTimeout(() => setHudBanner(null), delayMs);
   }, []);
 
-  // Resolve URI (supports auto-HLS upgrade for incompatible codecs when available)
+  // Play Original URI directly
   useEffect(() => {
     if (!request) {
       setResolvedUri('');
@@ -162,7 +140,6 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
       setStreamOffsetSec(0);
       setKnownDurationSec(0);
       pendingSeekRef.current = null;
-      setQualityMenuOpen(false);
       setHelpOpen(false);
       return;
     }
@@ -178,7 +155,6 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
     setHlsSessionId(null);
     hlsSessionIdRef.current = null;
     pendingSeekRef.current = resumeAt > 0 ? resumeAt : null;
-    setQualityMenuOpen(false);
     setAudioMenuOpen(false);
     setSelectedAudioTrack(request.audioTracks?.[0]?.index ?? null);
     setHelpOpen(false);
@@ -191,44 +167,6 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
         if (active) setAutoplayNextEnabled(v !== '0');
       })
       .catch(() => {});
-
-    if (request.isLocalFile || !request.videoId) {
-      setSelectedQuality('source');
-      setActiveQualityLabel('Original');
-      setQualityNote(request.isLocalFile ? 'Saved offline on phone (Original quality)' : null);
-    } else {
-      setSelectedQuality('auto');
-      setActiveQualityLabel('Auto');
-      setQualityNote(null);
-
-      api
-        .getSignedMediaUrls(request.videoId)
-        .then((urls) => {
-          if (!active) return;
-          if (urls.direct_play_compatible === false) {
-            api
-              .startLocalHls(request.videoId!, {
-                startSeconds: resumeAt,
-                quality: urls.recommended_hls_quality || 'auto',
-              })
-              .then((hls) => {
-                if (!active) return;
-                hlsSessionIdRef.current = hls.session_id;
-                setHlsSessionId(hls.session_id);
-                setStreamOffsetSec(resumeAt);
-                setKnownDurationSec(hls.duration_seconds || 0);
-                pendingSeekRef.current = null;
-                setResolvedUri(buildHlsPlaylistUrl(hls.playlist_url, String(Date.now())));
-                const resolvedTag = hls.quality === 'source' ? 'Original' : hls.quality || 'HD';
-                setActiveQualityLabel(`Auto (${resolvedTag})`);
-              })
-              .catch(() => {
-                // Fallback directly to progressive stream
-              });
-          }
-        })
-        .catch(() => {});
-    }
 
     return () => {
       active = false;
@@ -295,7 +233,7 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
               video_id: request.videoId,
               startup_ms: Math.max(0, Date.now() - playStartRef.current),
               rebuffer_count: 0,
-              quality: selectedQualityRef.current,
+              quality: 'source',
               platform: 'android',
             })
             .catch(() => {});
@@ -310,7 +248,7 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
             .reportPlaybackTelemetry({
               video_id: request.videoId,
               rebuffer_count: 1,
-              quality: selectedQualityRef.current,
+              quality: 'source',
               platform: 'android',
             })
             .catch(() => {});
@@ -320,7 +258,7 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
           .reportPlaybackTelemetry({
             video_id: request.videoId,
             error_message: 'Android player error',
-            quality: selectedQualityRef.current,
+            quality: 'source',
             platform: 'android',
           })
           .catch(() => {});
@@ -373,10 +311,10 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
   const wakeHud = useCallback(() => {
     setHudVisible(true);
     if (hudTimerRef.current) clearTimeout(hudTimerRef.current);
-    if (!qualityMenuOpen && !audioMenuOpen && !helpOpen) {
+    if (!audioMenuOpen && !helpOpen) {
       hudTimerRef.current = setTimeout(() => setHudVisible(false), 3800);
     }
-  }, [qualityMenuOpen, audioMenuOpen, helpOpen]);
+  }, [audioMenuOpen, helpOpen]);
 
   const showNextEpisodeCard = Boolean(
     request?.nextEpisode &&
@@ -409,19 +347,18 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
       setAudioMenuOpen(false);
       wakeHud();
       if (!request?.videoId || request.isLocalFile) {
-        flashBanner('quality', 'Audio switch requires cloud streaming');
+        flashBanner('audio', 'Audio switch requires cloud streaming');
         clearBannerSoon(1200);
         return;
       }
       const resumeAt = Math.max(0, Math.floor(displayTime));
-      const hlsQuality = selectedQuality === 'source' ? 'auto' : selectedQuality;
-      setSwitchingQuality(true);
+      setSwitchingAudio(true);
       setIsBuffering(true);
-      flashBanner('quality', 'Switching audio track...');
+      flashBanner('audio', 'Switching audio track...');
       try {
         const hls = await api.startLocalHls(request.videoId, {
           startSeconds: resumeAt,
-          quality: hlsQuality,
+          quality: 'source',
           audioTrack: trackIdx,
         });
         const prevSid = hlsSessionIdRef.current;
@@ -433,19 +370,19 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
         if (hls.duration_seconds > 0) setKnownDurationSec(hls.duration_seconds);
         setSelectedAudioTrack(trackIdx);
         setResolvedUri(buildHlsPlaylistUrl(hls.playlist_url, `aud-${trackIdx}-${Date.now()}`));
-        flashBanner('quality', 'Audio track updated');
+        flashBanner('audio', 'Audio track updated');
         if (prevSid && prevSid !== hls.session_id) {
           api.stopHlsSession(prevSid).catch(() => {});
         }
       } catch {
-        flashBanner('quality', 'Audio track unavailable for direct cloud video');
+        flashBanner('audio', 'Audio track unavailable for direct cloud video');
         setIsBuffering(false);
       } finally {
-        setSwitchingQuality(false);
+        setSwitchingAudio(false);
         clearBannerSoon(1200);
       }
     },
-    [request, wakeHud, displayTime, selectedQuality, flashBanner, clearBannerSoon]
+    [request, wakeHud, displayTime, flashBanner, clearBannerSoon]
   );
 
   useEffect(() => {
@@ -503,93 +440,6 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
     [displayDuration, displayTime, seekToAbsolute, flashBanner, clearBannerSoon, wakeHud]
   );
 
-  const handleSelectQuality = useCallback(
-    async (qualityId: QualityId) => {
-      if (!request) return;
-      setQualityMenuOpen(false);
-      wakeHud();
-
-      const opt = QUALITY_OPTIONS.find((q) => q.id === qualityId) || QUALITY_OPTIONS[0];
-      const resumeAt = Math.max(0, Math.floor(displayTime));
-
-      if (request.isLocalFile || !request.videoId) {
-        setSelectedQuality('source');
-        setActiveQualityLabel('Original');
-        setQualityNote('Saved offline on phone (Original quality)');
-        flashBanner('quality', 'Original quality (Offline)');
-        clearBannerSoon(1200);
-        return;
-      }
-
-      if (qualityId === 'source') {
-        const prevSid = hlsSessionIdRef.current;
-        hlsSessionIdRef.current = null;
-        setHlsSessionId(null);
-        setStreamOffsetSec(0);
-        setCurrentTime(resumeAt);
-        pendingSeekRef.current = resumeAt > 2 ? resumeAt : null;
-        setIsBuffering(true);
-        setResolvedUri(request.uri);
-        setSelectedQuality('source');
-        setActiveQualityLabel('Original');
-        setQualityNote(null);
-        flashBanner('quality', 'Quality: Original');
-        clearBannerSoon(1100);
-        if (prevSid) {
-          api.stopHlsSession(prevSid).catch(() => {});
-        }
-        return;
-      }
-
-      setSwitchingQuality(true);
-      setIsBuffering(true);
-      flashBanner('quality', `Switching to ${opt.label}...`);
-      try {
-        const hls = await api.startLocalHls(request.videoId, {
-          startSeconds: resumeAt,
-          quality: qualityId,
-          audioTrack: selectedAudioTrack ?? undefined,
-        });
-        const prevSid = hlsSessionIdRef.current;
-        hlsSessionIdRef.current = hls.session_id;
-        setHlsSessionId(hls.session_id);
-        setStreamOffsetSec(resumeAt);
-        setCurrentTime(0);
-        pendingSeekRef.current = null;
-        if (hls.duration_seconds > 0) setKnownDurationSec(hls.duration_seconds);
-        setResolvedUri(buildHlsPlaylistUrl(hls.playlist_url, `${qualityId}-${Date.now()}`));
-        setSelectedQuality(qualityId);
-        const resolvedTag = hls.quality === 'source' ? 'Original' : hls.quality || opt.shortLabel;
-        setActiveQualityLabel(qualityId === 'auto' ? `Auto (${resolvedTag})` : opt.shortLabel);
-        setQualityNote(null);
-        flashBanner('quality', `Quality: ${qualityId === 'auto' ? `Auto · ${resolvedTag}` : opt.label}`);
-        if (prevSid && prevSid !== hls.session_id) {
-          api.stopHlsSession(prevSid).catch(() => {});
-        }
-      } catch {
-        // Cloud-only video (no local server file) -> gracefully stick to Original stream
-        const prevSid = hlsSessionIdRef.current;
-        hlsSessionIdRef.current = null;
-        setHlsSessionId(null);
-        setStreamOffsetSec(0);
-        pendingSeekRef.current = resumeAt > 2 ? resumeAt : null;
-        setResolvedUri(request.uri);
-        setSelectedQuality('source');
-        setActiveQualityLabel('Original');
-        setQualityNote('Cloud video streams in Original quality');
-        flashBanner('quality', 'Original quality (Cloud video)');
-        setIsBuffering(false);
-        if (prevSid) {
-          api.stopHlsSession(prevSid).catch(() => {});
-        }
-      } finally {
-        setSwitchingQuality(false);
-        clearBannerSoon(1400);
-      }
-    },
-    [request, wakeHud, displayTime, flashBanner, clearBannerSoon]
-  );
-
   const toggleOrientation = async () => {
     const next = !isLandscape;
     setIsLandscape(next);
@@ -611,7 +461,7 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
             startVal: locationX < width * 0.5 ? brightnessLevel : volumeLevel,
             seekTarget: displayTime,
           };
-          if (!locked && !qualityMenuOpen && !helpOpen && longPressTimerRef.current === null) {
+          if (!locked && !audioMenuOpen && !helpOpen && longPressTimerRef.current === null) {
             longPressTimerRef.current = setTimeout(() => {
               longPressTimerRef.current = null;
               if (gestureRef.current.mode === 'none') {
@@ -631,7 +481,7 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
               longPressTimerRef.current = null;
             }
           }
-          if (locked || qualityMenuOpen || helpOpen) return;
+          if (locked || audioMenuOpen || helpOpen) return;
 
           const win = Dimensions.get('window');
           if (gestureRef.current.mode === 'none') {
@@ -714,7 +564,7 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
       displayTime,
       displayDuration,
       locked,
-      qualityMenuOpen,
+      audioMenuOpen,
       helpOpen,
       boost2x,
       speedIdx,
@@ -751,11 +601,11 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
         <View style={StyleSheet.absoluteFill} {...panResponder.panHandlers} />
 
         {/* Buffering Spinner */}
-        {(isBuffering || switchingQuality) && (
+        {(isBuffering || switchingAudio) && (
           <View style={styles.centerOverlay} pointerEvents="none">
             <View style={styles.bannerPill}>
               <ActivityIndicator size="small" color="#fafafa" />
-              <Text style={styles.bannerText}>{switchingQuality ? 'Changing quality...' : 'Buffering...'}</Text>
+              <Text style={styles.bannerText}>{switchingAudio ? 'Switching audio...' : 'Buffering...'}</Text>
             </View>
           </View>
         )}
@@ -770,13 +620,13 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
           </View>
         )}
 
-        {/* Gesture / Quality Visual Indicator */}
+        {/* Gesture / Audio Visual Indicator */}
         {hudBanner && (
           <View style={styles.centerOverlay} pointerEvents="none">
             <View style={styles.bannerPill}>
               {hudBanner.kind === 'brightness' && <Sun size={16} color="#fafafa" />}
               {hudBanner.kind === 'volume' && <Volume2 size={16} color="#fafafa" />}
-              {hudBanner.kind === 'quality' && <SlidersHorizontal size={15} color="#fafafa" />}
+              {hudBanner.kind === 'audio' && <Languages size={15} color="#fafafa" />}
               <Text style={styles.bannerText}>{hudBanner.text}</Text>
             </View>
           </View>
@@ -836,7 +686,7 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
               </TouchableOpacity>
               <TouchableOpacity
                 onPress={() => {
-                  setQualityMenuOpen(false);
+                  setAudioMenuOpen(false);
                   setHelpOpen(true);
                 }}
                 style={styles.iconPill}
@@ -920,7 +770,6 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
                   <TouchableOpacity
                     onPress={() => {
                       setHelpOpen(false);
-                      setQualityMenuOpen(false);
                       setAudioMenuOpen(true);
                       setHudVisible(true);
                     }}
@@ -931,20 +780,6 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
                     <Text style={styles.chipText}>Audio</Text>
                   </TouchableOpacity>
                 )}
-
-                <TouchableOpacity
-                  onPress={() => {
-                    setHelpOpen(false);
-                    setAudioMenuOpen(false);
-                    setQualityMenuOpen(true);
-                    setHudVisible(true);
-                  }}
-                  style={styles.chipBtn}
-                  accessibilityLabel="Video quality"
-                >
-                  <SlidersHorizontal size={13} color="#fafafa" />
-                  <Text style={styles.chipText}>{activeQualityLabel}</Text>
-                </TouchableOpacity>
 
                 <TouchableOpacity
                   onPress={() => {
@@ -969,52 +804,6 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
                 >
                   <PictureInPicture2 size={17} color="#fafafa" />
                 </TouchableOpacity>
-              </View>
-            </View>
-          </View>
-        )}
-
-        {/* Beginner-Friendly Quality Picker Overlay */}
-        {qualityMenuOpen && (
-          <View style={styles.overlayBackdrop}>
-            <View style={styles.overlayCard}>
-              <View style={styles.overlayHeader}>
-                <View style={styles.overlayTitleRow}>
-                  <SlidersHorizontal size={16} color="#fafafa" />
-                  <Text style={styles.overlayTitle}>Video Quality</Text>
-                </View>
-                <TouchableOpacity
-                  onPress={() => {
-                    setQualityMenuOpen(false);
-                    wakeHud();
-                  }}
-                  style={styles.overlayClose}
-                >
-                  <X size={18} color="#a1a1aa" />
-                </TouchableOpacity>
-              </View>
-
-              {qualityNote ? <Text style={styles.qualityNote}>{qualityNote}</Text> : null}
-
-              <View style={styles.qualityList}>
-                {QUALITY_OPTIONS.map((opt) => {
-                  const active = selectedQuality === opt.id;
-                  return (
-                    <TouchableOpacity
-                      key={opt.id}
-                      onPress={() => handleSelectQuality(opt.id)}
-                      style={[styles.qualityRow, active && styles.qualityRowActive]}
-                    >
-                      <View style={{ flex: 1 }}>
-                        <Text style={[styles.qualityLabel, active && styles.qualityLabelActive]}>
-                          {opt.label}
-                        </Text>
-                        <Text style={styles.qualityDesc}>{opt.desc}</Text>
-                      </View>
-                      {active ? <Check size={16} color="#fafafa" /> : null}
-                    </TouchableOpacity>
-                  );
-                })}
               </View>
             </View>
           </View>
@@ -1046,7 +835,6 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
                 <Text style={styles.helpItem}>• Swipe right side up or down for Volume</Text>
                 <Text style={styles.helpItem}>• Drag across the screen to jump forward/back</Text>
                 <Text style={styles.helpItem}>• Press and hold anywhere for 2x fast playback</Text>
-                <Text style={styles.helpItem}>• Tap the Quality button at bottom right for HD / Data Saver</Text>
               </View>
             </View>
           </View>
@@ -1338,14 +1126,6 @@ const styles = StyleSheet.create({
   },
   overlayClose: {
     padding: 4,
-  },
-  qualityNote: {
-    color: '#a1a1aa',
-    fontSize: 12,
-    backgroundColor: 'rgba(255,255,255,0.06)',
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-    borderRadius: 10,
   },
   qualityList: {
     gap: 6,

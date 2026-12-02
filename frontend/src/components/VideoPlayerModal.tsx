@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import Hls from 'hls.js';
 import {
   ArrowLeft,
   Cast,
@@ -107,11 +106,8 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
   const containerRef = useRef<HTMLDivElement>(null);
   const seekbarRef = useRef<HTMLDivElement>(null);
   const settingsRef = useRef<HTMLDivElement>(null);
-  const hlsRef = useRef<Hls | null>(null);
 
   const [signedUrls, setSignedUrls] = useState<SignedMediaUrls | null>(null);
-  const [hlsSessionId, setHlsSessionId] = useState<string | null>(null);
-  const [hlsPlaylistUrl, setHlsPlaylistUrl] = useState<string | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [isBuffering, setIsBuffering] = useState(true);
   const [currentTime, setCurrentTime] = useState(0);
@@ -129,16 +125,10 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
   const [hoverPreview, setHoverPreview] = useState<{ sec: number; leftPx: number } | null>(null);
 
   const resumeAppliedRef = useRef(false);
-  const autoSwitchedRef = useRef(false);
-  const errorFallbackRef = useRef(false);
   const lastTapRef = useRef<{ time: number; side: 'left' | 'right' | 'center' }>({ time: 0, side: 'center' });
   const hudTimerRef = useRef<number | null>(null);
 
   const [hudVisible, setHudVisible] = useState(true);
-  const [autoTranscoded, setAutoTranscoded] = useState(false);
-  const [pendingAutoHls, setPendingAutoHls] = useState<boolean>(
-    () => video.direct_play_compatible === false && video.status !== 'REMOTE_ONLY'
-  );
   const [skipFeedback, setSkipFeedback] = useState<'left' | 'right' | null>(null);
 
   const playStartRef = useRef<number>(Date.now());
@@ -238,52 +228,9 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
     return () => document.removeEventListener('mousedown', onDown);
   }, [settingsOpen]);
 
-  const stopCurrentHls = useCallback(async (sid: string | null) => {
-    if (hlsRef.current) {
-      hlsRef.current.destroy();
-      hlsRef.current = null;
-    }
-    if (sid) {
-      await api.stopHlsSession(sid).catch(() => {});
-    }
-  }, []);
-
-  useEffect(() => {
-    return () => {
-      stopCurrentHls(hlsSessionId);
-    };
-  }, [hlsSessionId, stopCurrentHls]);
-
-  const startAutoHls = useCallback(
-    async (qualityProfile: string, startSeconds: number) => {
-      await stopCurrentHls(hlsSessionId);
-      setHlsSessionId(null);
-      setIsBuffering(true);
-      try {
-        const hls = await api.startLocalHls(activeVideo.video_id, {
-          startSeconds,
-          quality: qualityProfile,
-        });
-        setHlsSessionId(hls.session_id);
-        setHlsPlaylistUrl(hls.playlist_url);
-      } catch {
-        setHlsPlaylistUrl(null);
-        setAutoTranscoded(false);
-        setIsBuffering(false);
-      }
-    },
-    [activeVideo.video_id, hlsSessionId, stopCurrentHls]
-  );
-
   useEffect(() => {
     setActiveVideo(video);
     resumeAppliedRef.current = false;
-    autoSwitchedRef.current = false;
-    errorFallbackRef.current = false;
-    setAutoTranscoded(false);
-    setPendingAutoHls(video.direct_play_compatible === false && video.status !== 'REMOTE_ONLY');
-    setHlsPlaylistUrl(null);
-    setHlsSessionId(null);
     setSpriteCues([]);
     setSpriteReady(false);
     setSettingsOpen(false);
@@ -301,34 +248,10 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
             if (active && txt) setSpriteCues(parseVttSpriteCues(txt, vttHref));
           })
           .catch(() => {});
-
-        const incompatible = urls.direct_play_compatible === false || video.direct_play_compatible === false;
-        if (incompatible && video.status !== 'REMOTE_ONLY' && !autoSwitchedRef.current) {
-          autoSwitchedRef.current = true;
-          const autoProfile = urls.recommended_hls_quality || 'auto';
-          setPendingAutoHls(true);
-          setAutoTranscoded(true);
-          api
-            .startLocalHls(video.video_id, { startSeconds: Math.floor(resumeSeconds || 0), quality: autoProfile })
-            .then((hls) => {
-              if (!active) return;
-              setHlsSessionId(hls.session_id);
-              setHlsPlaylistUrl(hls.playlist_url);
-              setPendingAutoHls(false);
-            })
-            .catch(() => {
-              if (!active) return;
-              setAutoTranscoded(false);
-              setPendingAutoHls(false);
-            });
-        } else {
-          setPendingAutoHls(false);
-        }
       })
       .catch(() => {
         if (active) {
           setSignedUrls(null);
-          setPendingAutoHls(false);
         }
         const fallbackVttHref = api.getThumbnailsVttUrl(video.video_id);
         fetch(fallbackVttHref)
@@ -341,7 +264,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
     return () => {
       active = false;
     };
-  }, [video, resumeSeconds]);
+  }, [video]);
 
   useEffect(() => {
     if (spriteCues.length === 0) {
@@ -364,50 +287,6 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
       active = false;
     };
   }, [spriteCues]);
-
-  useEffect(() => {
-    const vid = videoRef.current;
-    if (!vid || !hlsPlaylistUrl) return;
-    if (Hls.isSupported()) {
-      const hls = new Hls({ enableWorker: true, lowLatencyMode: false, backBufferLength: 90 });
-      hlsRef.current = hls;
-      hls.loadSource(hlsPlaylistUrl);
-      hls.attachMedia(vid);
-      hls.on(Hls.Events.MANIFEST_PARSED, () => {
-        vid.play().catch(() => {});
-      });
-      hls.on(Hls.Events.ERROR, (_ev, data) => {
-        if (!data || !data.fatal) return;
-        if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
-          hls.recoverMediaError();
-          return;
-        }
-        // HLS playlist/transcode failed: cleanly fall back to direct playback
-        api
-          .reportPlaybackTelemetry({
-            video_id: activeVideo.video_id,
-            error_message: `HLS fatal: ${String(data.details || data.type)}`.slice(0, 200),
-            quality: autoTranscoded ? '720p' : 'auto',
-            platform: 'web',
-          })
-          .catch(() => {});
-        errorFallbackRef.current = true;
-        hls.destroy();
-        hlsRef.current = null;
-        setHlsPlaylistUrl(null);
-        setAutoTranscoded(false);
-        setPendingAutoHls(false);
-      });
-      return () => {
-        hls.destroy();
-        hlsRef.current = null;
-      };
-    }
-    if (vid.canPlayType('application/vnd.apple.mpegurl')) {
-      vid.src = hlsPlaylistUrl;
-      vid.play().catch(() => {});
-    }
-  }, [hlsPlaylistUrl]);
 
   useEffect(() => {
     const timer = window.setInterval(persistProgress, 10000);
@@ -644,7 +523,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
       {/* Full-Bleed Theater Video Canvas */}
       <video
         ref={videoRef}
-        src={hlsPlaylistUrl || pendingAutoHls ? undefined : streamUrl}
+        src={streamUrl}
         className="w-full h-full object-contain"
         playsInline
         autoPlay
@@ -654,17 +533,11 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
           api
             .reportPlaybackTelemetry({
               video_id: activeVideo.video_id,
-              error_message: hlsPlaylistUrl ? 'HLS playback error' : 'Direct playback error',
-              quality: autoTranscoded ? '720p' : 'auto',
+              error_message: 'Direct playback error',
+              quality: 'source',
               platform: 'web',
             })
             .catch(() => {});
-          if (!hlsPlaylistUrl && activeVideo.status !== 'REMOTE_ONLY' && !errorFallbackRef.current) {
-            errorFallbackRef.current = true;
-            setAutoTranscoded(true);
-            const resumeAt = Math.floor(videoRef.current?.currentTime || 0);
-            startAutoHls('720p', resumeAt);
-          }
         }}
         onLoadedMetadata={() => {
           const vid = videoRef.current;
@@ -692,7 +565,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
                 video_id: activeVideo.video_id,
                 startup_ms: startupMs,
                 rebuffer_count: 0,
-                quality: autoTranscoded ? '720p' : 'auto',
+                quality: 'source',
                 platform: 'web',
               })
               .catch(() => {});
@@ -713,7 +586,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
               .reportPlaybackTelemetry({
                 video_id: activeVideo.video_id,
                 rebuffer_count: 1,
-                quality: autoTranscoded ? '720p' : 'auto',
+                quality: 'source',
                 platform: 'web',
               })
               .catch(() => {});
@@ -764,11 +637,6 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
                 {formatBytes(activeVideo.file_size_bytes)}
                 {activeVideo.resolution_tag ? ` • ${activeVideo.resolution_tag}` : ''}
               </span>
-              {autoTranscoded && (
-                <span className="shrink-0 whitespace-nowrap px-1.5 py-0.5 rounded bg-white/15 border border-white/25 text-[10px] text-white">
-                  Auto-Transcode
-                </span>
-              )}
             </p>
           </div>
         </div>
