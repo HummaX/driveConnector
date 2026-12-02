@@ -113,7 +113,11 @@ class DiscoverDownloadRequest(BaseModel):
     poster_url: Optional[str] = None
     imdb_id: Optional[str] = None
     media_type: Optional[str] = None
+    series_name: Optional[str] = None
+    season_number: Optional[int] = None
+    episode_number: Optional[int] = None
     sources: Optional[List[str]] = None
+    force: bool = False
 
 
 class SeasonPackDownloadRequest(BaseModel):
@@ -582,6 +586,7 @@ async def get_discover_meta(
         "description": str(meta.get("description") or ""),
         "seasons": seasons,
         "episodes": episodes,
+        "videos": episodes,
         "error": None,
     }
 
@@ -1282,6 +1287,55 @@ async def cancel_torrent_transfer(request: Request, video_id: str) -> Dict[str, 
     return {"cancelled": True, "video_id": video_id, "transfers": list(transfers.values())}
 
 
+_EPISODE_TAG_RE = re.compile(r"\bS(\d{1,2})\s*E(\d{1,3})\b", re.IGNORECASE)
+_NOISE_TOKENS_RE = re.compile(
+    r"\b(?:2160p|4k|1080p|720p|480p|360p|web[-.\s]?dl|webrip|bluray|blu[-.\s]?ray|brrip|bdrip|dvdrip|"
+    r"hdrip|hdtv|hdr10\+?|hdr|dv|dolby|vision|hevc|x265|h\.?265|x264|h\.?264|av1|ddp(?:\d(?:\.\d)?)?|"
+    r"aac|ac3|dts|truehd|atmos|5\.1|7\.1|2\.0|remux|proper|repack|internal|extended|unrated|directors\.?cut|"
+    r"10bit|8bit|bone|yts|yify|rarbg|eztv|tgx|galaxy|sparks|fgt|ntb|flush|amzn|nf|dsnp|atvp|hmax)\b",
+    re.IGNORECASE,
+)
+
+
+def _canonical_media_key(
+    title: Optional[str],
+    imdb_id: Optional[str] = None,
+    season: Optional[int] = None,
+    episode: Optional[int] = None,
+) -> tuple[str, str]:
+    """Return (imdb_key, clean_title_key) to detect duplicate movies/episodes across different torrents."""
+    raw = str(title or "").strip()
+    ep_match = _EPISODE_TAG_RE.search(raw)
+    eff_season = season
+    eff_episode = episode
+    if (eff_season is None or eff_episode is None) and ep_match:
+        try:
+            eff_season = eff_season if eff_season is not None else int(ep_match.group(1))
+            eff_episode = eff_episode if eff_episode is not None else int(ep_match.group(2))
+        except (TypeError, ValueError):
+            pass
+
+    ep_suffix = (
+        f"|s{int(eff_season):02d}e{int(eff_episode):02d}"
+        if eff_season is not None and eff_episode is not None
+        else ""
+    )
+
+    clean_imdb = str(imdb_id or "").strip().split(":")[0].lower()
+    imdb_key = f"{clean_imdb}{ep_suffix}" if clean_imdb else ""
+
+    cleaned = re.sub(r"\([^)]*\)|\[[^\]]*\]", " ", raw)
+    cleaned = re.sub(r"\.(?:mp4|mkv|webm|mov|m4v|avi|ts)$", "", cleaned, flags=re.IGNORECASE)
+    cleaned = _EPISODE_TAG_RE.sub(" ", cleaned)
+    cleaned = _NOISE_TOKENS_RE.sub(" ", cleaned)
+    cleaned = re.sub(r"\b(?:19|20)\d{2}\b", " ", cleaned)
+    cleaned = re.sub(r"[^a-z0-9]+", " ", cleaned.lower()).strip()
+    # Trim leading 'media' prefix left by fallback names
+    cleaned = re.sub(r"^media\s+", "", cleaned).strip()
+    title_key = f"{cleaned}{ep_suffix}" if cleaned else ""
+    return imdb_key, title_key
+
+
 @router.post("/api/discover/download")
 async def download_discover_stream(
     payload: DiscoverDownloadRequest,
@@ -1336,6 +1390,65 @@ async def download_discover_stream(
         }
 
     title = (payload.title or f"Media · {clean_hash[:10]}").strip()
+    req_imdb_key, req_title_key = _canonical_media_key(
+        payload.filename or title,
+        imdb_id=payload.imdb_id,
+        season=payload.season_number,
+        episode=payload.episode_number,
+    )
+    if not req_title_key:
+        _, req_title_key = _canonical_media_key(
+            title,
+            imdb_id=payload.imdb_id,
+            season=payload.season_number,
+            episode=payload.episode_number,
+        )
+
+    if not payload.force and (req_imdb_key or req_title_key):
+        for tid, tr in transfers.items():
+            if tr.get("status") not in {"DOWNLOADING", "PROCESSING", "PAUSED"}:
+                continue
+            tr_owner = (tr.get("owner_username") or "").strip()
+            if not getattr(app_settings, "DISABLE_AUTH", False) and _user.get("role") != "admin":
+                if tr_owner and owner_name and tr_owner != owner_name:
+                    continue
+            tr_imdb_key, tr_title_key = _canonical_media_key(tr.get("title") or tr.get("filename"))
+            if (req_imdb_key and tr_imdb_key == req_imdb_key) or (req_title_key and tr_title_key == req_title_key):
+                return {
+                    "status": "downloading",
+                    "already_ready": False,
+                    "already_queued": True,
+                    "duplicate": True,
+                    "message": "Already downloading — duplicate download skipped.",
+                    "transfer": tr,
+                }
+
+        all_existing, _ = await repo.list_videos(skip=0, limit=5000)
+        for item in all_existing:
+            item_status = str(item.get("status") or "").upper()
+            if item_status not in {"LOCAL_READY", "READY", "REMOTE_ONLY", "DOWNLOADING", "PROCESSING"}:
+                continue
+            item_owner = (item.get("owner_username") or "").strip()
+            if not getattr(app_settings, "DISABLE_AUTH", False) and _user.get("role") != "admin":
+                if item_owner and owner_name and item_owner != owner_name:
+                    continue
+            it_imdb_key, it_title_key = _canonical_media_key(
+                item.get("title"),
+                imdb_id=item.get("imdb_id"),
+                season=item.get("season_number"),
+                episode=item.get("episode_number"),
+            )
+            if (req_imdb_key and it_imdb_key == req_imdb_key) or (req_title_key and it_title_key == req_title_key):
+                is_ready = item_status in {"LOCAL_READY", "READY", "REMOTE_ONLY"}
+                return {
+                    "status": "ready" if is_ready else "downloading",
+                    "already_ready": is_ready,
+                    "already_queued": not is_ready,
+                    "duplicate": True,
+                    "message": "Already in your library — duplicate download prevented.",
+                    "video": item,
+                }
+
     engine_base = _effective_stream_engine_url(app_settings)
     torrent_url = effective_torrent_client_url(app_settings)
     use_torrent_client = bool(torrent_url and await is_torrent_client_available(torrent_url))
@@ -1345,6 +1458,11 @@ async def download_discover_stream(
         if use_torrent_client
         else f"{engine_base}/{clean_hash}/{file_idx}"
     )
+
+    ep_match = _EPISODE_TAG_RE.search(f"{title} {payload.filename or ''}")
+    resolved_season = payload.season_number if payload.season_number is not None else (int(ep_match.group(1)) if ep_match else None)
+    resolved_episode = payload.episode_number if payload.episode_number is not None else (int(ep_match.group(2)) if ep_match else None)
+    resolved_type = payload.media_type or ("series" if (resolved_season is not None and resolved_episode is not None) else None)
 
     if existing:
         created = await repo.update_video(
@@ -1356,6 +1474,11 @@ async def download_discover_stream(
                 "status": "DOWNLOADING",
                 "local_path": None,
                 "poster_url": payload.poster_url or existing.get("poster_url"),
+                "imdb_id": payload.imdb_id or existing.get("imdb_id"),
+                "media_type": resolved_type or existing.get("media_type"),
+                "series_name": payload.series_name or existing.get("series_name"),
+                "season_number": resolved_season if resolved_season is not None else existing.get("season_number"),
+                "episode_number": resolved_episode if resolved_episode is not None else existing.get("episode_number"),
                 "folder_path": "Downloads",
             },
         )
@@ -1368,6 +1491,11 @@ async def download_discover_stream(
             file_size_bytes=0,
             status="DOWNLOADING",
             poster_url=payload.poster_url,
+            imdb_id=payload.imdb_id,
+            media_type=resolved_type,
+            series_name=payload.series_name,
+            season_number=resolved_season,
+            episode_number=resolved_episode,
             folder_path="Downloads",
             owner_username=owner_name,
         ).model_dump()
@@ -1637,6 +1765,9 @@ async def download_discover_season(
                 poster_url=payload.poster_url or meta.get("poster"),
                 imdb_id=clean_imdb,
                 media_type="series",
+                series_name=payload.series_name.strip(),
+                season_number=season_num,
+                episode_number=ep_num,
                 sources=list(best.get("sources") or []),
             )
             dl_res = await download_discover_stream(dl_req, request, _user=_user)

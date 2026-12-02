@@ -111,8 +111,11 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = ({
     try {
       let targetId = item.id;
       if (item.type === 'series') {
-        const meta = await api.getCatalogMeta('series', item.id).catch(() => ({ videos: [] }));
-        const eps = (meta.videos || [])
+        const meta = await api
+          .getCatalogMeta('series', item.id)
+          .catch(() => ({ seasons: [], episodes: [], videos: [] }));
+        const rawEps = meta.episodes || meta.videos || [];
+        let eps = rawEps
           .filter((v) => Number(v.season || 0) > 0)
           .map((v) => ({
             id: v.id,
@@ -121,6 +124,16 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = ({
             title: v.title || v.name,
           }))
           .sort((a, b) => a.season - b.season || a.episode - b.episode);
+        if (eps.length === 0 && Array.isArray(meta.seasons) && meta.seasons.length > 0) {
+          eps = meta.seasons
+            .filter((s) => Number(s) > 0)
+            .map((s) => ({
+              id: `${item.id}:${Number(s)}:1`,
+              season: Number(s),
+              episode: 1,
+              title: `Episode 1`,
+            }));
+        }
         setSeriesEpisodes(eps);
         if (eps.length > 0) {
           setSelectedSeason(eps[0].season);
@@ -145,6 +158,11 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = ({
 
   const seasonEpCount = useMemo(
     () => seriesEpisodes.filter((e) => e.season === selectedSeason).length,
+    [seriesEpisodes, selectedSeason]
+  );
+
+  const selectedSeasonEpisodes = useMemo(
+    () => seriesEpisodes.filter((e) => e.season === selectedSeason),
     [seriesEpisodes, selectedSeason]
   );
 
@@ -210,16 +228,32 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = ({
 
   const queueStream = async (s: CatalogStream) => {
     if (!s.infohash) return;
-    const title = `${selectedTitle?.name || s.clean_name || 'Media'} (${s.quality || 'HD'})`;
+    const epObj =
+      selectedTitle?.type === 'series'
+        ? seriesEpisodes.find((e) => e.id === selectedEpId) || selectedSeasonEpisodes[0]
+        : undefined;
+    const epTag = epObj
+      ? ` S${String(epObj.season).padStart(2, '0')}E${String(epObj.episode).padStart(2, '0')}`
+      : '';
+    const title = `${selectedTitle?.name || s.clean_name || 'Media'}${epTag} (${s.quality || 'HD'})`;
     try {
-      await api.downloadCatalogStream({
+      const res = await api.downloadCatalogStream({
         infohash: s.infohash,
         file_idx: Number(s.file_idx || 0),
         title,
         filename: s.behavior_hints?.filename || s.release_title || '',
         poster_url: selectedTitle?.poster || undefined,
+        imdb_id: selectedTitle?.id,
+        media_type: selectedTitle?.type,
+        series_name: selectedTitle?.type === 'series' ? selectedTitle.name : undefined,
+        season_number: epObj?.season,
+        episode_number: epObj?.episode,
         sources: Array.isArray(s.sources) ? s.sources : [],
       });
+      if (res.already_ready || res.already_queued || res.duplicate) {
+        onNotify(res.message || 'Already in your library');
+        return;
+      }
       setSelectedTitle(null);
       onQueued(title);
     } catch (err: unknown) {
@@ -369,28 +403,51 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = ({
                 </TouchableOpacity>
               </View>
 
-              {selectedTitle.type === 'series' && seriesSeasons.length > 0 && (
+              {selectedTitle.type === 'series' && (
                 <View style={{ gap: 8 }}>
-                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
-                    {seriesSeasons.map((s) => (
-                      <TouchableOpacity
-                        key={s}
-                        onPress={() => {
-                          setSelectedSeason(s);
-                          const firstEp = seriesEpisodes.find((e) => e.season === s);
-                          if (firstEp) {
-                            setSelectedEpId(firstEp.id);
-                            fetchStreamsFor('series', firstEp.id);
-                          }
-                        }}
-                        style={[styles.filterChip, selectedSeason === s && styles.toggleActive]}
-                      >
-                        <Text style={[styles.toggleText, selectedSeason === s && styles.toggleTextActive]}>
-                          Season {s}
-                        </Text>
-                      </TouchableOpacity>
-                    ))}
-                  </ScrollView>
+                  {seriesSeasons.length > 0 && (
+                    <>
+                      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
+                        {seriesSeasons.map((s) => (
+                          <TouchableOpacity
+                            key={s}
+                            onPress={() => {
+                              setSelectedSeason(s);
+                              const firstEp = seriesEpisodes.find((e) => e.season === s);
+                              if (firstEp) {
+                                setSelectedEpId(firstEp.id);
+                                fetchStreamsFor('series', firstEp.id);
+                              }
+                            }}
+                            style={[styles.filterChip, selectedSeason === s && styles.toggleActive]}
+                          >
+                            <Text style={[styles.toggleText, selectedSeason === s && styles.toggleTextActive]}>
+                              Season {s}
+                            </Text>
+                          </TouchableOpacity>
+                        ))}
+                      </ScrollView>
+
+                      {selectedSeasonEpisodes.length > 0 && (
+                        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
+                          {selectedSeasonEpisodes.map((ep) => (
+                            <TouchableOpacity
+                              key={ep.id}
+                              onPress={() => {
+                                setSelectedEpId(ep.id);
+                                fetchStreamsFor('series', ep.id);
+                              }}
+                              style={[styles.filterChip, selectedEpId === ep.id && styles.toggleActive]}
+                            >
+                              <Text style={[styles.toggleText, selectedEpId === ep.id && styles.toggleTextActive]}>
+                                E{String(ep.episode).padStart(2, '0')}
+                              </Text>
+                            </TouchableOpacity>
+                          ))}
+                        </ScrollView>
+                      )}
+                    </>
+                  )}
 
                   <TouchableOpacity
                     disabled={seasonPackLoading}

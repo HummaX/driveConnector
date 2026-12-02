@@ -187,3 +187,96 @@ class RoadmapFeaturesTests(unittest.TestCase):
                 self.assertEqual(data["season"], 1)
                 self.assertEqual(data["total_episodes"], 2)
                 self.assertGreaterEqual(data["queued_count"] + data["skipped_count"], 2)
+
+    def test_discover_meta_includes_seasons_episodes_and_videos(self):
+        cfg = Settings(STORAGE_DIR=self.tmp.name, DISABLE_AUTH=True, RESERVED_DISK_RATIO=0.0)
+        app = create_app(settings=cfg, db=self.repo, testing=True)
+
+        class _FakeResp:
+            status_code = 200
+
+            def json(self):
+                return {
+                    "meta": {
+                        "name": "Dark",
+                        "videos": [
+                            {"id": "tt5753856:1:1", "season": 1, "episode": 1, "title": "Secrets"},
+                            {"id": "tt5753856:2:1", "season": 2, "episode": 1, "title": "Beginnings"},
+                            {"id": "tt5753856:3:1", "season": 3, "episode": 1, "title": "Deja-vu"},
+                        ],
+                    }
+                }
+
+        class _FakeClient:
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            async def get(self, *_a, **_kw):
+                return _FakeResp()
+
+        with patch("backend.routes.discover.httpx.AsyncClient", return_value=_FakeClient()):
+            with TestClient(app) as client:
+                res = client.get("/api/discover/meta/series/tt5753856")
+                self.assertEqual(res.status_code, 200)
+                body = res.json()
+                self.assertEqual(body["seasons"], [1, 2, 3])
+                self.assertEqual(len(body["episodes"]), 3)
+                self.assertEqual(len(body["videos"]), 3)
+
+    def test_discover_download_prevents_duplicates_and_deduplicate_cleans_up(self):
+        cfg = Settings(
+            STORAGE_DIR=self.tmp.name,
+            DISABLE_AUTH=True,
+            REQUIRE_VPN_FOR_DISCOVER=False,
+            TORRENT_CLIENT_URL="http://127.0.0.1:8080",
+            RESERVED_DISK_RATIO=0.0,
+        )
+        app = create_app(settings=cfg, db=self.repo, testing=True)
+
+        import asyncio
+
+        asyncio.run(
+            self.repo.create_video(
+                VideoModel(
+                    video_id="dup_1",
+                    title="The Mosquito Bowl (1080p · WEBRip)",
+                    status="LOCAL_READY",
+                    file_size_bytes=1_000_000,
+                    poster_url="https://img.test/mb.jpg",
+                ).model_dump()
+            )
+        )
+        asyncio.run(
+            self.repo.create_video(
+                VideoModel(
+                    video_id="dup_2",
+                    title="The Mosquito Bowl 2026 1080p WEB-DL HEVC x265 5.1 BONE",
+                    status="LOCAL_READY",
+                    file_size_bytes=500_000,
+                ).model_dump()
+            )
+        )
+
+        with TestClient(app) as client:
+            res = client.post(
+                "/api/discover/download",
+                json={
+                    "infohash": "ffffffffffffffffffffffffffffffffffffffff",
+                    "file_idx": 0,
+                    "title": "The Mosquito Bowl (1080p · BluRay)",
+                },
+            )
+            self.assertEqual(res.status_code, 200)
+            body = res.json()
+            self.assertTrue(body.get("duplicate"))
+            self.assertTrue(body.get("already_ready"))
+
+            dedup = client.post("/api/media/deduplicate")
+            self.assertEqual(dedup.status_code, 200)
+            d_body = dedup.json()
+            self.assertEqual(d_body["removed_count"], 1)
+            self.assertEqual(d_body["kept_count"], 1)
+            self.assertEqual(d_body["removed_ids"], ["dup_2"])

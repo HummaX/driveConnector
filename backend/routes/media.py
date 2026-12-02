@@ -2342,3 +2342,76 @@ async def prewarm_video_startup(
         return {"warmed": True, "mode": "local", "bytes_warmed": warmed, "video_id": clean_id}
 
     return {"warmed": True, "mode": "cloud", "bytes_warmed": 0, "video_id": clean_id}
+
+
+@router.post("/deduplicate")
+async def deduplicate_library(
+    request: Request,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Remove duplicate movie/episode entries while keeping the best copy per title."""
+    try:
+        from backend.routes.discover import _canonical_media_key
+    except ImportError:
+        from routes.discover import _canonical_media_key
+
+    app_settings = _get_settings(request)
+    repo = getattr(request.app.state, "repository", None) or get_repository()
+    all_items, _ = await repo.list_videos(skip=0, limit=5000)
+    is_admin = current_user.get("role") == "admin" or getattr(app_settings, "DISABLE_AUTH", False)
+    cur_user = str(current_user.get("username") or "").strip()
+
+    groups: Dict[tuple[str, str], List[Dict[str, Any]]] = {}
+    for item in all_items:
+        owner = str(item.get("owner_username") or "").strip()
+        if not is_admin and owner and cur_user and owner != cur_user:
+            continue
+        imdb_key, title_key = _canonical_media_key(
+            item.get("title"),
+            imdb_id=item.get("imdb_id"),
+            season=item.get("season_number"),
+            episode=item.get("episode_number"),
+        )
+        canon = imdb_key or title_key
+        if not canon:
+            continue
+        groups.setdefault((owner, canon), []).append(item)
+
+    removed_ids: List[str] = []
+    kept_count = 0
+    for group in groups.values():
+        if len(group) <= 1:
+            kept_count += len(group)
+            continue
+        group.sort(
+            key=lambda it: (
+                1 if str(it.get("status") or "").upper() in {"LOCAL_READY", "READY"} else 0,
+                1 if it.get("poster_url") else 0,
+                float(it.get("last_position_seconds") or 0),
+                int(it.get("file_size_bytes") or 0),
+            ),
+            reverse=True,
+        )
+        keeper = group[0]
+        kept_count += 1
+        keeper_path = str(keeper.get("local_path") or "").strip()
+        for dup in group[1:]:
+            dup_id = str(dup.get("video_id") or "")
+            if not dup_id:
+                continue
+            dup_path = str(dup.get("local_path") or "").strip()
+            if dup_path and dup_path != keeper_path:
+                try:
+                    cand = validate_storage_path(dup_path, storage_dir=app_settings.storage_dir)
+                    if cand.is_file():
+                        cand.unlink(missing_ok=True)
+                except Exception:
+                    pass
+            await repo.delete_video(dup_id)
+            removed_ids.append(dup_id)
+
+    return {
+        "removed_count": len(removed_ids),
+        "kept_count": kept_count,
+        "removed_ids": removed_ids,
+    }

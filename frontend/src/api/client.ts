@@ -534,6 +534,8 @@ export const api = {
   },
 
   async getCatalogMeta(type: 'movie' | 'series', id: string): Promise<{
+    seasons?: number[];
+    episodes?: Array<{ id: string; season: number; episode: number; title?: string; name?: string; released?: string }>;
     videos?: Array<{ id: string; season: number; episode: number; title?: string; name?: string }>;
   }> {
     return await request(`/api/discover/meta/${encodeURIComponent(type)}/${encodeURIComponent(id)}`);
@@ -553,8 +555,21 @@ export const api = {
     title?: string;
     filename?: string;
     poster_url?: string;
+    imdb_id?: string;
+    media_type?: string;
+    series_name?: string;
+    season_number?: number;
+    episode_number?: number;
     sources?: string[];
-  }): Promise<{ status: string; video?: VideoItem; video_id?: string }> {
+  }): Promise<{
+    status: string;
+    video?: VideoItem;
+    video_id?: string;
+    already_ready?: boolean;
+    already_queued?: boolean;
+    duplicate?: boolean;
+    message?: string;
+  }> {
     return await request('/api/discover/download', {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -688,6 +703,10 @@ export const api = {
 
   async clearCloudCache(): Promise<{ cleared_count: number; freed_bytes: number }> {
     return await request('/api/media/clear-cache', { method: 'POST' });
+  },
+
+  async deduplicateLibrary(): Promise<{ removed_count: number; kept_count: number }> {
+    return await request('/api/media/deduplicate', { method: 'POST' });
   },
 
   async getVpnStatus(force = false): Promise<VpnStatus> {

@@ -15,7 +15,13 @@ interface DiscoverSectionProps {
   onPlayLibraryVideo?: (v: VideoItem) => void;
 }
 
-type SourceFilter = 'all' | 'healthy' | '4k' | '1080p';
+type SourceFilter = 'all' | 'healthy' | 'season_pack' | '4k' | '1080p';
+
+function isSeasonPackStream(s: CatalogStream): boolean {
+  const hay = `${s.clean_name || ''} ${s.release_title || ''} ${s.title || ''} ${s.behavior_hints?.filename || ''}`;
+  return /\b(?:complete|full\s*season|season\s*\d+|s\d{1,2}(?:\s*-\s*s\d{1,2}|\s+pack)?)\b/i.test(hay) &&
+    !/\bs\d{1,2}e\d{1,3}\b/i.test(hay);
+}
 
 function matchesQualityTag(s: CatalogStream, tag: '4k' | '1080p'): boolean {
   const hay = `${s.quality || ''} ${s.clean_name || ''} ${s.release_title || ''} ${s.title || ''}`;
@@ -106,7 +112,8 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
         setLoadingStreams(true);
         try {
           const meta = await api.getCatalogMeta('series', item.id);
-          const eps = (meta.videos || [])
+          const rawEps = meta.episodes || meta.videos || [];
+          let eps = rawEps
             .filter((v) => Number(v.season || 0) > 0)
             .map((v) => ({
               id: v.id,
@@ -115,6 +122,16 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
               title: v.title || v.name,
             }))
             .sort((a, b) => a.season - b.season || a.episode - b.episode);
+          if (eps.length === 0 && Array.isArray(meta.seasons) && meta.seasons.length > 0) {
+            eps = meta.seasons
+              .filter((s) => Number(s) > 0)
+              .map((s) => ({
+                id: `${item.id}:${Number(s)}:1`,
+                season: Number(s),
+                episode: 1,
+                title: `Season ${Number(s)} Episode 1`,
+              }));
+          }
           setEpisodes(eps);
           if (eps.length > 0) {
             setSelectedSeason(eps[0].season);
@@ -165,6 +182,7 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
 
   const filteredStreams = useMemo(() => {
     if (sourceFilter === 'healthy') return streams.filter((s) => Number(s.seeds ?? 0) > 0);
+    if (sourceFilter === 'season_pack') return streams.filter((s) => isSeasonPackStream(s));
     if (sourceFilter === '4k') return streams.filter((s) => matchesQualityTag(s, '4k'));
     if (sourceFilter === '1080p') return streams.filter((s) => matchesQualityTag(s, '1080p'));
     return streams;
@@ -222,17 +240,33 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
   const handleQueueStream = async (s: CatalogStream) => {
     if (!s.infohash) return;
     const baseLabel = selectedTitle?.name || s.clean_name || 'Media';
+    const selectedEpObj =
+      selectedTitle?.type === 'series'
+        ? episodes.find((e) => e.id === selectedEpisodeId) || seasonEpisodes[0]
+        : undefined;
+    const epPrefix = selectedEpObj
+      ? ` S${String(selectedEpObj.season).padStart(2, '0')}E${String(selectedEpObj.episode).padStart(2, '0')}`
+      : '';
     const metaTag = [s.quality, s.audio].filter(Boolean).join(' · ') || 'HD Stream';
-    const fullTitle = `${baseLabel} (${metaTag})`;
+    const fullTitle = `${baseLabel}${epPrefix} (${metaTag})`;
     try {
-      await api.downloadCatalogStream({
+      const res = await api.downloadCatalogStream({
         infohash: s.infohash,
         file_idx: Number(s.file_idx || 0),
         title: fullTitle,
         filename: s.behavior_hints?.filename || s.release_title || '',
         poster_url: selectedTitle?.poster || undefined,
+        imdb_id: selectedTitle?.id,
+        media_type: selectedTitle?.type,
+        series_name: selectedTitle?.type === 'series' ? selectedTitle.name : undefined,
+        season_number: selectedEpObj?.season,
+        episode_number: selectedEpObj?.episode,
         sources: Array.isArray(s.sources) ? s.sources : [],
       });
+      if (res.already_ready || res.already_queued || res.duplicate) {
+        onNotify(res.message || 'Already in your library', 'info');
+        return;
+      }
       setSelectedTitle(null);
       onStreamQueued(fullTitle);
     } catch (err: unknown) {
@@ -485,46 +519,72 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
               ) : (
                 <>
                   {selectedTitle.type === 'series' && (
-                    <div className="space-y-2">
+                    <div className="space-y-2.5">
                       {seasons.length > 0 && (
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                          <select
-                            aria-label="Season"
-                            value={selectedSeason}
-                            onChange={(e) => {
-                              const sNum = Number(e.target.value);
-                              setSelectedSeason(sNum);
-                              const firstEp = episodes.find((ep) => ep.season === sNum);
-                              if (firstEp) {
-                                setSelectedEpisodeId(firstEp.id);
-                                fetchStreams('series', firstEp.id);
-                              }
-                            }}
-                            className="px-3 py-2 rounded-xl bg-black/40 border border-white/10 text-white text-xs"
-                          >
+                        <>
+                          <div className="flex flex-wrap items-center gap-1.5">
                             {seasons.map((s) => (
-                              <option key={s} value={s}>
+                              <button
+                                key={s}
+                                type="button"
+                                onClick={() => {
+                                  setSelectedSeason(s);
+                                  const firstEp = episodes.find((ep) => ep.season === s);
+                                  if (firstEp) {
+                                    setSelectedEpisodeId(firstEp.id);
+                                    fetchStreams('series', firstEp.id);
+                                  }
+                                }}
+                                className={`px-3 py-1 rounded-full text-[11px] font-semibold border transition ${
+                                  selectedSeason === s
+                                    ? 'btn-accent border-transparent'
+                                    : 'bg-white/5 hover:bg-white/10 text-neutral-300 border-white/10'
+                                }`}
+                              >
                                 Season {s}
-                              </option>
+                              </button>
                             ))}
-                          </select>
+                          </div>
 
-                          <select
-                            aria-label="Episode"
-                            value={selectedEpisodeId}
-                            onChange={(e) => {
-                              setSelectedEpisodeId(e.target.value);
-                              fetchStreams('series', e.target.value);
-                            }}
-                            className="px-3 py-2 rounded-xl bg-black/40 border border-white/10 text-white text-xs"
-                          >
-                            {seasonEpisodes.map((ep) => (
-                              <option key={ep.id} value={ep.id}>
-                                E{String(ep.episode).padStart(2, '0')} · {ep.title || `Episode ${ep.episode}`}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            <select
+                              aria-label="Season"
+                              value={selectedSeason}
+                              onChange={(e) => {
+                                const sNum = Number(e.target.value);
+                                setSelectedSeason(sNum);
+                                const firstEp = episodes.find((ep) => ep.season === sNum);
+                                if (firstEp) {
+                                  setSelectedEpisodeId(firstEp.id);
+                                  fetchStreams('series', firstEp.id);
+                                }
+                              }}
+                              className="px-3 py-2 rounded-xl bg-black/40 border border-white/10 text-white text-xs"
+                            >
+                              {seasons.map((s) => (
+                                <option key={s} value={s}>
+                                  Season {s} ({episodes.filter((ep) => ep.season === s).length} eps)
+                                </option>
+                              ))}
+                            </select>
+
+                            <select
+                              aria-label="Episode"
+                              value={selectedEpisodeId}
+                              onChange={(e) => {
+                                setSelectedEpisodeId(e.target.value);
+                                fetchStreams('series', e.target.value);
+                              }}
+                              className="px-3 py-2 rounded-xl bg-black/40 border border-white/10 text-white text-xs"
+                            >
+                              {seasonEpisodes.map((ep) => (
+                                <option key={ep.id} value={ep.id}>
+                                  E{String(ep.episode).padStart(2, '0')} · {ep.title || `Episode ${ep.episode}`}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        </>
                       )}
 
                       <button
@@ -586,6 +646,9 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
                         [
                           { id: 'all', label: `All (${streams.length})` },
                           { id: 'healthy', label: 'Healthy Only' },
+                          ...(selectedTitle.type === 'series'
+                            ? [{ id: 'season_pack' as const, label: 'Season Packs' }]
+                            : []),
                           { id: '4k', label: '4K' },
                           { id: '1080p', label: '1080p' },
                         ] as const

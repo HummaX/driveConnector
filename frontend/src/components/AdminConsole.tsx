@@ -580,6 +580,28 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
               <button
                 type="button"
                 onClick={async () => {
+                  try {
+                    const res = await api.deduplicateLibrary();
+                    onNotify(
+                      res.removed_count > 0
+                        ? `Removed ${res.removed_count} duplicate item(s)`
+                        : 'No duplicate items found',
+                      'success'
+                    );
+                    loadStorage();
+                    loadMedia();
+                  } catch (err: unknown) {
+                    onNotify(err instanceof Error ? err.message : 'Deduplication failed', 'error');
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-white/10 hover:bg-white/20 text-white border border-white/15 transition"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Remove Duplicates</span>
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
                   const ok = await onRequestConfirm({
                     title: 'Clear Cloud Cache',
                     message: 'Clear locally cached Google Drive files? Catalog records and progress remain intact.',
