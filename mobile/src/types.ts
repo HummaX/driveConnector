@@ -200,6 +200,7 @@ export interface PlayerLaunchRequest {
   downloadUrl?: string;
   headers?: Record<string, string>;
   audioTracks?: AudioTrack[];
+  subtitleTracks?: SubtitleTrack[];
   nextEpisode?: VideoItem | null;
   onPlayNext?: (video: VideoItem) => void;
 }

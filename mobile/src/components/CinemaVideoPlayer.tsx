@@ -4,6 +4,7 @@ import {
   Dimensions,
   Modal,
   PanResponder,
+  ScrollView,
   StatusBar,
   StyleSheet,
   Text,
@@ -17,6 +18,7 @@ import * as Haptics from 'expo-haptics';
 import * as ScreenOrientation from 'expo-screen-orientation';
 import {
   ArrowLeft,
+  Captions,
   Check,
   CircleHelp,
   Download,
@@ -26,7 +28,6 @@ import {
   Pause,
   PictureInPicture2,
   Play,
-  RotateCcw,
   RotateCw,
   Sun,
   Unlock,
@@ -38,7 +39,8 @@ import { PlayerLaunchRequest } from '../types';
 import { api } from '../services/api';
 import { getAuthToken } from '../services/authStorage';
 import { getServerUrl } from '../services/serverConfig';
-import { formatDuration } from '../utils/format';
+import { formatCleanTitle, formatDuration } from '../utils/format';
+import { findActiveCueText, parseWebVttCues, VttCaptionCue } from '../utils/vtt';
 
 interface CinemaVideoPlayerProps {
   request: PlayerLaunchRequest | null;
@@ -81,9 +83,12 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
   const [volumeLevel, setVolumeLevel] = useState(1.0);
   const [brightnessLevel, setBrightnessLevel] = useState(0.7);
 
-  // Audio track, next-episode & telemetry state
+  // Audio track, subtitle, next-episode & telemetry state
   const [switchingAudio, setSwitchingAudio] = useState(false);
-  const [selectedAudioTrack, setSelectedAudioTrack] = useState<number | null>(null);
+  const [selectedAudioTrack, setSelectedAudioTrack] = useState<number>(-1);
+  const [selectedSubtitleTrack, setSelectedSubtitleTrack] = useState<number | null>(null);
+  const [subtitleCues, setSubtitleCues] = useState<VttCaptionCue[]>([]);
+  const [loadingSubtitle, setLoadingSubtitle] = useState(false);
   const [audioMenuOpen, setAudioMenuOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [autoplayNextEnabled, setAutoplayNextEnabled] = useState(true);
@@ -156,7 +161,10 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
     hlsSessionIdRef.current = null;
     pendingSeekRef.current = resumeAt > 0 ? resumeAt : null;
     setAudioMenuOpen(false);
-    setSelectedAudioTrack(request.audioTracks?.[0]?.index ?? null);
+    setSelectedAudioTrack(-1);
+    setSelectedSubtitleTrack(null);
+    setSubtitleCues([]);
+    setLoadingSubtitle(false);
     setHelpOpen(false);
     setNextDismissed(false);
     setNextCountdown(5);
@@ -346,12 +354,26 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
     async (trackIdx: number) => {
       setAudioMenuOpen(false);
       wakeHud();
+      const resumeAt = Math.max(0, Math.floor(displayTime));
+      if (trackIdx < 0) {
+        const prevSid = hlsSessionIdRef.current;
+        hlsSessionIdRef.current = null;
+        setHlsSessionId(null);
+        setStreamOffsetSec(0);
+        setCurrentTime(resumeAt);
+        pendingSeekRef.current = resumeAt > 2 ? resumeAt : null;
+        setSelectedAudioTrack(-1);
+        if (request?.uri) setResolvedUri(request.uri);
+        flashBanner('audio', 'Audio: Default');
+        clearBannerSoon(1100);
+        if (prevSid) api.stopHlsSession(prevSid).catch(() => {});
+        return;
+      }
       if (!request?.videoId || request.isLocalFile) {
         flashBanner('audio', 'Audio switch requires cloud streaming');
         clearBannerSoon(1200);
         return;
       }
-      const resumeAt = Math.max(0, Math.floor(displayTime));
       setSwitchingAudio(true);
       setIsBuffering(true);
       flashBanner('audio', 'Switching audio track...');
@@ -375,7 +397,7 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
           api.stopHlsSession(prevSid).catch(() => {});
         }
       } catch {
-        flashBanner('audio', 'Audio track unavailable for direct cloud video');
+        flashBanner('audio', 'Audio track unavailable for this stream');
         setIsBuffering(false);
       } finally {
         setSwitchingAudio(false);
@@ -383,6 +405,39 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
       }
     },
     [request, wakeHud, displayTime, flashBanner, clearBannerSoon]
+  );
+
+  const handleSelectSubtitleTrack = useCallback(
+    async (trackIdx: number | null) => {
+      setAudioMenuOpen(false);
+      wakeHud();
+      if (trackIdx === null) {
+        setSelectedSubtitleTrack(null);
+        setSubtitleCues([]);
+        flashBanner('audio', 'Subtitles: Off');
+        clearBannerSoon(1000);
+        return;
+      }
+      if (!request?.videoId || request.isLocalFile) {
+        flashBanner('audio', 'Subtitles require cloud streaming');
+        clearBannerSoon(1200);
+        return;
+      }
+      setLoadingSubtitle(true);
+      try {
+        const vtt = await api.fetchSubtitleText(request.videoId, trackIdx);
+        const cues = parseWebVttCues(vtt);
+        setSubtitleCues(cues);
+        setSelectedSubtitleTrack(trackIdx);
+        flashBanner('audio', cues.length > 0 ? 'Subtitles enabled' : 'Empty subtitle track');
+      } catch {
+        flashBanner('audio', 'Could not load subtitle track');
+      } finally {
+        setLoadingSubtitle(false);
+        clearBannerSoon(1200);
+      }
+    },
+    [request, wakeHud, flashBanner, clearBannerSoon]
   );
 
   useEffect(() => {
@@ -578,11 +633,21 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
     ]
   );
 
+  const activeSubtitleText = useMemo(
+    () => findActiveCueText(subtitleCues, displayTime),
+    [subtitleCues, displayTime]
+  );
+
   if (!request) return null;
 
   const pct = displayDuration > 0 ? Math.min(100, Math.max(0, (displayTime / displayDuration) * 100)) : 0;
   const aspect = ASPECT_OPTIONS[aspectIdx];
   const speed = SPEED_OPTIONS[speedIdx];
+  const canOpenTrackMenu = Boolean(
+    request?.videoId ||
+      (request?.audioTracks && request.audioTracks.length > 0) ||
+      (request?.subtitleTracks && request.subtitleTracks.length > 0)
+  );
 
   return (
     <Modal visible animationType="fade" presentationStyle="fullScreen" statusBarTranslucent onRequestClose={onClose}>
@@ -655,7 +720,7 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
 
             <View style={styles.titleWrap}>
               <Text numberOfLines={1} style={styles.title}>
-                {request.title}
+                {formatCleanTitle(request.title)}
               </Text>
               {request.subtitle ? (
                 <Text numberOfLines={1} style={styles.subtitle}>
@@ -704,6 +769,16 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
           </View>
         )}
 
+        {/* Synchronized Subtitle Captions */}
+        {activeSubtitleText ? (
+          <View
+            style={[styles.captionWrap, hudVisible && !locked ? styles.captionWrapHudUp : null]}
+            pointerEvents="none"
+          >
+            <Text style={styles.captionText}>{activeSubtitleText}</Text>
+          </View>
+        ) : null}
+
         {/* Synchronized Bottom HUD */}
         {!locked && hudVisible && (
           <View style={styles.bottomBar}>
@@ -723,6 +798,7 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
             >
               <View style={styles.seekTrack}>
                 <View style={[styles.seekFill, { width: `${pct}%` }]} />
+                <View style={[styles.seekThumb, { left: `${pct}%` }]} />
               </View>
             </TouchableOpacity>
 
@@ -742,42 +818,29 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
                   {isPlaying ? <Pause size={18} color="#fafafa" /> : <Play size={18} color="#fafafa" />}
                 </TouchableOpacity>
 
-                <TouchableOpacity
-                  onPress={() => handleSkipBy(-10)}
-                  style={styles.skipBtn}
-                  accessibilityLabel="Rewind 10 seconds"
-                >
-                  <RotateCcw size={13} color="#fafafa" />
-                  <Text style={styles.skipText}>10s</Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  onPress={() => handleSkipBy(10)}
-                  style={styles.skipBtn}
-                  accessibilityLabel="Forward 10 seconds"
-                >
-                  <RotateCw size={13} color="#fafafa" />
-                  <Text style={styles.skipText}>10s</Text>
-                </TouchableOpacity>
-
                 <Text style={styles.timeText}>
                   {formatDuration(displayTime) || '0:00'} / {formatDuration(displayDuration) || '0:00'}
                 </Text>
               </View>
 
               <View style={styles.bottomRight}>
-                {request?.audioTracks && request.audioTracks.length > 1 && (
+                {canOpenTrackMenu && (
                   <TouchableOpacity
                     onPress={() => {
                       setHelpOpen(false);
                       setAudioMenuOpen(true);
                       setHudVisible(true);
                     }}
-                    style={styles.chipBtn}
-                    accessibilityLabel="Audio tracks"
+                    style={[
+                      styles.chipBtn,
+                      (selectedSubtitleTrack !== null || selectedAudioTrack >= 0) && styles.chipBtnAccent,
+                    ]}
+                    accessibilityLabel="Audio and subtitles"
                   >
-                    <Languages size={13} color="#fafafa" />
-                    <Text style={styles.chipText}>Audio</Text>
+                    <Captions size={14} color="#fafafa" />
+                    <Text style={styles.chipText}>
+                      {loadingSubtitle ? 'Loading...' : selectedSubtitleTrack !== null ? 'CC On' : 'Audio & CC'}
+                    </Text>
                   </TouchableOpacity>
                 )}
 
@@ -830,7 +893,7 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
               </View>
 
               <View style={styles.helpList}>
-                <Text style={styles.helpItem}>• Tap -10s / +10s or double-tap left/right to skip</Text>
+                <Text style={styles.helpItem}>• Double-tap left or right side to skip -10s / +10s</Text>
                 <Text style={styles.helpItem}>• Swipe left side up or down for Brightness</Text>
                 <Text style={styles.helpItem}>• Swipe right side up or down for Volume</Text>
                 <Text style={styles.helpItem}>• Drag across the screen to jump forward/back</Text>
@@ -840,14 +903,14 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
           </View>
         )}
 
-        {/* Embedded Audio Track Picker Overlay */}
-        {audioMenuOpen && request?.audioTracks && (
+        {/* Audio & Subtitles Picker Overlay */}
+        {audioMenuOpen && (
           <View style={styles.overlayBackdrop}>
-            <View style={styles.overlayCard}>
+            <View style={[styles.overlayCard, { maxHeight: '82%' }]}>
               <View style={styles.overlayHeader}>
                 <View style={styles.overlayTitleRow}>
-                  <Languages size={16} color="#fafafa" />
-                  <Text style={styles.overlayTitle}>Audio Track</Text>
+                  <Captions size={17} color="#a78bfa" />
+                  <Text style={styles.overlayTitle}>Audio &amp; Subtitles</Text>
                 </View>
                 <TouchableOpacity
                   onPress={() => {
@@ -860,31 +923,83 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
                 </TouchableOpacity>
               </View>
 
-              <View style={styles.qualityList}>
-                {request.audioTracks.map((trk, i) => {
-                  const active = (selectedAudioTrack ?? request.audioTracks?.[0]?.index) === trk.index;
-                  const title =
-                    trk.title || trk.language?.toUpperCase() || `Audio Track ${i + 1}`;
-                  const desc = [trk.language?.toUpperCase(), trk.codec?.toUpperCase(), trk.channels ? `${trk.channels}ch` : '']
-                    .filter(Boolean)
-                    .join(' · ');
-                  return (
-                    <TouchableOpacity
-                      key={trk.index}
-                      onPress={() => handleSelectAudioTrack(trk.index)}
-                      style={[styles.qualityRow, active && styles.qualityRowActive]}
-                    >
-                      <View style={{ flex: 1 }}>
-                        <Text style={[styles.qualityLabel, active && styles.qualityLabelActive]}>
-                          {title}
-                        </Text>
-                        {desc ? <Text style={styles.qualityDesc}>{desc}</Text> : null}
-                      </View>
-                      {active ? <Check size={16} color="#fafafa" /> : null}
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
+              <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: 14 }}>
+                <View style={styles.qualityList}>
+                  <Text style={styles.sectionHeading}>AUDIO TRACK</Text>
+                  <TouchableOpacity
+                    onPress={() => handleSelectAudioTrack(-1)}
+                    style={[styles.qualityRow, selectedAudioTrack === -1 && styles.qualityRowActive]}
+                  >
+                    <View style={{ flex: 1 }}>
+                      <Text style={[styles.qualityLabel, selectedAudioTrack === -1 && styles.qualityLabelActive]}>
+                        Original / Default
+                      </Text>
+                      <Text style={styles.qualityDesc}>Primary stream audio</Text>
+                    </View>
+                    {selectedAudioTrack === -1 ? <Check size={16} color="#a78bfa" /> : null}
+                  </TouchableOpacity>
+                  {(request?.audioTracks || []).map((trk, i) => {
+                    const active = selectedAudioTrack === trk.index;
+                    const title = trk.title || trk.language?.toUpperCase() || `Audio Track ${i + 1}`;
+                    const desc = [
+                      trk.language?.toUpperCase(),
+                      trk.codec?.toUpperCase(),
+                      trk.channels ? `${trk.channels}ch` : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' · ');
+                    return (
+                      <TouchableOpacity
+                        key={`aud-${trk.index}`}
+                        onPress={() => handleSelectAudioTrack(trk.index)}
+                        style={[styles.qualityRow, active && styles.qualityRowActive]}
+                      >
+                        <View style={{ flex: 1 }}>
+                          <Text style={[styles.qualityLabel, active && styles.qualityLabelActive]}>{title}</Text>
+                          {desc ? <Text style={styles.qualityDesc}>{desc}</Text> : null}
+                        </View>
+                        {active ? <Check size={16} color="#a78bfa" /> : null}
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+
+                <View style={styles.qualityList}>
+                  <Text style={styles.sectionHeading}>SUBTITLES (CC)</Text>
+                  <TouchableOpacity
+                    onPress={() => handleSelectSubtitleTrack(null)}
+                    style={[styles.qualityRow, selectedSubtitleTrack === null && styles.qualityRowActive]}
+                  >
+                    <View style={{ flex: 1 }}>
+                      <Text style={[styles.qualityLabel, selectedSubtitleTrack === null && styles.qualityLabelActive]}>
+                        Off
+                      </Text>
+                    </View>
+                    {selectedSubtitleTrack === null ? <Check size={16} color="#a78bfa" /> : null}
+                  </TouchableOpacity>
+                  {(request?.subtitleTracks || []).length === 0 ? (
+                    <Text style={styles.qualityDesc}>No embedded subtitle tracks detected for this video.</Text>
+                  ) : (
+                    (request?.subtitleTracks || []).map((sub, i) => {
+                      const active = selectedSubtitleTrack === sub.index;
+                      const title = sub.title || sub.language?.toUpperCase() || `Subtitle ${i + 1}`;
+                      return (
+                        <TouchableOpacity
+                          key={`sub-${sub.index}`}
+                          onPress={() => handleSelectSubtitleTrack(sub.index)}
+                          style={[styles.qualityRow, active && styles.qualityRowActive]}
+                        >
+                          <View style={{ flex: 1 }}>
+                            <Text style={[styles.qualityLabel, active && styles.qualityLabelActive]}>{title}</Text>
+                            {sub.language ? <Text style={styles.qualityDesc}>{sub.language.toUpperCase()}</Text> : null}
+                          </View>
+                          {active ? <Check size={16} color="#a78bfa" /> : null}
+                        </TouchableOpacity>
+                      );
+                    })
+                  )}
+                </View>
+              </ScrollView>
             </View>
           </View>
         )}
@@ -996,20 +1111,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  skipBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 3,
-    height: 34,
-    paddingHorizontal: 9,
-    borderRadius: 17,
-    backgroundColor: 'rgba(255,255,255,0.12)',
-  },
-  skipText: {
-    color: '#fafafa',
-    fontSize: 11,
-    fontWeight: '700',
-  },
   chipBtn: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1021,10 +1122,42 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: 'rgba(255,255,255,0.18)',
   },
+  chipBtnAccent: {
+    backgroundColor: 'rgba(99,102,241,0.35)',
+    borderColor: 'rgba(167,139,250,0.6)',
+  },
   chipText: {
     color: '#fafafa',
     fontSize: 12,
     fontWeight: '700',
+  },
+  captionWrap: {
+    position: 'absolute',
+    left: 28,
+    right: 28,
+    bottom: 24,
+    alignItems: 'center',
+  },
+  captionWrapHudUp: {
+    bottom: 108,
+  },
+  captionText: {
+    color: '#fafafa',
+    fontSize: 15,
+    fontWeight: '600',
+    textAlign: 'center',
+    backgroundColor: 'rgba(0,0,0,0.78)',
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    borderRadius: 10,
+    overflow: 'hidden',
+  },
+  sectionHeading: {
+    color: '#a1a1aa',
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 1,
+    marginBottom: 2,
   },
   bottomBar: {
     position: 'absolute',
@@ -1044,11 +1177,22 @@ const styles = StyleSheet.create({
     height: 4,
     borderRadius: 2,
     backgroundColor: 'rgba(255,255,255,0.25)',
-    overflow: 'hidden',
+    position: 'relative',
+    justifyContent: 'center',
   },
   seekFill: {
     height: '100%',
+    borderRadius: 2,
+    backgroundColor: '#a78bfa',
+  },
+  seekThumb: {
+    position: 'absolute',
+    width: 12,
+    height: 12,
+    borderRadius: 6,
     backgroundColor: '#fafafa',
+    marginLeft: -6,
+    top: -4,
   },
   bottomControls: {
     flexDirection: 'row',

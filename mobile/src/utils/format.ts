@@ -43,6 +43,24 @@ export function formatDisplayTitle(rawTitle?: string | null): string {
   return clean || 'Untitled Video';
 }
 
+export function formatCleanTitle(rawTitle?: string | null): string {
+  const base = formatDisplayTitle(rawTitle);
+  const stripped = base
+    .replace(
+      /\b(?:2160p|4k|1440p|1080p|720p|480p|web[-.\s]?dl|webrip|bluray|blu[-.\s]?ray|brrip|hdrip|dvdrip|hdr10\+?|hdr|dv|dovi|hevc|x265|h\.?265|x264|h\.?264|aac|ac3|eac3|dts|ddp(?:\d(?:\.\d)?)?|remux|10bit|8bit|proper|repack|bone|yts|yify|rarbg|evo|tigole)\b/gi,
+      ' '
+    )
+    .replace(/\b5\s*1\b/g, ' ')
+    .replace(/\b7\s*1\b/g, ' ')
+    .replace(/\s+(?:19\d\d|20\d\d)\s*$/g, ' ')
+    .replace(/\((?:[^)]*?\b(?:1080p|720p|4k|web|bluray|hevc|x265|x264)\b[^)]*)\)/gi, ' ')
+    .replace(/[()[\]]+/g, ' ')
+    .replace(/\s*[-·•]\s*$/g, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+  return stripped || base;
+}
+
 export function resolveAbsoluteUrl(baseUrl: string, maybeRelative?: string | null): string | null {
   if (!maybeRelative) return null;
   const trimmed = maybeRelative.trim();

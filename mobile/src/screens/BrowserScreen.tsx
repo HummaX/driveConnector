@@ -1,9 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ActivityIndicator,
   BackHandler,
   FlatList,
   Modal,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -43,6 +43,13 @@ interface BrowserScreenProps {
 }
 
 const HOME_URL = 'https://www.google.com';
+
+const QUICK_LINKS = [
+  { label: 'Google', url: 'https://www.google.com' },
+  { label: 'YouTube', url: 'https://m.youtube.com' },
+  { label: 'Vimeo', url: 'https://vimeo.com' },
+  { label: 'Dailymotion', url: 'https://www.dailymotion.com' },
+];
 
 function normalizeInputToUrl(raw: string): string {
   const clean = raw.trim();
@@ -323,62 +330,97 @@ export const BrowserScreen: React.FC<BrowserScreenProps> = ({
 
   return (
     <View style={styles.root}>
-      {/* Address Bar + Stop/Reload + Ad-block Indicator + Tabs */}
-      <View style={styles.addressBar}>
-        <TouchableOpacity
-          disabled={!activeTab.canGoBack}
-          onPress={() => webViewRefs.current[activeTab.id]?.goBack()}
-          style={[styles.navIconBtn, !activeTab.canGoBack && styles.disabledBtn]}
-        >
-          <ArrowLeft size={17} color="#e4e4e7" />
-        </TouchableOpacity>
-        <TouchableOpacity
-          disabled={!activeTab.canGoForward}
-          onPress={() => webViewRefs.current[activeTab.id]?.goForward()}
-          style={[styles.navIconBtn, !activeTab.canGoForward && styles.disabledBtn]}
-        >
-          <ArrowRight size={17} color="#e4e4e7" />
-        </TouchableOpacity>
+      {/* Upgraded Pill Address Bar + Ad-Block Shield + Tabs */}
+      <View style={styles.headerShell}>
+        <View style={styles.addressBar}>
+          <TouchableOpacity
+            disabled={!activeTab.canGoBack}
+            onPress={() => webViewRefs.current[activeTab.id]?.goBack()}
+            style={[styles.navIconBtn, !activeTab.canGoBack && styles.disabledBtn]}
+          >
+            <ArrowLeft size={16} color="#e4e4e7" />
+          </TouchableOpacity>
+          <TouchableOpacity
+            disabled={!activeTab.canGoForward}
+            onPress={() => webViewRefs.current[activeTab.id]?.goForward()}
+            style={[styles.navIconBtn, !activeTab.canGoForward && styles.disabledBtn]}
+          >
+            <ArrowRight size={16} color="#e4e4e7" />
+          </TouchableOpacity>
 
-        <TextInput
-          value={urlInput}
-          onChangeText={setUrlInput}
-          onFocus={() => setUrlFocused(true)}
-          onBlur={() => setUrlFocused(false)}
-          onSubmitEditing={() => navigateTo(urlInput)}
-          placeholder="Search Google or enter URL..."
-          placeholderTextColor="#71717a"
-          autoCapitalize="none"
-          autoCorrect={false}
-          returnKeyType="go"
-          selectTextOnFocus
-          style={styles.urlInput}
-        />
+          <View style={[styles.urlPill, urlFocused && styles.urlPillFocused]}>
+            <TextInput
+              value={urlInput}
+              onChangeText={setUrlInput}
+              onFocus={() => setUrlFocused(true)}
+              onBlur={() => setUrlFocused(false)}
+              onSubmitEditing={() => navigateTo(urlInput)}
+              placeholder="Search or enter website URL..."
+              placeholderTextColor="#71717a"
+              autoCapitalize="none"
+              autoCorrect={false}
+              returnKeyType="go"
+              selectTextOnFocus
+              style={styles.urlInput}
+            />
+            {urlFocused && urlInput.length > 0 && (
+              <TouchableOpacity onPress={() => setUrlInput('')} style={styles.urlClearBtn} accessibilityLabel="Clear URL">
+                <X size={13} color="#a1a1aa" />
+              </TouchableOpacity>
+            )}
+          </View>
 
-        <TouchableOpacity
-          onPress={() => {
-            if (activeTab.loading) {
-              webViewRefs.current[activeTab.id]?.stopLoading();
-              updateTab(activeTab.id, { loading: false });
-            } else {
-              retryTab(activeTab);
-            }
-          }}
-          accessibilityLabel={activeTab.loading ? 'Stop loading' : 'Reload page'}
-          style={styles.navIconBtn}
-        >
-          {activeTab.loading ? (
-            <X size={15} color="#fafafa" />
-          ) : (
-            <RotateCw size={15} color="#e4e4e7" />
-          )}
-        </TouchableOpacity>
+          <TouchableOpacity
+            onPress={() => {
+              if (activeTab.loading) {
+                webViewRefs.current[activeTab.id]?.stopLoading();
+                updateTab(activeTab.id, { loading: false });
+              } else {
+                retryTab(activeTab);
+              }
+            }}
+            accessibilityLabel={activeTab.loading ? 'Stop loading' : 'Reload page'}
+            style={styles.navIconBtn}
+          >
+            {activeTab.loading ? <X size={15} color="#fafafa" /> : <RotateCw size={15} color="#e4e4e7" />}
+          </TouchableOpacity>
 
-        {/* Multi-Tab Switcher Button */}
-        <TouchableOpacity onPress={() => setTabsModalOpen(true)} style={styles.tabCountBtn} accessibilityLabel="Tabs">
-          <Layers size={14} color="#fafafa" />
-          <Text style={styles.tabCountText}>{tabs.length}</Text>
-        </TouchableOpacity>
+          <TouchableOpacity
+            onPress={() => toggleAdblockForTab(activeTab)}
+            accessibilityLabel="Toggle Ad Blocker"
+            style={[styles.shieldBtn, activeTab.adblockEnabled ? styles.shieldOn : styles.shieldOff]}
+          >
+            {activeTab.adblockEnabled ? (
+              <Shield size={14} color="#34d399" />
+            ) : (
+              <ShieldOff size={14} color="#f87171" />
+            )}
+            {activeTab.adblockEnabled && activeTab.blockedCount > 0 ? (
+              <Text style={styles.shieldCount}>{activeTab.blockedCount}</Text>
+            ) : null}
+          </TouchableOpacity>
+
+          <TouchableOpacity onPress={() => setTabsModalOpen(true)} style={styles.tabCountBtn} accessibilityLabel="Tabs">
+            <Layers size={14} color="#fafafa" />
+            <Text style={styles.tabCountText}>{tabs.length}</Text>
+          </TouchableOpacity>
+        </View>
+
+        {(urlFocused || activeTab.url.startsWith(HOME_URL)) && (
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.quickRow}>
+            {QUICK_LINKS.map((q) => (
+              <TouchableOpacity
+                key={q.url}
+                onPress={() => navigateTo(q.url)}
+                style={styles.quickChip}
+              >
+                <Text style={styles.quickChipText}>{q.label}</Text>
+              </TouchableOpacity>
+            ))}
+          </ScrollView>
+        )}
+
+        {activeTab.loading && <View style={styles.loadingStrip} />}
       </View>
 
       {/* Per-Tab WebViews preserved cleanly while switching tabs */}
@@ -429,12 +471,6 @@ export const BrowserScreen: React.FC<BrowserScreenProps> = ({
                 onNavigationStateChange={(nav) => handleNavigationStateChange(tab.id, nav)}
               />
 
-              {tab.loading && visible && (
-                <View style={styles.loadingBar}>
-                  <ActivityIndicator size="small" color="#fafafa" />
-                </View>
-              )}
-
               {tab.error && visible && (
                 <View style={styles.errorOverlay}>
                   <Text style={styles.errorTitle}>Unable to load page</Text>
@@ -455,7 +491,7 @@ export const BrowserScreen: React.FC<BrowserScreenProps> = ({
       {/* Floating Detected Video Pill */}
       {rankedSniffed.length > 0 && (
         <TouchableOpacity onPress={() => setSnifferModalOpen(true)} style={styles.snifferFab}>
-          <Film size={16} color="#09090b" />
+          <Film size={16} color="#ffffff" />
           <Text style={styles.snifferFabText}>
             {rankedSniffed[0].qualityLabel ? `${rankedSniffed[0].qualityLabel} Ready` : 'Video Ready'} ·{' '}
             {rankedSniffed.length} {rankedSniffed.length === 1 ? 'Option' : 'Options'}
@@ -640,15 +676,17 @@ export const BrowserScreen: React.FC<BrowserScreenProps> = ({
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: '#09090b' },
+  headerShell: {
+    backgroundColor: '#0e0e14',
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(255,255,255,0.1)',
+  },
   addressBar: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 5,
     paddingHorizontal: 10,
     paddingVertical: 8,
-    backgroundColor: '#111114',
-    borderBottomWidth: 1,
-    borderBottomColor: 'rgba(255,255,255,0.1)',
   },
   navIconBtn: {
     width: 32,
@@ -659,17 +697,40 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(255,255,255,0.06)',
   },
   disabledBtn: { opacity: 0.35 },
-  urlInput: {
+  urlPill: {
     flex: 1,
     height: 36,
-    borderRadius: 10,
-    backgroundColor: 'rgba(255,255,255,0.07)',
+    borderRadius: 18,
+    backgroundColor: 'rgba(255,255,255,0.08)',
     borderWidth: 1,
     borderColor: 'rgba(255,255,255,0.12)',
-    paddingHorizontal: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 12,
+  },
+  urlPillFocused: {
+    borderColor: 'rgba(167,139,250,0.6)',
+    backgroundColor: 'rgba(167,139,250,0.08)',
+  },
+  urlInput: {
+    flex: 1,
     color: '#fafafa',
     fontSize: 13,
+    paddingVertical: 0,
   },
+  urlClearBtn: { padding: 4 },
+  shieldBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    height: 36,
+    paddingHorizontal: 8,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  shieldOn: { backgroundColor: 'rgba(52,211,153,0.12)', borderColor: 'rgba(52,211,153,0.35)' },
+  shieldOff: { backgroundColor: 'rgba(248,113,113,0.12)', borderColor: 'rgba(248,113,113,0.35)' },
+  shieldCount: { color: '#6ee7b7', fontSize: 10, fontWeight: '800' },
   tabCountBtn: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -680,18 +741,29 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(255,255,255,0.08)',
   },
   tabCountText: { color: '#fafafa', fontSize: 11, fontWeight: '700' },
+  quickRow: {
+    paddingHorizontal: 10,
+    paddingBottom: 8,
+    gap: 7,
+  },
+  quickChip: {
+    paddingHorizontal: 11,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255,255,255,0.06)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.1)',
+  },
+  quickChipText: { color: '#d4d4d8', fontSize: 11, fontWeight: '600' },
+  loadingStrip: {
+    height: 2.5,
+    backgroundColor: '#6366f1',
+    width: '65%',
+  },
   webviewContainer: { flex: 1, position: 'relative' },
   webviewWrap: { flex: 1 },
   hiddenWebviewWrap: { display: 'none', width: 0, height: 0 },
   webview: { flex: 1, backgroundColor: '#09090b' },
-  loadingBar: {
-    position: 'absolute',
-    top: 10,
-    right: 12,
-    backgroundColor: 'rgba(17,17,20,0.85)',
-    borderRadius: 999,
-    padding: 6,
-  },
   errorOverlay: {
     ...StyleSheet.absoluteFillObject,
     backgroundColor: '#09090b',
@@ -714,21 +786,23 @@ const styles = StyleSheet.create({
   },
   snifferFab: {
     position: 'absolute',
-    bottom: 14,
+    bottom: 16,
     alignSelf: 'center',
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    backgroundColor: '#fafafa',
-    paddingHorizontal: 16,
-    paddingVertical: 11,
+    backgroundColor: '#6366f1',
+    borderWidth: 1,
+    borderColor: 'rgba(196,181,253,0.45)',
+    paddingHorizontal: 18,
+    paddingVertical: 12,
     borderRadius: 999,
-    shadowColor: '#000',
-    shadowOpacity: 0.45,
-    shadowRadius: 10,
-    elevation: 6,
+    shadowColor: '#6366f1',
+    shadowOpacity: 0.55,
+    shadowRadius: 12,
+    elevation: 8,
   },
-  snifferFabText: { color: '#09090b', fontSize: 12, fontWeight: '800' },
+  snifferFabText: { color: '#ffffff', fontSize: 13, fontWeight: '800' },
   sheetBackdrop: {
     flex: 1,
     backgroundColor: 'rgba(0,0,0,0.75)',

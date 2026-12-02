@@ -225,6 +225,21 @@ export const api = {
     return `${getServerUrl()}/api/media/${encodeURIComponent(videoId)}/stream?download=1`;
   },
 
+  getSubtitleUrl(videoId: string, trackIndex: number): string {
+    return `${getServerUrl()}/api/media/${encodeURIComponent(videoId)}/subtitles/${trackIndex}`;
+  },
+
+  async fetchSubtitleText(videoId: string, trackIndex: number): Promise<string> {
+    const token = getAuthToken();
+    const resp = await fetch(this.getSubtitleUrl(videoId, trackIndex), {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!resp.ok) {
+      throw new Error(`HTTP ${resp.status}`);
+    }
+    return resp.text();
+  },
+
   // Catalog / Discover
   async getCatalog(params: { type?: 'movie' | 'series'; search?: string; limit?: number } = {}): Promise<{
     items: CatalogItem[];

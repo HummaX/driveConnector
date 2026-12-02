@@ -36,7 +36,7 @@ import {
 import { CatalogItem, PlayerLaunchRequest, VideoItem } from '../types';
 import { api } from '../services/api';
 import { getServerUrl } from '../services/serverConfig';
-import { formatBytes, formatDisplayTitle, formatDuration, resolveAbsoluteUrl } from '../utils/format';
+import { formatBytes, formatCleanTitle, formatDisplayTitle, formatDuration, resolveAbsoluteUrl } from '../utils/format';
 import {
   SeriesGroup,
   buildSmartShelves,
@@ -169,6 +169,7 @@ export const CinemaScreen: React.FC<CinemaScreenProps> = ({
         posterUrl: resolveAbsoluteUrl(serverBase, v.poster_url),
         downloadUrl: dlUrl,
         audioTracks: v.audio_tracks || [],
+        subtitleTracks: v.subtitle_tracks || [],
         nextEpisode: nextEp,
         onPlayNext: (nxt) => openVideoInPlayer(nxt, 0),
       });
@@ -373,45 +374,60 @@ export const CinemaScreen: React.FC<CinemaScreenProps> = ({
                 <Image
                   source={{ uri: resolveAbsoluteUrl(serverBase, hero.poster_url) || undefined }}
                   style={styles.heroBg}
-                  blurRadius={8}
+                  blurRadius={12}
                 />
               ) : null}
               <View style={styles.heroScrim} />
-              <View style={styles.heroBody}>
-                <Text style={styles.heroEyebrow}>FEATURED</Text>
-                <Text numberOfLines={2} style={styles.heroTitle}>
-                  {formatDisplayTitle(hero.title)}
-                </Text>
-                <Text numberOfLines={1} style={styles.heroMeta}>
-                  {[
-                    hero.release_year ? String(hero.release_year) : '',
-                    hero.imdb_rating ? `★ ${hero.imdb_rating}` : '',
-                    hero.resolution_tag || '',
-                    formatDuration(hero.duration_seconds),
-                  ]
-                    .filter(Boolean)
-                    .join(' · ')}
-                </Text>
-                <View style={styles.heroActions}>
-                  <TouchableOpacity onPress={() => openVideoInPlayer(hero)} style={styles.primaryBtn}>
-                    <Play size={14} color="#09090b" />
-                    <Text style={styles.primaryBtnText}>
-                      {Number(hero.last_position_seconds || 0) > 5
-                        ? `Resume ${formatDuration(hero.last_position_seconds)}`
-                        : 'Play Now'}
-                    </Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity onPress={() => openDetail(hero)} style={styles.secondaryBtn}>
-                    <Text style={styles.secondaryBtnText}>Details</Text>
-                  </TouchableOpacity>
+              <View style={styles.heroBodyRow}>
+                <View style={styles.heroBody}>
+                  <View style={styles.heroEyebrowPill}>
+                    <Sparkles size={10} color="#c4b5fd" />
+                    <Text style={styles.heroEyebrow}>FEATURED</Text>
+                  </View>
+                  <Text numberOfLines={2} style={styles.heroTitle}>
+                    {formatCleanTitle(hero.title)}
+                  </Text>
+                  <Text numberOfLines={1} style={styles.heroMeta}>
+                    {[
+                      hero.release_year ? String(hero.release_year) : '',
+                      hero.imdb_rating ? `★ ${hero.imdb_rating}` : '',
+                      hero.resolution_tag || '',
+                      formatDuration(hero.duration_seconds),
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </Text>
+                  <View style={styles.heroActions}>
+                    <TouchableOpacity onPress={() => openVideoInPlayer(hero)} style={styles.primaryBtn}>
+                      <Play size={14} color="#09090b" />
+                      <Text style={styles.primaryBtnText}>
+                        {Number(hero.last_position_seconds || 0) > 5
+                          ? `Resume ${formatDuration(hero.last_position_seconds)}`
+                          : 'Play Now'}
+                      </Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity onPress={() => openDetail(hero)} style={styles.secondaryBtn}>
+                      <Text style={styles.secondaryBtnText}>Details</Text>
+                    </TouchableOpacity>
+                  </View>
                 </View>
+                {hero.poster_url ? (
+                  <Image
+                    source={{ uri: resolveAbsoluteUrl(serverBase, hero.poster_url) || undefined }}
+                    style={styles.heroPosterThumb}
+                    resizeMode="cover"
+                  />
+                ) : null}
               </View>
             </View>
           ) : null}
 
           {smartShelves.map((shelf) => (
             <View key={shelf.id} style={styles.shelfBlock}>
-              <Text style={styles.shelfTitle}>{shelf.title}</Text>
+              <View style={styles.shelfTitleRow}>
+                <View style={styles.shelfAccentBar} />
+                <Text style={styles.shelfTitle}>{shelf.title}</Text>
+              </View>
               {shelf.kind === 'series' && shelf.series ? (
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.shelfRow}>
                   {shelf.series.map((sg) => {
@@ -1027,22 +1043,47 @@ const styles = StyleSheet.create({
   gridContent: { padding: 14, paddingBottom: 28, gap: 14 },
   gridRow: { gap: 12 },
   heroCard: {
-    height: 210,
-    borderRadius: 20,
+    minHeight: 204,
+    borderRadius: 22,
     overflow: 'hidden',
-    backgroundColor: '#111114',
+    backgroundColor: '#111118',
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.12)',
+    borderColor: 'rgba(167,139,250,0.22)',
     justifyContent: 'flex-end',
     marginBottom: 6,
   },
-  heroBg: { ...StyleSheet.absoluteFillObject, opacity: 0.55 },
-  heroScrim: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(9,9,11,0.58)' },
-  heroBody: { padding: 16, gap: 6 },
-  heroEyebrow: { color: '#a1a1aa', fontSize: 10, fontWeight: '700', letterSpacing: 1 },
-  heroTitle: { color: '#fafafa', fontSize: 20, fontWeight: '800' },
+  heroBg: { ...StyleSheet.absoluteFillObject, opacity: 0.45 },
+  heroScrim: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(9,9,14,0.68)' },
+  heroBodyRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    padding: 16,
+    gap: 12,
+  },
+  heroBody: { flex: 1, gap: 6 },
+  heroEyebrowPill: {
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+    backgroundColor: 'rgba(167,139,250,0.16)',
+    borderWidth: 1,
+    borderColor: 'rgba(167,139,250,0.35)',
+  },
+  heroEyebrow: { color: '#ddd6fe', fontSize: 10, fontWeight: '800', letterSpacing: 1 },
+  heroTitle: { color: '#fafafa', fontSize: 21, fontWeight: '800' },
   heroMeta: { color: '#d4d4d8', fontSize: 12 },
   heroActions: { flexDirection: 'row', gap: 10, marginTop: 6 },
+  heroPosterThumb: {
+    width: 92,
+    aspectRatio: 2 / 3,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.22)',
+  },
   card: { flex: 1, gap: 5 },
   posterBox: {
     aspectRatio: 2 / 3,
@@ -1164,6 +1205,8 @@ const styles = StyleSheet.create({
   candRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 6 },
   candThumb: { width: 34, aspectRatio: 2 / 3, borderRadius: 6 },
   shelfBlock: { gap: 10 },
+  shelfTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  shelfAccentBar: { width: 3, height: 15, borderRadius: 2, backgroundColor: '#a78bfa' },
   shelfTitle: { color: '#fafafa', fontSize: 16, fontWeight: '800' },
   shelfRow: { gap: 12 },
   shelfCard: { width: 122, gap: 5 },

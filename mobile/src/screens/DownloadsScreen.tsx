@@ -143,10 +143,12 @@ export const DownloadsScreen: React.FC<DownloadsScreenProps> = ({ onLaunchPlayer
           contentContainerStyle={styles.listContent}
           ListEmptyComponent={
             <View style={styles.emptyBox}>
-              <Smartphone size={28} color="#52525b" />
+              <View style={styles.emptyIconCircle}>
+                <Smartphone size={26} color="#34d399" />
+              </View>
               <Text style={styles.emptyTitle}>No videos saved on this phone yet</Text>
               <Text style={styles.emptySub}>
-                Tap Save Offline on any movie to watch anytime — even without internet.
+                Tap Save Offline on any movie or download from Browser to watch anytime — even without internet.
               </Text>
             </View>
           }
@@ -257,7 +259,9 @@ export const DownloadsScreen: React.FC<DownloadsScreenProps> = ({ onLaunchPlayer
           }
           ListEmptyComponent={
             <View style={styles.emptyBox}>
-              <CloudDownload size={28} color="#52525b" />
+              <View style={[styles.emptyIconCircle, styles.emptyIconCloud]}>
+                <CloudDownload size={26} color="#a78bfa" />
+              </View>
               <Text style={styles.emptyTitle}>Cloud queue is empty</Text>
               <Text style={styles.emptySub}>Pick a movie from Discover or paste a link above to start downloading.</Text>
             </View>
@@ -400,27 +404,42 @@ const styles = StyleSheet.create({
   emptyBox: {
     padding: 32,
     borderRadius: 20,
-    backgroundColor: '#111114',
+    backgroundColor: '#111116',
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.08)',
+    borderColor: 'rgba(255,255,255,0.1)',
     alignItems: 'center',
-    gap: 8,
+    gap: 10,
+  },
+  emptyIconCircle: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    backgroundColor: 'rgba(52,211,153,0.14)',
+    borderWidth: 1,
+    borderColor: 'rgba(52,211,153,0.32)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 2,
+  },
+  emptyIconCloud: {
+    backgroundColor: 'rgba(167,139,250,0.14)',
+    borderColor: 'rgba(167,139,250,0.32)',
   },
   emptyTitle: { color: '#fafafa', fontSize: 15, fontWeight: '700' },
   emptySub: { color: '#a1a1aa', fontSize: 12, textAlign: 'center', lineHeight: 18 },
   card: {
     padding: 14,
     borderRadius: 16,
-    backgroundColor: '#111114',
+    backgroundColor: '#111116',
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.1)',
+    borderColor: 'rgba(255,255,255,0.12)',
     gap: 8,
   },
   cardTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
   cardTitle: { color: '#fafafa', fontSize: 13, fontWeight: '700', flex: 1 },
-  pctText: { color: '#fafafa', fontSize: 12, fontWeight: '700' },
-  progressTrack: { height: 4, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.12)', overflow: 'hidden' },
-  progressFill: { height: '100%', backgroundColor: '#fafafa' },
+  pctText: { color: '#c4b5fd', fontSize: 12, fontWeight: '800' },
+  progressTrack: { height: 5, borderRadius: 3, backgroundColor: 'rgba(255,255,255,0.12)', overflow: 'hidden' },
+  progressFill: { height: '100%', backgroundColor: '#6366f1' },
   metaRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   metaText: { color: '#a1a1aa', fontSize: 11 },
   actionRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 2 },

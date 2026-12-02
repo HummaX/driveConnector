@@ -2,10 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   formatBytes,
+  formatCleanTitle,
   formatDisplayTitle,
   formatDuration,
   resolveAbsoluteUrl,
 } from '../src/utils/format.ts';
+import {
+  findActiveCueText,
+  parseWebVttCues,
+} from '../src/utils/vtt.ts';
 import {
   buildSmartShelves,
   findNextEpisode,
@@ -76,4 +81,34 @@ test('libraryGrouping groups series seasons, next episode, smart shelves, and si
 
   const similar = findSimilarVideos(videos[0], videos, 4);
   assert.equal(similar[0].video_id, 'ep2');
+});
+
+test('formatCleanTitle strips release tags while preserving clean movie titles', () => {
+  assert.equal(
+    formatCleanTitle('The Mosquito Bowl 2026 1080p WEB-DL HEVC x265 5 1 BONE'),
+    'The Mosquito Bowl'
+  );
+  assert.equal(formatCleanTitle('The Odyssey (1080p · BluRay)'), 'The Odyssey');
+  assert.equal(formatCleanTitle('2001 A Space Odyssey 1968'), '2001 A Space Odyssey');
+});
+
+test('parseWebVttCues and findActiveCueText parse HH:MM:SS and MM:SS timestamps and strip HTML tags', () => {
+  const sample = [
+    'WEBVTT',
+    '',
+    '1',
+    '00:01.000 --> 00:04.500',
+    '<i>Hello</i> world',
+    '',
+    '00:01:05.000 --> 00:01:08.000',
+    'Line one',
+    '<c.cyan>Line two</c>',
+  ].join('\n');
+
+  const cues = parseWebVttCues(sample);
+  assert.equal(cues.length, 2);
+  assert.equal(cues[0].text, 'Hello world');
+  assert.equal(findActiveCueText(cues, 2.5), 'Hello world');
+  assert.equal(findActiveCueText(cues, 66.0), 'Line one\nLine two');
+  assert.equal(findActiveCueText(cues, 10.0), null);
 });
