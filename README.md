@@ -193,14 +193,15 @@ Customize optional settings anytime in `.env` inside `~/driveConnector`, then re
 | `OPENSUBTITLES_API_KEY` | Enhances **Find Subs** subtitle search inside the player *(optional — works without a key via OpenSubtitles v3)* | `OPENSUBTITLES_API_KEY=your_key` |
 
 <details>
-<summary><strong>Want HTTPS on your own domain (<code>https://cinema.yourdomain.com</code>)? Click here</strong></summary>
+<summary><strong>Want HTTPS on your own domain (<code>https://www.driveconnector.site</code>)? Click here</strong></summary>
 
-A ready-to-use `Caddyfile` with automatic Let's Encrypt SSL is included in the repository root. Set `SITE_DOMAIN=cinema.yourdomain.com` in `.env`, point your DNS A-record to your server IP (disable Cloudflare proxy/orange cloud if you see DNS timeouts on big streams), stop `nginx`, and start the `caddy` profile:
+A ready-to-use `Caddyfile` with automatic Let's Encrypt SSL is included in the repository root. Point your domain's DNS `A` record to your server IP (use **DNS Only** if using Cloudflare), then run `start.sh` with `DOMAIN=` set (it automatically switches from `nginx` to `caddy` and persists `DOMAIN` in `.env`):
 
 ```bash
-docker compose stop nginx
-docker compose --profile caddy up -d
+DOMAIN=www.driveconnector.site bash start.sh
 ```
+
+*(Make sure ports `80` and `443` are open in your firewall so Let's Encrypt can issue and renew certificates automatically.)*
 
 </details>
 

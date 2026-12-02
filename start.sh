@@ -106,6 +106,12 @@ example_lines = example_path.read_text(encoding="utf-8").splitlines() if example
 example_vals = parse_kv(example_lines)
 existing_lines = env_path.read_text(encoding="utf-8").splitlines()
 existing_vals = parse_kv(existing_lines)
+env_domain = (os.environ.get("DOMAIN") or os.environ.get("SITE_DOMAIN") or "").strip()
+if env_domain.startswith("http://"):
+    env_domain = env_domain[7:]
+elif env_domain.startswith("https://"):
+    env_domain = env_domain[8:]
+env_domain = env_domain.strip().strip("/")
 
 out_lines = []
 seen = set()
@@ -122,6 +128,8 @@ for raw in existing_lines:
             v = "11470,8000,8080"
         elif k == "FIREWALL_OUTBOUND_SUBNETS" and v == "172.16.0.0/12":
             v = "172.16.0.0/12,192.168.0.0/16,10.0.0.0/8"
+        elif k == "DOMAIN" and env_domain:
+            v = env_domain
         elif k in always_tune_keys:
             v = always_tune_keys[k]
         elif not v:
@@ -160,14 +168,22 @@ for k, dv in default_non_secrets.items():
         out_lines.append(f"{k}={dv}")
         seen.add(k)
 
+if env_domain and "DOMAIN" not in seen:
+    out_lines.append(f"DOMAIN={env_domain}")
+    seen.add("DOMAIN")
+
 with env_path.open("w", encoding="utf-8", newline="\n") as fh:
     fh.write("\n".join(out_lines) + "\n")
 PY
 
-# Read configured STORAGE_DIR / HLS_RAM_DIR safely
+# Read configured STORAGE_DIR / HLS_RAM_DIR / DOMAIN safely
 STORAGE_DIR="$(grep -E '^STORAGE_DIR=' .env 2>/dev/null | tail -n1 | cut -d'=' -f2- | tr -d '\r' || true)"
 HLS_RAM_DIR="$(grep -E '^HLS_RAM_DIR=' .env 2>/dev/null | tail -n1 | cut -d'=' -f2- | tr -d '\r' || true)"
 HLS_RAM_SIZE="$(grep -E '^HLS_RAM_SIZE=' .env 2>/dev/null | tail -n1 | cut -d'=' -f2- | tr -d '\r' || true)"
+DOMAIN="$(grep -E '^DOMAIN=' .env 2>/dev/null | tail -n1 | cut -d'=' -f2- | tr -d '\r' || true)"
+if [ -z "${DOMAIN}" ]; then
+  DOMAIN="$(grep -E '^SITE_DOMAIN=' .env 2>/dev/null | tail -n1 | cut -d'=' -f2- | tr -d '\r' || true)"
+fi
 STORAGE_DIR="${STORAGE_DIR:-/mnt/storage}"
 HLS_RAM_DIR="${HLS_RAM_DIR:-/mnt/hls-ram}"
 HLS_RAM_SIZE="${HLS_RAM_SIZE:-4G}"
@@ -252,7 +268,15 @@ $SUDO chown -R 10001:10001 "${REPO_ROOT}/gluetun" "${REPO_ROOT}/qbittorrent" "${
 echo "[4/5] Building and starting containers..."
 export APP_GIT_COMMIT="${APP_GIT_COMMIT:-$(git rev-parse --short HEAD 2>/dev/null || echo 'main')}"
 export APP_LAST_UPDATED="${APP_LAST_UPDATED:-$(git log -1 --format=%cI 2>/dev/null || date -u +%Y-%m-%dT%H:%M:%SZ)}"
-$SUDO -E docker compose up -d --build mongodb redis backend redis-worker media-worker nginx
+if [ -n "${DOMAIN}" ] && [ "${DOMAIN}" != ":80" ]; then
+  echo "  Enabling automatic HTTPS via Caddy for: ${DOMAIN}"
+  $SUDO mkdir -p "${STORAGE_DIR}/caddy/data" "${STORAGE_DIR}/caddy/config"
+  $SUDO docker compose stop nginx >/dev/null 2>&1 || true
+  $SUDO docker compose rm -f nginx >/dev/null 2>&1 || true
+  $SUDO -E DOMAIN="${DOMAIN}" docker compose --profile caddy up -d --build mongodb redis backend redis-worker media-worker caddy
+else
+  $SUDO -E docker compose up -d --build mongodb redis backend redis-worker media-worker nginx
+fi
 # Remove legacy standalone stremio container unless optional profile is explicitly active
 $SUDO docker compose rm -sf stremio >/dev/null 2>&1 || true
 # Start Gluetun + qBittorrent only when a WireGuard config is present so fresh VMs never fail on missing VPN keys
@@ -265,12 +289,20 @@ else
   $SUDO docker compose stop qbittorrent gluetun >/dev/null 2>&1 || true
   echo "  Note: WireGuard wg0.conf not uploaded yet — VPN & qBittorrent paused. Upload your .conf in Admin -> VPN, then re-run 'bash start.sh'."
 fi
-$SUDO docker compose restart nginx >/dev/null 2>&1 || true
+if [ -n "${DOMAIN}" ] && [ "${DOMAIN}" != ":80" ]; then
+  $SUDO docker compose restart caddy >/dev/null 2>&1 || true
+else
+  $SUDO docker compose restart nginx >/dev/null 2>&1 || true
+fi
 
 # 5. Print URL and quick instructions
 HOST_IP="$(hostname -I 2>/dev/null | awk '{print $1}' || echo '127.0.0.1')"
 echo ""
 echo "[5/5] driveConnector is running!"
-echo "  Web UI:     http://${HOST_IP}"
+if [ -n "${DOMAIN}" ] && [ "${DOMAIN}" != ":80" ]; then
+  echo "  Web UI:     https://${DOMAIN}"
+else
+  echo "  Web UI:     http://${HOST_IP}"
+fi
 echo "  API Direct: http://${HOST_IP}:8000"
 echo "  Tip: Click the VPN pill in the top bar -> 'Upload .conf' to connect WireGuard right from your browser."

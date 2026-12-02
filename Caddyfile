@@ -1,21 +1,41 @@
 # Production Caddy reverse proxy with automatic Let's Encrypt HTTPS, HTTP/2, and HTTP/3
-# Usage: Set DOMAIN in your environment (e.g. DOMAIN=cinema.example.com) and run with:
-#   docker compose --profile caddy up -d
+# Usage: DOMAIN=www.driveconnector.site bash start.sh
 {$DOMAIN::80} {
-	encode gzip
+	# WebSockets: live transfer telemetry with zero buffering and no compression
+	@ws path /ws/transfers
+	handle @ws {
+		reverse_proxy backend:8000 {
+			flush_interval -1
+		}
+	}
 
 	# Server-Sent Events: live transfer updates with zero response buffering
 	@sse path /api/media/transfers/stream
-	reverse_proxy @sse backend:8000 {
-		flush_interval -1
+	handle @sse {
+		reverse_proxy backend:8000 {
+			flush_interval -1
+		}
 	}
 
-	# Media streaming & HLS endpoints
+	# Direct large uploads: stream request body unbuffered to backend
+	@upload path /api/media/upload
+	handle @upload {
+		reverse_proxy backend:8000 {
+			flush_interval -1
+		}
+	}
+
+	# Media streaming & HLS endpoints: unbuffered & uncompressed for HTTP Range / seeking
 	@streams path /api/media/*/stream /api/media/*/audio/* /api/hls/* /api/stream/*
-	reverse_proxy @streams backend:8000 {
-		flush_interval -1
+	handle @streams {
+		reverse_proxy backend:8000 {
+			flush_interval -1
+		}
 	}
 
 	# All API and SPA routes
-	reverse_proxy backend:8000
+	handle {
+		encode gzip
+		reverse_proxy backend:8000
+	}
 }
