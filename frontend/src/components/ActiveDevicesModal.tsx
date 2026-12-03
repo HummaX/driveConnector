@@ -51,7 +51,12 @@ export const ActiveDevicesModal: React.FC<ActiveDevicesModalProps> = ({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="dc-modal-panel w-full max-w-md rounded-3xl bg-[#111114] border border-white/15 shadow-2xl overflow-hidden flex flex-col max-h-[88dvh]">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Devices and Playback"
+        className="dc-modal-panel w-full max-w-md rounded-3xl bg-[#111114] border border-white/15 shadow-2xl overflow-hidden flex flex-col max-h-[88dvh]"
+      >
         <div className="px-5 py-4 border-b border-white/10 flex items-center justify-between">
           <div className="flex items-center gap-2">
             <Smartphone className="w-4 h-4 text-white" />
@@ -120,7 +125,14 @@ export const ActiveDevicesModal: React.FC<ActiveDevicesModalProps> = ({
                           </span>
                         )}
                       </div>
-                      <p className="text-[11px] text-neutral-400 truncate">{d.ip || 'Active'}</p>
+                      <p className="text-[11px] text-neutral-400 truncate">
+                        {[
+                          d.ip || 'Active',
+                          d.last_seen ? new Date(d.last_seen).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '',
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </p>
                     </div>
                   </div>
                   <button

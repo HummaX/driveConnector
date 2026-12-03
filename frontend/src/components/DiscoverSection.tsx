@@ -585,28 +585,7 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
                             ))}
                           </div>
 
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                            <select
-                              aria-label="Season"
-                              value={selectedSeason}
-                              onChange={(e) => {
-                                const sNum = Number(e.target.value);
-                                setSelectedSeason(sNum);
-                                const firstEp = episodes.find((ep) => ep.season === sNum);
-                                if (firstEp) {
-                                  setSelectedEpisodeId(firstEp.id);
-                                  fetchStreams('series', firstEp.id);
-                                }
-                              }}
-                              className="px-3 py-2 rounded-xl bg-black/40 border border-white/10 text-white text-xs"
-                            >
-                              {seasons.map((s) => (
-                                <option key={s} value={s}>
-                                  Season {s} ({episodes.filter((ep) => ep.season === s).length} eps)
-                                </option>
-                              ))}
-                            </select>
-
+                          <div>
                             <select
                               aria-label="Episode"
                               value={selectedEpisodeId}
@@ -614,7 +593,7 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
                                 setSelectedEpisodeId(e.target.value);
                                 fetchStreams('series', e.target.value);
                               }}
-                              className="px-3 py-2 rounded-xl bg-black/40 border border-white/10 text-white text-xs"
+                              className="w-full px-3 py-2 rounded-xl bg-black/40 border border-white/10 text-white text-xs"
                             >
                               {seasonEpisodes.map((ep) => (
                                 <option key={ep.id} value={ep.id}>

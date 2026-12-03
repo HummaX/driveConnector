@@ -138,16 +138,48 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
 
   // Group TV series episodes when browsing Grid view without active bulk/search
   const displayEntries = useMemo(() => {
+    const seenIds = new Set<string>();
+    const uniqueVideos = videos.filter((v) => {
+      if (!v.video_id || seenIds.has(v.video_id)) return false;
+      seenIds.add(v.video_id);
+      return true;
+    });
+
     const shouldGroup = viewMode === 'grid' && !bulkMode && !searchQuery.trim();
     if (!shouldGroup) {
-      return videos.map((v) => ({ kind: 'video' as const, video: v }));
+      return uniqueVideos.map((v) => ({ kind: 'video' as const, video: v }));
     }
+
+    const epRank = (v: VideoItem) =>
+      (v.status === 'LOCAL_READY' || v.status === 'READY' ? 1000 : 0) +
+      (v.poster_url ? 100 : 0) +
+      (Number(v.last_position_seconds || 0) > 10 ? 10 : 0);
+
     const seriesBuckets = new Map<string, VideoItem[]>();
-    videos.forEach((v) => {
+    uniqueVideos.forEach((v) => {
       const sName = (v.series_name || '').trim();
       if (sName) {
         const key = sName.toLowerCase();
         const arr = seriesBuckets.get(key) || [];
+        if (v.season_number != null && v.episode_number != null) {
+          const epIdx = arr.findIndex(
+            (ex) =>
+              ex.season_number != null &&
+              ex.episode_number != null &&
+              Number(ex.season_number) === Number(v.season_number) &&
+              Number(ex.episode_number) === Number(v.episode_number)
+          );
+          if (epIdx >= 0) {
+            const ex = arr[epIdx];
+            if (
+              epRank(v) > epRank(ex) ||
+              (epRank(v) === epRank(ex) && Number(v.file_size_bytes || 0) > Number(ex.file_size_bytes || 0))
+            ) {
+              arr[epIdx] = v;
+            }
+            return;
+          }
+        }
         arr.push(v);
         seriesBuckets.set(key, arr);
       }
@@ -159,7 +191,7 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
       | { kind: 'series'; key: string; name: string; episodes: VideoItem[] }
     > = [];
 
-    videos.forEach((v) => {
+    uniqueVideos.forEach((v) => {
       const sName = (v.series_name || '').trim();
       const key = sName.toLowerCase();
       const bucket = sName ? seriesBuckets.get(key) : undefined;

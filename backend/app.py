@@ -36,6 +36,7 @@ from backend.database import (
 )
 import backend.drive_catalog as drive_catalog
 from backend.hls_manager import HLSSessionManager
+from backend.media_enrichment import backfill_missing_networks
 from backend.metadata import resolve_metadata_asset
 from backend.observability import configure_logging, init_sentry_if_configured, metrics_registry
 from backend.providers.base import StorageProvider
@@ -100,6 +101,7 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         auto_sync_task = None
+        network_backfill_task = None
         try:
             await app.state.transfer_broker.connect()
             if app.state.transfer_broker.use_redis and app.state.transfer_broker.redis is not None:
@@ -216,12 +218,19 @@ def create_app(
                         logger.warning("Auto-sync tick skipped: %s", exc)
 
             auto_sync_task = asyncio.create_task(_auto_sync_loop())
+            network_backfill_task = asyncio.create_task(backfill_missing_networks(app.state.repository))
             app.state.hls_manager.cleanup_orphaned_dirs()
             app.state.hls_manager.start_reaper()
 
         yield
 
         # Shutdown cleanup
+        if network_backfill_task is not None:
+            network_backfill_task.cancel()
+            try:
+                await network_backfill_task
+            except asyncio.CancelledError:
+                pass
         try:
             await app.state.hls_manager.shutdown()
         except Exception:

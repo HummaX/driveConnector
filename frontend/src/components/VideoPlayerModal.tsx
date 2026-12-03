@@ -109,6 +109,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
   const settingsRef = useRef<HTMLDivElement>(null);
 
   const [signedUrls, setSignedUrls] = useState<SignedMediaUrls | null>(null);
+  const [signedReady, setSignedReady] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
   const [isBuffering, setIsBuffering] = useState(true);
   const [playbackError, setPlaybackError] = useState<string | null>(null);
@@ -233,6 +234,8 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
   useEffect(() => {
     setActiveVideo(video);
     resumeAppliedRef.current = false;
+    setSignedReady(false);
+    setSignedUrls(null);
     setPlaybackError(null);
     setIsBuffering(true);
     setSpriteCues([]);
@@ -264,6 +267,9 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
             if (active && txt) setSpriteCues(parseVttSpriteCues(txt, fallbackVttHref));
           })
           .catch(() => {});
+      })
+      .finally(() => {
+        if (active) setSignedReady(true);
       });
     return () => {
       active = false;
@@ -510,7 +516,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
   }, [hoverPreview, spriteCues]);
 
   const effectivePct = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
-  const streamUrl = signedUrls?.stream_url || api.getStreamUrl(activeVideo.video_id);
+  const streamUrl = signedReady ? (signedUrls?.stream_url || api.getStreamUrl(activeVideo.video_id)) : undefined;
   const startOffset = resumeSeconds > 0 ? resumeSeconds : Number(activeVideo.last_position_seconds || 0);
   const hasNonDefaultTrack = playbackRate !== 1 || activeAudioTrack >= 0 || activeSubVal !== 'off';
 
@@ -522,7 +528,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
       aria-label={`Playing ${formatDisplayTitle(activeVideo.title)}`}
       onMouseMove={wakeHud}
       onTouchStart={wakeHud}
-      className="dc-theater-player dc-backdrop fixed inset-0 z-50 bg-black flex items-center justify-center overflow-hidden select-none"
+      className="dc-theater-player dc-backdrop fixed inset-0 z-[70] bg-black flex items-center justify-center overflow-hidden select-none"
     >
       {/* Full-Bleed Theater Video Canvas */}
       <video

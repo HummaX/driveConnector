@@ -13,7 +13,7 @@ export const ToastContainer: React.FC<{
   onDismiss: (id: string) => void;
 }> = ({ toasts, onDismiss }) => {
   return (
-    <div className="fixed top-3 left-1/2 -translate-x-1/2 z-[95] flex flex-col items-center gap-2 w-full max-w-sm px-4 pointer-events-none">
+    <div className="fixed top-16 sm:top-[68px] left-1/2 -translate-x-1/2 z-[95] flex flex-col items-center gap-2 w-full max-w-sm px-4 pointer-events-none">
       <AnimatePresence>
         {toasts.map((t) => (
           <motion.div

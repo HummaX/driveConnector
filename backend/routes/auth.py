@@ -18,6 +18,7 @@ try:
         decode_refresh_token,
         detect_device_info,
         device_session_store,
+        extract_client_ip,
         generate_csrf_token,
         get_current_user,
         get_current_user_strict,
@@ -40,6 +41,7 @@ except ImportError:
         decode_refresh_token,
         detect_device_info,
         device_session_store,
+        extract_client_ip,
         generate_csrf_token,
         get_current_user,
         get_current_user_strict,
@@ -156,7 +158,7 @@ async def _issue_session_cookies(
     refresh_token, jti, refresh_ttl = create_refresh_token(username, role, session_id=session_id)
     await refresh_token_store.issue(jti, username, refresh_ttl)
     device_label, platform = detect_device_info(request)
-    client_ip = request.client.host if request.client else "unknown"
+    client_ip = extract_client_ip(request)
     await device_session_store.register(
         session_id=session_id,
         username=username,
@@ -226,7 +228,7 @@ async def register_user(
     response: Response,
 ) -> Dict[str, Any]:
     """Create a new personal user account and issue a rotating session."""
-    client_ip = request.client.host if request.client else "unknown"
+    client_ip = extract_client_ip(request)
     if not await rate_limiter.is_allowed_async(client_ip):
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -274,7 +276,7 @@ async def login_for_access_token(
     response: Response,
 ) -> Dict[str, Any]:
     """Authenticate credentials and issue JWT access + rotating refresh token cookies."""
-    client_ip = request.client.host if request.client else "unknown"
+    client_ip = extract_client_ip(request)
 
     if not await rate_limiter.is_allowed_async(client_ip):
         raise HTTPException(
@@ -530,7 +532,7 @@ async def verify_web_login_code(
     response: Response,
 ) -> Dict[str, Any]:
     """Exchange a valid 6-digit code from the mobile app for a web browser session."""
-    client_ip = request.client.host if request.client else "unknown"
+    client_ip = extract_client_ip(request)
     if not await rate_limiter.is_allowed_async(client_ip, bucket="webcode"):
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,

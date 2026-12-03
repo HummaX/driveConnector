@@ -2023,6 +2023,93 @@ class DiscoverHLSRouteTests(unittest.TestCase):
                 self.assertEqual({c.pack_title for c in captured}, {"Severance · Season 2"})
                 self.assertEqual({c.episode_number for c in captured}, {1, 2})
 
+    def test_audit_fixes_year_parsing_client_ip_backfill_and_folders(self):
+        import asyncio
+        from types import SimpleNamespace
+        from backend.auth import extract_client_ip
+        from backend.media_enrichment import backfill_missing_networks, parse_media_filename
+        from backend.torrent_parser import parse_torrent_filename
+
+        # 1. Future/title years like Blade Runner 2099 stay in the title
+        parsed_enr = parse_media_filename("Blade.Runner.2099.S01E01.1080p.WEB-DL.mkv")
+        self.assertEqual(parsed_enr["clean_title"], "Blade Runner 2099")
+        self.assertIsNone(parsed_enr["release_year"])
+        parsed_tor = parse_torrent_filename("Blade.Runner.2099.S01E01.1080p.WEB-DL.x265-GROUP.mkv")
+        self.assertEqual(parsed_tor["clean_name"], "Blade Runner 2099 S01E01")
+        self.assertEqual(parsed_tor["year"], "")
+
+        # 2. extract_client_ip prefers CF-Connecting-IP and non-private X-Forwarded-For over Docker proxy IP
+        req_cf = SimpleNamespace(
+            headers={"CF-Connecting-IP": "203.0.113.42", "X-Forwarded-For": "172.18.0.7"},
+            client=SimpleNamespace(host="172.18.0.7"),
+        )
+        self.assertEqual(extract_client_ip(req_cf), "203.0.113.42")
+        req_xff = SimpleNamespace(
+            headers={"X-Forwarded-For": "172.18.0.7, 8.8.8.8"},
+            client=SimpleNamespace(host="172.18.0.7"),
+        )
+        self.assertEqual(extract_client_ip(req_xff), "8.8.8.8")
+
+        # 3. backfill_missing_networks updates un-tagged library items using lookup_streaming_provider
+        updated_docs = []
+
+        class _FakeRepo:
+            async def list_videos(self, skip=0, limit=250, include_unowned=True):
+                return [
+                    {"video_id": "v1", "title": "Game of Thrones S01E01", "series_name": "Game of Thrones", "media_type": "series", "imdb_id": "tt0944947", "network": ""},
+                    {"video_id": "v2", "title": "You S01E01", "series_name": "You", "media_type": "series", "imdb_id": "tt7335184", "network": "Netflix"},
+                ], 2
+
+            async def update_video(self, video_id, patch):
+                updated_docs.append((video_id, patch))
+
+        async def _fake_provider(*args, **kwargs):
+            return "HBO"
+
+        with patch("backend.media_enrichment.lookup_streaming_provider", side_effect=_fake_provider):
+            count = asyncio.run(backfill_missing_networks(_FakeRepo()))
+            self.assertEqual(count, 1)
+            self.assertEqual(updated_docs, [("v1", {"network": "HBO"})])
+
+        # 4. list_media_folders collapses raw internal discover-* IDs into Downloads
+        cfg = Settings(
+            _env_file=None,
+            STORAGE_DIR=str(Path(self.tmp.name) / "folders_storage"),
+            HLS_RAM_DIR=str(Path(self.tmp.name) / "folders_ram"),
+            SPRITES_DIR=str(Path(self.tmp.name) / "folders_sprites"),
+            DISABLE_AUTH=True,
+        )
+
+        asyncio.run(
+            self.repo.create_video(
+                {
+                    "video_id": "v-fold-1",
+                    "title": "Show E01",
+                    "status": "LOCAL_READY",
+                    "folder_path": "discover-6c8602d76bddac5f-0",
+                    "poster_url": None,
+                }
+            )
+        )
+        asyncio.run(
+            self.repo.create_video(
+                {
+                    "video_id": "v-fold-2",
+                    "title": "Movie",
+                    "status": "LOCAL_READY",
+                    "folder_path": "Downloads",
+                    "poster_url": "/p.jpg",
+                }
+            )
+        )
+        app = create_app(settings=cfg, db=self.repo, testing=True)
+        with TestClient(app) as client:
+            rf = client.get("/api/media/folders")
+            self.assertEqual(rf.status_code, 200)
+            folder_paths = [f["path"] for f in rf.json()["folders"]]
+            self.assertEqual(folder_paths, ["Downloads"])
+            self.assertEqual(rf.json()["folders"][0]["count"], 2)
+
 
 if __name__ == "__main__":
     unittest.main()

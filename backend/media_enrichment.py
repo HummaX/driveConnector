@@ -1,5 +1,6 @@
 """Filename parsing, TMDB/catalog scored matching, and 1-click OpenSubtitles lookup."""
 
+import asyncio
 import logging
 import re
 import sys
@@ -25,6 +26,17 @@ _TV_PATTERNS = (
     ),
 )
 _YEAR_RE = re.compile(r"\b(19\d{2}|20\d{2})\b")
+_MIN_RELEASE_YEAR = 1920
+_MAX_RELEASE_YEAR = 2030
+
+
+def _find_release_year_match(text: str) -> Optional[re.Match[str]]:
+    matches = [
+        m
+        for m in _YEAR_RE.finditer(str(text or ""))
+        if _MIN_RELEASE_YEAR <= int(m.group(1)) <= _MAX_RELEASE_YEAR
+    ]
+    return matches[-1] if matches else None
 _PAREN_RELEASE_RE = re.compile(
     r"\([^)]*(?:2160p|1080p|720p|480p|4k|uhd|hdr\d*\+?|dv|dolby|bluray|blu-ray|bdrip|brrip|web-?dl|web-?rip|hdtv|remux|x264|x265|h\.?26[45]|hevc|aac|ac3|eac3|dts|atmos)[^)]*\)",
     re.IGNORECASE,
@@ -359,9 +371,12 @@ def parse_media_filename(raw_title: str) -> Dict[str, Any]:
         m = pat.search(stem)
         if m:
             raw_show = m.group("show")
-            year_match = _YEAR_RE.search(raw_show)
+            year_match = _find_release_year_match(raw_show)
             release_year = int(year_match.group(1)) if year_match else None
-            show_wo_year = _YEAR_RE.sub("", raw_show).strip(" ()-_.")
+            if year_match and year_match.start() > 0:
+                show_wo_year = (raw_show[: year_match.start()] + " " + raw_show[year_match.end() :]).strip(" ()-_.")
+            else:
+                show_wo_year = raw_show.strip(" ()-_.")
             show_name = _humanize(show_wo_year) or _humanize(raw_show) or stem
             season = int(m.group("season"))
             episode = int(m.group("episode"))
@@ -376,7 +391,7 @@ def parse_media_filename(raw_title: str) -> Dict[str, Any]:
             }
 
     trimmed = _RELEASE_NOISE_RE.sub("", stem).strip(" ()-_.")
-    year_match = _YEAR_RE.search(trimmed or stem)
+    year_match = _find_release_year_match(trimmed or stem)
     release_year: Optional[int] = None
     if year_match:
         release_year = int(year_match.group(1))
@@ -805,3 +820,68 @@ async def search_external_subtitles(
 def validate_subtitle_url(raw_url: str) -> str:
     """Validate user-selected external subtitle URL against SSRF rules."""
     return validate_external_url(raw_url)
+
+
+async def backfill_missing_networks(repo: Any, limit: int = 250) -> int:
+    """Populate streaming platform metadata (`network`) for existing library items lacking it."""
+    if repo is None:
+        return 0
+    try:
+        items, _ = await repo.list_videos(skip=0, limit=limit, include_unowned=True)
+    except TypeError:
+        items, _ = await repo.list_videos(skip=0, limit=limit)
+    except Exception as exc:
+        logger.debug("Network backfill skipped (list_videos failed): %s", exc)
+        return 0
+
+    candidates = [v for v in (items or []) if not str(v.get("network") or "").strip()]
+    if not candidates:
+        return 0
+
+    groups: Dict[str, List[Dict[str, Any]]] = {}
+    for v in candidates:
+        imdb = str(v.get("imdb_id") or "").strip().split(":")[0]
+        lookup_title = str(v.get("series_name") or v.get("title") or "").strip()
+        if not lookup_title and not imdb:
+            continue
+        key = imdb.lower() if imdb else f"{v.get('media_type') or 'movie'}:{lookup_title.lower()}"
+        groups.setdefault(key, []).append(v)
+
+    sem = asyncio.Semaphore(4)
+    updated_count = 0
+
+    async def _resolve_group(group_items: List[Dict[str, Any]]) -> None:
+        nonlocal updated_count
+        rep = group_items[0]
+        imdb = str(rep.get("imdb_id") or "").strip().split(":")[0] or None
+        raw_title = str(rep.get("series_name") or rep.get("title") or "").strip()
+        mtype = str(rep.get("media_type") or ("series" if rep.get("series_name") else "movie"))
+        async with sem:
+            try:
+                provider = await asyncio.wait_for(
+                    lookup_streaming_provider(
+                        raw_title,
+                        media_type=mtype,
+                        imdb_id=imdb,
+                        filename=rep.get("original_filename") or rep.get("title"),
+                    ),
+                    timeout=3.0,
+                )
+            except Exception:
+                provider = None
+        if not provider:
+            return
+        for item in group_items:
+            vid = item.get("video_id")
+            if not vid:
+                continue
+            try:
+                await repo.update_video(vid, {"network": provider})
+                updated_count += 1
+            except Exception:
+                pass
+
+    await asyncio.gather(*(_resolve_group(g) for g in groups.values()))
+    if updated_count > 0:
+        logger.info("Backfilled streaming network metadata on %d library item(s)", updated_count)
+    return updated_count

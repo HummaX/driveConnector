@@ -127,7 +127,10 @@ export function canonicalTitleKey(video: VideoItem): string {
       /\b(?:2160p|4k|1080p|720p|480p|web[-.\s]?dl|webrip|bluray|blu[-.\s]?ray|brrip|hdr10\+?|hdr|dv|hevc|x265|h\.?265|x264|h\.?264|ddp(?:\d(?:\.\d)?)?|aac|ac3|5\.1|7\.1|remux|10bit|bone|yts|yify)\b/gi,
       ' '
     )
-    .replace(/\b(?:19|20)\d{2}\b/g, ' ')
+    .replace(/\b((?:19|20)\d{2})\b/g, (m) => {
+      const y = Number(m);
+      return y >= 1920 && y <= 2030 ? ' ' : m;
+    })
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, ' ')
     .trim();

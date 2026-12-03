@@ -541,21 +541,36 @@ async def list_discover_catalog(
     if "unittest" not in sys.modules and normalized:
         sem = asyncio.Semaphore(6)
 
-        async def _tag_provider(entry: Dict[str, Any]) -> None:
+        async def _tag_entry(entry: Dict[str, Any], pclient: httpx.AsyncClient) -> None:
             async with sem:
-                try:
-                    entry["network"] = await asyncio.wait_for(
-                        lookup_streaming_provider(
-                            entry["name"],
-                            media_type=entry["type"],
-                            imdb_id=entry["id"],
-                        ),
-                        timeout=2.5,
-                    )
-                except Exception:
-                    pass
+                poster_url = entry.get("poster")
+                async def _check_provider() -> None:
+                    try:
+                        entry["network"] = await asyncio.wait_for(
+                            lookup_streaming_provider(
+                                entry["name"],
+                                media_type=entry["type"],
+                                imdb_id=entry["id"],
+                            ),
+                            timeout=2.5,
+                        )
+                    except Exception:
+                        pass
 
-        await asyncio.gather(*(_tag_provider(it) for it in normalized[:limit]))
+                async def _check_poster() -> None:
+                    if not poster_url or "metahub.space" not in str(poster_url):
+                        return
+                    try:
+                        pr = await pclient.head(str(poster_url), timeout=1.5)
+                        if pr.status_code >= 400:
+                            entry["poster"] = None
+                    except Exception:
+                        pass
+
+                await asyncio.gather(_check_provider(), _check_poster())
+
+        async with httpx.AsyncClient(follow_redirects=True) as pclient:
+            await asyncio.gather(*(_tag_entry(it, pclient) for it in normalized[:limit]))
 
     _store_catalog_cache(cache_key, now, normalized)
     items = normalized[:limit]

@@ -302,9 +302,11 @@ export const MediaCard: React.FC<MediaCardProps> = ({
             className="card-poster w-full h-full object-cover"
           />
         ) : (
-          <div className="p-4 text-center space-y-2 flex flex-col items-center justify-center">
-            <Film className="w-9 h-9 text-neutral-600" />
-            <span className="text-[11px] font-medium text-neutral-400 line-clamp-2">{displayTitle}</span>
+          <div className="w-full p-3 text-center space-y-2 flex flex-col items-center justify-center overflow-hidden">
+            <Film className="w-9 h-9 text-neutral-600 shrink-0" />
+            <span className="w-full px-1 text-[11px] font-medium text-neutral-300 line-clamp-3 break-words leading-snug">
+              {displayTitle}
+            </span>
           </div>
         )}
 

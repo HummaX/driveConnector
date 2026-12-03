@@ -61,7 +61,8 @@ def parse_torrent_filename(raw_text: str) -> Dict[str, Any]:
     year = ""
     for ym in _TORRENT_YEAR_RE.finditer(cleaned_line):
         y_val = ym.group(1)
-        if y_val in {"2160", "1080"}:
+        y_num = int(y_val)
+        if y_val in {"2160", "1080"} or y_num < 1920 or y_num > 2030:
             continue
         if ym.start(1) > 0:
             year = y_val
@@ -166,7 +167,8 @@ def parse_torrent_filename(raw_text: str) -> Dict[str, Any]:
         if cm.start() > 0:
             cut_positions.append(cm.start())
     for ym in _TORRENT_YEAR_RE.finditer(cleaned_line):
-        if ym.start(1) > 0 and ym.group(1) not in {"2160", "1080"}:
+        y_num = int(ym.group(1))
+        if ym.start(1) > 0 and ym.group(1) not in {"2160", "1080"} and 1920 <= y_num <= 2030:
             cut_positions.append(ym.start(1))
     cut_at = min(cut_positions) if cut_positions else len(cleaned_line)
     raw_title_seg = cleaned_line[:cut_at]

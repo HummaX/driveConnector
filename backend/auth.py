@@ -4,6 +4,7 @@ from collections import defaultdict
 from datetime import datetime, timedelta
 import hashlib
 import hmac
+import ipaddress
 import json
 import os
 import secrets
@@ -14,6 +15,31 @@ import uuid
 import bcrypt
 from fastapi import Depends, HTTPException, Query, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+
+
+def extract_client_ip(request: Request) -> str:
+    """Resolve real client IP across Cloudflare, nginx X-Forwarded-For, X-Real-IP, or peer socket."""
+    cf_ip = (request.headers.get("CF-Connecting-IP") or "").strip()
+    if cf_ip:
+        return cf_ip
+    fwd = (request.headers.get("X-Forwarded-For") or "").strip()
+    if fwd:
+        candidates = [part.strip() for part in fwd.split(",") if part.strip()]
+        for cand in candidates:
+            try:
+                ip_obj = ipaddress.ip_address(cand)
+                if not (ip_obj.is_private or ip_obj.is_loopback or ip_obj.is_link_local):
+                    return cand
+            except ValueError:
+                continue
+        if candidates:
+            return candidates[0]
+    real_ip = (request.headers.get("X-Real-IP") or "").strip()
+    if real_ip:
+        return real_ip
+    if request.client and request.client.host:
+        return str(request.client.host).strip()
+    return "unknown"
 import jwt
 from pydantic import BaseModel
 

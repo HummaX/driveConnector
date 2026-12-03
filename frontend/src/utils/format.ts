@@ -4,10 +4,23 @@ export function formatDisplayTitle(rawTitle?: string | null): string {
   const raw = String(rawTitle || '').trim();
   if (!raw) return 'Untitled Media';
   const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(raw);
-  const isLongToken = raw.length >= 36 && !/\s/.test(raw);
+  const isLongToken = raw.length >= 36 && !/[\s._-]/.test(raw);
   if (isUuid) return `Media · ${raw.slice(0, 8).toUpperCase()}`;
   if (isLongToken) return `Media · ${raw.slice(0, 10)}…${raw.slice(-6)}`;
-  return raw;
+
+  let cleaned = raw
+    .replace(/\.(mp4|mkv|webm|mov|m4v|avi|ts)$/i, '')
+    .replace(/_/g, ' ')
+    .replace(/\.{2,}/g, ' ');
+  if (/(?:[A-Za-z0-9]{2,}\.){2,}[A-Za-z0-9]{2,}/.test(cleaned)) {
+    cleaned = cleaned.replace(/(?<=[A-Za-z0-9])\.(?=[A-Za-z0-9])/g, ' ');
+  }
+  cleaned = cleaned
+    .replace(/\b(x265|x264|h\.?265|h\.?264|hevc|webrip|web-dl|bluray|blu-ray|brrip|hdtv|remux|10bit|aac|ac3|ddp\d*(?:\.\d)?|dts(?:-hd)?)\b(?:-[A-Za-z0-9]+)?/gi, ' ')
+    .replace(/-[A-Z0-9]{3,}$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return cleaned || raw;
 }
 
 export function formatBytes(bytes?: number | null): string {

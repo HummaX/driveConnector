@@ -1235,10 +1235,16 @@ async def list_media_folders(
         include_unowned=is_admin,
     )
     folder_map: Dict[str, Dict[str, Any]] = {}
+    internal_id_folder_re = re.compile(r"^(?:discover|stremio)-[0-9a-f]{8,}(?:-\d+)?$", re.IGNORECASE)
     for item in items:
-        fp = (item.get("folder_path") or "").strip().strip("/")
-        if not fp:
+        raw_fp = (item.get("folder_path") or "").strip().strip("/")
+        if not raw_fp:
             continue
+        first_seg = raw_fp.split("/")[0]
+        if internal_id_folder_re.match(raw_fp) or internal_id_folder_re.match(first_seg):
+            fp = "Downloads"
+        else:
+            fp = raw_fp
         if fp not in folder_map:
             folder_map[fp] = {
                 "path": fp,

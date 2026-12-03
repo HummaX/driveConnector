@@ -10,11 +10,11 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 try:
-    from backend.auth import get_current_user, require_admin
+    from backend.auth import extract_client_ip, get_current_user, require_admin
     from backend.config import settings as global_settings
     from backend.database import get_repository
 except ImportError:
-    from auth import get_current_user, require_admin
+    from auth import extract_client_ip, get_current_user, require_admin
     from config import settings as global_settings
     from database import get_repository
 
@@ -84,17 +84,7 @@ def _resolve_requested_client_id(
 
 
 def _extract_client_ip(request: Request) -> str:
-    fwd = (request.headers.get("X-Forwarded-For") or "").strip()
-    if fwd:
-        first = fwd.split(",", 1)[0].strip()
-        if first:
-            return first
-    real_ip = (request.headers.get("X-Real-IP") or "").strip()
-    if real_ip:
-        return real_ip
-    if request.client and request.client.host:
-        return str(request.client.host).strip()
-    return "unknown"
+    return extract_client_ip(request)
 
 
 def _parse_user_agent(ua: str) -> tuple[str, str]:
