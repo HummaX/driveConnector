@@ -28,6 +28,9 @@ backend/token.json
 backend/service-account*.json
 backend/service_account*.json
 backend/client_secret*.json
+client_secret*.json
+google_oauth_client.json
+.env
 
 # Mobile (Expo / React Native)
 mobile/.expo/

@@ -2110,6 +2110,93 @@ class DiscoverHLSRouteTests(unittest.TestCase):
             self.assertEqual(folder_paths, ["Downloads"])
             self.assertEqual(rf.json()["folders"][0]["count"], 2)
 
+    def test_google_oauth_pkce_start_callback_and_replay_protection(self):
+        import json as _json
+        from types import SimpleNamespace
+        from urllib.parse import parse_qs, urlparse
+        import backend.drive_catalog as drive_catalog
+
+        cfg = Settings(
+            _env_file=None,
+            STORAGE_DIR=str(Path(self.tmp.name) / "oauth_storage"),
+            HLS_RAM_DIR=str(Path(self.tmp.name) / "oauth_ram"),
+            SPRITES_DIR=str(Path(self.tmp.name) / "oauth_sprites"),
+            DISABLE_AUTH=True,
+        )
+        app = create_app(settings=cfg, db=self.repo, testing=True)
+        with TestClient(app) as client:
+            st_before = client.get("/api/sync/oauth/status")
+            self.assertEqual(st_before.status_code, 200)
+            self.assertFalse(st_before.json()["configured"])
+
+            fake_json = _json.dumps({
+                "web": {
+                    "client_id": "1234567890-testclient.apps.googleusercontent.com",
+                    "client_secret": "GOCSPX-fake-unit-test-secret",
+                }
+            })
+            sv = client.post(
+                "/api/sync/oauth/client",
+                json={"client_json": fake_json},
+                headers={"X-Forwarded-Proto": "https", "X-Forwarded-Host": "app.driveconnector.site"},
+            )
+            self.assertEqual(sv.status_code, 200)
+            self.assertTrue(sv.json()["configured"])
+            self.assertEqual(sv.json()["redirect_uri"], "https://app.driveconnector.site/api/sync/oauth/callback")
+            self.assertNotIn("GOCSPX-fake-unit-test-secret", sv.text)
+
+            st_req = client.post(
+                "/api/sync/oauth/start",
+                json={"folder_id": "folder_abc"},
+                headers={"X-Forwarded-Proto": "https", "X-Forwarded-Host": "app.driveconnector.site"},
+            )
+            self.assertEqual(st_req.status_code, 200)
+            auth_url = st_req.json()["auth_url"]
+            parsed_q = parse_qs(urlparse(auth_url).query)
+            self.assertEqual(parsed_q["code_challenge_method"], ["S256"])
+            self.assertEqual(parsed_q["access_type"], ["offline"])
+            self.assertEqual(parsed_q["prompt"], ["consent"])
+            self.assertEqual(parsed_q["scope"], ["https://www.googleapis.com/auth/drive"])
+            oauth_state = parsed_q["state"][0]
+
+            class _FakeTokenClient:
+                def __init__(self, *args, **kwargs):
+                    pass
+
+                async def __aenter__(self):
+                    return self
+
+                async def __aexit__(self, *args):
+                    return False
+
+                async def post(self, url, data=None):
+                    return SimpleNamespace(
+                        status_code=200,
+                        json=lambda: {
+                            "access_token": "ya29.test_access_tok",
+                            "refresh_token": "1//0g_test_refresh_tok",
+                            "expires_in": 3599,
+                            "token_type": "Bearer",
+                        },
+                    )
+
+            with patch("backend.routes.sync.httpx.AsyncClient", _FakeTokenClient):
+                cb = client.get(f"/api/sync/oauth/callback?code=auth_code_1&state={oauth_state}")
+                self.assertEqual(cb.status_code, 200)
+                self.assertIn("GDRIVE_OAUTH_SUCCESS", cb.text)
+
+            # Reusing the same state must fail with 400 (single-use protection)
+            replay = client.get(f"/api/sync/oauth/callback?code=auth_code_1&state={oauth_state}")
+            self.assertEqual(replay.status_code, 400)
+
+            import asyncio
+            saved_cfg = asyncio.run(drive_catalog.get_drive_config(username="admin"))
+            self.assertEqual(saved_cfg.get("auth_type"), "oauth")
+            self.assertEqual(saved_cfg.get("folder_id"), "folder_abc")
+            tok = _json.loads(saved_cfg["oauth_token"])
+            self.assertEqual(tok["token"], "ya29.test_access_tok")
+            self.assertEqual(tok["refresh_token"], "1//0g_test_refresh_tok")
+
 
 if __name__ == "__main__":
     unittest.main()

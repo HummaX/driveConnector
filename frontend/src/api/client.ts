@@ -439,6 +439,43 @@ export const api = {
     return await request('/api/sync/rclone/status');
   },
 
+  async getGoogleOAuthStatus(): Promise<{
+    configured: boolean;
+    client_id_hint?: string;
+    redirect_uri: string;
+    source?: string;
+  }> {
+    return await request('/api/sync/oauth/status');
+  },
+
+  async saveGoogleOAuthClient(payload: {
+    clientJson?: string;
+    clientId?: string;
+    clientSecret?: string;
+    redirectUri?: string;
+  }): Promise<{ configured: boolean; client_id_hint?: string; redirect_uri: string; source?: string }> {
+    return await request('/api/sync/oauth/client', {
+      method: 'POST',
+      body: JSON.stringify({
+        client_json: payload.clientJson || undefined,
+        client_id: payload.clientId || undefined,
+        client_secret: payload.clientSecret || undefined,
+        redirect_uri: payload.redirectUri || undefined,
+      }),
+    });
+  },
+
+  async startGoogleOAuth(folderId?: string | null): Promise<{
+    auth_url: string;
+    state: string;
+    redirect_uri: string;
+  }> {
+    return await request('/api/sync/oauth/start', {
+      method: 'POST',
+      body: JSON.stringify(folderId ? { folder_id: folderId } : {}),
+    });
+  },
+
   async startRcloneAuth(): Promise<{ auth_url: string; session_id?: string | null }> {
     return await request('/api/sync/rclone/start', { method: 'POST' });
   },

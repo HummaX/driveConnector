@@ -82,6 +82,10 @@ class Settings(BaseSettings):
     GOOGLE_CREDENTIALS_FILE: str = "credentials.json"
     GOOGLE_TOKEN_FILE: str = "token.json"
     GOOGLE_DRIVE_FOLDER_ID: str = ""
+    GOOGLE_OAUTH_CLIENT_ID: str = ""
+    GOOGLE_OAUTH_CLIENT_SECRET: str = ""
+    GOOGLE_OAUTH_REDIRECT_URI: str = ""
+    GOOGLE_OAUTH_CLIENT_SECRET_FILE: str = ""
 
     # Ingestion Mock Toggle
     ENABLE_DRIVE_MOCK: bool = False

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Cloud, ExternalLink, RefreshCw, X } from 'lucide-react';
+import { Check, Cloud, Copy, ExternalLink, KeyRound, RefreshCw, X } from 'lucide-react';
 import { api } from '../api/client';
 import { DriveAccountInfo, DriveConfig } from '../types';
 import { formatBytes } from '../utils/format';
@@ -27,7 +27,18 @@ export const DriveModal: React.FC<DriveModalProps> = ({
   const [scheduleMinutes, setScheduleMinutes] = useState(0);
   const [switchAccountView, setSwitchAccountView] = useState(false);
 
-  // Interactive Google Sign-In state
+  // Interactive Google Sign-In state (OAuth 2.0 + rclone fallback)
+  const [oauthStatus, setOauthStatus] = useState<{
+    configured: boolean;
+    client_id_hint?: string;
+    redirect_uri: string;
+    source?: string;
+  } | null>(null);
+  const [showOAuthSetup, setShowOAuthSetup] = useState(false);
+  const [oauthClientJson, setOauthClientJson] = useState('');
+  const [savingOAuthClient, setSavingOAuthClient] = useState(false);
+  const [copiedRedirect, setCopiedRedirect] = useState(false);
+
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [authUrl, setAuthUrl] = useState<string | null>(null);
   const [callbackUrl, setCallbackUrl] = useState('');
@@ -42,11 +53,15 @@ export const DriveModal: React.FC<DriveModalProps> = ({
     setFeedback(null);
     setSwitchAccountView(false);
     try {
-      const cfg = await api.getSyncConfig();
+      const [cfg, oStatus] = await Promise.all([
+        api.getSyncConfig(),
+        api.getGoogleOAuthStatus().catch(() => null),
+      ]);
       setConfig(cfg);
       setAccount(cfg.drive_account || null);
       setFolderId(cfg.folder_id ? String(cfg.folder_id).trim() : '');
       setScheduleMinutes(Number(cfg.auto_sync_interval_minutes || 0));
+      if (oStatus) setOauthStatus(oStatus);
 
       if (cfg.configured) {
         api
@@ -59,17 +74,19 @@ export const DriveModal: React.FC<DriveModalProps> = ({
           .catch(() => {});
       }
 
-      try {
-        const pending = await api.getRcloneAuthStatus();
-        if (pending?.active && pending.auth_url) {
-          setSessionId(pending.session_id || null);
-          setAuthUrl(pending.auth_url);
-        } else {
-          setSessionId(null);
-          setAuthUrl(null);
+      if (!oStatus?.configured) {
+        try {
+          const pending = await api.getRcloneAuthStatus();
+          if (pending?.active && pending.auth_url) {
+            setSessionId(pending.session_id || null);
+            setAuthUrl(pending.auth_url);
+          } else {
+            setSessionId(null);
+            setAuthUrl(null);
+          }
+        } catch {
+          // ignore pending check error
         }
-      } catch {
-        // ignore pending check error
       }
     } catch (err: unknown) {
       setFeedback({
@@ -85,9 +102,86 @@ export const DriveModal: React.FC<DriveModalProps> = ({
     }
   }, [isOpen, loadModalState]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const onMsg = async (ev: MessageEvent) => {
+      if (ev.origin !== window.location.origin || !ev.data || typeof ev.data !== 'object') return;
+      if (ev.data.type === 'GDRIVE_OAUTH_ERROR') {
+        setStartingAuth(false);
+        setFeedback({ msg: String(ev.data.error || 'Google Sign-In failed.'), ok: false });
+        return;
+      }
+      if (ev.data.type === 'GDRIVE_OAUTH_SUCCESS') {
+        setStartingAuth(false);
+        setSwitchAccountView(false);
+        setFeedback({ msg: 'Google Drive connected! Syncing videos...', ok: true });
+        try {
+          const cfg = await api.getSyncConfig();
+          setConfig(cfg);
+          setAccount(cfg.drive_account || null);
+          const syncRes = await api.triggerSync(folderId.trim() || null);
+          const count = Number(syncRes.total_cataloged || 0);
+          setFeedback({
+            msg: `Connected! Synced ${count} ${count === 1 ? 'video' : 'videos'} from Google Drive.`,
+            ok: true,
+          });
+          onSyncComplete(count);
+          api.getDriveInfo().then((info) => {
+            if (info?.connected && info.drive_account) setAccount(info.drive_account);
+          }).catch(() => {});
+        } catch (err: unknown) {
+          setFeedback({
+            msg: err instanceof Error ? err.message : 'Connected, but initial sync failed.',
+            ok: false,
+          });
+        }
+      }
+    };
+    window.addEventListener('message', onMsg);
+    return () => window.removeEventListener('message', onMsg);
+  }, [isOpen, folderId, onSyncComplete]);
+
   if (!isOpen) return null;
 
   const isConnected = Boolean(config?.configured) && !switchAccountView;
+
+  const handleStartOAuthSignIn = async () => {
+    setStartingAuth(true);
+    setFeedback(null);
+    try {
+      const res = await api.startGoogleOAuth(folderId.trim() || null);
+      const popup = window.open(res.auth_url, 'cc_google_oauth', 'width=520,height=660');
+      if (!popup) {
+        window.location.href = res.auth_url;
+        return;
+      }
+      setFeedback({ msg: 'Complete sign-in in the Google popup window...', ok: true });
+    } catch (err: unknown) {
+      setFeedback({ msg: err instanceof Error ? err.message : 'Failed to start Google Sign-In', ok: false });
+      setStartingAuth(false);
+    }
+  };
+
+  const handleSaveOAuthClient = async () => {
+    const raw = oauthClientJson.trim();
+    if (!raw) {
+      setFeedback({ msg: 'Upload or paste your client_secret_*.json first.', ok: false });
+      return;
+    }
+    setSavingOAuthClient(true);
+    setFeedback(null);
+    try {
+      const saved = await api.saveGoogleOAuthClient({ clientJson: raw });
+      setOauthStatus(saved);
+      setShowOAuthSetup(false);
+      setOauthClientJson('');
+      setFeedback({ msg: 'Google OAuth Client saved! Click "Sign in with Google" to connect.', ok: true });
+    } catch (err: unknown) {
+      setFeedback({ msg: err instanceof Error ? err.message : 'Invalid OAuth client JSON', ok: false });
+    } finally {
+      setSavingOAuthClient(false);
+    }
+  };
 
   const handleStartSignIn = async () => {
     setStartingAuth(true);
@@ -267,14 +361,104 @@ export const DriveModal: React.FC<DriveModalProps> = ({
                 </div>
               </div>
 
-              <button
-                type="button"
-                disabled={startingAuth}
-                onClick={handleStartSignIn}
-                className="btn-accent w-full py-2.5 rounded-xl text-xs font-semibold transition disabled:opacity-60"
-              >
-                {startingAuth ? 'Starting Google Sign-In...' : 'Sign in with Google'}
-              </button>
+              {oauthStatus?.configured ? (
+                <div className="space-y-2.5">
+                  <button
+                    type="button"
+                    disabled={startingAuth}
+                    onClick={handleStartOAuthSignIn}
+                    className="btn-accent w-full py-2.5 rounded-xl text-xs font-semibold transition disabled:opacity-60"
+                  >
+                    {startingAuth ? 'Opening Google Sign-In...' : 'Sign in with Google'}
+                  </button>
+                  <div className="flex items-center justify-between text-[11px] text-neutral-400 px-1">
+                    <span>1-click OAuth 2.0 enabled</span>
+                    <button
+                      type="button"
+                      onClick={() => setShowOAuthSetup((v) => !v)}
+                      className="text-neutral-300 hover:text-white underline"
+                    >
+                      {showOAuthSetup ? 'Hide Client JSON' : 'Update Client JSON'}
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  <button
+                    type="button"
+                    disabled={startingAuth}
+                    onClick={handleStartSignIn}
+                    className="btn-accent w-full py-2.5 rounded-xl text-xs font-semibold transition disabled:opacity-60"
+                  >
+                    {startingAuth ? 'Starting Google Sign-In...' : 'Sign in with Google (rclone)'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowOAuthSetup((v) => !v)}
+                    className="w-full py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-medium text-neutral-200 inline-flex items-center justify-center gap-1.5 transition"
+                  >
+                    <KeyRound className="w-3.5 h-3.5 text-amber-300" />
+                    <span>{showOAuthSetup ? 'Hide 1-Click OAuth Setup' : 'Setup 1-Click Google OAuth Client JSON'}</span>
+                  </button>
+                </div>
+              )}
+
+              {showOAuthSetup && (
+                <div className="space-y-2.5 p-3.5 rounded-2xl bg-white/[0.03] border border-white/10 text-xs">
+                  <div className="space-y-1">
+                    <p className="font-semibold text-white">Authorized Redirect URI (add to Google Cloud):</p>
+                    <div className="flex items-center gap-1.5">
+                      <code className="flex-1 px-2.5 py-1.5 rounded-lg bg-black/50 border border-white/10 text-[11px] text-emerald-300 truncate">
+                        {oauthStatus?.redirect_uri || `${window.location.origin}/api/sync/oauth/callback`}
+                      </code>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(
+                            oauthStatus?.redirect_uri || `${window.location.origin}/api/sync/oauth/callback`
+                          );
+                          setCopiedRedirect(true);
+                          setTimeout(() => setCopiedRedirect(false), 1800);
+                        }}
+                        className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-white shrink-0 inline-flex items-center gap-1"
+                      >
+                        {copiedRedirect ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                        <span>{copiedRedirect ? 'Copied' : 'Copy'}</span>
+                      </button>
+                    </div>
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="block text-[11px] text-neutral-300">
+                      Upload or paste <span className="font-mono text-white">client_secret_*.json</span>:
+                    </label>
+                    <input
+                      type="file"
+                      accept=".json,application/json"
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0];
+                        if (!file) return;
+                        setOauthClientJson(await file.text());
+                      }}
+                      className="block w-full text-[11px] text-neutral-300 file:mr-2 file:py-1 file:px-2.5 file:rounded-lg file:border-0 file:bg-white/10 file:text-white file:font-semibold"
+                    />
+                    <textarea
+                      rows={3}
+                      value={oauthClientJson}
+                      onChange={(e) => setOauthClientJson(e.target.value)}
+                      placeholder='{"web":{"client_id":"...","client_secret":"..."}}'
+                      className="w-full px-3 py-2 rounded-xl bg-black/40 border border-white/10 text-[11px] font-mono text-white placeholder-neutral-600 focus:outline-none focus:border-white/40"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    disabled={savingOAuthClient}
+                    onClick={handleSaveOAuthClient}
+                    className="btn-accent w-full py-2 rounded-xl text-xs font-semibold transition disabled:opacity-60"
+                  >
+                    {savingOAuthClient ? 'Saving Client...' : 'Save OAuth Client JSON'}
+                  </button>
+                </div>
+              )}
 
               {authUrl && (
                 <div className="space-y-3 p-3.5 rounded-2xl bg-white/[0.03] border border-white/10">

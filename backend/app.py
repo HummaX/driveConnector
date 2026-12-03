@@ -48,7 +48,7 @@ from backend.routes.health import router as health_router
 from backend.routes.media import recover_interrupted_jobs, router as media_router
 from backend.routes.playlists import router as playlists_router
 from backend.routes.discover import recover_torrent_transfers_on_startup, router as discover_router
-from backend.routes.sync import router as sync_router
+from backend.routes.sync import oauth_callback_router as sync_oauth_callback_router, router as sync_router
 from backend.sprite_worker import AnimatedSpriteQueue
 
 logger = logging.getLogger("driveconnector")
@@ -365,6 +365,7 @@ def create_app(
     app.include_router(media_router)
     app.include_router(playlists_router)
     app.include_router(sync_router)
+    app.include_router(sync_oauth_callback_router)
     app.include_router(discover_router)
 
     # Serve protected metadata assets (posters, hover previews, VTT, sprites) with tenant scoping

@@ -1,20 +1,31 @@
 """Google Drive synchronization and cloud configuration routes."""
 
-from typing import Any, Dict, Optional
+import base64
+import hashlib
+import html
+import json
+import os
+from pathlib import Path
+import secrets
+import time
+from typing import Any, Dict, Optional, Tuple
+from urllib.parse import urlencode
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi.responses import HTMLResponse
 from googleapiclient.errors import HttpError
+import httpx
 from pydantic import BaseModel
 
 try:
-    from backend.auth import get_current_user
+    from backend.auth import get_current_user, require_admin
     from backend.config import settings
     from backend.database import get_repository
     import backend.drive_catalog as drive_catalog
     from backend.providers.rclone_gdrive import RcloneAuthManager
 except ImportError:
-    from auth import get_current_user
+    from auth import get_current_user, require_admin
     from config import settings
     from database import get_repository
     import drive_catalog
@@ -25,6 +36,15 @@ router = APIRouter(
     tags=["sync"],
     dependencies=[Depends(get_current_user)],
 )
+oauth_callback_router = APIRouter(
+    prefix="/api/sync",
+    tags=["sync"],
+)
+
+_GOOGLE_OAUTH_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
+_GOOGLE_OAUTH_TOKEN_URL = "https://oauth2.googleapis.com/token"
+_GOOGLE_DRIVE_SCOPE = "https://www.googleapis.com/auth/drive"
+_OAUTH_STATE_TTL_SECONDS = 600
 
 
 class SyncConfigRequest(BaseModel):
@@ -392,3 +412,430 @@ async def cancel_rclone_google_auth(
     mgr = _get_rclone_auth_manager(request)
     await mgr.cancel_auth(username=current_user["username"])
     return {"cancelled": True}
+
+
+class OAuthClientConfigRequest(BaseModel):
+    client_json: Optional[str] = None
+    client_id: Optional[str] = None
+    client_secret: Optional[str] = None
+    redirect_uri: Optional[str] = None
+
+
+class OAuthStartRequest(BaseModel):
+    folder_id: Optional[str] = None
+
+
+def _parse_oauth_client_payload(raw_obj: Any) -> Tuple[str, str, str]:
+    """Extract (client_id, client_secret, redirect_uri) from Google OAuth JSON ('web', 'installed', or flat)."""
+    data = raw_obj
+    if isinstance(data, str):
+        data = json.loads(data)
+    if not isinstance(data, dict):
+        raise ValueError("OAuth client JSON must be an object.")
+    section = data.get("web") or data.get("installed") or data
+    if not isinstance(section, dict):
+        raise ValueError("OAuth client JSON is missing client credentials.")
+    cid = str(section.get("client_id") or "").strip()
+    csec = str(section.get("client_secret") or "").strip()
+    uris = section.get("redirect_uris")
+    redir = ""
+    if isinstance(uris, list) and uris:
+        redir = str(uris[0] or "").strip()
+    elif isinstance(section.get("redirect_uri"), str):
+        redir = section["redirect_uri"].strip()
+    if not cid or not csec:
+        raise ValueError("Both client_id and client_secret are required.")
+    return cid, csec, redir
+
+
+def _build_default_redirect_uri(request: Request, explicit_redirect: str = "") -> str:
+    clean = (explicit_redirect or "").strip()
+    if clean:
+        return clean
+    host = (
+        (request.headers.get("X-Forwarded-Host") or request.headers.get("Host") or "").split(",", 1)[0].strip()
+    )
+    if not host:
+        host = request.url.netloc or "localhost:8000"
+    proto = (request.headers.get("X-Forwarded-Proto") or "").split(",", 1)[0].strip().lower()
+    if not proto:
+        is_local = host.startswith("localhost") or host.startswith("127.0.0.1")
+        proto = "http" if is_local else "https"
+    return f"{proto}://{host}/api/sync/oauth/callback"
+
+
+async def _resolve_google_oauth_client(request: Request) -> Dict[str, Any]:
+    app_settings = getattr(request.app.state, "settings", settings)
+    env_cid = (getattr(app_settings, "GOOGLE_OAUTH_CLIENT_ID", "") or "").strip()
+    env_csec = (getattr(app_settings, "GOOGLE_OAUTH_CLIENT_SECRET", "") or "").strip()
+    env_redir = (getattr(app_settings, "GOOGLE_OAUTH_REDIRECT_URI", "") or "").strip()
+
+    if env_cid and env_csec:
+        return {
+            "configured": True,
+            "client_id": env_cid,
+            "client_secret": env_csec,
+            "redirect_uri": _build_default_redirect_uri(request, env_redir),
+            "source": "env",
+        }
+
+    cached = getattr(request.app.state, "google_oauth_client", None)
+    if isinstance(cached, dict) and cached.get("client_id") and cached.get("client_secret"):
+        return {
+            "configured": True,
+            "client_id": str(cached["client_id"]),
+            "client_secret": str(cached["client_secret"]),
+            "redirect_uri": _build_default_redirect_uri(request, str(cached.get("redirect_uri") or env_redir)),
+            "source": "saved",
+        }
+
+    repo = getattr(request.app.state, "repository", None) or get_repository()
+    if repo is not None:
+        try:
+            saved = await repo.get_setting("google_oauth_client")
+            if isinstance(saved, dict) and saved.get("client_id") and saved.get("client_secret"):
+                request.app.state.google_oauth_client = {
+                    "client_id": str(saved["client_id"]),
+                    "client_secret": str(saved["client_secret"]),
+                    "redirect_uri": str(saved.get("redirect_uri") or ""),
+                }
+                return {
+                    "configured": True,
+                    "client_id": str(saved["client_id"]),
+                    "client_secret": str(saved["client_secret"]),
+                    "redirect_uri": _build_default_redirect_uri(
+                        request, str(saved.get("redirect_uri") or env_redir)
+                    ),
+                    "source": "database",
+                }
+        except Exception:
+            pass
+
+    storage_dir = Path(getattr(app_settings, "STORAGE_DIR", "storage"))
+    file_candidates = [
+        (getattr(app_settings, "GOOGLE_OAUTH_CLIENT_SECRET_FILE", "") or "").strip(),
+        str(storage_dir / "google_oauth_client.json"),
+        (getattr(app_settings, "GOOGLE_CREDENTIALS_FILE", "") or "").strip(),
+    ]
+    for cand in file_candidates:
+        if not cand:
+            continue
+        p = Path(cand)
+        if not p.is_file():
+            continue
+        try:
+            raw = json.loads(p.read_text(encoding="utf-8"))
+            if isinstance(raw, dict) and ("web" in raw or "installed" in raw or ("client_id" in raw and "client_secret" in raw)):
+                cid, csec, redir = _parse_oauth_client_payload(raw)
+                return {
+                    "configured": True,
+                    "client_id": cid,
+                    "client_secret": csec,
+                    "redirect_uri": _build_default_redirect_uri(request, env_redir or redir),
+                    "source": "file",
+                }
+        except Exception:
+            continue
+
+    return {
+        "configured": False,
+        "client_id": "",
+        "client_secret": "",
+        "redirect_uri": _build_default_redirect_uri(request, env_redir),
+        "source": "none",
+    }
+
+
+def _mask_client_id(client_id: str) -> str:
+    clean = (client_id or "").strip()
+    if len(clean) <= 18:
+        return clean
+    return f"{clean[:12]}...{clean[-12:]}"
+
+
+def _oauth_html_page(title: str, body: str, success: bool, post_payload: Dict[str, Any]) -> HTMLResponse:
+    safe_title = html.escape(title)
+    safe_body = html.escape(body)
+    payload_json = json.dumps(post_payload)
+    accent = "#34d399" if success else "#f87171"
+    status_code = 200 if success else 400
+    content = f"""<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>{safe_title}</title>
+  <style>
+    body {{ margin:0; font-family:system-ui,-apple-system,sans-serif; background:#09090b; color:#fafafa; display:flex; align-items:center; justify-content:center; min-height:100vh; }}
+    .card {{ max-width:420px; width:90%; background:#141419; border:1px solid rgba(255,255,255,.12); border-radius:20px; padding:28px; text-align:center; box-shadow:0 20px 60px rgba(0,0,0,.6); }}
+    h1 {{ font-size:18px; margin:0 0 10px; color:{accent}; }}
+    p {{ font-size:13px; color:#d4d4d8; line-height:1.5; margin:0 0 18px; }}
+    a {{ display:inline-block; padding:9px 18px; border-radius:999px; background:#fff; color:#09090b; font-weight:700; font-size:12px; text-decoration:none; }}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>{safe_title}</h1>
+    <p>{safe_body}</p>
+    <a href="/?drive_connected={'1' if success else '0'}">Return to Cloud Cinema</a>
+  </div>
+  <script>
+    (function() {{
+      var msg = {payload_json};
+      try {{
+        if (window.opener && !window.opener.closed) {{
+          window.opener.postMessage(msg, window.location.origin);
+          setTimeout(function() {{ window.close(); }}, 350);
+          return;
+        }}
+      }} catch (e) {{}}
+      if (msg && msg.type === 'GDRIVE_OAUTH_SUCCESS') {{
+        setTimeout(function() {{ window.location.replace('/?drive_connected=1'); }}, 900);
+      }}
+    }})();
+  </script>
+</body>
+</html>"""
+    return HTMLResponse(content=content, status_code=status_code)
+
+
+@router.get("/oauth/status")
+async def get_google_oauth_status(request: Request) -> Dict[str, Any]:
+    """Return whether server-side Google OAuth 2.0 Web Client credentials are configured."""
+    resolved = await _resolve_google_oauth_client(request)
+    return {
+        "configured": bool(resolved["configured"]),
+        "client_id_hint": _mask_client_id(resolved.get("client_id", "")),
+        "redirect_uri": resolved.get("redirect_uri", ""),
+        "source": resolved.get("source", "none"),
+    }
+
+
+@router.post("/oauth/client")
+async def save_google_oauth_client(
+    payload: OAuthClientConfigRequest,
+    request: Request,
+    _admin: Dict[str, Any] = Depends(require_admin),
+) -> Dict[str, Any]:
+    """Save Google Cloud OAuth 2.0 Web Client credentials securely on the server."""
+    try:
+        if payload.client_json and payload.client_json.strip():
+            cid, csec, parsed_redir = _parse_oauth_client_payload(payload.client_json)
+        else:
+            cid = str(payload.client_id or "").strip()
+            csec = str(payload.client_secret or "").strip()
+            parsed_redir = ""
+            if not cid or not csec:
+                raise ValueError("Provide either OAuth client JSON or both client_id and client_secret.")
+    except (ValueError, json.JSONDecodeError) as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Invalid OAuth client JSON: {exc}") from exc
+
+    custom_redir = (payload.redirect_uri or "").strip() or parsed_redir
+    record = {
+        "client_id": cid,
+        "client_secret": csec,
+        "redirect_uri": custom_redir,
+    }
+    request.app.state.google_oauth_client = record
+
+    repo = getattr(request.app.state, "repository", None) or get_repository()
+    if repo is not None:
+        try:
+            await repo.save_setting("google_oauth_client", record)
+        except Exception:
+            pass
+
+    app_settings = getattr(request.app.state, "settings", settings)
+    try:
+        out_path = Path(getattr(app_settings, "STORAGE_DIR", "storage")) / "google_oauth_client.json"
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(json.dumps({"web": record}, indent=2), encoding="utf-8")
+        try:
+            os.chmod(out_path, 0o600)
+        except Exception:
+            pass
+    except Exception:
+        pass
+
+    return {
+        "configured": True,
+        "client_id_hint": _mask_client_id(cid),
+        "redirect_uri": _build_default_redirect_uri(request, custom_redir),
+        "source": "saved",
+    }
+
+
+@router.post("/oauth/start")
+async def start_google_oauth(
+    request: Request,
+    payload: Optional[OAuthStartRequest] = None,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Generate a Google OAuth 2.0 Authorization Code + PKCE sign-in URL."""
+    resolved = await _resolve_google_oauth_client(request)
+    if not resolved.get("configured"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Google OAuth Client ID & Secret are not configured on this server.",
+        )
+
+    state = secrets.token_urlsafe(32)
+    code_verifier = secrets.token_urlsafe(48)
+    digest = hashlib.sha256(code_verifier.encode("ascii")).digest()
+    code_challenge = base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
+    redirect_uri = str(resolved["redirect_uri"])
+
+    states_map = getattr(request.app.state, "google_oauth_states", None)
+    if not isinstance(states_map, dict):
+        states_map = {}
+        request.app.state.google_oauth_states = states_map
+
+    now = time.monotonic()
+    for stale_key in [k for k, v in states_map.items() if now - float(v.get("created_at", 0)) > _OAUTH_STATE_TTL_SECONDS]:
+        states_map.pop(stale_key, None)
+    if len(states_map) >= 200:
+        states_map.clear()
+
+    states_map[state] = {
+        "username": current_user["username"],
+        "code_verifier": code_verifier,
+        "redirect_uri": redirect_uri,
+        "folder_id": (payload.folder_id or "").strip() if payload and payload.folder_id else "",
+        "created_at": now,
+    }
+
+    query = urlencode(
+        {
+            "client_id": resolved["client_id"],
+            "redirect_uri": redirect_uri,
+            "response_type": "code",
+            "scope": _GOOGLE_DRIVE_SCOPE,
+            "access_type": "offline",
+            "prompt": "consent",
+            "include_granted_scopes": "true",
+            "state": state,
+            "code_challenge": code_challenge,
+            "code_challenge_method": "S256",
+        }
+    )
+    return {
+        "auth_url": f"{_GOOGLE_OAUTH_AUTH_URL}?{query}",
+        "state": state,
+        "redirect_uri": redirect_uri,
+    }
+
+
+@oauth_callback_router.get("/oauth/callback", response_class=HTMLResponse, include_in_schema=False)
+async def finish_google_oauth_callback(
+    request: Request,
+    code: Optional[str] = None,
+    state: Optional[str] = None,
+    error: Optional[str] = None,
+) -> HTMLResponse:
+    """Handle Google's OAuth 2.0 callback, exchange code for tokens, and save per-user credentials."""
+    if error:
+        return _oauth_html_page(
+            "Google Sign-In Cancelled",
+            f"Google returned an error: {error}",
+            success=False,
+            post_payload={"type": "GDRIVE_OAUTH_ERROR", "error": error},
+        )
+
+    if not code or not state:
+        return _oauth_html_page(
+            "Invalid OAuth Callback",
+            "Missing authorization code or state parameter.",
+            success=False,
+            post_payload={"type": "GDRIVE_OAUTH_ERROR", "error": "Missing authorization code or state."},
+        )
+
+    states_map = getattr(request.app.state, "google_oauth_states", None)
+    pending = states_map.pop(state, None) if isinstance(states_map, dict) else None
+    if not pending or (time.monotonic() - float(pending.get("created_at", 0))) > _OAUTH_STATE_TTL_SECONDS:
+        return _oauth_html_page(
+            "Session Expired",
+            "This Google Sign-In request has expired or was already used. Please try again.",
+            success=False,
+            post_payload={"type": "GDRIVE_OAUTH_ERROR", "error": "OAuth session expired or already used."},
+        )
+
+    resolved = await _resolve_google_oauth_client(request)
+    if not resolved.get("configured"):
+        return _oauth_html_page(
+            "OAuth Not Configured",
+            "Google OAuth client credentials are missing on the server.",
+            success=False,
+            post_payload={"type": "GDRIVE_OAUTH_ERROR", "error": "OAuth client not configured."},
+        )
+
+    token_form = {
+        "code": code,
+        "client_id": resolved["client_id"],
+        "client_secret": resolved["client_secret"],
+        "redirect_uri": pending.get("redirect_uri") or resolved["redirect_uri"],
+        "grant_type": "authorization_code",
+        "code_verifier": pending["code_verifier"],
+    }
+    try:
+        async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
+            token_resp = await client.post(_GOOGLE_OAUTH_TOKEN_URL, data=token_form)
+            token_data = token_resp.json()
+    except Exception as exc:
+        return _oauth_html_page(
+            "Connection Failed",
+            f"Could not contact Google token endpoint: {exc}",
+            success=False,
+            post_payload={"type": "GDRIVE_OAUTH_ERROR", "error": str(exc)},
+        )
+
+    if token_resp.status_code != 200 or not token_data.get("access_token"):
+        err_msg = str(token_data.get("error_description") or token_data.get("error") or f"HTTP {token_resp.status_code}")
+        return _oauth_html_page(
+            "Google Sign-In Failed",
+            err_msg,
+            success=False,
+            post_payload={"type": "GDRIVE_OAUTH_ERROR", "error": err_msg},
+        )
+
+    username = str(pending["username"])
+    existing_cfg = await drive_catalog.get_drive_config(username=username)
+    refresh_token = str(token_data.get("refresh_token") or "").strip()
+    if not refresh_token and existing_cfg.get("oauth_token"):
+        try:
+            prev_tok = json.loads(existing_cfg["oauth_token"])
+            refresh_token = str(prev_tok.get("refresh_token") or "").strip()
+        except Exception:
+            pass
+
+    authorized_user_info = {
+        "token": token_data["access_token"],
+        "refresh_token": refresh_token,
+        "token_uri": _GOOGLE_OAUTH_TOKEN_URL,
+        "client_id": resolved["client_id"],
+        "client_secret": resolved["client_secret"],
+        "scopes": [_GOOGLE_DRIVE_SCOPE],
+    }
+
+    save_payload: Dict[str, Any] = {
+        "auth_type": "oauth",
+        "oauth_token": json.dumps(authorized_user_info),
+    }
+    if pending.get("folder_id"):
+        save_payload["folder_id"] = pending["folder_id"]
+
+    updated = await drive_catalog.save_drive_config(save_payload, username=username)
+    await _reset_user_cloud_provider(request, username)
+
+    drive_client = getattr(request.app.state, "drive_client", None)
+    acct = await drive_catalog.fetch_drive_account_details(
+        updated, username=username, drive_service=drive_client
+    )
+    if acct:
+        await drive_catalog.save_drive_config({"drive_account": acct}, username=username)
+
+    return _oauth_html_page(
+        "Google Drive Connected",
+        "Your Google Drive is now linked to Cloud Cinema. This window will close automatically.",
+        success=True,
+        post_payload={"type": "GDRIVE_OAUTH_SUCCESS"},
+    )
