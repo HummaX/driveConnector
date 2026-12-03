@@ -515,6 +515,23 @@ class FrontendContractTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn('data-result="PASS"', result.stdout, result.stdout[-2000:])
 
+    def test_public_legal_pages_accessible_without_auth(self):
+        from fastapi.testclient import TestClient
+        from backend.database import InMemoryMediaRepository
+
+        app = create_app(db=InMemoryMediaRepository(), testing=True)
+        with TestClient(app) as client:
+            priv = client.get("/privacy")
+            self.assertEqual(priv.status_code, 200)
+            self.assertIn("text/html", priv.headers.get("content-type", ""))
+            self.assertIn("Privacy Policy", priv.text)
+            self.assertIn("Limited Use", priv.text)
+
+            terms = client.get("/terms")
+            self.assertEqual(terms.status_code, 200)
+            self.assertIn("text/html", terms.headers.get("content-type", ""))
+            self.assertIn("Terms of Service", terms.text)
+
 
 if __name__ == "__main__":
     unittest.main()

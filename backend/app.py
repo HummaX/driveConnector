@@ -14,7 +14,7 @@ import uuid
 
 from fastapi import Depends, FastAPI, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from backend.auth import (
@@ -36,6 +36,7 @@ from backend.database import (
 )
 import backend.drive_catalog as drive_catalog
 from backend.hls_manager import HLSSessionManager
+from backend.legal_pages import PRIVACY_POLICY_HTML, TERMS_OF_SERVICE_HTML
 from backend.media_enrichment import backfill_missing_networks
 from backend.metadata import resolve_metadata_asset
 from backend.observability import configure_logging, init_sentry_if_configured, metrics_registry
@@ -442,6 +443,20 @@ def create_app(
                     headers={"Cache-Control": "no-cache"},
                 )
             return JSONResponse({"detail": "Admin UI not found"}, status_code=404)
+
+    @app.get("/privacy", response_class=HTMLResponse, include_in_schema=False)
+    async def serve_privacy_policy():
+        return HTMLResponse(
+            content=PRIVACY_POLICY_HTML,
+            headers={"Cache-Control": "public, max-age=3600"},
+        )
+
+    @app.get("/terms", response_class=HTMLResponse, include_in_schema=False)
+    async def serve_terms_of_service():
+        return HTMLResponse(
+            content=TERMS_OF_SERVICE_HTML,
+            headers={"Cache-Control": "public, max-age=3600"},
+        )
 
     return app
 
