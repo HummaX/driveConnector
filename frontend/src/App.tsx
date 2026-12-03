@@ -5,7 +5,6 @@ import {
   Clapperboard,
   Clock,
   Film,
-  Flame,
   Heart,
   Play,
   SlidersHorizontal,
@@ -30,18 +29,23 @@ import { formatDisplayTitle } from './utils/format';
 import { AuthGate } from './components/AuthGate';
 import { BrandLogo } from './components/BrandLogo';
 import { Navbar, NavTab } from './components/Navbar';
-import { HeroSpotlight } from './components/HeroSpotlight';
 import { ContinueWatching } from './components/ContinueWatching';
 import { MediaCard } from './components/MediaCard';
 import { MediaDetailModal } from './components/MediaDetailModal';
 import { FilterType, MediaLibrary, SortType, ViewMode } from './components/MediaLibrary';
 import { TransfersDrawer } from './components/TransfersDrawer';
 import { CommandPalette, ConfirmModal, PlaylistModal, ToastContainer } from './components/Dialogs';
-import { OnboardingWelcome } from './components/OnboardingWelcome';
 import { SeriesDetailModal } from './components/SeriesDetailModal';
 import { ActiveDevicesModal } from './components/ActiveDevicesModal';
 import { MobileAppBanner } from './components/MobileAppBanner';
-import { SeriesGroup, buildSmartShelves, findNextEpisode } from './utils/libraryGrouping';
+import {
+  SeriesGroup,
+  buildSmartShelves,
+  findNextEpisode,
+  inferSeriesName,
+  isPlayableVideo,
+} from './utils/libraryGrouping';
+import { compileTransferPacks, countActiveTransferEntries } from './utils/transferGrouping';
 import { inferNetworkFromTitle, PlatformBadge } from './components/PlatformBadge';
 
 const VideoPlayerModal = lazy(() =>
@@ -153,7 +157,6 @@ export const App: React.FC = () => {
   const [inspectedVideo, setInspectedVideo] = useState<VideoItem | null>(null);
   const [inspectedSeries, setInspectedSeries] = useState<SeriesGroup | null>(null);
   const [devicesModalOpen, setDevicesModalOpen] = useState(false);
-  const [onboarded, setOnboarded] = useState<boolean>(() => localStorage.getItem('dc_onboarded_v1') === '1');
   const prewarmedRef = useRef<string | null>(null);
 
   // Playlists, Continue Watching, Spotlight
@@ -399,7 +402,7 @@ export const App: React.FC = () => {
   }, []);
 
   // SSE Live Transfers (enabled once signed in)
-  const { transfers, activeCount, isLive, clearFinished, refresh: refreshTransfers } = useTransfersSSE({
+  const { transfers, isLive, clearFinished, refresh: refreshTransfers } = useTransfersSSE({
     enabled: Boolean(user),
     onTransferReady: useCallback(
       (title: string) => {
@@ -754,7 +757,7 @@ export const App: React.FC = () => {
   };
 
   const activeTransferSummary = useMemo(() => {
-    const running = [...localTransfers, ...transfers].find((t) =>
+    const running = compileTransferPacks([...localTransfers, ...transfers]).find((t) =>
       ['DOWNLOADING', 'UPLOADING', 'PROCESSING'].includes(t.status)
     );
     if (!running) return null;
@@ -765,11 +768,30 @@ export const App: React.FC = () => {
         ? `${(Number(running.speed_bytes_sec) / (1024 * 1024)).toFixed(1)} MB/s`
         : '';
     return {
-      title: formatDisplayTitle(running.title || running.video_id || 'Transfer'),
+      title: formatDisplayTitle(running.title || running.id || 'Transfer'),
       pct: Number(running.percentage || 0),
       speedText: speedMb,
     };
   }, [localTransfers, transfers]);
+
+  const dedupedContinueWatching = useMemo(() => {
+    const seen = new Set<string>();
+    const playableSet = new Set(allVideos.filter((v) => isPlayableVideo(v)).map((v) => v.video_id));
+    const nonPlayableSet = new Set(allVideos.filter((v) => !isPlayableVideo(v)).map((v) => v.video_id));
+    const out: ContinueWatchingItem[] = [];
+    for (const item of continueWatching) {
+      if (nonPlayableSet.has(item.item_id) && !playableSet.has(item.item_id)) continue;
+      const match = allVideos.find((v) => v.video_id === item.item_id);
+      const rawShow = match
+        ? inferSeriesName(match)
+        : (item.title || '').match(/^(.+?)[.\s_-]+S\d{1,2}E\d{1,3}\b/i)?.[1]?.replace(/[._]+/g, ' ').trim() || '';
+      const key = rawShow ? `series:${rawShow.toLowerCase()}` : `item:${item.item_id}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(item);
+    }
+    return out;
+  }, [continueWatching, allVideos]);
 
   const syncedInspectedVideo = useMemo(() => {
     if (!inspectedVideo) return null;
@@ -782,7 +804,7 @@ export const App: React.FC = () => {
 
   const isAdminRoute = routePath.startsWith('/admin');
   const isAdmin = Boolean(user && user.role === 'admin');
-  const combinedTransferCount = activeCount + localTransfers.filter((t) => t.status === 'DOWNLOADING').length;
+  const combinedTransferCount = countActiveTransferEntries([...localTransfers, ...transfers]);
 
   if (isAdminRoute) {
     if (!isAdmin) {
@@ -906,101 +928,73 @@ export const App: React.FC = () => {
 
       <main className="flex-1 w-full">
         {activeTab === 'home' && (
-          <>
-            <HeroSpotlight
-              videos={allVideos}
-              catalogMovies={heroCatalogMovies}
-              onPlayVideo={(v, sec) => handlePlay(v, sec)}
-              onInspectVideo={(v) => setInspectedVideo(v)}
-              onSelectCatalog={selectCatalogTitle}
-              onToggleFavorite={(id, val) => handleToggleFlag(id, 'is_favorite', val)}
-              onConnectDrive={() => setIsDriveOpen(true)}
+          <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-6 space-y-8 sm:space-y-10">
+            <ContinueWatching
+              items={dedupedContinueWatching}
+              libraryVideos={allVideos}
+              onResume={(item) => {
+                const match = allVideos.find((v) => v.video_id === item.item_id);
+                if (match) {
+                  handlePlay(match, item.position_seconds);
+                } else {
+                  handlePlay(
+                    {
+                      video_id: item.item_id,
+                      title: item.title,
+                      poster_url: item.poster_url,
+                      status: item.status || 'LOCAL_READY',
+                      source: item.source,
+                      drive_file_id: item.drive_file_id,
+                      duration_seconds: item.duration_seconds,
+                      last_position_seconds: item.position_seconds,
+                    },
+                    item.position_seconds
+                  );
+                }
+              }}
+              onRemove={async (itemId) => {
+                try {
+                  const items = await api.removeContinueWatching(itemId);
+                  setContinueWatching(items);
+                } catch {
+                  // ignore
+                }
+              }}
             />
 
-            <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-6 space-y-8 sm:space-y-10">
-              {(!onboarded || allVideos.length === 0) && (
-                <OnboardingWelcome
-                  onOpenDiscover={() => {
-                    localStorage.setItem('dc_onboarded_v1', '1');
-                    setOnboarded(true);
-                    setActiveTab('discover');
-                    window.scrollTo({ top: 0, behavior: 'smooth' });
-                  }}
-                  onDismiss={() => {
-                    localStorage.setItem('dc_onboarded_v1', '1');
-                    setOnboarded(true);
-                  }}
-                />
-              )}
-
-              <ContinueWatching
-                items={continueWatching}
-                libraryVideos={allVideos}
-                onResume={(item) => {
-                  const match = allVideos.find((v) => v.video_id === item.item_id);
-                  if (match) {
-                    handlePlay(match, item.position_seconds);
-                  } else {
-                    handlePlay(
-                      {
-                        video_id: item.item_id,
-                        title: item.title,
-                        poster_url: item.poster_url,
-                        status: item.status || 'LOCAL_READY',
-                        source: item.source,
-                        drive_file_id: item.drive_file_id,
-                        duration_seconds: item.duration_seconds,
-                        last_position_seconds: item.position_seconds,
-                      },
-                      item.position_seconds
-                    );
-                  }
-                }}
-                onRemove={async (itemId) => {
-                  try {
-                    const items = await api.removeContinueWatching(itemId);
-                    setContinueWatching(items);
-                  } catch {
-                    // ignore
-                  }
-                }}
-              />
-
-              {/* Smart Home Shelves */}
-              {loadingLibrary && allVideos.length === 0 ? (
-                <section className="space-y-4">
-                  <div className="flex items-center justify-between gap-2">
-                    <h2 className="text-base sm:text-lg font-bold text-white tracking-tight inline-flex items-center gap-2">
-                      <Clapperboard className="w-4 h-4 text-accent" />
-                      <span>Your Library</span>
-                    </h2>
-                  </div>
-                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3.5 sm:gap-5">
-                    {Array.from({ length: 6 }).map((_, idx) => (
-                      <div key={idx} className="space-y-2">
-                        <div className="aspect-[2/3] rounded-2xl dc-skeleton" />
-                        <div className="h-3.5 w-3/4 rounded dc-skeleton" />
-                        <div className="h-2.5 w-1/2 rounded dc-skeleton" />
-                      </div>
-                    ))}
-                  </div>
-                </section>
-              ) : smartShelves.length === 0 ? (
-                <section className="rounded-2xl border border-dashed border-white/15 bg-white/[0.02] p-8 text-center space-y-3">
-                  <p className="text-sm font-semibold text-white">Your library is ready for movies and shows</p>
-                  <p className="text-xs text-neutral-400">
-                    Connect Google Drive or drop video files anywhere to build your collection.
-                  </p>
-                </section>
-              ) : (
-                smartShelves.map((shelf, sIdx) => (
+            {loadingLibrary && allVideos.length === 0 ? (
+              <section className="space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-base sm:text-lg font-bold text-white tracking-tight inline-flex items-center gap-2">
+                    <Clapperboard className="w-4 h-4 text-accent" />
+                    <span>Your Library</span>
+                  </h2>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3.5 sm:gap-5">
+                  {Array.from({ length: 6 }).map((_, idx) => (
+                    <div key={idx} className="space-y-2">
+                      <div className="aspect-[2/3] rounded-2xl dc-skeleton" />
+                      <div className="h-3.5 w-3/4 rounded dc-skeleton" />
+                      <div className="h-2.5 w-1/2 rounded dc-skeleton" />
+                    </div>
+                  ))}
+                </div>
+              </section>
+            ) : smartShelves.length === 0 ? (
+              <section className="rounded-2xl border border-dashed border-white/15 bg-white/[0.02] p-8 text-center">
+                <p className="text-sm font-semibold text-white">No media in your library yet.</p>
+              </section>
+            ) : (
+              smartShelves
+                .filter((shelf) => !(shelf.id === 'continue' && dedupedContinueWatching.length > 0))
+                .map((shelf) => (
                   <section key={shelf.id} className="space-y-3.5">
                     <div className="flex items-center justify-between gap-2">
                       <h2 className="text-base sm:text-lg font-bold text-white tracking-tight inline-flex items-center gap-2.5">
                         {renderShelfIcon(shelf.id)}
                         <span>{shelf.title}</span>
                       </h2>
-                      {sIdx === 0 && (
+                      {shelf.id === 'library' && (
                         <button
                           type="button"
                           onClick={() => {
@@ -1016,14 +1010,14 @@ export const App: React.FC = () => {
                     </div>
 
                     {shelf.kind === 'mixed' && shelf.entries ? (
-                      <div className="flex gap-3.5 sm:gap-5 overflow-x-auto pb-2 snap-x">
+                      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3.5 sm:gap-5">
                         {shelf.entries.map((entry) =>
                           entry.kind === 'series' ? (
                             <button
                               key={`${shelf.id}-s-${entry.series.key}`}
                               type="button"
                               onClick={() => setInspectedSeries(entry.series)}
-                              className="shrink-0 w-36 sm:w-44 snap-start group text-left space-y-2 focus:outline-none"
+                              className="group text-left space-y-2 focus:outline-none"
                             >
                               <div className="relative aspect-[2/3] w-full rounded-2xl bg-neutral-900 overflow-hidden border border-white/10 group-hover:border-white/35 shadow-lg flex items-center justify-center">
                                 {entry.series.posterUrl ? (
@@ -1039,10 +1033,14 @@ export const App: React.FC = () => {
                                 <span className="dc-poster-overlay-pill absolute top-2.5 left-2.5 px-2 py-0.5 rounded-full bg-sky-500/85 text-[10px] font-bold uppercase text-white border border-sky-300/40 backdrop-blur-md">
                                   Series · {entry.series.totalCount} {entry.series.totalCount === 1 ? 'Ep' : 'Eps'}
                                 </span>
-                                {(entry.series.network || inferNetworkFromTitle(entry.series.episodes[0]?.title || entry.series.name)) && (
+                                {(entry.series.network ||
+                                  inferNetworkFromTitle(entry.series.episodes[0]?.title || entry.series.name)) && (
                                   <div className="absolute bottom-2.5 left-2.5 pointer-events-none">
                                     <PlatformBadge
-                                      network={entry.series.network || inferNetworkFromTitle(entry.series.episodes[0]?.title || entry.series.name)}
+                                      network={
+                                        entry.series.network ||
+                                        inferNetworkFromTitle(entry.series.episodes[0]?.title || entry.series.name)
+                                      }
                                       size="sm"
                                     />
                                   </div>
@@ -1057,68 +1055,25 @@ export const App: React.FC = () => {
                               </div>
                             </button>
                           ) : (
-                            <div key={`${shelf.id}-v-${entry.video.video_id}`} className="shrink-0 w-36 sm:w-44 snap-start">
-                              <MediaCard
-                                video={entry.video}
-                                index={0}
-                                isAdmin={isAdmin}
-                                viewMode="grid"
-                                bulkMode={false}
-                                selected={false}
-                                onToggleSelect={() => {}}
-                                onPlay={(vid) => handlePlay(vid)}
-                                onInspect={(vid) => setInspectedVideo(vid)}
-                                onToggleFlag={handleToggleFlag}
-                                onDownloadDevice={handleDownloadToDevice}
-                                onDownloadLocal={handleDownloadLocal}
-                                onUploadToDrive={handleUploadToDrive}
-                                onDelete={handleDeleteVideo}
-                              />
-                            </div>
+                            <MediaCard
+                              key={`${shelf.id}-v-${entry.video.video_id}`}
+                              video={entry.video}
+                              index={0}
+                              isAdmin={isAdmin}
+                              viewMode="grid"
+                              bulkMode={false}
+                              selected={false}
+                              onToggleSelect={() => {}}
+                              onPlay={(vid) => handlePlay(vid)}
+                              onInspect={(vid) => setInspectedVideo(vid)}
+                              onToggleFlag={handleToggleFlag}
+                              onDownloadDevice={handleDownloadToDevice}
+                              onDownloadLocal={handleDownloadLocal}
+                              onUploadToDrive={handleUploadToDrive}
+                              onDelete={handleDeleteVideo}
+                            />
                           )
                         )}
-                      </div>
-                    ) : shelf.kind === 'series' && shelf.series ? (
-                      <div className="flex gap-3.5 sm:gap-5 overflow-x-auto pb-2 snap-x">
-                        {shelf.series.map((sg) => (
-                          <button
-                            key={sg.key}
-                            type="button"
-                            onClick={() => setInspectedSeries(sg)}
-                            className="shrink-0 w-36 sm:w-44 snap-start group text-left space-y-2 focus:outline-none"
-                          >
-                            <div className="relative aspect-[2/3] w-full rounded-2xl bg-neutral-900 overflow-hidden border border-white/10 group-hover:border-white/35 shadow-lg flex items-center justify-center">
-                              {sg.posterUrl ? (
-                                <img
-                                  src={sg.posterUrl}
-                                  alt={sg.name}
-                                  loading="lazy"
-                                  className="w-full h-full object-cover group-hover:scale-105 transition duration-500"
-                                />
-                              ) : (
-                                <Film className="w-8 h-8 text-neutral-600" />
-                              )}
-                              <span className="dc-poster-overlay-pill absolute top-2.5 left-2.5 px-2 py-0.5 rounded-full bg-black/80 text-[10px] font-semibold text-white border border-white/15">
-                                {sg.totalCount} {sg.totalCount === 1 ? 'Ep' : 'Eps'}
-                              </span>
-                              {(sg.network || inferNetworkFromTitle(sg.episodes[0]?.title || sg.name)) && (
-                                <div className="absolute bottom-2.5 left-2.5 pointer-events-none">
-                                  <PlatformBadge
-                                    network={sg.network || inferNetworkFromTitle(sg.episodes[0]?.title || sg.name)}
-                                    size="sm"
-                                  />
-                                </div>
-                              )}
-                            </div>
-                            <div className="px-0.5 space-y-0.5 min-w-0">
-                              <p className="text-xs sm:text-sm font-semibold text-white truncate">{sg.name}</p>
-                              <p className="text-[11px] text-neutral-400 truncate">
-                                {sg.seasons.length} {sg.seasons.length === 1 ? 'Season' : 'Seasons'}
-                                {sg.watchedCount > 0 ? ` · ${sg.watchedCount}/${sg.totalCount} watched` : ''}
-                              </p>
-                            </div>
-                          </button>
-                        ))}
                       </div>
                     ) : (
                       <div className="flex gap-3.5 sm:gap-5 overflow-x-auto pb-2 snap-x">
@@ -1146,82 +1101,8 @@ export const App: React.FC = () => {
                     )}
                   </section>
                 ))
-              )}
-
-              {/* Trending Discover Shelf */}
-              {heroCatalogMovies.length > 0 && (
-                <section className="space-y-4">
-                  <div className="flex items-center justify-between gap-2">
-                    <h2 className="text-base sm:text-lg font-bold text-white tracking-tight inline-flex items-center gap-2.5">
-                      <span className="w-6 h-6 rounded-lg bg-amber-500/15 border border-amber-400/25 flex items-center justify-center shrink-0">
-                        <Flame className="w-3.5 h-3.5 text-amber-400" />
-                      </span>
-                      <span>Trending to Discover</span>
-                    </h2>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveTab('discover');
-                        window.scrollTo({ top: 0, behavior: 'smooth' });
-                      }}
-                      className="inline-flex items-center gap-1 text-xs font-semibold text-neutral-300 hover:text-white transition"
-                    >
-                      <span>Explore Catalog</span>
-                      <ArrowRight className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3.5 sm:gap-5">
-                    {heroCatalogMovies.slice(0, 6).map((item, idx) => (
-                      <button
-                        key={`${item.type}-${item.id}`}
-                        type="button"
-                        onClick={() => selectCatalogTitle(item)}
-                        style={{ animationDelay: `${Math.min(idx, 6) * 20}ms` }}
-                        className="explore-card dc-card-enter group text-left flex flex-col select-none"
-                      >
-                        <div className="relative aspect-[2/3] w-full rounded-2xl bg-neutral-900 overflow-hidden border border-white/10 group-hover:border-white/35 shadow-lg">
-                          {item.poster ? (
-                            <img
-                              src={item.poster}
-                              alt={item.name}
-                              loading="lazy"
-                              className="w-full h-full object-cover group-hover:scale-105 transition duration-500"
-                            />
-                          ) : (
-                            <div className="w-full h-full flex items-center justify-center text-neutral-600">
-                              <Film className="w-8 h-8" />
-                            </div>
-                          )}
-                          <span
-                            className={`dc-poster-overlay-pill absolute top-2.5 left-2.5 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wide border backdrop-blur-md ${
-                              item.type === 'series'
-                                ? 'bg-sky-500/85 text-white border-sky-300/40'
-                                : 'bg-violet-500/85 text-white border-violet-300/40'
-                            }`}
-                          >
-                            {item.type === 'series' ? 'Series' : 'Movie'}
-                          </span>
-                          {item.network && (
-                            <div className="absolute bottom-2.5 left-2.5 pointer-events-none">
-                              <PlatformBadge network={item.network} size="sm" />
-                            </div>
-                          )}
-                        </div>
-                        <div className="pt-2 px-0.5 space-y-0.5 w-full min-w-0">
-                          <p className="text-xs sm:text-sm font-semibold text-white truncate">{item.name}</p>
-                          <p className="text-[11px] text-neutral-400 truncate">
-                            {[item.release_info, item.imdb_rating ? `★ ${item.imdb_rating}` : '']
-                              .filter(Boolean)
-                              .join(' · ') || item.type.toUpperCase()}
-                          </p>
-                        </div>
-                      </button>
-                    ))}
-                  </div>
-                </section>
-              )}
-            </div>
-          </>
+            )}
+          </div>
         )}
 
         {activeTab === 'library' && (
@@ -1456,6 +1337,18 @@ export const App: React.FC = () => {
         }}
         onCancel={async (vid) => {
           await api.cancelTransfer(vid).catch(() => {});
+          refreshTransfers();
+        }}
+        onPauseMany={async (vids) => {
+          await Promise.all(vids.map((vid) => api.pauseTransfer(vid).catch(() => {})));
+          refreshTransfers();
+        }}
+        onResumeMany={async (vids) => {
+          await Promise.all(vids.map((vid) => api.resumeTransfer(vid).catch(() => {})));
+          refreshTransfers();
+        }}
+        onCancelMany={async (vids) => {
+          await Promise.all(vids.map((vid) => api.cancelTransfer(vid).catch(() => {})));
           refreshTransfers();
         }}
       />

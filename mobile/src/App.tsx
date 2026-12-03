@@ -15,6 +15,7 @@ import {
 } from './services/notifications';
 import { formatBytes, formatDisplayTitle, resolveAbsoluteUrl } from './utils/format';
 import { findNextEpisode } from './utils/libraryGrouping';
+import { compileTransferPacks } from './utils/transferGrouping';
 import { LoginScreen } from './components/LoginScreen';
 import { AccountSettingsModal } from './components/AccountSettingsModal';
 import { CinemaVideoPlayer } from './components/CinemaVideoPlayer';
@@ -31,10 +32,15 @@ export default function App() {
   const [playerRequest, setPlayerRequest] = useState<PlayerLaunchRequest | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [readyBanner, setReadyBanner] = useState<{ videoId: string; title: string } | null>(null);
-  const activeTransfersMapRef = useRef<Map<string, string>>(new Map());
+  const activeTransfersMapRef = useRef<
+    Map<string, { title: string; representativeVideoId: string; itemIds: string[]; count: number }>
+  >(new Map());
+  const notifiedPacksRef = useRef<Set<string>>(new Set());
+  const [activeCloudPacksCount, setActiveCloudPacksCount] = useState(0);
 
   const { items: localDownloads, startDownload } = useDownloads();
   const activeDownloadsCount = localDownloads.filter((d) => d.status === 'downloading').length;
+  const downloadsBadgeCount = activeDownloadsCount + activeCloudPacksCount;
 
   const notify = useCallback((msg: string) => {
     setToast(msg);
@@ -118,10 +124,12 @@ export default function App() {
     })();
   }, []);
 
-  // Poll cloud transfers every 8s to alert & show Watch Now when download completes
+  // Poll cloud transfers every 8s to alert & show Watch Now once per finished movie or season pack
   useEffect(() => {
     if (!user) {
       activeTransfersMapRef.current.clear();
+      notifiedPacksRef.current.clear();
+      setActiveCloudPacksCount(0);
       return;
     }
     let mounted = true;
@@ -130,32 +138,68 @@ export default function App() {
         const list = await api.getActiveTransfers();
         if (!mounted) return;
         const prev = activeTransfersMapRef.current;
-        const nextMap = new Map<string, string>();
-        for (const t of list) {
-          const id = t.video_id || t.id;
-          if (!id) continue;
-          const status = (t.status || '').toUpperCase();
-          if (status === 'DOWNLOADING' || status === 'PROCESSING' || status === 'UPLOADING') {
-            nextMap.set(id, t.title || 'Movie');
-          } else if (status === 'LOCAL_READY' && prev.has(id)) {
-            const cleanTitle = formatDisplayTitle(t.title || prev.get(id) || 'Video');
-            notifyDownloadComplete(id, cleanTitle);
-            setReadyBanner({ videoId: id, title: cleanTitle });
+        const compiled = compileTransferPacks(list);
+        const nextMap = new Map<
+          string,
+          { title: string; representativeVideoId: string; itemIds: string[]; count: number }
+        >();
+        let cloudActiveCount = 0;
+
+        for (const entry of compiled) {
+          const status = (entry.status || '').toUpperCase();
+          const repId = entry.videoIds[0] || entry.id;
+          if (!entry.id || !repId) continue;
+
+          const isRunning =
+            status === 'DOWNLOADING' || status === 'PROCESSING' || status === 'UPLOADING' || status === 'QUEUED';
+          const isActiveBadge = isRunning || status === 'PAUSED';
+          if (isActiveBadge) cloudActiveCount += 1;
+
+          if (isRunning) {
+            nextMap.set(entry.id, {
+              title: entry.title || 'Media',
+              representativeVideoId: repId,
+              itemIds: entry.videoIds,
+              count: entry.children.length,
+            });
+          } else if (status === 'LOCAL_READY' && prev.has(entry.id) && !notifiedPacksRef.current.has(entry.id)) {
+            notifiedPacksRef.current.add(entry.id);
+            const cleanBase = formatDisplayTitle(entry.title || prev.get(entry.id)?.title || 'Video');
+            const label =
+              entry.isPack && entry.children.length > 1
+                ? `${cleanBase} (${entry.children.length} episodes)`
+                : cleanBase;
+            notifyDownloadComplete(repId, label);
+            setReadyBanner({ videoId: repId, title: label });
           }
         }
-        // Also verify items that left active transfers finished cleanly before notifying
+        setActiveCloudPacksCount(cloudActiveCount);
+
+        // Verify packs that left active transfers finished cleanly before notifying once per pack
+        const compiledIds = new Set(compiled.map((e) => e.id));
         const disappeared = Array.from(prev.entries()).filter(
-          ([oldId]) => !list.some((t) => (t.video_id || t.id) === oldId)
+          ([packId]) => !compiledIds.has(packId) && !notifiedPacksRef.current.has(packId)
         );
         if (disappeared.length > 0) {
-          const mediaRes = await api.listMedia({ page: 1, limit: 100 }).catch(() => ({ items: [] }));
+          const mediaRes = await api.listMedia({ page: 1, limit: 150 }).catch(() => ({ items: [] }));
           if (!mounted) return;
-          for (const [oldId, oldTitle] of disappeared) {
-            const match = (mediaRes.items || []).find((m) => m.video_id === oldId);
-            if (match && (match.status === 'LOCAL_READY' || match.status === 'READY')) {
-              const cleanTitle = formatDisplayTitle(match.title || oldTitle);
-              notifyDownloadComplete(oldId, cleanTitle);
-              setReadyBanner({ videoId: oldId, title: cleanTitle });
+          const mediaById = new Map((mediaRes.items || []).map((m) => [m.video_id, m]));
+          for (const [packId, info] of disappeared) {
+            const matches = info.itemIds.map((vid) => mediaById.get(vid)).filter(Boolean);
+            if (matches.length === 0) continue;
+            const allFinished =
+              matches.length === info.itemIds.length &&
+              matches.every((m) => {
+                const st = (m?.status || '').toUpperCase();
+                return st === 'LOCAL_READY' || st === 'READY';
+              });
+            if (allFinished) {
+              notifiedPacksRef.current.add(packId);
+              const cleanBase = formatDisplayTitle(info.title || matches[0]?.title || 'Video');
+              const label = info.count > 1 ? `${cleanBase} (${info.count} episodes)` : cleanBase;
+              const repVid = matches[0]?.video_id || info.representativeVideoId;
+              notifyDownloadComplete(repVid, label);
+              setReadyBanner({ videoId: repVid, title: label });
             }
           }
         }
@@ -261,9 +305,9 @@ export default function App() {
               <TouchableOpacity onPress={() => setActiveTab('downloads')} style={styles.tabBtn}>
                 <View style={[styles.tabIconWrap, activeTab === 'downloads' && styles.tabWrapDownloads]}>
                   <ArrowDownToLine size={19} color={activeTab === 'downloads' ? '#34d399' : '#71717a'} />
-                  {activeDownloadsCount > 0 && (
+                  {downloadsBadgeCount > 0 && (
                     <View style={styles.badge}>
-                      <Text style={styles.badgeText}>{activeDownloadsCount}</Text>
+                      <Text style={styles.badgeText}>{downloadsBadgeCount}</Text>
                     </View>
                   )}
                 </View>

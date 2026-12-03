@@ -132,6 +132,8 @@ class DiscoverDownloadRequest(BaseModel):
     series_name: Optional[str] = None
     season_number: Optional[int] = None
     episode_number: Optional[int] = None
+    pack_id: Optional[str] = None
+    pack_title: Optional[str] = None
     network: Optional[str] = None
     sources: Optional[List[str]] = None
     force: bool = False
@@ -1629,6 +1631,16 @@ async def download_discover_stream(
     resolved_season = payload.season_number if payload.season_number is not None else (int(ep_match.group(1)) if ep_match else None)
     resolved_episode = payload.episode_number if payload.episode_number is not None else (int(ep_match.group(2)) if ep_match else None)
     resolved_type = payload.media_type or ("series" if (resolved_season is not None and resolved_episode is not None) else None)
+    resolved_pack_id = (payload.pack_id or "").strip() or (
+        f"season:{(payload.imdb_id or payload.series_name or '').strip().lower()}:s{resolved_season}"
+        if (resolved_season is not None and (payload.series_name or payload.imdb_id))
+        else None
+    )
+    resolved_pack_title = (payload.pack_title or "").strip() or (
+        f"{(payload.series_name or '').strip()} · Season {resolved_season}"
+        if (resolved_pack_id and payload.series_name and resolved_season is not None)
+        else None
+    )
     resolved_network = (
         normalize_streaming_provider(payload.network)
         or detect_provider_from_filename(f"{title} {payload.filename or ''}")
@@ -1685,6 +1697,11 @@ async def download_discover_stream(
         "file_idx": file_idx,
         "filename": payload.filename,
         "poster_url": payload.poster_url,
+        "series_name": payload.series_name,
+        "season_number": resolved_season,
+        "episode_number": resolved_episode,
+        "pack_id": resolved_pack_id,
+        "pack_title": resolved_pack_title,
         "sources": list(payload.sources or [])[:30],
         "status": "DOWNLOADING",
         "stage": "Queued for download...",
@@ -1946,6 +1963,8 @@ async def download_discover_season(
     skipped_count = 0
     failed_count = 0
     results: List[Dict[str, Any]] = []
+    pack_id = f"season:{clean_imdb}:s{season_num}"
+    pack_title = f"{payload.series_name.strip()} · Season {season_num}"
 
     for ep in season_eps:
         ep_id = str(ep.get("id") or "")
@@ -1979,6 +1998,8 @@ async def download_discover_season(
                 series_name=payload.series_name.strip(),
                 season_number=season_num,
                 episode_number=ep_num,
+                pack_id=pack_id,
+                pack_title=pack_title,
                 sources=list(best.get("sources") or []),
             )
             dl_res = await download_discover_stream(dl_req, request, _user=_user)

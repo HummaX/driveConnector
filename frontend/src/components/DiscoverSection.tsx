@@ -350,19 +350,19 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
         </div>
       </div>
 
-      <p className="text-xs text-neutral-400">
-        {loading
-          ? 'Loading catalog...'
-          : statusError
-          ? `Could not reach catalog (${statusError}). Please try again shortly.`
-          : items.length === 0
-          ? activeSearch
-            ? `No titles matched "${activeSearch}".`
-            : 'No catalog items returned.'
-          : activeSearch
-          ? `Showing ${items.length} results for "${activeSearch}"`
-          : `Select any title for 1-click Smart Download or manual source picking`}
-      </p>
+      {(loading || statusError || items.length === 0 || activeSearch) && (
+        <p className="text-xs text-neutral-400">
+          {loading
+            ? 'Loading catalog...'
+            : statusError
+            ? `Could not reach catalog (${statusError}). Please try again shortly.`
+            : items.length === 0
+            ? activeSearch
+              ? `No titles matched "${activeSearch}".`
+              : 'No catalog items returned.'
+            : `Showing ${items.length} results for "${activeSearch}"`}
+        </p>
+      )}
 
       {loading && items.length === 0 ? (
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3.5 sm:gap-5">

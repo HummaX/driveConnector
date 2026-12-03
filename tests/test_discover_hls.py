@@ -1953,6 +1953,76 @@ class DiscoverHLSRouteTests(unittest.TestCase):
                 self.assertEqual(del_ep2.status_code, 200)
                 self.assertIn((ih_cancel, True), state["deleted"])
 
+    def test_download_discover_season_attaches_shared_pack_metadata(self):
+        cfg = Settings(
+            _env_file=None,
+            STORAGE_DIR=str(Path(self.tmp.name) / "season_pack_storage"),
+            HLS_RAM_DIR=str(Path(self.tmp.name) / "season_pack_ram"),
+            SPRITES_DIR=str(Path(self.tmp.name) / "season_pack_sprites"),
+            TORRENT_CLIENT_URL="http://gluetun:8080",
+            REQUIRE_VPN_FOR_DISCOVER=False,
+            DISABLE_AUTH=True,
+        )
+        ih = "d" * 40
+        captured: list = []
+
+        async def _fake_meta(type_, imdb_id, request, _user=None):
+            return {
+                "episodes": [
+                    {"id": "tt11280740:2:1", "season": 2, "episode": 1},
+                    {"id": "tt11280740:2:2", "season": 2, "episode": 2},
+                ],
+                "poster": "https://img.example.com/sev.jpg",
+                "network": "Apple TV+",
+            }
+
+        async def _fake_streams(request, type="series", id="", addon_url=None, _user=None):
+            ep_idx = int(str(id).split(":")[-1]) - 1
+            return {
+                "streams": [
+                    {
+                        "infohash": ih,
+                        "file_idx": ep_idx,
+                        "quality": "1080p",
+                        "seeds": 50,
+                        "release_title": f"Severance.S02E0{ep_idx + 1}.1080p.mkv",
+                    }
+                ]
+            }
+
+        async def _fake_dl(req, request, _user=None):
+            captured.append(req)
+            vid = f"discover-{req.infohash[:16]}-{req.file_idx}"
+            transfers = getattr(request.app.state, "transfers", None)
+            if isinstance(transfers, dict):
+                transfers[vid] = {
+                    "video_id": vid,
+                    "title": req.title,
+                    "pack_id": req.pack_id,
+                    "pack_title": req.pack_title,
+                    "series_name": req.series_name,
+                    "season_number": req.season_number,
+                    "episode_number": req.episode_number,
+                    "status": "DOWNLOADING",
+                }
+            return {"status": "queued", "already_ready": False, "already_queued": False}
+
+        app = create_app(settings=cfg, db=self.repo, testing=True)
+        with patch("backend.routes.discover.get_discover_meta", side_effect=_fake_meta), patch(
+            "backend.routes.discover.list_discover_streams", side_effect=_fake_streams
+        ), patch("backend.routes.discover.download_discover_stream", side_effect=_fake_dl):
+            with TestClient(app) as client:
+                r = client.post(
+                    "/api/discover/download-season",
+                    json={"imdb_id": "tt11280740", "season": 2, "series_name": "Severance"},
+                )
+                self.assertEqual(r.status_code, 200)
+                self.assertEqual(r.json()["queued_count"], 2)
+                self.assertEqual(len(captured), 2)
+                self.assertEqual({c.pack_id for c in captured}, {"season:tt11280740:s2"})
+                self.assertEqual({c.pack_title for c in captured}, {"Severance · Season 2"})
+                self.assertEqual({c.episode_number for c in captured}, {1, 2})
+
 
 if __name__ == "__main__":
     unittest.main()

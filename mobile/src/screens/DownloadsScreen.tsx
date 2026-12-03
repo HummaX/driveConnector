@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   FlatList,
   StyleSheet,
@@ -8,6 +8,8 @@ import {
   View,
 } from 'react-native';
 import {
+  ChevronDown,
+  ChevronUp,
   CloudDownload,
   Download,
   Pause,
@@ -21,6 +23,7 @@ import { PlayerLaunchRequest, TransferItem } from '../types';
 import { api } from '../services/api';
 import { useDownloads } from '../services/downloadManager';
 import { formatBytes, formatDisplayTitle, formatEta, formatSpeed } from '../utils/format';
+import { compileTransferPacks } from '../utils/transferGrouping';
 
 interface DownloadsScreenProps {
   onLaunchPlayer: (req: PlayerLaunchRequest) => void;
@@ -40,6 +43,8 @@ export const DownloadsScreen: React.FC<DownloadsScreenProps> = ({ onLaunchPlayer
   const [subTab, setSubTab] = useState<'phone' | 'server'>('phone');
   const [pasteUrl, setPasteUrl] = useState('');
   const [serverTransfers, setServerTransfers] = useState<TransferItem[]>([]);
+  const [expandedPacks, setExpandedPacks] = useState<Record<string, boolean>>({});
+  const compiledServerTransfers = useMemo(() => compileTransferPacks(serverTransfers), [serverTransfers]);
 
   const {
     items: localItems,
@@ -112,7 +117,7 @@ export const DownloadsScreen: React.FC<DownloadsScreenProps> = ({ onLaunchPlayer
           >
             <CloudDownload size={13} color={subTab === 'server' ? '#09090b' : '#a1a1aa'} />
             <Text style={[styles.switchText, subTab === 'server' && styles.switchTextActive]}>
-              Cloud Queue ({serverTransfers.length})
+              Cloud Queue ({compiledServerTransfers.length})
             </Text>
           </TouchableOpacity>
         </View>
@@ -146,10 +151,7 @@ export const DownloadsScreen: React.FC<DownloadsScreenProps> = ({ onLaunchPlayer
               <View style={styles.emptyIconCircle}>
                 <Smartphone size={26} color="#34d399" />
               </View>
-              <Text style={styles.emptyTitle}>No videos saved on this phone yet</Text>
-              <Text style={styles.emptySub}>
-                Tap Save Offline on any movie or download from Browser to watch anytime — even without internet.
-              </Text>
+              <Text style={styles.emptyTitle}>No offline downloads</Text>
             </View>
           }
           renderItem={({ item }) => {
@@ -241,11 +243,11 @@ export const DownloadsScreen: React.FC<DownloadsScreenProps> = ({ onLaunchPlayer
         />
       ) : (
         <FlatList
-          data={serverTransfers}
-          keyExtractor={(item) => item.video_id || item.id || Math.random().toString()}
+          data={compiledServerTransfers}
+          keyExtractor={(item) => item.id || Math.random().toString()}
           contentContainerStyle={styles.listContent}
           ListHeaderComponent={
-            serverTransfers.length > 0 ? (
+            compiledServerTransfers.length > 0 ? (
               <TouchableOpacity
                 onPress={async () => {
                   await api.clearFinishedTransfers().catch(() => {});
@@ -263,25 +265,36 @@ export const DownloadsScreen: React.FC<DownloadsScreenProps> = ({ onLaunchPlayer
                 <CloudDownload size={26} color="#a78bfa" />
               </View>
               <Text style={styles.emptyTitle}>Cloud queue is empty</Text>
-              <Text style={styles.emptySub}>Pick a movie from Discover or paste a link above to start downloading.</Text>
             </View>
           }
           renderItem={({ item }) => {
             const pct = Math.min(100, Math.max(0, Number(item.percentage || 0)));
-            const isTorrent =
-              item.source === 'TORRENT' ||
-              item.source === 'DISCOVER_VPN' ||
-              item.source === 'STREMIO_VPN' ||
-              item.seeds !== undefined ||
-              item.leechers !== undefined;
+            const isTorrent = item.isTorrent;
             const seeds = Math.max(0, Number(item.seeds ?? 0));
             const leechers = Math.max(0, Number(item.leechers ?? 0));
+            const activeIds = item.children
+              .filter((c) => ['DOWNLOADING', 'PROCESSING', 'UPLOADING', 'PAUSED'].includes(c.status))
+              .map((c) => c.video_id || c.id || '')
+              .filter(Boolean);
+            const targetIds = activeIds.length > 0 ? activeIds : item.videoIds;
+            const isExpanded = Boolean(expandedPacks[item.id]);
             return (
               <View style={styles.card}>
                 <View style={styles.cardTop}>
-                  <Text numberOfLines={1} style={styles.cardTitle}>
-                    {formatDisplayTitle(item.title || item.video_id)}
-                  </Text>
+                  <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                    <Text numberOfLines={1} style={[styles.cardTitle, { flexShrink: 1 }]}>
+                      {formatDisplayTitle(item.title || item.id)}
+                    </Text>
+                    {item.isPack && (
+                      <TouchableOpacity
+                        onPress={() => setExpandedPacks((prev) => ({ ...prev, [item.id]: !prev[item.id] }))}
+                        style={styles.packBadge}
+                      >
+                        <Text style={styles.packBadgeText}>{item.children.length} eps</Text>
+                        {isExpanded ? <ChevronUp size={11} color="#7dd3fc" /> : <ChevronDown size={11} color="#7dd3fc" />}
+                      </TouchableOpacity>
+                    )}
+                  </View>
                   <Text style={styles.pctText}>{Math.round(pct)}%</Text>
                 </View>
 
@@ -314,12 +327,31 @@ export const DownloadsScreen: React.FC<DownloadsScreenProps> = ({ onLaunchPlayer
                   </View>
                 </View>
 
-                {item.status !== 'LOCAL_READY' && (
+                {item.isPack && isExpanded && (
+                  <View style={styles.packChildrenBox}>
+                    {item.children.map((ep) => {
+                      const epId = ep.video_id || ep.id || '';
+                      const epPct = Math.round(Math.min(100, Math.max(0, Number(ep.percentage || 0))));
+                      return (
+                        <View key={epId} style={styles.packChildRow}>
+                          <Text numberOfLines={1} style={styles.packChildTitle}>
+                            {formatDisplayTitle(ep.title || epId)}
+                          </Text>
+                          <Text style={styles.metaText}>
+                            {ep.status === 'LOCAL_READY' ? 'Ready' : ep.status === 'FAILED' ? 'Failed' : `${epPct}%`}
+                          </Text>
+                        </View>
+                      );
+                    })}
+                  </View>
+                )}
+
+                {item.status !== 'LOCAL_READY' && targetIds.length > 0 && (
                   <View style={styles.actionRow}>
-                    {isTorrent && item.status === 'PAUSED' && (
+                    {isTorrent && item.status === 'PAUSED' && activeIds.length > 0 && (
                       <TouchableOpacity
                         onPress={async () => {
-                          await api.resumeTransfer(item.video_id).catch(() => {});
+                          await Promise.all(activeIds.map((vid) => api.resumeTransfer(vid).catch(() => {})));
                           loadServerTransfers();
                         }}
                         style={styles.primaryPill}
@@ -328,10 +360,10 @@ export const DownloadsScreen: React.FC<DownloadsScreenProps> = ({ onLaunchPlayer
                         <Text style={styles.primaryPillText}>Resume</Text>
                       </TouchableOpacity>
                     )}
-                    {isTorrent && item.status === 'DOWNLOADING' && (
+                    {isTorrent && item.status === 'DOWNLOADING' && activeIds.length > 0 && (
                       <TouchableOpacity
                         onPress={async () => {
-                          await api.pauseTransfer(item.video_id).catch(() => {});
+                          await Promise.all(activeIds.map((vid) => api.pauseTransfer(vid).catch(() => {})));
                           loadServerTransfers();
                         }}
                         style={styles.secondaryPill}
@@ -342,7 +374,7 @@ export const DownloadsScreen: React.FC<DownloadsScreenProps> = ({ onLaunchPlayer
                     )}
                     <TouchableOpacity
                       onPress={async () => {
-                        await api.cancelTransfer(item.video_id).catch(() => {});
+                        await Promise.all(targetIds.map((vid) => api.cancelTransfer(vid).catch(() => {})));
                         loadServerTransfers();
                       }}
                       style={styles.secondaryPill}
@@ -491,4 +523,43 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(239,68,68,0.35)',
   },
   leechText: { color: '#f87171', fontSize: 10, fontWeight: '700' },
+  packBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+    backgroundColor: 'rgba(139,92,246,0.16)',
+    borderWidth: 1,
+    borderColor: 'rgba(139,92,246,0.35)',
+  },
+  packBadgeText: {
+    color: '#c4b5fd',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  packChildrenBox: {
+    marginTop: 8,
+    paddingTop: 8,
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(255,255,255,0.08)',
+    gap: 6,
+  },
+  packChildRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    paddingVertical: 4,
+    paddingHorizontal: 8,
+    borderRadius: 8,
+    backgroundColor: 'rgba(255,255,255,0.04)',
+  },
+  packChildTitle: {
+    flex: 1,
+    color: '#d4d4d8',
+    fontSize: 11,
+    fontWeight: '500',
+  },
 });

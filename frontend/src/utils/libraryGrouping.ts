@@ -169,25 +169,35 @@ export function buildSmartShelves(videos: VideoItem[]): SmartShelf[] {
 
   const cleanVideos = dedupeVideosForShelf(videos.filter((v) => isPlayableVideo(v)));
   if (!cleanVideos.length) return shelves;
-  const seenFingerprints = new Set<string>();
-  const pushVideoShelf = (id: string, title: string, list: VideoItem[], allowDuplicate = false) => {
-    const deduped = dedupeVideosForShelf(list);
-    if (deduped.length === 0) return;
-    const fp = deduped.map((v) => v.video_id).join(',');
-    if (!allowDuplicate && seenFingerprints.has(fp)) return;
-    seenFingerprints.add(fp);
-    shelves.push({ id, title, kind: 'videos', videos: deduped });
-  };
 
-  const continueWatching = cleanVideos.filter((v) => {
+  // Continue Watching (deduplicated to at most 1 latest in-progress episode per TV series)
+  const rawContinue = cleanVideos.filter((v) => {
     const pos = Number(v.last_position_seconds || 0);
     const dur = Number(v.duration_seconds || 0);
     return pos > 10 && !v.watched && (dur === 0 || pos / dur < 0.9);
   });
-  pushVideoShelf('continue', 'Continue Watching', continueWatching.slice(0, 12), true);
+  if (rawContinue.length > 0) {
+    const seenSeries = new Set<string>();
+    const dedupedContinue: VideoItem[] = [];
+    for (const v of rawContinue) {
+      const sName = inferSeriesName(v).toLowerCase();
+      if (sName) {
+        if (seenSeries.has(sName)) continue;
+        seenSeries.add(sName);
+      }
+      dedupedContinue.push(v);
+    }
+    if (dedupedContinue.length > 0) {
+      shelves.push({
+        id: 'continue',
+        title: 'Continue Watching',
+        kind: 'videos',
+        videos: dedupedContinue.slice(0, 12),
+      });
+    }
+  }
 
-  pushVideoShelf('recent', 'Recently Added', cleanVideos.slice(0, 12), true);
-
+  // Unified Your Library (Movies & Grouped TV Series together — 1 card per show)
   const seriesGroups = groupSeriesFromVideos(cleanVideos);
   const movies = cleanVideos.filter((v) => !inferSeriesName(v) && v.media_type !== 'series');
   if (seriesGroups.length > 0 || movies.length > 0) {
@@ -199,36 +209,11 @@ export function buildSmartShelves(videos: VideoItem[]): SmartShelf[] {
     }
     shelves.push({
       id: 'library',
-      title: 'Movies & Series',
+      title: 'Your Library',
       kind: 'mixed',
-      entries: mixedEntries.slice(0, 18),
+      entries: mixedEntries,
     });
   }
-
-  const instantReady = cleanVideos.filter((v) => v.status === 'LOCAL_READY' || v.status === 'READY');
-  pushVideoShelf('instant', 'Ready Instant Play', instantReady.slice(0, 12));
-
-  const favorites = cleanVideos.filter((v) => Boolean(v.is_favorite));
-  pushVideoShelf('favorites', 'Favorites', favorites.slice(0, 12), true);
-
-  // Top 3 dynamic genre shelves
-  const genreMap = new Map<string, VideoItem[]>();
-  cleanVideos.forEach((v) => {
-    (v.genres || []).forEach((g) => {
-      const clean = g.trim();
-      if (!clean) return;
-      const arr = genreMap.get(clean) || [];
-      arr.push(v);
-      genreMap.set(clean, arr);
-    });
-  });
-  Array.from(genreMap.entries())
-    .filter(([, list]) => list.length >= 2)
-    .sort((a, b) => b[1].length - a[1].length)
-    .slice(0, 3)
-    .forEach(([genre, list]) => {
-      pushVideoShelf(`genre-${genre.toLowerCase()}`, genre, list.slice(0, 12));
-    });
 
   return shelves;
 }

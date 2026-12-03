@@ -1,6 +1,8 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Activity,
+  ChevronDown,
+  ChevronUp,
   Minus,
   Pause,
   Play,
@@ -11,6 +13,7 @@ import {
 } from 'lucide-react';
 import { TransferItem } from '../types';
 import { formatBytes, formatDisplayTitle, formatEta } from '../utils/format';
+import { compileTransferPacks } from '../utils/transferGrouping';
 
 interface TransfersDrawerProps {
   isOpen: boolean;
@@ -22,6 +25,9 @@ interface TransfersDrawerProps {
   onPause: (videoId: string) => void;
   onResume: (videoId: string) => void;
   onCancel: (videoId: string) => void;
+  onPauseMany?: (videoIds: string[]) => void;
+  onResumeMany?: (videoIds: string[]) => void;
+  onCancelMany?: (videoIds: string[]) => void;
 }
 
 function sanitizeStageText(raw?: string): string {
@@ -44,12 +50,17 @@ export const TransfersDrawer: React.FC<TransfersDrawerProps> = ({
   onPause,
   onResume,
   onCancel,
+  onPauseMany,
+  onResumeMany,
+  onCancelMany,
 }) => {
   const [minimized, setMinimized] = useState(false);
+  const [expandedPacks, setExpandedPacks] = useState<Record<string, boolean>>({});
+
+  const combined = useMemo(() => [...localTransfers, ...transfers], [localTransfers, transfers]);
+  const compiled = useMemo(() => compileTransferPacks(combined), [combined]);
 
   if (!isOpen) return null;
-
-  const combined = [...localTransfers, ...transfers];
 
   return (
     <aside className="dc-drawer-spring dc-surface fixed bottom-20 sm:bottom-5 inset-x-3 sm:inset-x-auto sm:right-4 z-[60] sm:w-80 max-w-full rounded-2xl bg-[#111114]/95 backdrop-blur-xl border border-white/15 shadow-2xl overflow-hidden flex flex-col">
@@ -100,21 +111,16 @@ export const TransfersDrawer: React.FC<TransfersDrawerProps> = ({
 
       {!minimized && (
         <div className="max-h-72 overflow-y-auto p-2.5 space-y-2">
-          {combined.length === 0 ? (
+          {compiled.length === 0 ? (
             <p className="text-[11px] text-neutral-500 text-center py-4">No active transfers.</p>
           ) : (
-            combined.map((t) => {
-              const id = t.video_id || t.id || '';
+            compiled.map((t) => {
+              const id = t.id;
               const pct = Math.min(100, Math.max(0, Number(t.percentage || 0)));
               const isPaused = t.status === 'PAUSED';
               const isDone = t.status === 'LOCAL_READY';
               const isFailed = t.status === 'FAILED' || t.status === 'CANCELLED';
-              const isTorrent =
-                t.source === 'TORRENT' ||
-                t.source === 'DISCOVER_VPN' ||
-                t.source === 'STREMIO_VPN' ||
-                t.seeds !== undefined ||
-                t.leechers !== undefined;
+              const isTorrent = t.isTorrent;
               const seedsCount = Math.max(0, Number(t.seeds ?? 0));
               const leechersCount = Math.max(
                 0,
@@ -126,14 +132,32 @@ export const TransfersDrawer: React.FC<TransfersDrawerProps> = ({
                   : Number(t.speed_bytes_sec || 0) > 0
                   ? `${(Number(t.speed_bytes_sec) / (1024 * 1024)).toFixed(2)} MB/s`
                   : '';
+              const actionableIds = t.videoIds.filter((vid) => vid && !vid.startsWith('local-'));
+              const activeChildIds = t.children
+                .filter((c) => ['DOWNLOADING', 'PROCESSING', 'UPLOADING', 'PAUSED'].includes(c.status))
+                .map((c) => c.video_id || c.id || '')
+                .filter((vid) => vid && !vid.startsWith('local-'));
+              const isExpanded = Boolean(expandedPacks[id]);
 
               return (
                 <div key={id} className="p-2.5 rounded-xl bg-white/[0.04] border border-white/10 space-y-1.5">
                   <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <p className="text-xs font-semibold text-white truncate">
-                        {formatDisplayTitle(t.title || id)}
-                      </p>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <p className="text-xs font-semibold text-white truncate">
+                          {formatDisplayTitle(t.title || id)}
+                        </p>
+                        {t.isPack && (
+                          <button
+                            type="button"
+                            onClick={() => setExpandedPacks((prev) => ({ ...prev, [id]: !prev[id] }))}
+                            className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-sky-500/20 border border-sky-400/35 text-[9px] font-mono font-bold text-sky-200 shrink-0"
+                          >
+                            <span>{t.children.length} eps</span>
+                            {isExpanded ? <ChevronUp className="w-2.5 h-2.5" /> : <ChevronDown className="w-2.5 h-2.5" />}
+                          </button>
+                        )}
+                      </div>
                       <p className="text-[10px] font-mono text-neutral-400 truncate">
                         {t.owner_username && t.owner_username !== 'admin' ? `@${t.owner_username} • ` : ''}
                         {sanitizeStageText(t.stage) || t.status}
@@ -175,19 +199,38 @@ export const TransfersDrawer: React.FC<TransfersDrawerProps> = ({
                     </div>
                   </div>
 
+                  {t.isPack && isExpanded && (
+                    <div className="pt-1 space-y-1 border-t border-white/10">
+                      {t.children.map((ep) => {
+                        const epId = ep.video_id || ep.id || '';
+                        const epPct = Math.round(Math.min(100, Math.max(0, Number(ep.percentage || 0))));
+                        return (
+                          <div key={epId} className="flex items-center justify-between gap-2 text-[10px] font-mono text-neutral-300">
+                            <span className="truncate">{formatDisplayTitle(ep.title || epId)}</span>
+                            <span className="shrink-0 text-neutral-400">
+                              {ep.status === 'LOCAL_READY' ? 'Ready' : ep.status === 'FAILED' ? 'Failed' : `${epPct}%`}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
                   {t.error && (
                     <p className="text-[10px] text-neutral-300 bg-white/5 border border-white/15 rounded-lg p-1.5 break-words">
                       {t.error}
                     </p>
                   )}
 
-                  {!isDone && id && !id.startsWith('local-') && (
+                  {!isDone && actionableIds.length > 0 && (
                     <div className="flex items-center justify-end gap-1 pt-0.5">
-                      {isTorrent && !isFailed && (
+                      {isTorrent && !isFailed && activeChildIds.length > 0 && (
                         isPaused ? (
                           <button
                             type="button"
-                            onClick={() => onResume(id)}
+                            onClick={() =>
+                              onResumeMany ? onResumeMany(activeChildIds) : activeChildIds.forEach((vid) => onResume(vid))
+                            }
                             className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[10px] text-white"
                           >
                             <Play className="w-2.5 h-2.5" />
@@ -196,7 +239,9 @@ export const TransfersDrawer: React.FC<TransfersDrawerProps> = ({
                         ) : (
                           <button
                             type="button"
-                            onClick={() => onPause(id)}
+                            onClick={() =>
+                              onPauseMany ? onPauseMany(activeChildIds) : activeChildIds.forEach((vid) => onPause(vid))
+                            }
                             className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[10px] text-white"
                           >
                             <Pause className="w-2.5 h-2.5" />
@@ -206,7 +251,11 @@ export const TransfersDrawer: React.FC<TransfersDrawerProps> = ({
                       )}
                       <button
                         type="button"
-                        onClick={() => onCancel(id)}
+                        onClick={() => {
+                          const targetIds = activeChildIds.length > 0 ? activeChildIds : actionableIds;
+                          if (onCancelMany) onCancelMany(targetIds);
+                          else targetIds.forEach((vid) => onCancel(vid));
+                        }}
                         className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white/5 hover:bg-white/15 text-[10px] text-neutral-300"
                       >
                         <Trash2 className="w-2.5 h-2.5" />

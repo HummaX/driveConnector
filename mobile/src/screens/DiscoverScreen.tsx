@@ -292,9 +292,6 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = ({
             <Compass size={20} color="#fb923c" />
             <Text style={styles.title}>Discover</Text>
           </View>
-          <Text style={{ color: '#a1a1aa', fontSize: 11, marginTop: 2 }}>
-            Movies &amp; Series together — tap any title to add to your library
-          </Text>
         </View>
       </View>
 

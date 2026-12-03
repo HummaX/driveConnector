@@ -456,13 +456,8 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
                 ? searchQuery
                   ? `No results for "${searchQuery}"`
                   : 'No media matches the active filter'
-                : 'No matching media found'}
+                : 'No media in your library'}
             </h3>
-            <p className="text-xs text-neutral-400 leading-relaxed">
-              {isFiltered
-                ? 'Clear your search query or reset filters to view the full library.'
-                : 'Connect your Google Drive, drop video files anywhere to upload, or add a video link to get started.'}
-            </p>
           </div>
           <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
             {isFiltered && (

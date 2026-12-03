@@ -123,6 +123,12 @@ export interface TransferItem {
   title?: string;
   owner_username?: string;
   source?: string;
+  infohash?: string | null;
+  series_name?: string | null;
+  season_number?: number | null;
+  episode_number?: number | null;
+  pack_id?: string | null;
+  pack_title?: string | null;
   status: 'DOWNLOADING' | 'PROCESSING' | 'UPLOADING' | 'PAUSED' | 'LOCAL_READY' | 'FAILED' | 'CANCELLED' | string;
   stage?: string;
   percentage?: number;
@@ -190,6 +196,9 @@ export interface BrowserTab {
   loading?: boolean;
   error?: string | null;
   reloadNonce?: number;
+  isPrivate?: boolean;
+  desktopMode?: boolean;
+  progress?: number;
 }
 
 export interface PlayerLaunchRequest {

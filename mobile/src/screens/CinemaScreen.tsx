@@ -19,7 +19,6 @@ import {
   Check,
   CircleUserRound,
   Cloud,
-  Compass,
   Download,
   ExternalLink,
   Film,
@@ -29,14 +28,18 @@ import {
   Play,
   RefreshCw,
   Search,
-  Sparkles,
   Trash2,
   X,
 } from 'lucide-react-native';
 import { CatalogItem, PlayerLaunchRequest, VideoItem } from '../types';
 import { api } from '../services/api';
 import { getServerUrl } from '../services/serverConfig';
-import { formatBytes, formatCleanTitle, formatDisplayTitle, formatDuration, resolveAbsoluteUrl } from '../utils/format';
+import {
+  formatBytes,
+  formatDisplayTitle,
+  formatDuration,
+  resolveAbsoluteUrl,
+} from '../utils/format';
 import {
   SeriesGroup,
   buildSmartShelves,
@@ -46,8 +49,6 @@ import {
 } from '../utils/libraryGrouping';
 import { inferNetworkFromTitle, PlatformBadge } from '../components/PlatformBadge';
 import { BrandLogo } from '../components/BrandLogo';
-
-const ONBOARDED_KEY = 'cc_onboarded_v1';
 
 interface CinemaScreenProps {
   onOpenAccount: () => void;
@@ -61,7 +62,6 @@ type FilterType = 'all' | 'REMOTE_ONLY' | 'LOCAL_READY' | 'favorites';
 
 export const CinemaScreen: React.FC<CinemaScreenProps> = ({
   onOpenAccount,
-  onOpenDiscover,
   onLaunchPlayer,
   onStartDownload,
   onNotify,
@@ -78,19 +78,7 @@ export const CinemaScreen: React.FC<CinemaScreenProps> = ({
   const [selectedVideo, setSelectedVideo] = useState<VideoItem | null>(null);
   const [selectedSeries, setSelectedSeries] = useState<SeriesGroup | null>(null);
   const [selectedSeason, setSelectedSeason] = useState(1);
-  const [onboarded, setOnboarded] = useState(true);
   const prewarmedRef = useRef<string | null>(null);
-
-  useEffect(() => {
-    AsyncStorage.getItem(ONBOARDED_KEY)
-      .then((val) => setOnboarded(val === '1'))
-      .catch(() => setOnboarded(false));
-  }, []);
-
-  const dismissOnboarding = useCallback(() => {
-    setOnboarded(true);
-    AsyncStorage.setItem(ONBOARDED_KEY, '1').catch(() => {});
-  }, []);
 
   const loadVideos = useCallback(async () => {
     try {
@@ -155,7 +143,6 @@ export const CinemaScreen: React.FC<CinemaScreenProps> = ({
   const smartShelves = useMemo(() => buildSmartShelves(videos), [videos]);
   const showShelvesMode = filter === 'all' && !search.trim() && videos.length > 0;
   const serverBase = getServerUrl();
-  const hero = videos.find((v) => v.poster_url) || videos[0] || null;
 
   const openVideoInPlayer = useCallback(
     (v: VideoItem, resumeSec?: number) => {
@@ -203,7 +190,7 @@ export const CinemaScreen: React.FC<CinemaScreenProps> = ({
         .sort((a, b) => Number(b.seeds ?? 0) - Number(a.seeds ?? 0));
       const best = healthy[0];
       if (!best || !best.infohash) {
-        onOpenDiscover?.();
+        onNotify('No healthy stream found for this title');
         return;
       }
       const title = `${c.name} (${best.quality || 'HD'})`;
@@ -217,8 +204,7 @@ export const CinemaScreen: React.FC<CinemaScreenProps> = ({
       });
       onNotify(`Queued "${title}"`);
     } catch {
-      onNotify('Could not queue title — opening Discover');
-      onOpenDiscover?.();
+      onNotify('Could not queue title');
     } finally {
       setQueuingId(null);
     }
@@ -329,101 +315,6 @@ export const CinemaScreen: React.FC<CinemaScreenProps> = ({
             />
           }
         >
-          {(!onboarded || videos.length === 0) && (
-            <View style={styles.onboardCard}>
-              <View style={styles.onboardHeader}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                  <Sparkles size={14} color="#fafafa" />
-                  <Text style={styles.onboardTitle}>Welcome to Cloud Cinema</Text>
-                </View>
-                <TouchableOpacity onPress={dismissOnboarding}>
-                  <X size={16} color="#a1a1aa" />
-                </TouchableOpacity>
-              </View>
-              <View style={styles.onboardSteps}>
-                <View style={styles.onboardStepCard}>
-                  <Text style={styles.onboardStepTitle}>1. Pick a movie in Discover</Text>
-                  <Text style={styles.onboardStepSub}>Search or browse trending movies &amp; shows and tap Get Best.</Text>
-                </View>
-                <View style={styles.onboardStepCard}>
-                  <Text style={styles.onboardStepTitle}>2. Watch anywhere on Phone or Web</Text>
-                  <Text style={styles.onboardStepSub}>Resume seamlessly across Android &amp; Chrome in one click.</Text>
-                </View>
-              </View>
-              <View style={styles.offlineBtns}>
-                {onOpenDiscover ? (
-                  <TouchableOpacity
-                    onPress={() => {
-                      dismissOnboarding();
-                      onOpenDiscover();
-                    }}
-                    style={styles.primaryBtn}
-                  >
-                    <Compass size={14} color="#09090b" />
-                    <Text style={styles.primaryBtnText}>Open Discover</Text>
-                  </TouchableOpacity>
-                ) : null}
-                <TouchableOpacity onPress={dismissOnboarding} style={styles.secondaryBtn}>
-                  <Text style={styles.secondaryBtnText}>Got it</Text>
-                </TouchableOpacity>
-              </View>
-            </View>
-          )}
-
-          {hero ? (
-            <View style={styles.heroCard}>
-              {hero.poster_url ? (
-                <Image
-                  source={{ uri: resolveAbsoluteUrl(serverBase, hero.poster_url) || undefined }}
-                  style={styles.heroBg}
-                  blurRadius={12}
-                />
-              ) : null}
-              <View style={styles.heroScrim} />
-              <View style={styles.heroBodyRow}>
-                <View style={styles.heroBody}>
-                  <View style={styles.heroEyebrowPill}>
-                    <Sparkles size={10} color="#c4b5fd" />
-                    <Text style={styles.heroEyebrow}>FEATURED</Text>
-                  </View>
-                  <Text numberOfLines={2} style={styles.heroTitle}>
-                    {formatCleanTitle(hero.title)}
-                  </Text>
-                  <Text numberOfLines={1} style={styles.heroMeta}>
-                    {[
-                      hero.release_year ? String(hero.release_year) : '',
-                      hero.imdb_rating ? `★ ${hero.imdb_rating}` : '',
-                      hero.resolution_tag || '',
-                      formatDuration(hero.duration_seconds),
-                    ]
-                      .filter(Boolean)
-                      .join(' · ')}
-                  </Text>
-                  <View style={styles.heroActions}>
-                    <TouchableOpacity onPress={() => openVideoInPlayer(hero)} style={styles.primaryBtn}>
-                      <Play size={14} color="#09090b" />
-                      <Text style={styles.primaryBtnText}>
-                        {Number(hero.last_position_seconds || 0) > 5
-                          ? `Resume ${formatDuration(hero.last_position_seconds)}`
-                          : 'Play Now'}
-                      </Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity onPress={() => openDetail(hero)} style={styles.secondaryBtn}>
-                      <Text style={styles.secondaryBtnText}>Details</Text>
-                    </TouchableOpacity>
-                  </View>
-                </View>
-                {hero.poster_url ? (
-                  <Image
-                    source={{ uri: resolveAbsoluteUrl(serverBase, hero.poster_url) || undefined }}
-                    style={styles.heroPosterThumb}
-                    resizeMode="cover"
-                  />
-                ) : null}
-              </View>
-            </View>
-          ) : null}
-
           {smartShelves.map((shelf) => (
             <View key={shelf.id} style={styles.shelfBlock}>
               <View style={styles.shelfTitleRow}>
@@ -650,88 +541,14 @@ export const CinemaScreen: React.FC<CinemaScreenProps> = ({
               <Text style={styles.offlineText}>
                 {search.trim() || filter !== 'all'
                   ? 'Try clearing your search or switching back to All.'
-                  : 'Tap Browse Discover to find movies and shows and add them with one tap.'}
+                  : 'Download or upload titles to see them in Your Library.'}
               </Text>
-              {!search.trim() && filter === 'all' && onOpenDiscover ? (
-                <View style={styles.offlineBtns}>
-                  <TouchableOpacity onPress={onOpenDiscover} style={styles.primaryBtn}>
-                    <Compass size={15} color="#09090b" />
-                    <Text style={styles.primaryBtnText}>Browse Discover</Text>
-                  </TouchableOpacity>
-                </View>
-              ) : null}
             </View>
           }
           ListHeaderComponent={
-            <>
-              {(!onboarded || videos.length === 0) && !search.trim() && (
-                <View style={styles.onboardCard}>
-                  <View style={styles.onboardHeader}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                      <Sparkles size={14} color="#fafafa" />
-                      <Text style={styles.onboardTitle}>Welcome to Cloud Cinema</Text>
-                    </View>
-                    <TouchableOpacity onPress={dismissOnboarding}>
-                      <X size={16} color="#a1a1aa" />
-                    </TouchableOpacity>
-                  </View>
-                  <View style={styles.onboardSteps}>
-                    <View style={styles.onboardStepCard}>
-                      <Text style={styles.onboardStepTitle}>1. Pick a movie in Discover</Text>
-                      <Text style={styles.onboardStepSub}>Search trending titles and tap Get Best.</Text>
-                    </View>
-                    <View style={styles.onboardStepCard}>
-                      <Text style={styles.onboardStepTitle}>2. Watch anywhere on Phone or Web</Text>
-                      <Text style={styles.onboardStepSub}>Progress syncs automatically across devices.</Text>
-                    </View>
-                  </View>
-                </View>
-              )}
-              {search.trim().length >= 2 && (
-                <Text style={styles.shelfTitle}>In Your Library</Text>
-              )}
-              {hero && !search.trim() ? (
-              <View style={styles.heroCard}>
-                {hero.poster_url ? (
-                  <Image
-                    source={{ uri: resolveAbsoluteUrl(serverBase, hero.poster_url) || undefined }}
-                    style={styles.heroBg}
-                    blurRadius={8}
-                  />
-                ) : null}
-                <View style={styles.heroScrim} />
-                <View style={styles.heroBody}>
-                  <Text style={styles.heroEyebrow}>FEATURED</Text>
-                  <Text numberOfLines={2} style={styles.heroTitle}>
-                    {formatDisplayTitle(hero.title)}
-                  </Text>
-                  <Text numberOfLines={1} style={styles.heroMeta}>
-                    {[
-                      hero.release_year ? String(hero.release_year) : '',
-                      hero.imdb_rating ? `★ ${hero.imdb_rating}` : '',
-                      hero.resolution_tag || '',
-                      formatDuration(hero.duration_seconds),
-                    ]
-                      .filter(Boolean)
-                      .join(' · ')}
-                  </Text>
-                  <View style={styles.heroActions}>
-                    <TouchableOpacity onPress={() => openVideoInPlayer(hero)} style={styles.primaryBtn}>
-                      <Play size={14} color="#09090b" />
-                      <Text style={styles.primaryBtnText}>
-                        {Number(hero.last_position_seconds || 0) > 5
-                          ? `Resume ${formatDuration(hero.last_position_seconds)}`
-                          : 'Play Now'}
-                      </Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity onPress={() => openDetail(hero)} style={styles.secondaryBtn}>
-                      <Text style={styles.secondaryBtnText}>Details</Text>
-                    </TouchableOpacity>
-                  </View>
-                </View>
-              </View>
-              ) : null}
-            </>
+            search.trim().length >= 2 ? (
+              <Text style={styles.shelfTitle}>In Your Library</Text>
+            ) : null
           }
           ListFooterComponent={
             search.trim().length >= 2 && discoverHits.length > 0 ? (

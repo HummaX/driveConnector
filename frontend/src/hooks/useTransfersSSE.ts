@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { TransferItem } from '../types';
 import { api, getAuthToken } from '../api/client';
+import { getTransferPackKey } from '../utils/transferGrouping';
 
 const ACTIVE_STATUSES = new Set(['DOWNLOADING', 'PROCESSING', 'UPLOADING', 'PAUSED']);
 
@@ -22,16 +23,37 @@ export function useTransfersSSE({ enabled, onTransferReady }: UseTransfersSSEOpt
 
   const applyServerList = useCallback((list: TransferItem[]) => {
     const items = Array.isArray(list) ? list : [];
-    let readyTitle: string | null = null;
+    const packStates = new Map<
+      string,
+      { label: string; active: number; ready: number; total: number }
+    >();
 
     items.forEach((t) => {
       const tid = t.video_id || t.id || '';
       if (!tid) return;
-      if (ACTIVE_STATUSES.has(t.status)) {
-        activeIdsRef.current.add(tid);
-      } else if (t.status === 'LOCAL_READY' && activeIdsRef.current.has(tid)) {
-        activeIdsRef.current.delete(tid);
-        readyTitle = t.title || 'Media';
+      const { key: packKey, title: packTitle } = getTransferPackKey(t);
+      const trackKey = packKey || tid;
+      const existing = packStates.get(trackKey) || {
+        label: packTitle || t.title || 'Media',
+        active: 0,
+        ready: 0,
+        total: 0,
+      };
+      existing.total += 1;
+      if (ACTIVE_STATUSES.has(t.status)) existing.active += 1;
+      if (t.status === 'LOCAL_READY') existing.ready += 1;
+      packStates.set(trackKey, existing);
+    });
+
+    const readyLabels: string[] = [];
+    packStates.forEach((state, trackKey) => {
+      if (state.active > 0) {
+        activeIdsRef.current.add(trackKey);
+      } else if (state.ready > 0 && activeIdsRef.current.has(trackKey)) {
+        activeIdsRef.current.delete(trackKey);
+        const label =
+          state.total > 1 ? `${state.label} (${state.ready} episodes)` : state.label;
+        readyLabels.push(label);
       }
     });
 
@@ -45,8 +67,8 @@ export function useTransfersSSE({ enabled, onTransferReady }: UseTransfersSSEOpt
 
     setTransfers(items);
 
-    if (readyTitle && onReadyRef.current) {
-      onReadyRef.current(readyTitle);
+    if (readyLabels.length > 0 && onReadyRef.current) {
+      readyLabels.forEach((lbl) => onReadyRef.current?.(lbl));
     }
   }, []);
 
