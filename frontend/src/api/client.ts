@@ -465,14 +465,146 @@ export const api = {
     });
   },
 
-  async startGoogleOAuth(folderId?: string | null): Promise<{
+  async startGoogleOAuth(
+    folderId?: string | null,
+    targetSlot: 'primary' | 'additional' = 'primary'
+  ): Promise<{
     auth_url: string;
     state: string;
     redirect_uri: string;
   }> {
     return await request('/api/sync/oauth/start', {
       method: 'POST',
-      body: JSON.stringify(folderId ? { folder_id: folderId } : {}),
+      body: JSON.stringify({
+        ...(folderId ? { folder_id: folderId } : {}),
+        target_slot: targetSlot,
+      }),
+    });
+  },
+
+  async listDriveAccounts(): Promise<Array<{
+    account_id: string;
+    label: string;
+    email: string;
+    display_name: string;
+    photo_url?: string | null;
+    quota?: { limit?: number; usage?: number; free?: number } | null;
+    auth_type: string;
+    is_primary: boolean;
+  }>> {
+    const res = await request<{ accounts: Array<{
+      account_id: string;
+      label: string;
+      email: string;
+      display_name: string;
+      photo_url?: string | null;
+      quota?: { limit?: number; usage?: number; free?: number } | null;
+      auth_type: string;
+      is_primary: boolean;
+    }> }>('/api/sync/accounts');
+    return res.accounts || [];
+  },
+
+  async removeDriveAccount(accountId: string): Promise<{ deleted: boolean }> {
+    return await request(`/api/sync/accounts/${encodeURIComponent(accountId)}`, {
+      method: 'DELETE',
+    });
+  },
+
+  async browseDriveAccount(
+    accountId: string,
+    folderId: string = 'root',
+    search: string = ''
+  ): Promise<{
+    folder_id: string;
+    search: string;
+    next_page_token?: string | null;
+    items: Array<{
+      id: string;
+      name: string;
+      mime_type: string;
+      is_folder: boolean;
+      is_workspace_doc?: boolean;
+      size: number;
+      modified_time?: string | null;
+    }>;
+  }> {
+    const params = new URLSearchParams();
+    params.set('folder_id', folderId || 'root');
+    if (search.trim()) params.set('search', search.trim());
+    return await request(`/api/sync/accounts/${encodeURIComponent(accountId)}/browse?${params.toString()}`);
+  },
+
+  async createDriveAccountFolder(
+    accountId: string,
+    name: string,
+    parentId: string = 'root'
+  ): Promise<{ id: string; name: string }> {
+    return await request(`/api/sync/accounts/${encodeURIComponent(accountId)}/folders`, {
+      method: 'POST',
+      body: JSON.stringify({ name, parent_id: parentId || 'root' }),
+    });
+  },
+
+  async startDriveTransfer(payload: {
+    sourceAccountId: string;
+    destAccountId: string;
+    items: Array<{ id: string; name: string; mime_type?: string; size: number; is_folder: boolean }>;
+    destFolderId: string;
+    mode: 'copy' | 'move';
+  }): Promise<{ transfer: Record<string, unknown> }> {
+    return await request('/api/sync/transfer/start', {
+      method: 'POST',
+      body: JSON.stringify({
+        source_account_id: payload.sourceAccountId,
+        dest_account_id: payload.destAccountId,
+        items: payload.items,
+        dest_folder_id: payload.destFolderId || 'root',
+        mode: payload.mode,
+      }),
+    });
+  },
+
+  async getDriveTransferJobs(): Promise<Array<{
+    transfer_id: string;
+    title: string;
+    mode: string;
+    source_label: string;
+    dest_label: string;
+    status: string;
+    stage: string;
+    percentage: number;
+    downloaded_bytes: number;
+    total_bytes: number;
+    speed_mbs: number;
+    eta_seconds: number;
+    files_completed: number;
+    files_total: number;
+    current_file?: string;
+  }>> {
+    const res = await request<{ jobs: Array<{
+      transfer_id: string;
+      title: string;
+      mode: string;
+      source_label: string;
+      dest_label: string;
+      status: string;
+      stage: string;
+      percentage: number;
+      downloaded_bytes: number;
+      total_bytes: number;
+      speed_mbs: number;
+      eta_seconds: number;
+      files_completed: number;
+      files_total: number;
+      current_file?: string;
+    }> }>('/api/sync/transfer/jobs');
+    return res.jobs || [];
+  },
+
+  async cancelDriveTransfer(transferId: string): Promise<{ cancelled: boolean }> {
+    return await request(`/api/sync/transfer/${encodeURIComponent(transferId)}/cancel`, {
+      method: 'POST',
     });
   },
 

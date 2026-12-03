@@ -8,11 +8,11 @@ import os
 from pathlib import Path
 import secrets
 import time
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlencode
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import HTMLResponse
 from googleapiclient.errors import HttpError
 import httpx
@@ -22,13 +22,25 @@ try:
     from backend.auth import get_current_user, require_admin
     from backend.config import settings
     from backend.database import get_repository
+    import backend.drive_accounts as drive_accounts
     import backend.drive_catalog as drive_catalog
+    from backend.drive_transfer import (
+        DriveTransferManager,
+        browse_drive_folder,
+        create_drive_folder,
+    )
     from backend.providers.rclone_gdrive import RcloneAuthManager
 except ImportError:
     from auth import get_current_user, require_admin
     from config import settings
     from database import get_repository
+    import drive_accounts  # type: ignore
     import drive_catalog
+    from drive_transfer import (  # type: ignore
+        DriveTransferManager,
+        browse_drive_folder,
+        create_drive_folder,
+    )
     from providers.rclone_gdrive import RcloneAuthManager
 
 router = APIRouter(
@@ -423,6 +435,7 @@ class OAuthClientConfigRequest(BaseModel):
 
 class OAuthStartRequest(BaseModel):
     folder_id: Optional[str] = None
+    target_slot: str = "primary"  # 'primary' or 'additional'
 
 
 def _parse_oauth_client_payload(raw_obj: Any) -> Tuple[str, str, str]:
@@ -696,14 +709,17 @@ async def start_google_oauth(
     if len(states_map) >= 200:
         states_map.clear()
 
+    target_slot = "additional" if payload and str(payload.target_slot).lower() == "additional" else "primary"
     states_map[state] = {
         "username": current_user["username"],
         "code_verifier": code_verifier,
         "redirect_uri": redirect_uri,
         "folder_id": (payload.folder_id or "").strip() if payload and payload.folder_id else "",
+        "target_slot": target_slot,
         "created_at": now,
     }
 
+    prompt_val = "select_account consent" if target_slot == "additional" else "consent"
     query = urlencode(
         {
             "client_id": resolved["client_id"],
@@ -711,7 +727,7 @@ async def start_google_oauth(
             "response_type": "code",
             "scope": _GOOGLE_DRIVE_SCOPE,
             "access_type": "offline",
-            "prompt": "consent",
+            "prompt": prompt_val,
             "include_granted_scopes": "true",
             "state": state,
             "code_challenge": code_challenge,
@@ -798,9 +814,10 @@ async def finish_google_oauth_callback(
         )
 
     username = str(pending["username"])
+    target_slot = str(pending.get("target_slot") or "primary")
     existing_cfg = await drive_catalog.get_drive_config(username=username)
     refresh_token = str(token_data.get("refresh_token") or "").strip()
-    if not refresh_token and existing_cfg.get("oauth_token"):
+    if not refresh_token and target_slot != "additional" and existing_cfg.get("oauth_token"):
         try:
             prev_tok = json.loads(existing_cfg["oauth_token"])
             refresh_token = str(prev_tok.get("refresh_token") or "").strip()
@@ -816,6 +833,29 @@ async def finish_google_oauth_callback(
         "scopes": [_GOOGLE_DRIVE_SCOPE],
     }
 
+    drive_client = getattr(request.app.state, "drive_client", None)
+    if target_slot == "additional":
+        temp_cfg = {"auth_type": "oauth", "oauth_token": json.dumps(authorized_user_info)}
+        acct = await drive_catalog.fetch_drive_account_details(
+            temp_cfg, username=username, drive_service=drive_client
+        )
+        repo = getattr(request.app.state, "repository", None) or get_repository()
+        await drive_accounts.upsert_drive_account(
+            repo,
+            username,
+            {
+                "auth_type": "oauth",
+                "oauth_token": json.dumps(authorized_user_info),
+                "drive_account": acct,
+            },
+        )
+        return _oauth_html_page(
+            "Google Drive Account Added",
+            "Your additional Google Drive account is ready for Drive-to-Drive transfers.",
+            success=True,
+            post_payload={"type": "GDRIVE_OAUTH_SUCCESS", "target_slot": "additional"},
+        )
+
     save_payload: Dict[str, Any] = {
         "auth_type": "oauth",
         "oauth_token": json.dumps(authorized_user_info),
@@ -826,7 +866,6 @@ async def finish_google_oauth_callback(
     updated = await drive_catalog.save_drive_config(save_payload, username=username)
     await _reset_user_cloud_provider(request, username)
 
-    drive_client = getattr(request.app.state, "drive_client", None)
     acct = await drive_catalog.fetch_drive_account_details(
         updated, username=username, drive_service=drive_client
     )
@@ -837,5 +876,190 @@ async def finish_google_oauth_callback(
         "Google Drive Connected",
         "Your Google Drive is now linked to Cloud Cinema. This window will close automatically.",
         success=True,
-        post_payload={"type": "GDRIVE_OAUTH_SUCCESS"},
+        post_payload={"type": "GDRIVE_OAUTH_SUCCESS", "target_slot": "primary"},
     )
+
+
+def _get_drive_transfer_manager(request: Request) -> DriveTransferManager:
+    mgr = getattr(request.app.state, "drive_transfer_manager", None)
+    if mgr is None:
+        mgr = DriveTransferManager()
+        request.app.state.drive_transfer_manager = mgr
+    return mgr
+
+
+class CreateAccountFolderRequest(BaseModel):
+    name: str
+    parent_id: str = "root"
+
+
+class DriveTransferItemInput(BaseModel):
+    id: str
+    name: str
+    mime_type: Optional[str] = None
+    size: int = 0
+    is_folder: bool = False
+
+
+class DriveTransferStartRequest(BaseModel):
+    source_account_id: str
+    dest_account_id: str
+    items: List[DriveTransferItemInput]
+    dest_folder_id: str = "root"
+    mode: str = "copy"
+
+
+@router.get("/accounts")
+async def list_connected_drive_accounts(
+    request: Request,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """List all Google Drive accounts linked by the current user for Drive-to-Drive transfers."""
+    repo = getattr(request.app.state, "repository", None) or get_repository()
+    accounts = await drive_accounts.list_drive_accounts(repo, current_user["username"], include_secrets=False)
+    return {"accounts": accounts}
+
+
+@router.delete("/accounts/{account_id}")
+async def delete_connected_drive_account(
+    account_id: str,
+    request: Request,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Remove a secondary Google Drive account for the current user."""
+    repo = getattr(request.app.state, "repository", None) or get_repository()
+    try:
+        await drive_accounts.remove_drive_account(repo, current_user["username"], account_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except KeyError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    return {"deleted": True, "account_id": account_id}
+
+
+@router.get("/accounts/{account_id}/browse")
+async def browse_connected_drive_account(
+    account_id: str,
+    request: Request,
+    folder_id: str = Query("root"),
+    search: str = Query(""),
+    page_token: str = Query(""),
+    current_user: Dict[str, Any] = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Browse folders and files on any connected Google Drive account."""
+    repo = getattr(request.app.state, "repository", None) or get_repository()
+    try:
+        acct = await drive_accounts.get_drive_account(repo, current_user["username"], account_id)
+        provider = drive_accounts.build_provider_for_account(acct)
+    except KeyError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+    try:
+        return await browse_drive_folder(
+            provider,
+            folder_id=folder_id,
+            search=search,
+            page_token=page_token,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    finally:
+        await provider.close()
+
+
+@router.post("/accounts/{account_id}/folders")
+async def create_connected_drive_folder(
+    account_id: str,
+    payload: CreateAccountFolderRequest,
+    request: Request,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Create a folder inside a connected Google Drive account."""
+    repo = getattr(request.app.state, "repository", None) or get_repository()
+    try:
+        acct = await drive_accounts.get_drive_account(repo, current_user["username"], account_id)
+        provider = drive_accounts.build_provider_for_account(acct)
+    except KeyError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+    try:
+        return await create_drive_folder(provider, payload.name, parent_id=payload.parent_id or "root")
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    finally:
+        await provider.close()
+
+
+@router.post("/transfer/start")
+async def start_drive_to_drive_transfer(
+    payload: DriveTransferStartRequest,
+    request: Request,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Start a zero-disk streaming transfer between two connected Google Drive accounts."""
+    if not payload.items:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Select at least one file or folder.")
+    if payload.source_account_id == payload.dest_account_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Choose two different Google Drive accounts for source and destination.",
+        )
+
+    username = current_user["username"]
+    repo = getattr(request.app.state, "repository", None) or get_repository()
+    try:
+        src_acct = await drive_accounts.get_drive_account(repo, username, payload.source_account_id)
+        dst_acct = await drive_accounts.get_drive_account(repo, username, payload.dest_account_id)
+        src_provider = drive_accounts.build_provider_for_account(src_acct)
+        dst_provider = drive_accounts.build_provider_for_account(dst_acct)
+    except KeyError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+    src_mask = drive_accounts.mask_drive_account(src_acct)
+    dst_mask = drive_accounts.mask_drive_account(dst_acct)
+    mgr = _get_drive_transfer_manager(request)
+    job = await mgr.start_transfer(
+        app=request.app,
+        username=username,
+        src_provider=src_provider,
+        dst_provider=dst_provider,
+        src_label=src_mask.get("email") or src_mask.get("label") or "Source Drive",
+        dst_label=dst_mask.get("email") or dst_mask.get("label") or "Dest Drive",
+        items=[it.model_dump() for it in payload.items],
+        dest_folder_id=payload.dest_folder_id or "root",
+        mode=payload.mode,
+    )
+    return {"transfer": job}
+
+
+@router.get("/transfer/jobs")
+async def list_drive_to_drive_transfers(
+    request: Request,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Return active and recent Drive-to-Drive transfer jobs for the current user."""
+    mgr = _get_drive_transfer_manager(request)
+    return {"jobs": mgr.list_jobs(current_user["username"])}
+
+
+@router.post("/transfer/{transfer_id}/cancel")
+async def cancel_drive_to_drive_transfer(
+    transfer_id: str,
+    request: Request,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Cancel an active Drive-to-Drive transfer job."""
+    mgr = _get_drive_transfer_manager(request)
+    try:
+        job = mgr.cancel_job(transfer_id, current_user["username"])
+    except KeyError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    return {"cancelled": True, "transfer": job}

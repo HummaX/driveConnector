@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Check, Cloud, Copy, ExternalLink, KeyRound, RefreshCw, X } from 'lucide-react';
+import { ArrowLeftRight, Check, Cloud, Copy, ExternalLink, KeyRound, RefreshCw, X } from 'lucide-react';
 import { api } from '../api/client';
 import { DriveAccountInfo, DriveConfig } from '../types';
 import { formatBytes } from '../utils/format';
+import { DriveTransferPanel } from './DriveTransferPanel';
 
 interface DriveModalProps {
   isOpen: boolean;
@@ -48,6 +49,7 @@ export const DriveModal: React.FC<DriveModalProps> = ({
   const [finishingAuth, setFinishingAuth] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [feedback, setFeedback] = useState<{ msg: string; ok: boolean } | null>(null);
+  const [activeTab, setActiveTab] = useState<'sync' | 'transfer'>('sync');
 
   const loadModalState = useCallback(async () => {
     setFeedback(null);
@@ -106,6 +108,7 @@ export const DriveModal: React.FC<DriveModalProps> = ({
     if (!isOpen) return;
     const onMsg = async (ev: MessageEvent) => {
       if (ev.origin !== window.location.origin || !ev.data || typeof ev.data !== 'object') return;
+      if (ev.data.target_slot === 'additional') return;
       if (ev.data.type === 'GDRIVE_OAUTH_ERROR') {
         setStartingAuth(false);
         setFeedback({ msg: String(ev.data.error || 'Google Sign-In failed.'), ok: false });
@@ -330,11 +333,36 @@ export const DriveModal: React.FC<DriveModalProps> = ({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="dc-modal-panel w-full max-w-md rounded-2xl bg-[#111114] border border-white/15 shadow-2xl overflow-hidden max-h-[92dvh] flex flex-col">
-        <div className="px-4 sm:px-5 py-3.5 sm:py-4 border-b border-white/10 flex items-center justify-between">
+      <div className={`dc-modal-panel w-full ${activeTab === 'transfer' ? 'max-w-4xl' : 'max-w-md'} rounded-2xl bg-[#111114] border border-white/15 shadow-2xl overflow-hidden max-h-[92dvh] flex flex-col transition-all`}>
+        <div className="px-4 sm:px-5 py-3.5 sm:py-4 border-b border-white/10 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <Cloud className="w-4 h-4 text-accent" />
             <h2 className="text-sm font-semibold text-white">Google Drive</h2>
+          </div>
+          <div className="flex items-center gap-1 rounded-xl bg-black/40 border border-white/10 p-0.5">
+            <button
+              type="button"
+              onClick={() => setActiveTab('sync')}
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-medium transition ${
+                activeTab === 'sync'
+                  ? 'bg-white/15 text-white'
+                  : 'text-neutral-400 hover:text-white'
+              }`}
+            >
+              Drive Sync
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('transfer')}
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium transition ${
+                activeTab === 'transfer'
+                  ? 'bg-white/15 text-white'
+                  : 'text-neutral-400 hover:text-white'
+              }`}
+            >
+              <ArrowLeftRight className="w-3 h-3" />
+              Drive ↔ Drive
+            </button>
           </div>
           <button
             type="button"
@@ -347,6 +375,10 @@ export const DriveModal: React.FC<DriveModalProps> = ({
         </div>
 
         <div className="p-4 sm:p-5 space-y-4 overflow-y-auto">
+          {activeTab === 'transfer' ? (
+            <DriveTransferPanel oauthConfigured={Boolean(oauthStatus?.configured)} />
+          ) : (
+          <>
           {!isConnected ? (
             <div className="space-y-4">
               <div className="p-4 rounded-2xl bg-white/[0.03] border border-white/10 text-center space-y-2.5">
@@ -627,6 +659,8 @@ export const DriveModal: React.FC<DriveModalProps> = ({
             >
               {feedback.msg}
             </div>
+          )}
+          </>
           )}
         </div>
       </div>
