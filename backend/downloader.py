@@ -207,122 +207,6 @@ def validate_external_url(url: str):
         if is_ip_restricted(ip):
             raise ValueError(f"Security Alert: Destination IP {ip} is in a restricted or private network range.")
 
-def get_rclone_config_path() -> Optional[Path]:
-    """Checks standard locations for rclone.conf."""
-    candidates = [
-        Path(settings.STORAGE_DIR) / "rclone.conf",
-        Path(settings.STORAGE_DIR) / "rclone" / "rclone.conf",
-        Path(__file__).parent / "rclone.conf",
-        Path.home() / ".config" / "rclone" / "rclone.conf",
-        Path("/etc/rclone/rclone.conf"),
-    ]
-    for p in candidates:
-        if p.exists() and p.is_file():
-            return p
-    return None
-
-async def try_download_drive_via_rclone(
-    video_id: str,
-    title: str,
-    url: str,
-    auth_headers: Dict[str, str],
-    part_path: Path,
-    expected_size: int
-) -> bool:
-    """
-    Accelerated multi-stream rclone download (--multi-thread-streams 8 --buffer-size 64M).
-    Falls back cleanly if rclone is unavailable or returns an error.
-    """
-    rclone_bin = shutil.which("rclone")
-    if not rclone_bin:
-        return False
-
-    rclone_conf = get_rclone_config_path()
-    cmd = [
-        rclone_bin,
-        "copyurl",
-        url,
-        str(part_path),
-        "--multi-thread-streams", "8",
-        "--buffer-size", "64M",
-        "--retries", "3",
-        "--low-level-retries", "5",
-        "--stats", "1s",
-    ]
-    if rclone_conf:
-        cmd.extend(["--config", str(rclone_conf)])
-    for k, v in auth_headers.items():
-        cmd.extend(["--header", f"{k}: {v}"])
-
-    print(f"[Downloader] Attempting multi-stream rclone download for {video_id} (--multi-thread-streams 8 --buffer-size 64M)...")
-    try:
-        proc = await asyncio.create_subprocess_exec(
-            *cmd,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE
-        )
-        communicate_task = asyncio.create_task(proc.communicate())
-        last_time = time.time()
-        last_bytes = 0
-        deadline = time.monotonic() + 7200
-        while not communicate_task.done():
-            if time.monotonic() >= deadline:
-                raise TimeoutError("Transfer subprocess timed out")
-            await asyncio.sleep(0.5)
-            if proc.returncode is not None:
-                break
-            if part_path.exists():
-                cur_size = part_path.stat().st_size
-                now = time.time()
-                dt = now - last_time
-                if dt >= 0.5:
-                    speed = (cur_size - last_bytes) / dt if dt > 0 else 0
-                    await broadcast_progress(
-                        video_id=video_id,
-                        title=title,
-                        source="Google Drive (rclone multi-stream)",
-                        downloaded_bytes=cur_size,
-                        total_bytes=expected_size,
-                        speed_bytes_sec=speed,
-                        status="DOWNLOADING", transfer_verified=False
-                    )
-                    last_time = now
-                    last_bytes = cur_size
-
-        stdout, stderr = await communicate_task
-        if proc.returncode == 0 and part_path.exists() and part_path.stat().st_size > 0:
-            print(f"[Downloader] rclone multi-stream completed successfully for {video_id}")
-            return True
-        else:
-            err_msg = stderr.decode("utf-8", errors="ignore")[:300]
-            print(f"[Downloader] rclone exited with code {proc.returncode}: {err_msg}. Falling back to httpx stream.")
-            if part_path.exists():
-                try:
-                    os.remove(part_path)
-                except OSError:
-                    pass
-            return False
-    except asyncio.CancelledError:
-        if 'proc' in locals() and proc.returncode is None:
-            proc.kill()
-            await proc.wait()
-        if 'communicate_task' in locals():
-            await asyncio.gather(communicate_task, return_exceptions=True)
-        raise
-    except Exception as e:
-        if 'proc' in locals() and proc.returncode is None:
-            proc.kill()
-            await proc.wait()
-        if 'communicate_task' in locals():
-            await asyncio.gather(communicate_task, return_exceptions=True)
-        print(f"[Downloader] rclone execution failed: {e}. Falling back to httpx stream.")
-        if part_path.exists():
-            try:
-                os.remove(part_path)
-            except OSError:
-                pass
-        return False
-
 async def try_download_direct_via_aria2(
     video_id: str,
     url: str,
@@ -622,63 +506,48 @@ async def download_drive_video(video_id: str):
 
         url, auth_headers = drive_catalog.get_drive_download_params(drive_file_id)
 
-        # Multi-stream rclone acceleration with fallback to httpx streaming
-        rclone_downloaded = False
-        if shutil.which("rclone"):
-            rclone_downloaded = await try_download_drive_via_rclone(
-                video_id=video_id,
-                title=title,
-                url=url,
-                auth_headers=auth_headers,
-                part_path=part_path,
-                expected_size=expected_size
-            )
+        async with httpx.AsyncClient(timeout=None, follow_redirects=True) as client:
+            async with client.stream("GET", url, headers=auth_headers) as response:
+                if response.status_code != 200:
+                    err_bytes = await response.aread()
+                    try:
+                        err_json = json.loads(err_bytes.decode('utf-8'))
+                        msg = err_json.get("error", {}).get("message", f"HTTP {response.status_code}")
+                    except Exception:
+                        msg = err_bytes.decode('utf-8', errors='ignore')[:300] or f"HTTP {response.status_code}"
+                    raise RuntimeError(f"Google Drive returned HTTP {response.status_code}: {msg}")
 
-        if rclone_downloaded and part_path.exists():
-            downloaded_bytes = part_path.stat().st_size
-        else:
-            async with httpx.AsyncClient(timeout=None, follow_redirects=True) as client:
-                async with client.stream("GET", url, headers=auth_headers) as response:
-                    if response.status_code != 200:
-                        err_bytes = await response.aread()
-                        try:
-                            err_json = json.loads(err_bytes.decode('utf-8'))
-                            msg = err_json.get("error", {}).get("message", f"HTTP {response.status_code}")
-                        except Exception:
-                            msg = err_bytes.decode('utf-8', errors='ignore')[:300] or f"HTTP {response.status_code}"
-                        raise RuntimeError(f"Google Drive returned HTTP {response.status_code}: {msg}")
+                total_bytes = int(response.headers.get("Content-Length") or expected_size)
+                expected_size = total_bytes
+                check_disk_space(total_bytes)
 
-                    total_bytes = int(response.headers.get("Content-Length") or expected_size)
-                    expected_size = total_bytes
-                    check_disk_space(total_bytes)
+                downloaded_bytes = 0
+                start_time = time.time()
+                last_time = start_time
+                last_bytes = 0
 
-                    downloaded_bytes = 0
-                    start_time = time.time()
-                    last_time = start_time
-                    last_bytes = 0
+                # Write to .part temporary file first (OPS-03)
+                with open(part_path, "wb") as f:
+                    async for chunk in response.aiter_bytes(chunk_size=settings.DOWNLOAD_CHUNK_SIZE_BYTES):
+                        f.write(chunk)
+                        chunk_len = len(chunk)
+                        downloaded_bytes += chunk_len
 
-                    # Write to .part temporary file first (OPS-03)
-                    with open(part_path, "wb") as f:
-                        async for chunk in response.aiter_bytes(chunk_size=settings.DOWNLOAD_CHUNK_SIZE_BYTES):
-                            f.write(chunk)
-                            chunk_len = len(chunk)
-                            downloaded_bytes += chunk_len
-
-                            now = time.time()
-                            time_diff = now - last_time
-                            if time_diff >= 0.5 or downloaded_bytes == total_bytes:
-                                speed = (downloaded_bytes - last_bytes) / time_diff if time_diff > 0 else 0
-                                await broadcast_progress(
-                                    video_id=video_id,
-                                    title=title,
-                                    source="Google Drive (On-Demand)",
-                                    downloaded_bytes=downloaded_bytes,
-                                    total_bytes=total_bytes,
-                                    speed_bytes_sec=speed,
-                                    status="DOWNLOADING", transfer_verified=False
-                                )
-                                last_time = now
-                                last_bytes = downloaded_bytes
+                        now = time.time()
+                        time_diff = now - last_time
+                        if time_diff >= 0.5 or downloaded_bytes == total_bytes:
+                            speed = (downloaded_bytes - last_bytes) / time_diff if time_diff > 0 else 0
+                            await broadcast_progress(
+                                video_id=video_id,
+                                title=title,
+                                source="Google Drive (On-Demand)",
+                                downloaded_bytes=downloaded_bytes,
+                                total_bytes=total_bytes,
+                                speed_bytes_sec=speed,
+                                status="DOWNLOADING", transfer_verified=False
+                            )
+                            last_time = now
+                            last_bytes = downloaded_bytes
 
         # Never overwrite a pre-existing file; require a complete transfer.
         if not part_path.is_file() or downloaded_bytes <= 0 or (expected_size and downloaded_bytes != expected_size):

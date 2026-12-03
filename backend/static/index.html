@@ -953,27 +953,9 @@
             </div>
           </div>
 
-          <button id="rclone-start-btn" type="button" class="btn-accent w-full py-2.5 rounded-xl text-xs font-semibold transition">
+          <button id="oauth-start-btn" type="button" class="btn-accent w-full py-2.5 rounded-xl text-xs font-semibold transition">
             Sign in with Google
           </button>
-
-          <div id="rclone-step2-box" class="hidden space-y-3 p-3.5 rounded-2xl bg-white/[0.03] border border-white/10">
-            <div class="space-y-1.5">
-              <p class="text-[11px] font-medium text-neutral-200">1. Choose your Gmail and click Allow:</p>
-              <a id="rclone-auth-link" href="#" target="_blank" rel="noopener noreferrer" class="btn-accent block w-full py-2 rounded-xl text-xs font-semibold text-center transition">
-                Open Google Sign-In
-              </a>
-            </div>
-            <div class="space-y-1.5 pt-2 border-t border-white/10">
-              <p class="text-[11px] text-neutral-300 leading-relaxed">
-                2. Copy the link from the <span class="font-mono text-white">127.0.0.1</span> page address bar and paste it below:
-              </p>
-              <textarea id="rclone-callback-input" rows="2" placeholder="Paste http://127.0.0.1:53682/?state=...&code=..." class="w-full px-3 py-2 rounded-xl bg-black/40 border border-white/10 text-xs font-mono text-white placeholder-slate-600 focus:outline-none"></textarea>
-            </div>
-            <button id="rclone-finish-btn" type="button" class="btn-accent w-full py-2.5 rounded-xl text-xs font-semibold transition">
-              Connect &amp; Sync Drive
-            </button>
-          </div>
         </div>
 
         <!-- Connected View -->

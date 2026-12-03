@@ -35,7 +35,7 @@ class FrontendContractTests(unittest.TestCase):
 
     def test_excluded_features_not_added(self):
         combined = (self.html + "\n" + self.app_js + "\n" + self.ui_js).lower()
-        for forbidden in ("vlc://", "iina://", "mpv://", "infuse://", "master.m3u8", "/api/settings/tmdb", "/enrich", "tmdb-modal", "player-pip-btn", "requestpictureinpicture"):
+        for forbidden in ("vlc://", "iina://", "mpv://", "infuse://", "master.m3u8", "/api/settings/tmdb", "/enrich", "tmdb-modal", "player-pip-btn", "requestpictureinpicture", "rclone"):
             self.assertNotIn(forbidden, combined)
 
     def test_library_and_accessible_controls(self):
@@ -69,9 +69,7 @@ class FrontendContractTests(unittest.TestCase):
             'id="sync-connected-view"',
             'id="sync-disconnect-btn"',
             'id="sync-reconnect-btn"',
-            'id="rclone-start-btn"',
-            'id="rclone-callback-input"',
-            'id="rclone-finish-btn"',
+            'id="oauth-start-btn"',
             'id="theme-toggle-btn"',
             'id="confirm-dialog-modal"',
             'id="detail-dialog-modal"',

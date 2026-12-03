@@ -77,7 +77,6 @@ async def list_drive_accounts(
     primary_cfg = await drive_catalog.get_drive_config(username=username)
     has_primary_creds = bool(
         (primary_cfg.get("oauth_token") or "").strip()
-        or (primary_cfg.get("rclone_token") or "").strip()
         or (primary_cfg.get("service_account_json") or "").strip()
     )
     if has_primary_creds:
@@ -85,7 +84,6 @@ async def list_drive_accounts(
             "account_id": "primary",
             "auth_type": primary_cfg.get("auth_type") or "oauth",
             "oauth_token": primary_cfg.get("oauth_token") or "",
-            "rclone_token": primary_cfg.get("rclone_token") or "",
             "service_account_json": primary_cfg.get("service_account_json") or "",
             "drive_account": primary_cfg.get("drive_account"),
             "is_primary": True,
@@ -128,7 +126,6 @@ async def upsert_drive_account(
                     {
                         "auth_type": account_data.get("auth_type") or existing.get("auth_type") or "oauth",
                         "oauth_token": account_data.get("oauth_token") or existing.get("oauth_token") or "",
-                        "rclone_token": account_data.get("rclone_token") or existing.get("rclone_token") or "",
                         "drive_account": da or existing.get("drive_account"),
                         "email": email,
                         "display_name": da.get("display_name") or account_data.get("display_name") or existing.get("display_name"),
@@ -147,7 +144,6 @@ async def upsert_drive_account(
             "account_id": account_id,
             "auth_type": account_data.get("auth_type") or "oauth",
             "oauth_token": account_data.get("oauth_token") or "",
-            "rclone_token": account_data.get("rclone_token") or "",
             "drive_account": da or None,
             "email": email,
             "display_name": da.get("display_name") or account_data.get("display_name") or email or "Google Drive",
@@ -189,11 +185,10 @@ async def remove_drive_account(repo: Any, username: str, account_id: str) -> boo
 def build_provider_for_account(account: Dict[str, Any]) -> GoogleDriveProvider:
     """Construct a GoogleDriveProvider scoped to a specific connected Drive account."""
     oauth_tok = (account.get("oauth_token") or "").strip() or None
-    rclone_tok = (account.get("rclone_token") or "").strip() or None
     sa_json = (account.get("service_account_json") or "").strip() or None
-    if not (oauth_tok or rclone_tok or sa_json):
+    if not (oauth_tok or sa_json):
         raise PermissionError("Selected Google Drive account has no valid OAuth credentials.")
     return GoogleDriveProvider(
         credentials_json=sa_json,
-        oauth_token=oauth_tok or rclone_tok,
+        oauth_token=oauth_tok,
     )

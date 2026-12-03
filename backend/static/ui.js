@@ -41,7 +41,6 @@ const state = {
   localTransfers: [],
   transfersMinimized: false,
   focusedTransferId: null,
-  rcloneSessionId: null,
   currentUser: null,
   authMode: 'login',
   authRequired: false,
@@ -2908,23 +2907,6 @@ async function openSyncModal() {
         }
       }).catch(() => {});
     }
-
-    try {
-      const rStatus = await window.dcApi.getRcloneAuthStatus();
-      const step2Box = document.getElementById('rclone-step2-box');
-      if (rStatus && rStatus.active && rStatus.auth_url) {
-        state.rcloneSessionId = rStatus.session_id || null;
-        document.getElementById('rclone-auth-link').href = rStatus.auth_url;
-        if (!cfg.configured) {
-          document.getElementById('sync-connected-view').classList.add('hidden');
-          document.getElementById('sync-disconnected-view').classList.remove('hidden');
-        }
-        step2Box.classList.remove('hidden');
-      } else {
-        state.rcloneSessionId = null;
-        step2Box.classList.add('hidden');
-      }
-    } catch (_) {}
   } catch (_) {}
   refreshIcons();
 }
@@ -3030,7 +3012,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     state.items = [];
     state.allItems = [];
     state.playlists = [];
-    state.rcloneSessionId = null;
     showAuthGate();
   });
 
@@ -3285,17 +3266,19 @@ document.addEventListener('DOMContentLoaded', async () => {
   document.getElementById('sync-close-btn').addEventListener('click', () => {
     document.getElementById('sync-modal').classList.add('hidden');
   });
-  document.getElementById('rclone-start-btn').addEventListener('click', async () => {
-    const btn = document.getElementById('rclone-start-btn');
+  document.getElementById('oauth-start-btn').addEventListener('click', async () => {
+    const btn = document.getElementById('oauth-start-btn');
+    const folderId = document.getElementById('sync-folder-id').value.trim() || null;
     btn.disabled = true;
-    btn.textContent = 'Starting Google Sign-In...';
+    btn.textContent = 'Opening Google Sign-In...';
     try {
-      const res = await window.dcApi.startRcloneAuth();
-      state.rcloneSessionId = res.session_id || null;
-      document.getElementById('rclone-auth-link').href = res.auth_url;
-      document.getElementById('rclone-callback-input').value = '';
-      document.getElementById('rclone-step2-box').classList.remove('hidden');
-      showSyncFeedback('Click "Open Google Sign-In", allow access, then paste the redirected link below.', true);
+      const res = await window.dcApi.startGoogleOAuth(folderId);
+      const popup = window.open(res.auth_url, 'cc_google_oauth', 'width=520,height=660');
+      if (!popup) {
+        window.location.href = res.auth_url;
+        return;
+      }
+      showSyncFeedback('Complete sign-in in the Google popup window...', true);
     } catch (err) {
       showSyncFeedback(err.message, false);
     } finally {
@@ -3303,47 +3286,31 @@ document.addEventListener('DOMContentLoaded', async () => {
       btn.textContent = 'Sign in with Google';
     }
   });
-  document.getElementById('rclone-finish-btn').addEventListener('click', async () => {
-    const btn = document.getElementById('rclone-finish-btn');
-    const callbackUrl = document.getElementById('rclone-callback-input').value.trim();
-    const folderId = document.getElementById('sync-folder-id').value.trim() || null;
-    if (!callbackUrl) {
-      showSyncFeedback('Paste the redirected http://127.0.0.1:53682/... URL first.', false);
+  window.addEventListener('message', async (ev) => {
+    if (ev.origin !== window.location.origin || !ev.data || typeof ev.data !== 'object') return;
+    if (ev.data.type === 'GDRIVE_OAUTH_ERROR') {
+      showSyncFeedback(String(ev.data.error || 'Google Sign-In failed.'), false);
       return;
     }
-    btn.disabled = true;
-    btn.textContent = 'Connecting...';
-    try {
-      const finishRes = await window.dcApi.finishRcloneAuth({
-        callbackUrl,
-        sessionId: state.rcloneSessionId,
-        folderId,
-      });
-      state.rcloneSessionId = null;
-      document.getElementById('rclone-step2-box').classList.add('hidden');
-      document.getElementById('rclone-callback-input').value = '';
-      renderSyncModalState(finishRes.config || { configured: true, folder_id: folderId || '' });
-      const res = await window.dcApi.triggerSync(folderId);
-      const count = Number(res.total_cataloged || 0);
-      showSyncFeedback(`Connected! Synced ${count} ${count === 1 ? 'video' : 'videos'} from Google Drive.`, true);
-      resetFiltersForAllMedia();
-      await loadLibrary();
-      if (count > 0) showToast(`Synced ${count} ${count === 1 ? 'video' : 'videos'} from Google Drive`, 'success');
-      window.dcApi.getDriveInfo().then((info) => {
-        if (info && info.connected && info.drive_account) {
-          renderDriveAccountDetails(info.drive_account, (info.config && info.config.folder_id) || '');
-        }
-      }).catch(() => {});
-    } catch (err) {
-      const msg = String(err?.message || '');
-      if (msg.includes('No active Google Sign-In session') || msg.includes('expired') || msg.includes('exited')) {
-        state.rcloneSessionId = null;
-        document.getElementById('rclone-step2-box').classList.add('hidden');
+    if (ev.data.type === 'GDRIVE_OAUTH_SUCCESS') {
+      try {
+        const cfg = await window.dcApi.getSyncConfig();
+        renderSyncModalState(cfg);
+        const folderId = document.getElementById('sync-folder-id').value.trim() || null;
+        const res = await window.dcApi.triggerSync(folderId);
+        const count = Number(res.total_cataloged || 0);
+        showSyncFeedback(`Connected! Synced ${count} ${count === 1 ? 'video' : 'videos'} from Google Drive.`, true);
+        resetFiltersForAllMedia();
+        await loadLibrary();
+        if (count > 0) showToast(`Synced ${count} ${count === 1 ? 'video' : 'videos'} from Google Drive`, 'success');
+        window.dcApi.getDriveInfo().then((info) => {
+          if (info && info.connected && info.drive_account) {
+            renderDriveAccountDetails(info.drive_account, (info.config && info.config.folder_id) || '');
+          }
+        }).catch(() => {});
+      } catch (err) {
+        showSyncFeedback(err.message || 'Connected, but sync failed.', false);
       }
-      showSyncFeedback(msg, false);
-    } finally {
-      btn.disabled = false;
-      btn.textContent = 'Connect & Sync Drive';
     }
   });
   document.getElementById('sync-trigger-btn').addEventListener('click', async () => {
@@ -3403,8 +3370,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (!ok) return;
     try {
       await window.dcApi.updateSyncConfig({ clear_credentials: true });
-      state.rcloneSessionId = null;
-      document.getElementById('rclone-step2-box').classList.add('hidden');
       renderSyncModalState({ configured: false, folder_id: '' });
       showSyncFeedback('Google Drive disconnected.', true);
     } catch (err) {

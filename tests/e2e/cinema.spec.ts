@@ -87,8 +87,8 @@ test.describe('Cloud Cinema E2E Flow', () => {
         },
       })
     );
-    await page.route('**/api/sync/rclone/status', (route) =>
-      route.fulfill({ json: { active: false } })
+    await page.route('**/api/sync/oauth/status', (route) =>
+      route.fulfill({ json: { configured: true, redirect_uri: 'http://localhost/api/sync/oauth/callback' } })
     );
     await page.route('**/api/sync/trigger', (route) => {
       synced = true;

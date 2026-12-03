@@ -62,19 +62,13 @@ async def build_cloud_provider(
     api_key = (cfg.get("api_key") or ("" if username else app_settings.GOOGLE_API_KEY) or "").strip() or None
     sa_json = cfg.get("service_account_json") or None
     oauth_token = cfg.get("oauth_token") or None
-    rclone_token = cfg.get("rclone_token") or None
-    rclone_cfg_path = drive_catalog.rclone_config_path_for_user(username)
 
     cred_path = Path(app_settings.GOOGLE_CREDENTIALS_FILE)
     credentials_file = cred_path if (not username and cred_path.is_file()) else None
 
-    if drive_client is None and not (api_key or sa_json or oauth_token or rclone_token or credentials_file):
+    if drive_client is None and not (api_key or sa_json or oauth_token or credentials_file):
         return None
 
-    if auth_type == "rclone" and rclone_token:
-        return GoogleDriveProvider(
-            rclone_token=rclone_token, rclone_config_path=rclone_cfg_path, drive_service=drive_client
-        )
     if auth_type == "oauth" and oauth_token:
         return GoogleDriveProvider(oauth_token=oauth_token, drive_service=drive_client)
     if auth_type == "service_account" and (sa_json or credentials_file):
@@ -88,8 +82,6 @@ async def build_cloud_provider(
         credentials_json=sa_json,
         credentials_file=credentials_file,
         oauth_token=oauth_token,
-        rclone_token=rclone_token,
-        rclone_config_path=rclone_cfg_path,
         drive_service=drive_client,
     )
 

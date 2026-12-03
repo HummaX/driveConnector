@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ArrowLeftRight, Check, Cloud, Copy, ExternalLink, KeyRound, RefreshCw, X } from 'lucide-react';
+import { ArrowLeftRight, Check, Cloud, Copy, KeyRound, RefreshCw, X } from 'lucide-react';
 import { api } from '../api/client';
 import { DriveAccountInfo, DriveConfig } from '../types';
 import { formatBytes } from '../utils/format';
@@ -28,7 +28,7 @@ export const DriveModal: React.FC<DriveModalProps> = ({
   const [scheduleMinutes, setScheduleMinutes] = useState(0);
   const [switchAccountView, setSwitchAccountView] = useState(false);
 
-  // Interactive Google Sign-In state (OAuth 2.0 + rclone fallback)
+  // Interactive Google Sign-In state (OAuth 2.0)
   const [oauthStatus, setOauthStatus] = useState<{
     configured: boolean;
     client_id_hint?: string;
@@ -40,13 +40,8 @@ export const DriveModal: React.FC<DriveModalProps> = ({
   const [savingOAuthClient, setSavingOAuthClient] = useState(false);
   const [copiedRedirect, setCopiedRedirect] = useState(false);
 
-  const [sessionId, setSessionId] = useState<string | null>(null);
-  const [authUrl, setAuthUrl] = useState<string | null>(null);
-  const [callbackUrl, setCallbackUrl] = useState('');
-
   // Loading & feedback
   const [startingAuth, setStartingAuth] = useState(false);
-  const [finishingAuth, setFinishingAuth] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [feedback, setFeedback] = useState<{ msg: string; ok: boolean } | null>(null);
   const [activeTab, setActiveTab] = useState<'sync' | 'transfer'>('sync');
@@ -74,21 +69,6 @@ export const DriveModal: React.FC<DriveModalProps> = ({
             }
           })
           .catch(() => {});
-      }
-
-      if (!oStatus?.configured) {
-        try {
-          const pending = await api.getRcloneAuthStatus();
-          if (pending?.active && pending.auth_url) {
-            setSessionId(pending.session_id || null);
-            setAuthUrl(pending.auth_url);
-          } else {
-            setSessionId(null);
-            setAuthUrl(null);
-          }
-        } catch {
-          // ignore pending check error
-        }
       }
     } catch (err: unknown) {
       setFeedback({
@@ -186,72 +166,6 @@ export const DriveModal: React.FC<DriveModalProps> = ({
     }
   };
 
-  const handleStartSignIn = async () => {
-    setStartingAuth(true);
-    setFeedback(null);
-    try {
-      const res = await api.startRcloneAuth();
-      setSessionId(res.session_id || null);
-      setAuthUrl(res.auth_url);
-      setCallbackUrl('');
-      setFeedback({
-        msg: 'Click "Open Google Sign-In", allow access, then paste the redirected link below.',
-        ok: true,
-      });
-    } catch (err: unknown) {
-      setFeedback({ msg: err instanceof Error ? err.message : 'Failed to start Google Sign-In', ok: false });
-    } finally {
-      setStartingAuth(false);
-    }
-  };
-
-  const handleFinishSignIn = async () => {
-    const trimmedCallback = callbackUrl.trim();
-    if (!trimmedCallback) {
-      setFeedback({ msg: 'Paste the redirected http://127.0.0.1:53682/... URL first.', ok: false });
-      return;
-    }
-    setFinishingAuth(true);
-    setFeedback(null);
-    try {
-      const finishRes = await api.finishRcloneAuth({
-        callbackUrl: trimmedCallback,
-        sessionId,
-        folderId: folderId.trim() || null,
-      });
-      setSessionId(null);
-      setAuthUrl(null);
-      setCallbackUrl('');
-      setSwitchAccountView(false);
-      if (finishRes.config) {
-        setConfig(finishRes.config);
-        setAccount(finishRes.config.drive_account || null);
-      }
-      const syncRes = await api.triggerSync(folderId.trim() || null);
-      const count = Number(syncRes.total_cataloged || 0);
-      setFeedback({
-        msg: `Connected! Synced ${count} ${count === 1 ? 'video' : 'videos'} from Google Drive.`,
-        ok: true,
-      });
-      onSyncComplete(count);
-      api
-        .getDriveInfo()
-        .then((info) => {
-          if (info?.connected && info.drive_account) setAccount(info.drive_account);
-        })
-        .catch(() => {});
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Google Sign-In failed';
-      if (msg.includes('No active Google Sign-In session') || msg.includes('expired') || msg.includes('exited')) {
-        setSessionId(null);
-        setAuthUrl(null);
-      }
-      setFeedback({ msg, ok: false });
-    } finally {
-      setFinishingAuth(false);
-    }
-  };
-
   const handleSyncNow = async () => {
     setSyncing(true);
     setFeedback(null);
@@ -306,8 +220,6 @@ export const DriveModal: React.FC<DriveModalProps> = ({
     if (!ok) return;
     try {
       await api.updateSyncConfig({ clear_credentials: true });
-      setSessionId(null);
-      setAuthUrl(null);
       setConfig({ configured: false, folder_id: '' });
       setAccount(null);
       setSwitchAccountView(false);
@@ -416,20 +328,15 @@ export const DriveModal: React.FC<DriveModalProps> = ({
                 </div>
               ) : (
                 <div className="space-y-2.5">
-                  <button
-                    type="button"
-                    disabled={startingAuth}
-                    onClick={handleStartSignIn}
-                    className="btn-accent w-full py-2.5 rounded-xl text-xs font-semibold transition disabled:opacity-60"
-                  >
-                    {startingAuth ? 'Starting Google Sign-In...' : 'Sign in with Google (rclone)'}
-                  </button>
+                  <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-400/25 text-[11px] text-amber-200 leading-relaxed">
+                    Google OAuth 2.0 is not configured on this server yet. Save your OAuth Client JSON once below to enable 1-click Sign in with Google.
+                  </div>
                   <button
                     type="button"
                     onClick={() => setShowOAuthSetup((v) => !v)}
-                    className="w-full py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-medium text-neutral-200 inline-flex items-center justify-center gap-1.5 transition"
+                    className="btn-accent w-full py-2.5 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition"
                   >
-                    <KeyRound className="w-3.5 h-3.5 text-amber-300" />
+                    <KeyRound className="w-3.5 h-3.5" />
                     <span>{showOAuthSetup ? 'Hide 1-Click OAuth Setup' : 'Setup 1-Click Google OAuth Client JSON'}</span>
                   </button>
                 </div>
@@ -488,45 +395,6 @@ export const DriveModal: React.FC<DriveModalProps> = ({
                     className="btn-accent w-full py-2 rounded-xl text-xs font-semibold transition disabled:opacity-60"
                   >
                     {savingOAuthClient ? 'Saving Client...' : 'Save OAuth Client JSON'}
-                  </button>
-                </div>
-              )}
-
-              {authUrl && (
-                <div className="space-y-3 p-3.5 rounded-2xl bg-white/[0.03] border border-white/10">
-                  <div className="space-y-1.5">
-                    <p className="text-[11px] font-medium text-neutral-200">
-                      1. Choose your Gmail and click Allow:
-                    </p>
-                    <a
-                      href={authUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="btn-accent inline-flex items-center justify-center gap-1.5 w-full py-2 rounded-xl text-xs font-semibold text-center transition"
-                    >
-                      <span>Open Google Sign-In</span>
-                      <ExternalLink className="w-3.5 h-3.5" />
-                    </a>
-                  </div>
-                  <div className="space-y-1.5 pt-2 border-t border-white/10">
-                    <p className="text-[11px] text-neutral-300 leading-relaxed">
-                      2. Copy the link from the <span className="font-mono text-white">127.0.0.1</span> page address bar and paste it below:
-                    </p>
-                    <textarea
-                      rows={2}
-                      value={callbackUrl}
-                      onChange={(e) => setCallbackUrl(e.target.value)}
-                      placeholder="Paste http://127.0.0.1:53682/?state=...&code=..."
-                      className="w-full px-3 py-2 rounded-xl bg-black/40 border border-white/10 text-xs font-mono text-white placeholder-neutral-600 focus:outline-none focus:border-white/40"
-                    />
-                  </div>
-                  <button
-                    type="button"
-                    disabled={finishingAuth}
-                    onClick={handleFinishSignIn}
-                    className="btn-accent w-full py-2.5 rounded-xl text-xs font-semibold transition disabled:opacity-60"
-                  >
-                    {finishingAuth ? 'Connecting...' : 'Connect & Sync Drive'}
                   </button>
                 </div>
               )}

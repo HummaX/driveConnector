@@ -11,13 +11,12 @@ RUN npm run build
 # ---- Stage 2: Python runtime ----
 FROM python:3.11-slim
 
-# Install system dependencies: FFmpeg, curl, ca-certificates, tini, rclone
+# Install system dependencies: FFmpeg, curl, ca-certificates, tini
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ffmpeg \
     curl \
     ca-certificates \
     tini \
-    rclone \
     && rm -rf /var/lib/apt/lists/*
 
 # Create non-root application user

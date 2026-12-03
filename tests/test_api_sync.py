@@ -97,7 +97,7 @@ class ApiSyncTests(unittest.TestCase):
 
         self.client.post(
             "/api/sync/config",
-            json={"auth_type": "rclone", "rclone_token": '{"refresh_token":"rt-info"}', "folder_id": "fld-xyz"},
+            json={"auth_type": "oauth", "oauth_token": '{"token":"tok-info","refresh_token":"rt-info"}', "folder_id": "fld-xyz"},
         )
         orig_dc = getattr(self.client.app.state, "drive_client", None)
         self.client.app.state.drive_client = _FakeAboutService()
@@ -421,204 +421,7 @@ class ApiSyncTests(unittest.TestCase):
                 self.assertEqual(final_doc["status"], "REMOTE_ONLY")
                 self.assertFalse(vid_file.exists())
 
-    def test_rclone_credentials_parse_and_refresh(self):
-        from datetime import datetime
-        import json
-        from pathlib import Path
-        import tempfile
-        from unittest.mock import patch
-        from backend.providers.rclone_gdrive import (
-            RcloneGoogleCredentials,
-            _parse_rclone_expiry,
-            write_rclone_config,
-        )
-
-        # 9-digit Go nanosecond timestamp parses cleanly to naive UTC datetime
-        dt = _parse_rclone_expiry("2026-11-28T23:45:12.123456789+02:00")
-        self.assertIsInstance(dt, datetime)
-        self.assertIsNone(dt.tzinfo)
-        self.assertEqual(dt.hour, 21)
-        self.assertEqual(dt.minute, 45)
-
-        with tempfile.TemporaryDirectory() as tmp:
-            cfg_path = Path(tmp) / "rclone.conf"
-            refreshed_callbacks = []
-            creds = RcloneGoogleCredentials(
-                {"access_token": "old-tok", "refresh_token": "rclone-ref", "expiry": "2020-01-01T00:00:00Z"},
-                config_path=cfg_path,
-                rclone_bin="/usr/bin/rclone",
-                on_token_refreshed=lambda s: refreshed_callbacks.append(s),
-            )
-            self.assertTrue(creds.expired)
-
-            def _fake_run(cmd, capture_output=True, text=True, timeout=30):
-                write_rclone_config(
-                    cfg_path,
-                    {
-                        "access_token": "new-rclone-access",
-                        "refresh_token": "rclone-ref",
-                        "expiry": "2099-01-01T00:00:00Z",
-                    },
-                )
-
-                class _Proc:
-                    returncode = 0
-                    stdout = "{}"
-                    stderr = ""
-
-                return _Proc()
-
-            with patch("backend.providers.rclone_gdrive.subprocess.run", side_effect=_fake_run):
-                creds.refresh(None)
-
-            self.assertEqual(creds.token, "new-rclone-access")
-            self.assertFalse(creds.expired)
-            self.assertEqual(len(refreshed_callbacks), 1)
-            self.assertIn("new-rclone-access", refreshed_callbacks[0])
-
-    def test_rclone_auth_manager_and_sync_routes(self):
-        import asyncio
-        from http.server import BaseHTTPRequestHandler, HTTPServer
-        import json
-        import threading
-        from backend.providers.rclone_gdrive import RcloneAuthManager
-
-        received_requests = []
-
-        class _LoopbackHandler(BaseHTTPRequestHandler):
-            def do_GET(self):
-                received_requests.append(self.path)
-                if self.path.startswith("/auth"):
-                    self.send_response(302)
-                    self.send_header(
-                        "Location",
-                        "https://accounts.google.com/o/oauth2/v2/auth?client_id=rclone&state=st123",
-                    )
-                    self.end_headers()
-                    return
-                self.send_response(200)
-                self.end_headers()
-                self.wfile.write(b"Success!")
-
-            def log_message(self, format, *args):
-                return
-
-        server = HTTPServer(("127.0.0.1", 0), _LoopbackHandler)
-        port = server.server_address[1]
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
-
-        try:
-            class _FakeStdout:
-                def __init__(self, lines):
-                    self._lines = list(lines)
-
-                async def readline(self):
-                    if not self._lines:
-                        await asyncio.sleep(0.02)
-                        return b""
-                    return self._lines.pop(0)
-
-            class _FakeProc:
-                def __init__(self, port_num):
-                    self.returncode = None
-                    self.stdout = _FakeStdout([
-                        b"If your browser doesn't open automatically go to the following link: ",
-                        f"http://127.0.0.1:{port_num}/auth?state=st123\n".encode("utf-8"),
-                        b"Paste the following into your remote machine --->\n",
-                        b'{"access_token":"rclone-tok-1","refresh_token":"rclone-secret-ref-999","expiry":"2099-01-01T00:00:00Z"}\n',
-                        b"<---End paste\n",
-                    ])
-
-                async def wait(self):
-                    self.returncode = 0
-                    return 0
-
-                def terminate(self):
-                    self.returncode = 0
-
-                def kill(self):
-                    self.returncode = -9
-
-            async def _fake_exec(*args, **kwargs):
-                return _FakeProc(port)
-
-            from unittest.mock import patch
-
-            mgr = RcloneAuthManager(rclone_bin="rclone")
-            self.client.app.state.rclone_auth_manager = mgr
-
-            with patch("backend.providers.rclone_gdrive.asyncio.create_subprocess_exec", side_effect=_fake_exec):
-                start_res = self.client.post("/api/sync/rclone/start")
-                self.assertEqual(start_res.status_code, 200)
-                start_data = start_res.json()
-                self.assertTrue(start_data["auth_url"].startswith("https://accounts.google.com/"))
-                sid = start_data["session_id"]
-
-                status_active = self.client.get("/api/sync/rclone/status")
-                self.assertEqual(status_active.status_code, 200)
-                self.assertTrue(status_active.json()["active"])
-                self.assertEqual(status_active.json()["session_id"], sid)
-                self.assertEqual(status_active.json()["auth_url"], start_data["auth_url"])
-
-                # Mismatched state is rejected
-                bad_state = self.client.post(
-                    "/api/sync/rclone/finish",
-                    json={"callback_url": f"http://127.0.0.1:{port}/?state=wrong&code=abc", "session_id": sid},
-                )
-                self.assertEqual(bad_state.status_code, 400)
-
-                # Denied access is rejected
-                denied = self.client.post(
-                    "/api/sync/rclone/finish",
-                    json={"callback_url": f"http://127.0.0.1:{port}/?error=access_denied", "session_id": sid},
-                )
-                self.assertEqual(denied.status_code, 400)
-
-                # Valid callback forwards strictly to loopback and saves masked rclone config
-                ok_res = self.client.post(
-                    "/api/sync/rclone/finish",
-                    json={
-                        "callback_url": f"http://evil.example/?state=st123&code=mycode&scope=drive",
-                        "session_id": sid,
-                        "folder_id": "https://drive.google.com/drive/folders/1RcloneFolder",
-                    },
-                )
-                self.assertEqual(ok_res.status_code, 200, ok_res.text)
-                self.assertNotIn("rclone-secret-ref-999", ok_res.text)
-                cfg = ok_res.json()["config"]
-                self.assertEqual(cfg["auth_type"], "rclone")
-                self.assertTrue(cfg["has_rclone_token"])
-                self.assertEqual(cfg["folder_id"], "1RcloneFolder")
-
-                # Loopback server received the forwarded callback (evil.example was never contacted)
-                self.assertTrue(any("code=mycode" in p and "state=st123" in p for p in received_requests))
-
-                # /api/sync/config masks rclone_token
-                get_cfg = self.client.get("/api/sync/config")
-                self.assertEqual(get_cfg.status_code, 200)
-                self.assertNotIn("rclone-secret-ref-999", get_cfg.text)
-                self.assertTrue(get_cfg.json()["has_rclone_token"])
-
-                status_done = self.client.get("/api/sync/rclone/status")
-                self.assertEqual(status_done.status_code, 200)
-                self.assertFalse(status_done.json()["active"])
-
-                # Cancel endpoint works cleanly
-                cancel_res = self.client.post("/api/sync/rclone/cancel")
-                self.assertEqual(cancel_res.status_code, 200)
-                self.assertTrue(cancel_res.json()["cancelled"])
-
-                # Direct raw token JSON fallback also works
-                raw_tok = json.dumps({"access_token": "direct-tok", "refresh_token": "direct-ref-secret"})
-                raw_res = self.client.post("/api/sync/rclone/finish", json={"callback_url": raw_tok})
-                self.assertEqual(raw_res.status_code, 200)
-                self.assertNotIn("direct-ref-secret", raw_res.text)
-        finally:
-            server.shutdown()
-            server.server_close()
-
-    def test_upload_local_video_to_drive_with_rclone_auth(self):
+    def test_upload_local_video_to_drive_with_oauth_auth(self):
         import asyncio
         from pathlib import Path
         import tempfile
@@ -637,15 +440,15 @@ class ApiSyncTests(unittest.TestCase):
                 SPRITES_DIR=str(Path(tmp) / "sprites"),
                 DISABLE_AUTH=True,
             )
-            vid_file = cfg.videos_dir / "rclone_local_1.mp4"
-            vid_file.write_bytes(b"RCLONE_VIDEO" * 20)
+            vid_file = cfg.videos_dir / "oauth_local_1.mp4"
+            vid_file.write_bytes(b"OAUTH_VIDEO" * 20)
 
             repo = InMemoryMediaRepository()
             asyncio.run(
                 repo.create_video(
                     VideoModel(
-                        video_id="rclone_local_1",
-                        title="Rclone Clip",
+                        video_id="oauth_local_1",
+                        title="OAuth Clip",
                         source="LOCAL",
                         local_path=str(vid_file),
                         file_size_bytes=vid_file.stat().st_size,
@@ -658,27 +461,27 @@ class ApiSyncTests(unittest.TestCase):
                 async def upload_file(self, src_path, filename=None, folder_id=None, progress_cb=None):
                     if progress_cb:
                         progress_cb(src_path.stat().st_size, src_path.stat().st_size)
-                    return {"id": "rclone-drive-id-1", "name": filename}
+                    return {"id": "oauth-drive-id-1", "name": filename}
 
             app = create_app(settings=cfg, db=repo, storage_provider=_FakeProvider(), testing=True)
             with TestClient(app) as client:
                 asyncio.run(drive_catalog.save_drive_config({"clear_credentials": True}, username="admin"))
                 asyncio.run(
                     drive_catalog.save_drive_config({
-                        "auth_type": "rclone",
-                        "rclone_token": '{"refresh_token":"rt-rclone"}',
-                        "folder_id": "rclone-folder-1",
+                        "auth_type": "oauth",
+                        "oauth_token": '{"token":"tok-oauth","refresh_token":"rt-oauth"}',
+                        "folder_id": "oauth-folder-1",
                     }, username="admin")
                 )
-                ok = client.post("/api/media/rclone_local_1/upload-drive", json={})
+                ok = client.post("/api/media/oauth_local_1/upload-drive", json={})
                 self.assertEqual(ok.status_code, 200)
                 for _ in range(40):
-                    doc = client.get("/api/media/rclone_local_1").json()
-                    if doc.get("drive_file_id") == "rclone-drive-id-1":
+                    doc = client.get("/api/media/oauth_local_1").json()
+                    if doc.get("drive_file_id") == "oauth-drive-id-1":
                         break
                     time.sleep(0.05)
-                final_doc = client.get("/api/media/rclone_local_1").json()
-                self.assertEqual(final_doc["drive_file_id"], "rclone-drive-id-1")
+                final_doc = client.get("/api/media/oauth_local_1").json()
+                self.assertEqual(final_doc["drive_file_id"], "oauth-drive-id-1")
                 self.assertEqual(final_doc["source"], "GDRIVE")
 
     def test_sync_retries_on_403_rate_limit_exceeded(self):
@@ -732,8 +535,8 @@ class ApiSyncTests(unittest.TestCase):
                 with TestClient(app) as client:
                     asyncio.run(drive_catalog.save_drive_config({"clear_credentials": True}, username="admin"))
                     asyncio.run(drive_catalog.save_drive_config({
-                        "auth_type": "rclone",
-                        "rclone_token": '{"refresh_token":"rt-retry"}',
+                        "auth_type": "oauth",
+                        "oauth_token": '{"token":"tok-retry","refresh_token":"rt-retry"}',
                     }, username="admin"))
                     res = client.post("/api/sync/trigger", json={})
                     self.assertEqual(res.status_code, 200, res.text)
@@ -787,8 +590,8 @@ class ApiSyncTests(unittest.TestCase):
                 with TestClient(app) as client:
                     asyncio.run(drive_catalog.save_drive_config({"clear_credentials": True}, username="admin"))
                     asyncio.run(drive_catalog.save_drive_config({
-                        "auth_type": "rclone",
-                        "rclone_token": '{"refresh_token":"rt-limit"}',
+                        "auth_type": "oauth",
+                        "oauth_token": '{"token":"tok-limit","refresh_token":"rt-limit"}',
                     }, username="admin"))
                     res = client.post("/api/sync/trigger", json={})
                     self.assertEqual(res.status_code, 429, res.text)

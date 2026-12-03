@@ -257,7 +257,6 @@ class DriveTransferTests(unittest.TestCase):
         self.assertIn("second@example.com", emails)
         for a in accounts:
             self.assertNotIn("oauth_token", a)
-            self.assertNotIn("rclone_token", a)
             self.assertNotIn("service_account_json", a)
 
         # Primary cannot be removed via /accounts/primary

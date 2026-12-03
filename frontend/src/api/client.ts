@@ -435,10 +435,6 @@ export const api = {
     });
   },
 
-  async getRcloneAuthStatus(): Promise<{ active: boolean; auth_url?: string | null; session_id?: string | null }> {
-    return await request('/api/sync/rclone/status');
-  },
-
   async getGoogleOAuthStatus(): Promise<{
     configured: boolean;
     client_id_hint?: string;
@@ -605,24 +601,6 @@ export const api = {
   async cancelDriveTransfer(transferId: string): Promise<{ cancelled: boolean }> {
     return await request(`/api/sync/transfer/${encodeURIComponent(transferId)}/cancel`, {
       method: 'POST',
-    });
-  },
-
-  async startRcloneAuth(): Promise<{ auth_url: string; session_id?: string | null }> {
-    return await request('/api/sync/rclone/start', { method: 'POST' });
-  },
-
-  async finishRcloneAuth(payload: {
-    callbackUrl: string;
-    sessionId?: string | null;
-    folderId?: string | null;
-  }): Promise<{ connected: boolean; config: DriveConfig }> {
-    const body: Record<string, unknown> = { callback_url: payload.callbackUrl };
-    if (payload.sessionId) body.session_id = payload.sessionId;
-    if (payload.folderId) body.folder_id = payload.folderId;
-    return await request('/api/sync/rclone/finish', {
-      method: 'POST',
-      body: JSON.stringify(body),
     });
   },
 
