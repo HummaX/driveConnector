@@ -19,6 +19,7 @@ import { CatalogItem, CatalogStream, VideoItem } from '../types';
 import { api } from '../services/api';
 import { formatDisplayTitle } from '../utils/format';
 import { PlatformBadge } from '../components/PlatformBadge';
+import { SkeletonLoader } from '../components/SkeletonLoader';
 
 interface DiscoverScreenProps {
   libraryVideos?: VideoItem[];
@@ -78,6 +79,12 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = ({
   const [streams, setStreams] = useState<CatalogStream[]>([]);
   const [loadingStreams, setLoadingStreams] = useState(false);
   const [sourceFilter, setSourceFilter] = useState<SourceFilter>('all');
+  const [typeFilter, setTypeFilter] = useState<'all' | 'movie' | 'series'>('all');
+
+  const filteredItems = useMemo(() => {
+    if (typeFilter === 'all') return items;
+    return items.filter((item) => item.type === typeFilter);
+  }, [items, typeFilter]);
 
   useEffect(() => {
     if (libraryVideos.length === 0) {
@@ -329,13 +336,32 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = ({
         </TouchableOpacity>
       </View>
 
+      <View style={styles.typeFilterRow}>
+        {(
+          [
+            { id: 'all', label: 'All' },
+            { id: 'movie', label: 'Movies' },
+            { id: 'series', label: 'Series' },
+          ] as const
+        ).map(({ id, label }) => {
+          const active = typeFilter === id;
+          return (
+            <TouchableOpacity
+              key={id}
+              onPress={() => setTypeFilter(id)}
+              style={[styles.typeChip, active && styles.typeChipActive]}
+            >
+              <Text style={[styles.typeChipText, active && styles.typeChipTextActive]}>{label}</Text>
+            </TouchableOpacity>
+          );
+        })}
+      </View>
+
       {loading ? (
-        <View style={styles.center}>
-          <ActivityIndicator size="large" color="#fafafa" />
-        </View>
+        <SkeletonLoader variant="grid" />
       ) : (
         <FlatList
-          data={items}
+          data={filteredItems}
           keyExtractor={(item) => `${item.type}-${item.id}`}
           numColumns={2}
           columnWrapperStyle={styles.gridRow}
@@ -703,6 +729,26 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  typeFilterRow: {
+    flexDirection: 'row',
+    gap: 8,
+    paddingHorizontal: 14,
+    paddingBottom: 6,
+  },
+  typeChip: {
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: '#14141e',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.09)',
+  },
+  typeChipActive: {
+    backgroundColor: '#fafafa',
+    borderColor: '#fafafa',
+  },
+  typeChipText: { color: '#a1a1aa', fontSize: 12, fontWeight: '600' },
+  typeChipTextActive: { color: '#09090b', fontWeight: '700' },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   gridContent: { padding: 14, gap: 14 },
   gridRow: { gap: 12 },

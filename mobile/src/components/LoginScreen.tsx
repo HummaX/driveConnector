@@ -25,6 +25,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess }) => {
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [focusedField, setFocusedField] = useState<'username' | 'password' | null>(null);
   const passwordInputRef = useRef<TextInput>(null);
 
   const handleSubmit = async () => {
@@ -68,11 +69,13 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess }) => {
 
           <View style={styles.field}>
             <Text style={styles.label}>Username</Text>
-            <View style={styles.inputRow}>
-              <User size={15} color="#71717a" />
+            <View style={[styles.inputRow, focusedField === 'username' && styles.inputRowFocused]}>
+              <User size={15} color={focusedField === 'username' ? '#c4b5fd' : '#71717a'} />
               <TextInput
                 value={username}
                 onChangeText={setUsername}
+                onFocus={() => setFocusedField('username')}
+                onBlur={() => setFocusedField((prev) => (prev === 'username' ? null : prev))}
                 autoCapitalize="none"
                 autoCorrect={false}
                 placeholder="Enter your username"
@@ -86,12 +89,14 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess }) => {
 
           <View style={styles.field}>
             <Text style={styles.label}>Password</Text>
-            <View style={styles.inputRow}>
-              <Lock size={15} color="#71717a" />
+            <View style={[styles.inputRow, focusedField === 'password' && styles.inputRowFocused]}>
+              <Lock size={15} color={focusedField === 'password' ? '#c4b5fd' : '#71717a'} />
               <TextInput
                 ref={passwordInputRef}
                 value={password}
                 onChangeText={setPassword}
+                onFocus={() => setFocusedField('password')}
+                onBlur={() => setFocusedField((prev) => (prev === 'password' ? null : prev))}
                 secureTextEntry={!showPassword}
                 autoCapitalize="none"
                 placeholder="Enter your password"
@@ -157,15 +162,20 @@ const styles = StyleSheet.create({
   },
   brandCenter: { alignItems: 'center', gap: 6, marginBottom: 4 },
   logoWrap: {
-    width: 54,
-    height: 54,
-    borderRadius: 16,
-    backgroundColor: 'rgba(255,255,255,0.08)',
+    width: 62,
+    height: 62,
+    borderRadius: 18,
+    backgroundColor: 'rgba(139,92,246,0.16)',
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.14)',
+    borderColor: 'rgba(167,139,250,0.45)',
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 4,
+    marginBottom: 6,
+    shadowColor: '#8b5cf6',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.35,
+    shadowRadius: 14,
+    elevation: 6,
   },
   title: { color: '#fafafa', fontSize: 22, fontWeight: '800' },
   subtitle: { color: '#a1a1aa', fontSize: 12, textAlign: 'center', lineHeight: 18 },
@@ -181,6 +191,10 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(255,255,255,0.14)',
     paddingHorizontal: 12,
     height: 44,
+  },
+  inputRowFocused: {
+    borderColor: '#a78bfa',
+    backgroundColor: '#12121d',
   },
   input: { flex: 1, color: '#fafafa', fontSize: 14 },
   errBox: {

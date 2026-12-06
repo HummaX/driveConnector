@@ -57,6 +57,20 @@ export const DownloadsScreen: React.FC<DownloadsScreenProps> = ({ onLaunchPlayer
     shareDownload,
   } = useDownloads();
 
+  const phoneSummary = useMemo(() => {
+    const saved = localItems.filter((item) => item.status === 'completed');
+    const active = localItems.filter((item) => item.status === 'downloading');
+    const totalSavedBytes = saved.reduce(
+      (acc, item) => acc + (item.totalBytes || item.downloadedBytes || 0),
+      0
+    );
+    return {
+      savedCount: saved.length,
+      activeCount: active.length,
+      totalSavedBytes,
+    };
+  }, [localItems]);
+
   const loadServerTransfers = useCallback(async () => {
     try {
       const list = await api.getActiveTransfers();
@@ -155,6 +169,25 @@ export const DownloadsScreen: React.FC<DownloadsScreenProps> = ({ onLaunchPlayer
           data={localItems}
           keyExtractor={(item) => item.id}
           contentContainerStyle={styles.listContent}
+          ListHeaderComponent={
+            localItems.length > 0 ? (
+              <View style={styles.summaryBanner}>
+                <View style={styles.summaryLeft}>
+                  <View style={styles.summaryIcon}>
+                    <Smartphone size={14} color="#34d399" />
+                  </View>
+                  <Text style={styles.summaryText}>
+                    {phoneSummary.savedCount} saved offline · {formatBytes(phoneSummary.totalSavedBytes)}
+                  </Text>
+                </View>
+                {phoneSummary.activeCount > 0 ? (
+                  <View style={styles.summaryActivePill}>
+                    <Text style={styles.summaryActiveText}>{phoneSummary.activeCount} active</Text>
+                  </View>
+                ) : null}
+              </View>
+            ) : null
+          }
           ListEmptyComponent={
             <View style={styles.emptyBox}>
               <View style={styles.emptyIconCircle}>
@@ -488,6 +521,37 @@ const styles = StyleSheet.create({
   },
   addBtnText: { color: '#09090b', fontSize: 12, fontWeight: '700' },
   listContent: { padding: 14, gap: 10, paddingBottom: 28 },
+  summaryBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 14,
+    backgroundColor: '#12121a',
+    borderWidth: 1,
+    borderColor: 'rgba(52,211,153,0.22)',
+  },
+  summaryLeft: { flexDirection: 'row', alignItems: 'center', gap: 9, flex: 1 },
+  summaryIcon: {
+    width: 28,
+    height: 28,
+    borderRadius: 9,
+    backgroundColor: 'rgba(52,211,153,0.12)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  summaryText: { color: '#e4e4e7', fontSize: 12, fontWeight: '700' },
+  summaryActivePill: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+    backgroundColor: 'rgba(139,92,246,0.18)',
+    borderWidth: 1,
+    borderColor: 'rgba(167,139,250,0.4)',
+  },
+  summaryActiveText: { color: '#c4b5fd', fontSize: 10, fontWeight: '800' },
   emptyBox: {
     padding: 32,
     borderRadius: 20,

@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ActivityIndicator,
   Alert,
   FlatList,
   Image,
@@ -24,6 +23,7 @@ import {
   Film,
   HardDrive,
   Heart,
+  Info,
   LayoutGrid,
   Play,
   RefreshCw,
@@ -48,6 +48,7 @@ import {
 } from '../utils/libraryGrouping';
 import { inferNetworkFromTitle, PlatformBadge } from '../components/PlatformBadge';
 import { BrandLogo } from '../components/BrandLogo';
+import { SkeletonLoader } from '../components/SkeletonLoader';
 
 interface CinemaScreenProps {
   hasAppUpdate?: boolean;
@@ -144,6 +145,16 @@ export const CinemaScreen: React.FC<CinemaScreenProps> = ({
   const smartShelves = useMemo(() => buildSmartShelves(videos), [videos]);
   const showShelvesMode = filter === 'all' && !search.trim() && videos.length > 0;
   const serverBase = getServerUrl();
+
+  const featuredSpotlight = useMemo(() => {
+    if (videos.length === 0) return null;
+    return (
+      videos.find((v) => Boolean(v.poster_url) && isPlayableVideo(v)) ||
+      videos.find((v) => Boolean(v.poster_url)) ||
+      videos.find((v) => isPlayableVideo(v)) ||
+      videos[0]
+    );
+  }, [videos]);
 
   const openVideoInPlayer = useCallback(
     (v: VideoItem, resumeSec?: number) => {
@@ -389,9 +400,7 @@ export const CinemaScreen: React.FC<CinemaScreenProps> = ({
           </View>
         </View>
       ) : loading ? (
-        <View style={styles.center}>
-          <ActivityIndicator size="large" color="#fafafa" />
-        </View>
+        <SkeletonLoader variant="shelves" />
       ) : showShelvesMode ? (
         <ScrollView
           contentContainerStyle={styles.gridContent}
@@ -406,31 +415,95 @@ export const CinemaScreen: React.FC<CinemaScreenProps> = ({
             />
           }
         >
-          {smartShelves.map((shelf) => (
-            <View key={shelf.id} style={styles.shelfBlock}>
-              <View style={styles.shelfTitleRow}>
-                <View style={styles.shelfAccentBar} />
-                <Text style={styles.shelfTitle}>{shelf.title}</Text>
+          {featuredSpotlight ? (() => {
+            const heroPoster = resolveAbsoluteUrl(serverBase, featuredSpotlight.poster_url);
+            const heroIsSeries = Boolean(featuredSpotlight.media_type === 'series' || featuredSpotlight.series_name);
+            const heroPos = Number(featuredSpotlight.last_position_seconds || 0);
+            return (
+              <TouchableOpacity
+                activeOpacity={0.92}
+                onPress={() => openDetail(featuredSpotlight)}
+                style={styles.heroCard}
+              >
+                {heroPoster ? (
+                  <Image source={{ uri: heroPoster }} style={styles.heroBgImg} blurRadius={18} resizeMode="cover" />
+                ) : null}
+                <View style={styles.heroScrim} />
+                <View style={styles.heroBody}>
+                  <View style={styles.heroInfo}>
+                    <View style={styles.heroBadgeRow}>
+                      <View style={styles.heroPill}>
+                        <Text style={styles.heroEyebrow}>FEATURED PICK</Text>
+                      </View>
+                      <Text style={styles.heroMetaPill}>
+                        {heroIsSeries ? 'SERIES' : 'MOVIE'}
+                        {featuredSpotlight.resolution_tag ? ` · ${featuredSpotlight.resolution_tag}` : ''}
+                      </Text>
+                    </View>
+                    <Text numberOfLines={2} style={styles.heroTitle}>
+                      {formatDisplayTitle(featuredSpotlight.title)}
+                    </Text>
+                    <Text numberOfLines={2} style={styles.heroSub}>
+                      {featuredSpotlight.overview ||
+                        `${featuredSpotlight.resolution_tag || 'HD'} · ${formatBytes(featuredSpotlight.file_size_bytes)}`}
+                    </Text>
+                    <View style={styles.heroBtnRow}>
+                      <TouchableOpacity
+                        onPress={() => openVideoInPlayer(featuredSpotlight)}
+                        style={styles.heroPlayBtn}
+                      >
+                        <Play size={13} color="#09090b" fill="#09090b" />
+                        <Text style={styles.heroPlayText}>{heroPos > 10 ? 'Resume' : 'Play Now'}</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        onPress={() => openDetail(featuredSpotlight)}
+                        style={styles.heroDetailBtn}
+                      >
+                        <Info size={13} color="#e4e4e7" />
+                        <Text style={styles.heroDetailText}>Details</Text>
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+                  {heroPoster ? (
+                    <Image source={{ uri: heroPoster }} style={styles.heroThumb} resizeMode="cover" />
+                  ) : null}
+                </View>
+              </TouchableOpacity>
+            );
+          })() : null}
+
+          {smartShelves.map((shelf) => {
+            const shelfCount =
+              shelf.entries?.length ?? shelf.series?.length ?? shelf.videos?.length ?? 0;
+            return (
+              <View key={shelf.id} style={styles.shelfBlock}>
+                <View style={styles.shelfTitleRow}>
+                  <View style={styles.shelfAccentBar} />
+                  <Text style={styles.shelfTitle}>{shelf.title}</Text>
+                  <View style={styles.shelfCountPill}>
+                    <Text style={styles.shelfCountText}>{shelfCount}</Text>
+                  </View>
+                </View>
+                {shelf.kind === 'mixed' && shelf.entries ? (
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.shelfRow}>
+                    {shelf.entries.map((entry) =>
+                      entry.kind === 'series'
+                        ? renderSeriesCard(entry.series, `${shelf.id}-s-${entry.series.key}`)
+                        : renderVideoCard(entry.video, `${shelf.id}-v-${entry.video.video_id}`)
+                    )}
+                  </ScrollView>
+                ) : shelf.kind === 'series' && shelf.series ? (
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.shelfRow}>
+                    {shelf.series.map((sg) => renderSeriesCard(sg, sg.key))}
+                  </ScrollView>
+                ) : (
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.shelfRow}>
+                    {(shelf.videos || []).map((item) => renderVideoCard(item, `${shelf.id}-${item.video_id}`))}
+                  </ScrollView>
+                )}
               </View>
-              {shelf.kind === 'mixed' && shelf.entries ? (
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.shelfRow}>
-                  {shelf.entries.map((entry) =>
-                    entry.kind === 'series'
-                      ? renderSeriesCard(entry.series, `${shelf.id}-s-${entry.series.key}`)
-                      : renderVideoCard(entry.video, `${shelf.id}-v-${entry.video.video_id}`)
-                  )}
-                </ScrollView>
-              ) : shelf.kind === 'series' && shelf.series ? (
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.shelfRow}>
-                  {shelf.series.map((sg) => renderSeriesCard(sg, sg.key))}
-                </ScrollView>
-              ) : (
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.shelfRow}>
-                  {(shelf.videos || []).map((item) => renderVideoCard(item, `${shelf.id}-${item.video_id}`))}
-                </ScrollView>
-              )}
-            </View>
-          ))}
+            );
+          })}
         </ScrollView>
       ) : (
         <FlatList
@@ -939,7 +1012,7 @@ const styles = StyleSheet.create({
   typeBadgeSeries: { backgroundColor: 'rgba(2,132,199,0.88)', borderColor: 'rgba(125,211,252,0.45)' },
   typeBadgeText: { color: '#ffffff', fontSize: 9, fontWeight: '800', textTransform: 'uppercase' },
   progressTrack: { position: 'absolute', bottom: 0, left: 0, right: 0, height: 3, backgroundColor: 'rgba(255,255,255,0.2)' },
-  progressFill: { height: '100%', backgroundColor: '#fafafa' },
+  progressFill: { height: '100%', backgroundColor: '#a78bfa' },
   cardTitle: { color: '#fafafa', fontSize: 13, fontWeight: '600' },
   cardMeta: { color: '#a1a1aa', fontSize: 11 },
   offlineCard: {
@@ -1013,6 +1086,80 @@ const styles = StyleSheet.create({
   shelfTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   shelfAccentBar: { width: 3, height: 15, borderRadius: 2, backgroundColor: '#a78bfa' },
   shelfTitle: { color: '#fafafa', fontSize: 16, fontWeight: '800' },
+  shelfCountPill: {
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 999,
+    backgroundColor: 'rgba(167,139,250,0.14)',
+    borderWidth: 1,
+    borderColor: 'rgba(167,139,250,0.28)',
+  },
+  shelfCountText: { color: '#c4b5fd', fontSize: 10, fontWeight: '800' },
+  heroCard: {
+    borderRadius: 20,
+    backgroundColor: '#12121c',
+    borderWidth: 1,
+    borderColor: 'rgba(167,139,250,0.28)',
+    overflow: 'hidden',
+    position: 'relative',
+  },
+  heroBgImg: {
+    ...StyleSheet.absoluteFillObject,
+    opacity: 0.32,
+  },
+  heroScrim: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'rgba(9,9,18,0.68)',
+  },
+  heroBody: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+    padding: 15,
+  },
+  heroInfo: { flex: 1, gap: 7 },
+  heroBadgeRow: { flexDirection: 'row', alignItems: 'center', gap: 7, flexWrap: 'wrap' },
+  heroPill: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+    backgroundColor: 'rgba(139,92,246,0.25)',
+    borderWidth: 1,
+    borderColor: 'rgba(196,181,253,0.4)',
+  },
+  heroMetaPill: { color: '#a1a1aa', fontSize: 10, fontWeight: '700' },
+  heroTitle: { color: '#fafafa', fontSize: 17, fontWeight: '800', lineHeight: 22 },
+  heroSub: { color: '#d4d4d8', fontSize: 11, lineHeight: 16 },
+  heroBtnRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 2 },
+  heroPlayBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 13,
+    paddingVertical: 8,
+    borderRadius: 11,
+    backgroundColor: '#fafafa',
+  },
+  heroPlayText: { color: '#09090b', fontSize: 12, fontWeight: '800' },
+  heroDetailBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 11,
+    paddingVertical: 8,
+    borderRadius: 11,
+    backgroundColor: 'rgba(255,255,255,0.1)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.16)',
+  },
+  heroDetailText: { color: '#e4e4e7', fontSize: 12, fontWeight: '700' },
+  heroThumb: {
+    width: 88,
+    aspectRatio: 2 / 3,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.18)',
+  },
   shelfRow: { gap: 12 },
   shelfCard: { width: 122, gap: 5 },
   discoverHitRow: {
