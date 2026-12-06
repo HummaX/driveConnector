@@ -15,7 +15,6 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   Check,
   CircleUserRound,
@@ -38,7 +37,6 @@ import { getServerUrl } from '../services/serverConfig';
 import {
   formatBytes,
   formatDisplayTitle,
-  formatDuration,
   resolveAbsoluteUrl,
 } from '../utils/format';
 import {
@@ -176,6 +174,95 @@ export const CinemaScreen: React.FC<CinemaScreenProps> = ({
   const openSeriesModal = (sg: SeriesGroup) => {
     setSelectedSeries(sg);
     setSelectedSeason(sg.seasons[0] || 1);
+  };
+
+  const renderSeriesCard = (sg: SeriesGroup, cardKey: string) => {
+    const posterUri = resolveAbsoluteUrl(serverBase, sg.posterUrl);
+    const seriesNetwork = sg.network || inferNetworkFromTitle(sg.episodes[0]?.title || sg.name);
+    return (
+      <TouchableOpacity key={cardKey} onPress={() => openSeriesModal(sg)} style={styles.shelfCard}>
+        <View style={styles.posterBox}>
+          {posterUri ? (
+            <Image source={{ uri: posterUri }} style={styles.posterImg} resizeMode="cover" />
+          ) : (
+            <View style={styles.posterFallback}>
+              <Film size={24} color="#52525b" />
+            </View>
+          )}
+          <View style={[styles.typeBadge, styles.typeBadgeSeries]}>
+            <Text style={styles.typeBadgeText}>Series · {sg.totalCount}</Text>
+          </View>
+          {seriesNetwork ? (
+            <View style={{ position: 'absolute', bottom: 7, left: 7 }}>
+              <PlatformBadge network={seriesNetwork} compact />
+            </View>
+          ) : null}
+        </View>
+        <Text numberOfLines={1} style={styles.cardTitle}>
+          {sg.name}
+        </Text>
+        <Text numberOfLines={1} style={styles.cardMeta}>
+          {sg.seasons.length} {sg.seasons.length === 1 ? 'Season' : 'Seasons'}
+          {sg.watchedCount > 0 ? ` · ${sg.watchedCount}/${sg.totalCount}` : ''}
+        </Text>
+      </TouchableOpacity>
+    );
+  };
+
+  const renderVideoCard = (item: VideoItem, cardKey: string, isGrid = false) => {
+    const posterUri = resolveAbsoluteUrl(serverBase, item.poster_url);
+    const pos = Number(item.last_position_seconds || 0);
+    const dur = Number(item.duration_seconds || 0);
+    const pct = dur > 0 ? Math.min(100, Math.round((pos / dur) * 100)) : 0;
+    const isSeries = Boolean(item.media_type === 'series' || item.series_name);
+    const itemNetwork = item.network || inferNetworkFromTitle(item.title);
+    return (
+      <TouchableOpacity
+        key={cardKey}
+        onPress={() => openDetail(item)}
+        style={isGrid ? styles.card : styles.shelfCard}
+      >
+        <View style={styles.posterBox}>
+          {posterUri ? (
+            <Image source={{ uri: posterUri }} style={styles.posterImg} resizeMode="cover" />
+          ) : (
+            <View style={styles.posterFallback}>
+              <Film size={isGrid ? 28 : 24} color="#52525b" />
+            </View>
+          )}
+          <View style={[styles.typeBadge, isSeries ? styles.typeBadgeSeries : styles.typeBadgeMovie]}>
+            <Text style={styles.typeBadgeText}>{isSeries ? 'Series' : 'Movie'}</Text>
+          </View>
+          {(item.status === 'REMOTE_ONLY' || item.drive_file_id) && (
+            <View style={styles.cloudBadge}>
+              <Cloud size={11} color="#fafafa" />
+            </View>
+          )}
+          {itemNetwork ? (
+            <View style={{ position: 'absolute', bottom: pct > 0 ? 10 : 7, left: 7 }}>
+              <PlatformBadge network={itemNetwork} compact />
+            </View>
+          ) : null}
+          {pct > 0 && (
+            <View style={styles.progressTrack}>
+              <View style={[styles.progressFill, { width: `${pct}%` }]} />
+            </View>
+          )}
+        </View>
+        <Text numberOfLines={1} style={styles.cardTitle}>
+          {formatDisplayTitle(item.title)}
+        </Text>
+        <Text numberOfLines={1} style={styles.cardMeta}>
+          {[
+            item.release_year ? String(item.release_year) : '',
+            item.imdb_rating ? `★ ${item.imdb_rating}` : '',
+            item.resolution_tag || formatBytes(item.file_size_bytes),
+          ]
+            .filter(Boolean)
+            .join(' · ')}
+        </Text>
+      </TouchableOpacity>
+    );
   };
 
   const handleQuickGetBest = async (c: CatalogItem) => {
@@ -327,194 +414,19 @@ export const CinemaScreen: React.FC<CinemaScreenProps> = ({
               </View>
               {shelf.kind === 'mixed' && shelf.entries ? (
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.shelfRow}>
-                  {shelf.entries.map((entry) => {
-                    if (entry.kind === 'series') {
-                      const sg = entry.series;
-                      const posterUri = resolveAbsoluteUrl(serverBase, sg.posterUrl);
-                      return (
-                        <TouchableOpacity
-                          key={`${shelf.id}-s-${sg.key}`}
-                          onPress={() => openSeriesModal(sg)}
-                          style={styles.shelfCard}
-                        >
-                          <View style={styles.posterBox}>
-                            {posterUri ? (
-                              <Image source={{ uri: posterUri }} style={styles.posterImg} resizeMode="cover" />
-                            ) : (
-                              <View style={styles.posterFallback}>
-                                <Film size={24} color="#52525b" />
-                              </View>
-                            )}
-                            <View style={[styles.typeBadge, styles.typeBadgeSeries]}>
-                              <Text style={styles.typeBadgeText}>Series · {sg.totalCount}</Text>
-                            </View>
-                            {(sg.network || inferNetworkFromTitle(sg.episodes[0]?.title || sg.name)) ? (
-                              <View style={{ position: 'absolute', bottom: 7, left: 7 }}>
-                                <PlatformBadge
-                                  network={sg.network || inferNetworkFromTitle(sg.episodes[0]?.title || sg.name)}
-                                  compact
-                                />
-                              </View>
-                            ) : null}
-                          </View>
-                          <Text numberOfLines={1} style={styles.cardTitle}>
-                            {sg.name}
-                          </Text>
-                          <Text numberOfLines={1} style={styles.cardMeta}>
-                            {sg.seasons.length} {sg.seasons.length === 1 ? 'Season' : 'Seasons'}
-                            {sg.watchedCount > 0 ? ` · ${sg.watchedCount}/${sg.totalCount}` : ''}
-                          </Text>
-                        </TouchableOpacity>
-                      );
-                    }
-                    const item = entry.video;
-                    const posterUri = resolveAbsoluteUrl(serverBase, item.poster_url);
-                    const pos = Number(item.last_position_seconds || 0);
-                    const dur = Number(item.duration_seconds || 0);
-                    const pct = dur > 0 ? Math.min(100, Math.round((pos / dur) * 100)) : 0;
-                    const isSeries = Boolean(item.media_type === 'series' || item.series_name);
-                    return (
-                      <TouchableOpacity
-                        key={`${shelf.id}-v-${item.video_id}`}
-                        onPress={() => openDetail(item)}
-                        style={styles.shelfCard}
-                      >
-                        <View style={styles.posterBox}>
-                          {posterUri ? (
-                            <Image source={{ uri: posterUri }} style={styles.posterImg} resizeMode="cover" />
-                          ) : (
-                            <View style={styles.posterFallback}>
-                              <Film size={24} color="#52525b" />
-                            </View>
-                          )}
-                          <View style={[styles.typeBadge, isSeries ? styles.typeBadgeSeries : styles.typeBadgeMovie]}>
-                            <Text style={styles.typeBadgeText}>{isSeries ? 'Series' : 'Movie'}</Text>
-                          </View>
-                          {(item.status === 'REMOTE_ONLY' || item.drive_file_id) && (
-                            <View style={styles.cloudBadge}>
-                              <Cloud size={11} color="#fafafa" />
-                            </View>
-                          )}
-                          {(item.network || inferNetworkFromTitle(item.title)) ? (
-                            <View style={{ position: 'absolute', bottom: pct > 0 ? 10 : 7, left: 7 }}>
-                              <PlatformBadge network={item.network || inferNetworkFromTitle(item.title)} compact />
-                            </View>
-                          ) : null}
-                          {pct > 0 && (
-                            <View style={styles.progressTrack}>
-                              <View style={[styles.progressFill, { width: `${pct}%` }]} />
-                            </View>
-                          )}
-                        </View>
-                        <Text numberOfLines={1} style={styles.cardTitle}>
-                          {formatDisplayTitle(item.title)}
-                        </Text>
-                        <Text numberOfLines={1} style={styles.cardMeta}>
-                          {[
-                            item.release_year ? String(item.release_year) : '',
-                            item.imdb_rating ? `★ ${item.imdb_rating}` : '',
-                            item.resolution_tag || formatBytes(item.file_size_bytes),
-                          ]
-                            .filter(Boolean)
-                            .join(' · ')}
-                        </Text>
-                      </TouchableOpacity>
-                    );
-                  })}
+                  {shelf.entries.map((entry) =>
+                    entry.kind === 'series'
+                      ? renderSeriesCard(entry.series, `${shelf.id}-s-${entry.series.key}`)
+                      : renderVideoCard(entry.video, `${shelf.id}-v-${entry.video.video_id}`)
+                  )}
                 </ScrollView>
               ) : shelf.kind === 'series' && shelf.series ? (
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.shelfRow}>
-                  {shelf.series.map((sg) => {
-                    const posterUri = resolveAbsoluteUrl(serverBase, sg.posterUrl);
-                    return (
-                      <TouchableOpacity key={sg.key} onPress={() => openSeriesModal(sg)} style={styles.shelfCard}>
-                        <View style={styles.posterBox}>
-                          {posterUri ? (
-                            <Image source={{ uri: posterUri }} style={styles.posterImg} resizeMode="cover" />
-                          ) : (
-                            <View style={styles.posterFallback}>
-                              <Film size={24} color="#52525b" />
-                            </View>
-                          )}
-                          <View style={[styles.typeBadge, styles.typeBadgeSeries]}>
-                            <Text style={styles.typeBadgeText}>Series · {sg.totalCount}</Text>
-                          </View>
-                          {(sg.network || inferNetworkFromTitle(sg.episodes[0]?.title || sg.name)) ? (
-                            <View style={{ position: 'absolute', bottom: 7, left: 7 }}>
-                              <PlatformBadge
-                                network={sg.network || inferNetworkFromTitle(sg.episodes[0]?.title || sg.name)}
-                                compact
-                              />
-                            </View>
-                          ) : null}
-                        </View>
-                        <Text numberOfLines={1} style={styles.cardTitle}>
-                          {sg.name}
-                        </Text>
-                        <Text numberOfLines={1} style={styles.cardMeta}>
-                          {sg.seasons.length} {sg.seasons.length === 1 ? 'Season' : 'Seasons'}
-                          {sg.watchedCount > 0 ? ` · ${sg.watchedCount}/${sg.totalCount}` : ''}
-                        </Text>
-                      </TouchableOpacity>
-                    );
-                  })}
+                  {shelf.series.map((sg) => renderSeriesCard(sg, sg.key))}
                 </ScrollView>
               ) : (
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.shelfRow}>
-                  {(shelf.videos || []).map((item) => {
-                    const posterUri = resolveAbsoluteUrl(serverBase, item.poster_url);
-                    const pos = Number(item.last_position_seconds || 0);
-                    const dur = Number(item.duration_seconds || 0);
-                    const pct = dur > 0 ? Math.min(100, Math.round((pos / dur) * 100)) : 0;
-                    const isSeries = Boolean(item.media_type === 'series' || item.series_name);
-                    return (
-                      <TouchableOpacity
-                        key={`${shelf.id}-${item.video_id}`}
-                        onPress={() => openDetail(item)}
-                        style={styles.shelfCard}
-                      >
-                        <View style={styles.posterBox}>
-                          {posterUri ? (
-                            <Image source={{ uri: posterUri }} style={styles.posterImg} resizeMode="cover" />
-                          ) : (
-                            <View style={styles.posterFallback}>
-                              <Film size={24} color="#52525b" />
-                            </View>
-                          )}
-                          <View style={[styles.typeBadge, isSeries ? styles.typeBadgeSeries : styles.typeBadgeMovie]}>
-                            <Text style={styles.typeBadgeText}>{isSeries ? 'Series' : 'Movie'}</Text>
-                          </View>
-                          {(item.status === 'REMOTE_ONLY' || item.drive_file_id) && (
-                            <View style={styles.cloudBadge}>
-                              <Cloud size={11} color="#fafafa" />
-                            </View>
-                          )}
-                          {(item.network || inferNetworkFromTitle(item.title)) ? (
-                            <View style={{ position: 'absolute', bottom: pct > 0 ? 10 : 7, left: 7 }}>
-                              <PlatformBadge network={item.network || inferNetworkFromTitle(item.title)} compact />
-                            </View>
-                          ) : null}
-                          {pct > 0 && (
-                            <View style={styles.progressTrack}>
-                              <View style={[styles.progressFill, { width: `${pct}%` }]} />
-                            </View>
-                          )}
-                        </View>
-                        <Text numberOfLines={1} style={styles.cardTitle}>
-                          {formatDisplayTitle(item.title)}
-                        </Text>
-                        <Text numberOfLines={1} style={styles.cardMeta}>
-                          {[
-                            item.release_year ? String(item.release_year) : '',
-                            item.imdb_rating ? `★ ${item.imdb_rating}` : '',
-                            item.resolution_tag || formatBytes(item.file_size_bytes),
-                          ]
-                            .filter(Boolean)
-                            .join(' · ')}
-                        </Text>
-                      </TouchableOpacity>
-                    );
-                  })}
+                  {(shelf.videos || []).map((item) => renderVideoCard(item, `${shelf.id}-${item.video_id}`))}
                 </ScrollView>
               )}
             </View>
@@ -589,57 +501,7 @@ export const CinemaScreen: React.FC<CinemaScreenProps> = ({
               </View>
             ) : null
           }
-          renderItem={({ item }) => {
-            const posterUri = resolveAbsoluteUrl(serverBase, item.poster_url);
-            const title = formatDisplayTitle(item.title);
-            const pos = Number(item.last_position_seconds || 0);
-            const dur = Number(item.duration_seconds || 0);
-            const pct = dur > 0 ? Math.min(100, Math.round((pos / dur) * 100)) : 0;
-            const isSeries = Boolean(item.media_type === 'series' || item.series_name);
-            return (
-              <TouchableOpacity onPress={() => openDetail(item)} style={styles.card}>
-                <View style={styles.posterBox}>
-                  {posterUri ? (
-                    <Image source={{ uri: posterUri }} style={styles.posterImg} resizeMode="cover" />
-                  ) : (
-                    <View style={styles.posterFallback}>
-                      <Film size={28} color="#52525b" />
-                    </View>
-                  )}
-                  <View style={[styles.typeBadge, isSeries ? styles.typeBadgeSeries : styles.typeBadgeMovie]}>
-                    <Text style={styles.typeBadgeText}>{isSeries ? 'Series' : 'Movie'}</Text>
-                  </View>
-                  {(item.status === 'REMOTE_ONLY' || item.drive_file_id) && (
-                    <View style={styles.cloudBadge}>
-                      <Cloud size={11} color="#fafafa" />
-                    </View>
-                  )}
-                  {(item.network || inferNetworkFromTitle(item.title)) ? (
-                    <View style={{ position: 'absolute', bottom: pct > 0 ? 10 : 7, left: 7 }}>
-                      <PlatformBadge network={item.network || inferNetworkFromTitle(item.title)} compact />
-                    </View>
-                  ) : null}
-                  {pct > 0 && (
-                    <View style={styles.progressTrack}>
-                      <View style={[styles.progressFill, { width: `${pct}%` }]} />
-                    </View>
-                  )}
-                </View>
-                <Text numberOfLines={1} style={styles.cardTitle}>
-                  {title}
-                </Text>
-                <Text numberOfLines={1} style={styles.cardMeta}>
-                  {[
-                    item.release_year ? String(item.release_year) : '',
-                    item.imdb_rating ? `★ ${item.imdb_rating}` : '',
-                    item.resolution_tag || formatBytes(item.file_size_bytes),
-                  ]
-                    .filter(Boolean)
-                    .join(' · ')}
-                </Text>
-              </TouchableOpacity>
-            );
-          }}
+          renderItem={({ item }) => renderVideoCard(item, item.video_id, true)}
         />
       )}
 
@@ -1010,30 +872,6 @@ const styles = StyleSheet.create({
     borderWidth: 1.5,
     borderColor: '#09090b',
   },
-  serverPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 999,
-    backgroundColor: 'rgba(255,255,255,0.06)',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.12)',
-  },
-  serverPillText: { color: '#e4e4e7', fontSize: 11, fontWeight: '600' },
-  statusDot: { width: 7, height: 7, borderRadius: 4 },
-  dotOk: { backgroundColor: '#22c55e' },
-  dotErr: { backgroundColor: '#ef4444' },
-  dotIdle: { backgroundColor: '#a1a1aa' },
-  iconBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: 10,
-    backgroundColor: 'rgba(255,255,255,0.06)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
   controls: { paddingHorizontal: 14, paddingTop: 10, paddingBottom: 6, gap: 10 },
   searchBox: {
     flexDirection: 'row',
@@ -1065,48 +903,7 @@ const styles = StyleSheet.create({
   center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   gridContent: { padding: 14, paddingBottom: 28, gap: 14 },
   gridRow: { gap: 12 },
-  heroCard: {
-    minHeight: 204,
-    borderRadius: 22,
-    overflow: 'hidden',
-    backgroundColor: '#111118',
-    borderWidth: 1,
-    borderColor: 'rgba(167,139,250,0.22)',
-    justifyContent: 'flex-end',
-    marginBottom: 6,
-  },
-  heroBg: { ...StyleSheet.absoluteFillObject, opacity: 0.45 },
-  heroScrim: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(9,9,14,0.68)' },
-  heroBodyRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-end',
-    padding: 16,
-    gap: 12,
-  },
-  heroBody: { flex: 1, gap: 6 },
-  heroEyebrowPill: {
-    alignSelf: 'flex-start',
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 999,
-    backgroundColor: 'rgba(167,139,250,0.16)',
-    borderWidth: 1,
-    borderColor: 'rgba(167,139,250,0.35)',
-  },
   heroEyebrow: { color: '#ddd6fe', fontSize: 10, fontWeight: '800', letterSpacing: 1 },
-  heroTitle: { color: '#fafafa', fontSize: 21, fontWeight: '800' },
-  heroMeta: { color: '#d4d4d8', fontSize: 12 },
-  heroActions: { flexDirection: 'row', gap: 10, marginTop: 6 },
-  heroPosterThumb: {
-    width: 92,
-    aspectRatio: 2 / 3,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.22)',
-  },
   card: { flex: 1, maxWidth: '48.5%', gap: 5 },
   posterBox: {
     aspectRatio: 2 / 3,
@@ -1211,33 +1008,6 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(255,255,255,0.1)',
   },
   smallBtnText: { color: '#e4e4e7', fontSize: 12, fontWeight: '600' },
-  fixBox: {
-    padding: 12,
-    borderRadius: 14,
-    backgroundColor: 'rgba(255,255,255,0.04)',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.12)',
-    gap: 10,
-  },
-  fixSearchRow: { flexDirection: 'row', gap: 8 },
-  fixInput: {
-    flex: 1,
-    height: 38,
-    borderRadius: 10,
-    backgroundColor: 'rgba(255,255,255,0.06)',
-    paddingHorizontal: 10,
-    color: '#fafafa',
-    fontSize: 12,
-  },
-  smallPrimary: {
-    height: 38,
-    paddingHorizontal: 12,
-    borderRadius: 10,
-    backgroundColor: '#fafafa',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  candRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 6 },
   candThumb: { width: 34, aspectRatio: 2 / 3, borderRadius: 6 },
   shelfBlock: { gap: 10 },
   shelfTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
@@ -1245,37 +1015,6 @@ const styles = StyleSheet.create({
   shelfTitle: { color: '#fafafa', fontSize: 16, fontWeight: '800' },
   shelfRow: { gap: 12 },
   shelfCard: { width: 122, gap: 5 },
-  epBadge: {
-    position: 'absolute',
-    top: 7,
-    left: 7,
-    paddingHorizontal: 7,
-    paddingVertical: 3,
-    borderRadius: 999,
-    backgroundColor: 'rgba(0,0,0,0.8)',
-  },
-  epBadgeText: { color: '#fafafa', fontSize: 10, fontWeight: '700' },
-  onboardCard: {
-    padding: 16,
-    borderRadius: 20,
-    backgroundColor: '#111114',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.16)',
-    gap: 12,
-  },
-  onboardHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  onboardTitle: { color: '#fafafa', fontSize: 15, fontWeight: '800' },
-  onboardSteps: { gap: 8 },
-  onboardStepCard: {
-    padding: 12,
-    borderRadius: 14,
-    backgroundColor: 'rgba(255,255,255,0.04)',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.08)',
-    gap: 3,
-  },
-  onboardStepTitle: { color: '#fafafa', fontSize: 13, fontWeight: '700' },
-  onboardStepSub: { color: '#a1a1aa', fontSize: 11, lineHeight: 16 },
   discoverHitRow: {
     flexDirection: 'row',
     alignItems: 'center',

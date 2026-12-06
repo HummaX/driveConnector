@@ -513,7 +513,6 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(167,139,250,0.32)',
   },
   emptyTitle: { color: '#fafafa', fontSize: 15, fontWeight: '700' },
-  emptySub: { color: '#a1a1aa', fontSize: 12, textAlign: 'center', lineHeight: 18 },
   card: {
     padding: 14,
     borderRadius: 18,

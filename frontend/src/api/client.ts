@@ -8,9 +8,7 @@ import {
   DeviceSessionItem,
   DriveAccountInfo,
   DriveConfig,
-  ExternalSubtitleResult,
   HealthInfo,
-  MetadataCandidate,
   PlaybackAnalyticsData,
   PlaylistItem,
   SeasonPackResult,
@@ -319,10 +317,6 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     });
-  },
-
-  async probeMedia(videoId: string): Promise<VideoItem> {
-    return await request<VideoItem>(`/api/media/${encodeURIComponent(videoId)}/probe`, { method: 'POST' });
   },
 
   async scanLocal(): Promise<{ added_count: number }> {
@@ -743,30 +737,6 @@ export const api = {
     });
   },
 
-  async startLocalHls(
-    videoId: string,
-    opts: { startSeconds?: number; quality?: string } = {}
-  ): Promise<{
-    session_id: string;
-    playlist_url: string;
-    quality: string;
-    direct_play_compatible: boolean;
-    hw_encoder: string;
-    duration_seconds: number;
-  }> {
-    return await request(`/api/media/${encodeURIComponent(videoId)}/hls/start`, {
-      method: 'POST',
-      body: JSON.stringify({
-        start_seconds: opts.startSeconds || 0,
-        quality: opts.quality || 'source',
-      }),
-    });
-  },
-
-  async stopHlsSession(sessionId: string): Promise<void> {
-    await request(`/api/hls/${encodeURIComponent(sessionId)}/stop`, { method: 'POST' });
-  },
-
   getStreamUrl(videoId: string): string {
     return `/api/media/${encodeURIComponent(videoId)}/stream`;
   },
@@ -785,71 +755,6 @@ export const api = {
 
   getThumbnailsVttUrl(videoId: string): string {
     return `/api/media/${encodeURIComponent(videoId)}/thumbnails.vtt`;
-  },
-
-  // -------------------- Enrichment & Subtitles --------------------
-  async searchMetadataCandidates(
-    videoId: string,
-    opts: { q: string; mediaType?: 'movie' | 'series'; year?: number | null }
-  ): Promise<MetadataCandidate[]> {
-    const qs = new URLSearchParams({ q: opts.q.trim() });
-    if (opts.mediaType) qs.set('media_type', opts.mediaType);
-    if (opts.year) qs.set('year', String(opts.year));
-    const res = await request<{ candidates: MetadataCandidate[] }>(
-      `/api/media/${encodeURIComponent(videoId)}/metadata-search?${qs.toString()}`
-    );
-    return res.candidates || [];
-  },
-
-  async enrichVideo(
-    videoId: string,
-    payload?: {
-      query?: string;
-      year?: number | null;
-      media_type?: string;
-      force?: boolean;
-      clean_title?: string;
-      poster_url?: string | null;
-      imdb_id?: string | null;
-      tmdb_id?: string | null;
-      imdb_rating?: string | null;
-      release_year?: number | null;
-      overview?: string | null;
-      genres?: string[];
-    }
-  ): Promise<VideoItem> {
-    return await request<VideoItem>(`/api/media/${encodeURIComponent(videoId)}/metadata-enrich`, {
-      method: 'POST',
-      body: JSON.stringify(payload || {}),
-    });
-  },
-
-  async enrichLibrary(): Promise<{ checked: number; enriched: number }> {
-    return await request('/api/media/enrich-library', { method: 'POST' });
-  },
-
-  async searchSubtitles(
-    videoId: string,
-    opts: { q?: string; lang?: string } = {}
-  ): Promise<ExternalSubtitleResult[]> {
-    const qs = new URLSearchParams();
-    if (opts.q && opts.q.trim()) qs.set('q', opts.q.trim());
-    if (opts.lang && opts.lang.trim()) qs.set('lang', opts.lang.trim());
-    const query = qs.toString();
-    const res = await request<{ subtitles: ExternalSubtitleResult[] }>(
-      `/api/media/${encodeURIComponent(videoId)}/subtitles/search${query ? `?${query}` : ''}`
-    );
-    return res.subtitles || [];
-  },
-
-  async fetchSubtitle(
-    videoId: string,
-    payload: { url: string; language?: string; label?: string }
-  ): Promise<{ track: { index: number; language?: string; title?: string }; subtitle_url: string; video: VideoItem }> {
-    return await request(`/api/media/${encodeURIComponent(videoId)}/subtitles/fetch`, {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
   },
 
   // -------------------- Admin Operations & Telemetry --------------------

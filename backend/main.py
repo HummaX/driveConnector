@@ -23,7 +23,6 @@ from fastapi.responses import StreamingResponse, JSONResponse, FileResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
-from bson import ObjectId
 
 import psutil
 
@@ -56,14 +55,10 @@ import job_events
 from streaming import UnsatisfiableRange, select_byte_range
 from downloader import (
     manager,
-    download_drive_video,
-    download_external_url,
     active_downloads
 )
 from ffmpeg_worker import (
     active_processing,
-    transcode_video,
-    transcribe_video,
     probe_video,
     extract_embedded_subtitles,
     extract_audio_track,

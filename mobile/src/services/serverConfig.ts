@@ -10,7 +10,6 @@ const LEGACY_URLS = new Set([
 ]);
 
 let _currentServerUrl = DEFAULT_SERVER_URL;
-const _listeners = new Set<(url: string) => void>();
 
 /**
  * Normalize a user-supplied domain or VM IP into an HTTP(S) origin with no trailing slash.
@@ -35,11 +34,6 @@ export function getServerUrl(): string {
   return _currentServerUrl;
 }
 
-export function subscribeServerUrl(listener: (url: string) => void): () => void {
-  _listeners.add(listener);
-  return () => _listeners.delete(listener);
-}
-
 export async function loadServerUrl(): Promise<string> {
   try {
     const saved = await AsyncStorage.getItem(STORAGE_KEY);
@@ -56,18 +50,6 @@ export async function loadServerUrl(): Promise<string> {
     // ignore storage read error
   }
   return _currentServerUrl;
-}
-
-export async function setServerUrl(nextRaw: string): Promise<string> {
-  const normalized = normalizeServerUrl(nextRaw);
-  _currentServerUrl = normalized;
-  try {
-    await AsyncStorage.setItem(STORAGE_KEY, normalized);
-  } catch {
-    // ignore storage write error
-  }
-  _listeners.forEach((fn) => fn(normalized));
-  return normalized;
 }
 
 export async function checkServerHealth(

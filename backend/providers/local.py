@@ -5,7 +5,6 @@ from datetime import datetime
 import mimetypes
 import os
 from pathlib import Path
-import shutil
 import time
 from typing import AsyncIterator, Callable, Optional
 

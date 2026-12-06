@@ -3,9 +3,7 @@ import {
   CatalogItem,
   CatalogStream,
   DeviceSessionItem,
-  MetadataCandidate,
   SeasonPackResult,
-  SignedMediaUrls,
   TransferItem,
   UserSession,
   VideoItem,
@@ -127,29 +125,6 @@ export const api = {
     await request(`/api/media/${encodeURIComponent(videoId)}`, { method: 'DELETE' });
   },
 
-  async enrichLibrary(): Promise<{ checked: number; enriched: number }> {
-    return request('/api/media/enrich-library', { method: 'POST' });
-  },
-
-  async searchMetadataCandidates(
-    videoId: string,
-    opts: { q: string; mediaType?: 'movie' | 'series' }
-  ): Promise<MetadataCandidate[]> {
-    const qs = new URLSearchParams({ q: opts.q.trim() });
-    if (opts.mediaType) qs.set('media_type', opts.mediaType);
-    const res = await request<{ candidates: MetadataCandidate[] }>(
-      `/api/media/${encodeURIComponent(videoId)}/metadata-search?${qs.toString()}`
-    );
-    return res.candidates || [];
-  },
-
-  async enrichVideo(videoId: string, payload: Record<string, unknown>): Promise<VideoItem> {
-    return request(`/api/media/${encodeURIComponent(videoId)}/metadata-enrich`, {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
-  },
-
   async saveProgress(
     videoId: string,
     payload: { positionSeconds: number; durationSeconds?: number | null }
@@ -176,14 +151,6 @@ export const api = {
         headers: headers && Object.keys(headers).length > 0 ? headers : undefined,
       }),
     });
-  },
-
-  async downloadToLocal(videoId: string): Promise<{ status: string }> {
-    return request(`/api/media/${encodeURIComponent(videoId)}/download`, { method: 'POST' });
-  },
-
-  async getSignedMediaUrls(videoId: string): Promise<SignedMediaUrls> {
-    return request(`/api/media/${encodeURIComponent(videoId)}/signed-urls`, { method: 'POST' });
   },
 
   async startLocalHls(

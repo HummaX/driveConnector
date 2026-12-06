@@ -51,32 +51,6 @@ export interface VideoItem {
   updated_at?: string;
 }
 
-export interface SignedMediaUrls {
-  video_id: string;
-  expires_in: number;
-  direct_play_compatible: boolean;
-  recommended_hls_quality?: string;
-  stream_url: string;
-  download_url?: string;
-  poster_url: string | null;
-  vtt_url: string;
-  audio_urls: Record<string, string>;
-  subtitle_urls: Record<string, string>;
-}
-
-export interface MetadataCandidate {
-  clean_title: string;
-  poster_url?: string | null;
-  imdb_id?: string | null;
-  tmdb_id?: string | null;
-  imdb_rating?: string | null;
-  network?: string | null;
-  release_year?: number | null;
-  genres?: string[];
-  overview?: string | null;
-  media_type?: 'movie' | 'series' | string;
-}
-
 export interface CatalogItem {
   id: string;
   type: 'movie' | 'series';

@@ -1,6 +1,5 @@
 """In-memory mock implementation of StorageProvider protocol for automated testing."""
 
-import asyncio
 from datetime import datetime
 from pathlib import Path
 from typing import AsyncIterator, Callable, Dict, Optional

@@ -11,7 +11,7 @@ import re
 from urllib.parse import urlparse, unquote
 from pathlib import Path
 from typing import Dict, Any, List, Optional
-from fastapi import WebSocket, WebSocketDisconnect
+from fastapi import WebSocket
 import httpx
 import yt_dlp
 

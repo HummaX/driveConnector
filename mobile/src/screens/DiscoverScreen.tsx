@@ -678,13 +678,6 @@ const styles = StyleSheet.create({
     borderBottomColor: 'rgba(255,255,255,0.07)',
   },
   title: { color: '#fafafa', fontSize: 18, fontWeight: '800' },
-  toggleRow: {
-    flexDirection: 'row',
-    padding: 3,
-    borderRadius: 12,
-    backgroundColor: 'rgba(255,255,255,0.06)',
-  },
-  toggleBtn: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 9 },
   toggleActive: { backgroundColor: '#fafafa' },
   toggleText: { color: '#a1a1aa', fontSize: 12, fontWeight: '600' },
   toggleTextActive: { color: '#09090b', fontSize: 12, fontWeight: '700' },
