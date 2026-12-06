@@ -18,6 +18,7 @@ import {
   Share2,
   Smartphone,
   Trash2,
+  X,
 } from 'lucide-react-native';
 import { PlayerLaunchRequest, TransferItem } from '../types';
 import { api } from '../services/api';
@@ -123,18 +124,26 @@ export const DownloadsScreen: React.FC<DownloadsScreenProps> = ({ onLaunchPlayer
         </View>
       </View>
 
-      {/* Quick Paste URL Bar */}
+        {/* Quick Paste URL Bar */}
       <View style={styles.pasteRow}>
-        <TextInput
-          value={pasteUrl}
-          onChangeText={setPasteUrl}
-          onSubmitEditing={handleQuickAdd}
-          placeholder={subTab === 'server' ? 'Paste any video or magnet link...' : 'Paste a direct video link to save on phone...'}
-          placeholderTextColor="#71717a"
-          autoCapitalize="none"
-          autoCorrect={false}
-          style={styles.pasteInput}
-        />
+        <View style={styles.pasteBox}>
+          <TextInput
+            value={pasteUrl}
+            onChangeText={setPasteUrl}
+            onSubmitEditing={handleQuickAdd}
+            placeholder={subTab === 'server' ? 'Paste any video or magnet link...' : 'Paste a direct video link to save on phone...'}
+            placeholderTextColor="#71717a"
+            autoCapitalize="none"
+            autoCorrect={false}
+            returnKeyType="go"
+            style={styles.pasteInput}
+          />
+          {pasteUrl.length > 0 && (
+            <TouchableOpacity onPress={() => setPasteUrl('')} hitSlop={6}>
+              <X size={15} color="#a1a1aa" />
+            </TouchableOpacity>
+          )}
+        </View>
         <TouchableOpacity onPress={handleQuickAdd} style={styles.addBtn}>
           <Download size={15} color="#09090b" />
           <Text style={styles.addBtnText}>Go</Text>
@@ -180,15 +189,40 @@ export const DownloadsScreen: React.FC<DownloadsScreenProps> = ({ onLaunchPlayer
                       ? `${formatBytes(item.downloadedBytes)} / ${formatBytes(item.totalBytes)}`
                       : formatBytes(item.downloadedBytes)}
                   </Text>
-                  <Text style={styles.metaText}>
-                    {item.status === 'completed'
-                      ? 'Saved Offline'
-                      : item.status === 'paused'
-                      ? 'Paused'
-                      : item.status === 'failed'
-                      ? item.error || 'Failed'
-                      : [formatSpeed(item.speedBps), formatEta(item.etaSeconds)].filter(Boolean).join(' · ')}
-                  </Text>
+                  <View
+                    style={[
+                      styles.statusPill,
+                      item.status === 'completed'
+                        ? styles.statusCompleted
+                        : item.status === 'failed'
+                        ? styles.statusFailed
+                        : item.status === 'paused'
+                        ? styles.statusPaused
+                        : styles.statusActive,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.statusPillText,
+                        item.status === 'completed'
+                          ? { color: '#4ade80' }
+                          : item.status === 'failed'
+                          ? { color: '#fca5a5' }
+                          : item.status === 'paused'
+                          ? { color: '#fcd34d' }
+                          : { color: '#93c5fd' },
+                      ]}
+                      numberOfLines={1}
+                    >
+                      {item.status === 'completed'
+                        ? 'Saved Offline'
+                        : item.status === 'paused'
+                        ? 'Paused'
+                        : item.status === 'failed'
+                        ? item.error || 'Failed'
+                        : [formatSpeed(item.speedBps), formatEta(item.etaSeconds)].filter(Boolean).join(' · ') || 'Downloading'}
+                    </Text>
+                  </View>
                 </View>
 
                 <View style={styles.actionRow}>
@@ -244,7 +278,7 @@ export const DownloadsScreen: React.FC<DownloadsScreenProps> = ({ onLaunchPlayer
       ) : (
         <FlatList
           data={compiledServerTransfers}
-          keyExtractor={(item) => item.id || Math.random().toString()}
+          keyExtractor={(item, idx) => item.id || item.videoIds?.[0] || String(idx)}
           contentContainerStyle={styles.listContent}
           ListHeaderComponent={
             compiledServerTransfers.length > 0 ? (
@@ -396,29 +430,43 @@ export const DownloadsScreen: React.FC<DownloadsScreenProps> = ({ onLaunchPlayer
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: '#09090b' },
   header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
     paddingHorizontal: 14,
-    paddingVertical: 12,
+    paddingTop: 12,
+    paddingBottom: 10,
+    gap: 10,
     borderBottomWidth: 1,
     borderBottomColor: 'rgba(255,255,255,0.08)',
   },
   title: { color: '#fafafa', fontSize: 18, fontWeight: '800' },
   switcher: { flexDirection: 'row', padding: 3, borderRadius: 12, backgroundColor: 'rgba(255,255,255,0.06)' },
-  switchBtn: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 9 },
+  switchBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: 9,
+  },
   switchActive: { backgroundColor: '#fafafa' },
   switchText: { color: '#a1a1aa', fontSize: 11, fontWeight: '600' },
   switchTextActive: { color: '#09090b', fontWeight: '700' },
   pasteRow: { flexDirection: 'row', gap: 8, padding: 14, paddingBottom: 8 },
-  pasteInput: {
+  pasteBox: {
     flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
     height: 40,
     borderRadius: 12,
     backgroundColor: 'rgba(255,255,255,0.06)',
     borderWidth: 1,
     borderColor: 'rgba(255,255,255,0.1)',
     paddingHorizontal: 12,
+  },
+  pasteInput: {
+    flex: 1,
     color: '#fafafa',
     fontSize: 12,
   },
@@ -472,8 +520,20 @@ const styles = StyleSheet.create({
   pctText: { color: '#c4b5fd', fontSize: 12, fontWeight: '800' },
   progressTrack: { height: 5, borderRadius: 3, backgroundColor: 'rgba(255,255,255,0.12)', overflow: 'hidden' },
   progressFill: { height: '100%', backgroundColor: '#6366f1' },
-  metaRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  metaRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   metaText: { color: '#a1a1aa', fontSize: 11 },
+  statusPill: {
+    maxWidth: '58%',
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  statusCompleted: { backgroundColor: 'rgba(34,197,94,0.12)', borderColor: 'rgba(34,197,94,0.35)' },
+  statusPaused: { backgroundColor: 'rgba(245,158,11,0.12)', borderColor: 'rgba(245,158,11,0.35)' },
+  statusFailed: { backgroundColor: 'rgba(239,68,68,0.12)', borderColor: 'rgba(239,68,68,0.35)' },
+  statusActive: { backgroundColor: 'rgba(59,130,246,0.12)', borderColor: 'rgba(59,130,246,0.35)' },
+  statusPillText: { fontSize: 10, fontWeight: '700' },
   actionRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 2 },
   primaryPill: {
     flexDirection: 'row',

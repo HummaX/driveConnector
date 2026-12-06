@@ -5,6 +5,8 @@ import {
   Image,
   Linking,
   Modal,
+  Pressable,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
@@ -65,6 +67,7 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = ({
   const [activeSearch, setActiveSearch] = useState('');
   const [items, setItems] = useState<CatalogItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [fallbackLib, setFallbackLib] = useState<VideoItem[]>([]);
 
   const [selectedTitle, setSelectedTitle] = useState<CatalogItem | null>(null);
@@ -84,8 +87,9 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = ({
 
   const effectiveLibrary = libraryVideos.length > 0 ? libraryVideos : fallbackLib;
 
-  const loadCatalog = useCallback(async () => {
-    setLoading(true);
+  const loadCatalog = useCallback(async (isRefresh = false) => {
+    if (isRefresh) setRefreshing(true);
+    else setLoading(true);
     try {
       const [movieRes, seriesRes] = await Promise.all([
         api.getCatalog({ type: 'movie', search: activeSearch, limit: 16 }).catch(() => ({ items: [] as CatalogItem[] })),
@@ -96,11 +100,12 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = ({
       setItems([]);
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
   }, [activeSearch]);
 
   useEffect(() => {
-    loadCatalog();
+    loadCatalog(false);
   }, [loadCatalog]);
 
   const fetchStreamsFor = useCallback(
@@ -302,10 +307,22 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = ({
             value={searchInput}
             onChangeText={setSearchInput}
             onSubmitEditing={() => setActiveSearch(searchInput.trim())}
+            returnKeyType="search"
             placeholder="Search movies & shows..."
             placeholderTextColor="#71717a"
             style={styles.searchInput}
           />
+          {searchInput.length > 0 && (
+            <TouchableOpacity
+              onPress={() => {
+                setSearchInput('');
+                setActiveSearch('');
+              }}
+              hitSlop={6}
+            >
+              <X size={15} color="#a1a1aa" />
+            </TouchableOpacity>
+          )}
         </View>
         <TouchableOpacity onPress={() => setActiveSearch(searchInput.trim())} style={styles.searchGoBtn}>
           <Text style={styles.toggleTextActive}>Go</Text>
@@ -323,6 +340,34 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = ({
           numColumns={2}
           columnWrapperStyle={styles.gridRow}
           contentContainerStyle={styles.gridContent}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={() => loadCatalog(true)}
+              tintColor="#fafafa"
+            />
+          }
+          ListEmptyComponent={
+            <View style={styles.emptyCard}>
+              <Text style={styles.emptyTitle}>No movies or shows found</Text>
+              <Text style={styles.cardMeta}>
+                {activeSearch ? 'Try another search or clear your filter.' : 'Pull down to refresh the catalog.'}
+              </Text>
+              <TouchableOpacity
+                onPress={() => {
+                  if (activeSearch) {
+                    setSearchInput('');
+                    setActiveSearch('');
+                  } else {
+                    loadCatalog(true);
+                  }
+                }}
+                style={styles.searchGoBtn}
+              >
+                <Text style={styles.toggleTextActive}>{activeSearch ? 'Clear Search' : 'Retry'}</Text>
+              </TouchableOpacity>
+            </View>
+          }
           renderItem={({ item }) => (
             <TouchableOpacity onPress={() => openTitle(item)} style={styles.card}>
               <View style={styles.posterBox}>
@@ -361,8 +406,8 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = ({
         onRequestClose={() => setSelectedTitle(null)}
       >
         {selectedTitle && (
-          <View style={styles.sheetBackdrop}>
-            <View style={styles.sheet}>
+          <Pressable style={styles.sheetBackdrop} onPress={() => setSelectedTitle(null)}>
+            <Pressable style={styles.sheet} onPress={(e) => e.stopPropagation()}>
               <View style={styles.sheetHeader}>
                 <View style={{ flex: 1 }}>
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
@@ -585,7 +630,7 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = ({
                         <View style={{ flex: 1, gap: 5 }}>
                           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                             <View style={[styles.dot, healthy ? styles.dotGreen : styles.dotRed]} />
-                            <Text numberOfLines={1} style={styles.cardTitle}>
+                            <Text numberOfLines={1} style={[styles.cardTitle, { flex: 1 }]}>
                               {item.clean_name || item.release_title || 'HD Stream'}
                             </Text>
                           </View>
@@ -613,8 +658,8 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = ({
                   }}
                 />
               )}
-            </View>
-          </View>
+            </Pressable>
+          </Pressable>
         )}
       </Modal>
     </View>
@@ -668,7 +713,18 @@ const styles = StyleSheet.create({
   center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   gridContent: { padding: 14, gap: 14 },
   gridRow: { gap: 12 },
-  card: { flex: 1, gap: 5 },
+  card: { flex: 1, maxWidth: '48.5%', gap: 5 },
+  emptyCard: {
+    marginTop: 20,
+    padding: 24,
+    borderRadius: 18,
+    backgroundColor: '#111114',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.12)',
+    alignItems: 'center',
+    gap: 10,
+  },
+  emptyTitle: { color: '#fafafa', fontSize: 15, fontWeight: '700' },
   posterBox: {
     aspectRatio: 2 / 3,
     borderRadius: 14,

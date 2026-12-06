@@ -1,13 +1,15 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { StatusBar } from 'expo-status-bar';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
-import { ArrowDownToLine, Compass, Globe, House, Play } from 'lucide-react-native';
+import { ArrowDownToLine, Compass, Globe, House, Play, X } from 'lucide-react-native';
 import { AppTab, PlayerLaunchRequest, UserSession, VideoItem } from './types';
 import { api, setApiUnauthorizedHandler } from './services/api';
 import { loadAuthSession } from './services/authStorage';
 import { getServerUrl, loadServerUrl } from './services/serverConfig';
 import { downloadManager, useDownloads } from './services/downloadManager';
+import { AppUpdateStatus, checkForAppUpdate } from './services/updateChecker';
 import {
   addNotificationTapListener,
   initNotifications,
@@ -19,10 +21,13 @@ import { compileTransferPacks } from './utils/transferGrouping';
 import { LoginScreen } from './components/LoginScreen';
 import { AccountSettingsModal } from './components/AccountSettingsModal';
 import { CinemaVideoPlayer } from './components/CinemaVideoPlayer';
+import { UpdatePromptModal } from './components/UpdatePromptModal';
 import { CinemaScreen } from './screens/CinemaScreen';
 import { DiscoverScreen } from './screens/DiscoverScreen';
 import { BrowserScreen } from './screens/BrowserScreen';
 import { DownloadsScreen } from './screens/DownloadsScreen';
+
+const DISMISSED_UPDATE_KEY = 'cc_dismissed_update_commit_v1';
 
 export default function App() {
   const [booted, setBooted] = useState(false);
@@ -37,6 +42,8 @@ export default function App() {
   >(new Map());
   const notifiedPacksRef = useRef<Set<string>>(new Set());
   const [activeCloudPacksCount, setActiveCloudPacksCount] = useState(0);
+  const [appUpdate, setAppUpdate] = useState<AppUpdateStatus | null>(null);
+  const [updateModalOpen, setUpdateModalOpen] = useState(false);
 
   const { items: localDownloads, startDownload } = useDownloads();
   const activeDownloadsCount = localDownloads.filter((d) => d.status === 'downloading').length;
@@ -216,6 +223,37 @@ export default function App() {
     };
   }, [user]);
 
+  useEffect(() => {
+    if (!booted || !user) return;
+    let active = true;
+    const timer = setTimeout(async () => {
+      try {
+        const res = await checkForAppUpdate();
+        if (!active || !res.updateAvailable) return;
+        setAppUpdate(res);
+        const key = res.checkedCommit || res.latestLabel;
+        const dismissed = await AsyncStorage.getItem(DISMISSED_UPDATE_KEY).catch(() => null);
+        if (active && dismissed !== key) {
+          setUpdateModalOpen(true);
+        }
+      } catch {
+        // silent offline failure
+      }
+    }, 1500);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [booted, user]);
+
+  const handleDismissUpdateModal = useCallback(() => {
+    setUpdateModalOpen(false);
+    const key = appUpdate?.checkedCommit || appUpdate?.latestLabel;
+    if (key) {
+      AsyncStorage.setItem(DISMISSED_UPDATE_KEY, key).catch(() => {});
+    }
+  }, [appUpdate]);
+
   const handleLogout = useCallback(async () => {
     setAccountOpen(false);
     await api.logout();
@@ -252,6 +290,7 @@ export default function App() {
             <View style={styles.content}>
               {activeTab === 'cinema' && (
                 <CinemaScreen
+                  hasAppUpdate={Boolean(appUpdate?.updateAvailable)}
                   onOpenAccount={() => setAccountOpen(true)}
                   onOpenDiscover={() => setActiveTab('discover')}
                   onLaunchPlayer={setPlayerRequest}
@@ -319,25 +358,35 @@ export default function App() {
 
         {/* Interactive Download-Complete Watch Now Banner */}
         {readyBanner && (
-          <TouchableOpacity
-            onPress={() => {
-              const target = readyBanner;
-              setReadyBanner(null);
-              launchVideoById(target.videoId, target.title);
-            }}
-            style={styles.readyBanner}
-          >
-            <View style={{ flex: 1 }}>
-              <Text style={styles.readyBannerEyebrow}>READY TO WATCH</Text>
-              <Text numberOfLines={1} style={styles.readyBannerTitle}>
-                {readyBanner.title}
-              </Text>
-            </View>
-            <View style={styles.readyWatchBtn}>
-              <Play size={12} color="#09090b" />
-              <Text style={styles.readyWatchText}>Watch Now</Text>
-            </View>
-          </TouchableOpacity>
+          <View style={styles.readyBanner}>
+            <TouchableOpacity
+              onPress={() => {
+                const target = readyBanner;
+                setReadyBanner(null);
+                launchVideoById(target.videoId, target.title);
+              }}
+              style={styles.readyBannerHit}
+            >
+              <View style={{ flex: 1 }}>
+                <Text style={styles.readyBannerEyebrow}>READY TO WATCH</Text>
+                <Text numberOfLines={1} style={styles.readyBannerTitle}>
+                  {readyBanner.title}
+                </Text>
+              </View>
+              <View style={styles.readyWatchBtn}>
+                <Play size={12} color="#09090b" />
+                <Text style={styles.readyWatchText}>Watch Now</Text>
+              </View>
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={() => setReadyBanner(null)}
+              hitSlop={8}
+              style={styles.readyDismissBtn}
+              accessibilityLabel="Dismiss notification"
+            >
+              <X size={15} color="#a1a1aa" />
+            </TouchableOpacity>
+          </View>
         )}
 
         {/* Subtle Floating Toast */}
@@ -351,8 +400,22 @@ export default function App() {
         <AccountSettingsModal
           visible={accountOpen}
           user={user}
+          initialUpdateInfo={appUpdate}
+          onUpdateFound={setAppUpdate}
+          onTriggerUpdate={() => {
+            setAccountOpen(false);
+            setUpdateModalOpen(true);
+          }}
           onClose={() => setAccountOpen(false)}
           onLogout={handleLogout}
+        />
+
+        {/* In-App APK Update Prompt */}
+        <UpdatePromptModal
+          visible={updateModalOpen}
+          updateInfo={appUpdate}
+          onDismiss={handleDismissUpdateModal}
+          onNotify={notify}
         />
 
         {/* Video Player Modal */}
@@ -404,7 +467,7 @@ const styles = StyleSheet.create({
   badgeText: { color: '#09090b', fontSize: 10, fontWeight: '800' },
   toast: {
     position: 'absolute',
-    bottom: 76,
+    bottom: 84,
     alignSelf: 'center',
     backgroundColor: '#18181b',
     borderWidth: 1,
@@ -413,22 +476,34 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 9,
     maxWidth: '90%',
+    elevation: 6,
   },
   toastText: { color: '#fafafa', fontSize: 12, fontWeight: '600' },
   readyBanner: {
     position: 'absolute',
-    top: 44,
+    top: 10,
     left: 14,
     right: 14,
     backgroundColor: '#18181b',
     borderWidth: 1,
     borderColor: 'rgba(255,255,255,0.24)',
     borderRadius: 14,
-    paddingHorizontal: 14,
+    paddingLeft: 14,
+    paddingRight: 10,
     paddingVertical: 10,
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 8,
+    elevation: 8,
+  },
+  readyBannerHit: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
     gap: 10,
+  },
+  readyDismissBtn: {
+    padding: 4,
   },
   readyBannerEyebrow: { color: '#4ade80', fontSize: 10, fontWeight: '800' },
   readyBannerTitle: { color: '#fafafa', fontSize: 13, fontWeight: '700' },

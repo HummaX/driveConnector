@@ -1,6 +1,6 @@
 const fs = require('node:fs');
 const path = require('node:path');
-const { withDangerousMod, withMainApplication } = require('@expo/config-plugins');
+const { withAndroidManifest, withDangerousMod, withMainApplication } = require('@expo/config-plugins');
 
 const SENTINEL = 'CLOUDCINEMA_NATIVE_ADBLOCK';
 
@@ -230,9 +230,13 @@ function buildBridgeModuleKt(androidPackage) {
 
 import android.app.DownloadManager
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Environment
+import android.provider.Settings
 import android.webkit.CookieManager
+import androidx.core.content.FileProvider
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
@@ -240,6 +244,7 @@ import com.facebook.react.bridge.ReactMethod
 import com.reactnativecommunity.webview.CCAdBlockEngine
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 
 class CCBrowserBridgeModule(private val reactContext: ReactApplicationContext) :
     ReactContextBaseJavaModule(reactContext) {
@@ -404,6 +409,48 @@ class CCBrowserBridgeModule(private val reactContext: ReactApplicationContext) :
             promise.resolve(false)
         }
     }
+
+    @ReactMethod
+    fun installDownloadedApk(fileUri: String, promise: Promise) {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                !reactContext.packageManager.canRequestPackageInstalls()
+            ) {
+                val settingsIntent = Intent(
+                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:" + reactContext.packageName)
+                ).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                reactContext.startActivity(settingsIntent)
+                promise.resolve("permission_required")
+                return
+            }
+
+            val parsedPath = if (fileUri.startsWith("file://")) Uri.parse(fileUri).path else fileUri
+            if (parsedPath.isNullOrBlank()) {
+                promise.reject("INSTALL_ERR", "Invalid APK file path")
+                return
+            }
+            val apkFile = File(parsedPath)
+            if (!apkFile.exists()) {
+                promise.reject("INSTALL_ERR", "APK file not found on device")
+                return
+            }
+
+            val authority = reactContext.packageName + ".ccapkprovider"
+            val contentUri = FileProvider.getUriForFile(reactContext, authority, apkFile)
+            val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(contentUri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            reactContext.startActivity(installIntent)
+            promise.resolve("launched")
+        } catch (t: Throwable) {
+            promise.reject("INSTALL_ERR", t.message ?: "Failed to start APK installer", t)
+        }
+    }
 }
 `;
 }
@@ -519,9 +566,55 @@ const withNativeAdblock = (config) => {
         'utf8'
       );
 
+      // 4. Write FileProvider path XML for in-app APK updates
+      const xmlDir = path.join(platformRoot, 'app', 'src', 'main', 'res', 'xml');
+      fs.mkdirSync(xmlDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(xmlDir, 'cc_apk_paths.xml'),
+        `<?xml version="1.0" encoding="utf-8"?>
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+  <external-files-path name="apk_downloads" path="Download/" />
+  <files-path name="internal_files" path="." />
+  <cache-path name="cache_files" path="." />
+</paths>
+`,
+        'utf8'
+      );
+
       return modConfig;
     },
   ]);
+
+  config = withAndroidManifest(config, (modConfig) => {
+    const manifest = modConfig.modResults.manifest;
+    const app = manifest.application && manifest.application[0];
+    if (app) {
+      app.provider = app.provider || [];
+      const authority = '${applicationId}.ccapkprovider';
+      const exists = app.provider.some(
+        (p) => p.$ && p.$['android:authorities'] === authority
+      );
+      if (!exists) {
+        app.provider.push({
+          $: {
+            'android:name': 'androidx.core.content.FileProvider',
+            'android:authorities': authority,
+            'android:exported': 'false',
+            'android:grantUriPermissions': 'true',
+          },
+          'meta-data': [
+            {
+              $: {
+                'android:name': 'android.support.FILE_PROVIDER_PATHS',
+                'android:resource': '@xml/cc_apk_paths',
+              },
+            },
+          ],
+        });
+      }
+    }
+    return modConfig;
+  });
 
   config = withMainApplication(config, (modConfig) => {
     let contents = modConfig.modResults.contents;

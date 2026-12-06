@@ -20,6 +20,7 @@ interface CCBrowserBridgeNative {
   ): Promise<string>;
   queryNativeDownloads(idsJson: string): Promise<string>;
   cancelNativeDownload(downloadId: string): Promise<boolean>;
+  installDownloadedApk(fileUri: string): Promise<string>;
 }
 
 const nativeBridge: CCBrowserBridgeNative | undefined =
@@ -98,5 +99,13 @@ export const nativeBrowserBridge = {
     } catch {
       return false;
     }
+  },
+
+  async installDownloadedApk(
+    fileUri: string
+  ): Promise<'launched' | 'permission_required' | 'unavailable'> {
+    if (!nativeBridge?.installDownloadedApk || !fileUri) return 'unavailable';
+    const res = await nativeBridge.installDownloadedApk(fileUri);
+    return res === 'permission_required' ? 'permission_required' : 'launched';
   },
 };

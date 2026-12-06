@@ -6,6 +6,7 @@ import {
   Image,
   Linking,
   Modal,
+  Pressable,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -51,6 +52,7 @@ import { inferNetworkFromTitle, PlatformBadge } from '../components/PlatformBadg
 import { BrandLogo } from '../components/BrandLogo';
 
 interface CinemaScreenProps {
+  hasAppUpdate?: boolean;
   onOpenAccount: () => void;
   onOpenDiscover?: () => void;
   onLaunchPlayer: (req: PlayerLaunchRequest) => void;
@@ -61,6 +63,7 @@ interface CinemaScreenProps {
 type FilterType = 'all' | 'REMOTE_ONLY' | 'LOCAL_READY' | 'favorites';
 
 export const CinemaScreen: React.FC<CinemaScreenProps> = ({
+  hasAppUpdate = false,
   onOpenAccount,
   onLaunchPlayer,
   onStartDownload,
@@ -228,6 +231,7 @@ export const CinemaScreen: React.FC<CinemaScreenProps> = ({
             accessibilityLabel="Account and settings"
           >
             <CircleUserRound size={20} color="#fafafa" />
+            {hasAppUpdate && <View style={styles.updateDot} />}
           </TouchableOpacity>
         </View>
       </View>
@@ -647,8 +651,8 @@ export const CinemaScreen: React.FC<CinemaScreenProps> = ({
         onRequestClose={() => setSelectedVideo(null)}
       >
         {selectedVideo && (
-          <View style={styles.sheetBackdrop}>
-            <View style={styles.sheet}>
+          <Pressable style={styles.sheetBackdrop} onPress={() => setSelectedVideo(null)}>
+            <Pressable style={styles.sheet} onPress={(e) => e.stopPropagation()}>
               <View style={styles.detailHeader}>
                 {selectedVideo.poster_url ? (
                   <Image
@@ -833,8 +837,8 @@ export const CinemaScreen: React.FC<CinemaScreenProps> = ({
                     </View>
                   );
                 })()}
-            </View>
-          </View>
+            </Pressable>
+          </Pressable>
         )}
       </Modal>
 
@@ -846,8 +850,8 @@ export const CinemaScreen: React.FC<CinemaScreenProps> = ({
         onRequestClose={() => setSelectedSeries(null)}
       >
         {selectedSeries && (
-          <View style={styles.sheetBackdrop}>
-            <View style={styles.sheet}>
+          <Pressable style={styles.sheetBackdrop} onPress={() => setSelectedSeries(null)}>
+            <Pressable style={styles.sheet} onPress={(e) => e.stopPropagation()}>
               <View style={styles.detailHeader}>
                 {selectedSeries.posterUrl ? (
                   <Image
@@ -953,8 +957,8 @@ export const CinemaScreen: React.FC<CinemaScreenProps> = ({
                     );
                   })}
               </ScrollView>
-            </View>
-          </View>
+            </Pressable>
+          </Pressable>
         )}
       </Modal>
     </View>
@@ -992,6 +996,17 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(255,255,255,0.18)',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  updateDot: {
+    position: 'absolute',
+    top: -1,
+    right: -1,
+    width: 9,
+    height: 9,
+    borderRadius: 5,
+    backgroundColor: '#34d399',
+    borderWidth: 1.5,
+    borderColor: '#09090b',
   },
   serverPill: {
     flexDirection: 'row',
@@ -1090,7 +1105,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: 'rgba(255,255,255,0.22)',
   },
-  card: { flex: 1, gap: 5 },
+  card: { flex: 1, maxWidth: '48.5%', gap: 5 },
   posterBox: {
     aspectRatio: 2 / 3,
     borderRadius: 14,

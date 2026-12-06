@@ -1,15 +1,16 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
-import { Lock, User } from 'lucide-react-native';
+import { Eye, EyeOff, Lock, User } from 'lucide-react-native';
 import { UserSession } from '../types';
 import { api } from '../services/api';
 import { BrandLogo } from './BrandLogo';
@@ -21,8 +22,10 @@ interface LoginScreenProps {
 export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess }) => {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const passwordInputRef = useRef<TextInput>(null);
 
   const handleSubmit = async () => {
     const cleanUser = username.trim();
@@ -45,72 +48,91 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess }) => {
   return (
     <KeyboardAvoidingView
       style={styles.root}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
     >
-      <View style={styles.card}>
-        <View style={styles.brandCenter}>
-          <View style={styles.logoWrap}>
-            <BrandLogo size={30} />
+      <ScrollView
+        contentContainerStyle={styles.scrollContent}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+      >
+        <View style={styles.card}>
+          <View style={styles.brandCenter}>
+            <View style={styles.logoWrap}>
+              <BrandLogo size={30} />
+            </View>
+            <Text style={styles.title}>Cloud Cinema</Text>
+            <Text style={styles.subtitle}>
+              Sign in to stream and download your personal library.
+            </Text>
           </View>
-          <Text style={styles.title}>Cloud Cinema</Text>
-          <Text style={styles.subtitle}>
-            Sign in to stream and download your personal library.
-          </Text>
+
+          <View style={styles.field}>
+            <Text style={styles.label}>Username</Text>
+            <View style={styles.inputRow}>
+              <User size={15} color="#71717a" />
+              <TextInput
+                value={username}
+                onChangeText={setUsername}
+                autoCapitalize="none"
+                autoCorrect={false}
+                placeholder="Enter your username"
+                placeholderTextColor="#52525b"
+                style={styles.input}
+                returnKeyType="next"
+                onSubmitEditing={() => passwordInputRef.current?.focus()}
+              />
+            </View>
+          </View>
+
+          <View style={styles.field}>
+            <Text style={styles.label}>Password</Text>
+            <View style={styles.inputRow}>
+              <Lock size={15} color="#71717a" />
+              <TextInput
+                ref={passwordInputRef}
+                value={password}
+                onChangeText={setPassword}
+                secureTextEntry={!showPassword}
+                autoCapitalize="none"
+                placeholder="Enter your password"
+                placeholderTextColor="#52525b"
+                style={styles.input}
+                returnKeyType="done"
+                onSubmitEditing={handleSubmit}
+              />
+              <TouchableOpacity
+                onPress={() => setShowPassword((prev) => !prev)}
+                hitSlop={8}
+                accessibilityLabel={showPassword ? 'Hide password' : 'Show password'}
+              >
+                {showPassword ? (
+                  <EyeOff size={16} color="#a1a1aa" />
+                ) : (
+                  <Eye size={16} color="#a1a1aa" />
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+
+          {errorMsg ? (
+            <View style={styles.errBox}>
+              <Text style={styles.errText}>{errorMsg}</Text>
+            </View>
+          ) : null}
+
+          <TouchableOpacity
+            onPress={handleSubmit}
+            disabled={submitting}
+            style={[styles.submitBtn, submitting && { opacity: 0.6 }]}
+          >
+            {submitting ? (
+              <ActivityIndicator size="small" color="#09090b" />
+            ) : (
+              <Text style={styles.submitText}>Sign In</Text>
+            )}
+          </TouchableOpacity>
         </View>
-
-        <View style={styles.field}>
-          <Text style={styles.label}>Username</Text>
-          <View style={styles.inputRow}>
-            <User size={15} color="#71717a" />
-            <TextInput
-              value={username}
-              onChangeText={setUsername}
-              autoCapitalize="none"
-              autoCorrect={false}
-              placeholder="Enter your username"
-              placeholderTextColor="#52525b"
-              style={styles.input}
-              returnKeyType="next"
-            />
-          </View>
-        </View>
-
-        <View style={styles.field}>
-          <Text style={styles.label}>Password</Text>
-          <View style={styles.inputRow}>
-            <Lock size={15} color="#71717a" />
-            <TextInput
-              value={password}
-              onChangeText={setPassword}
-              secureTextEntry
-              autoCapitalize="none"
-              placeholder="Enter your password"
-              placeholderTextColor="#52525b"
-              style={styles.input}
-              returnKeyType="done"
-              onSubmitEditing={handleSubmit}
-            />
-          </View>
-        </View>
-
-        {errorMsg ? (
-          <View style={styles.errBox}>
-            <Text style={styles.errText}>{errorMsg}</Text>
-          </View>
-        ) : null}
-
-        <TouchableOpacity
-          onPress={handleSubmit}
-          disabled={submitting}
-          style={[styles.submitBtn, submitting && { opacity: 0.6 }]}
-        >
-          {submitting ? (
-            <ActivityIndicator size="small" color="#09090b" />
-          ) : (
-            <Text style={styles.submitText}>Sign In</Text>
-          )}
-        </TouchableOpacity>
-      </View>
+      </ScrollView>
     </KeyboardAvoidingView>
   );
 };
@@ -119,6 +141,9 @@ const styles = StyleSheet.create({
   root: {
     flex: 1,
     backgroundColor: '#09090b',
+  },
+  scrollContent: {
+    flexGrow: 1,
     justifyContent: 'center',
     padding: 20,
   },

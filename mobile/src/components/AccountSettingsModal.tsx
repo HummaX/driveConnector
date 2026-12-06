@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   Linking,
   Modal,
+  Pressable,
   ScrollView,
   StyleSheet,
   Switch,
@@ -35,6 +36,9 @@ const AUTOPLAY_KEY = 'cc_autoplay_next';
 interface AccountSettingsModalProps {
   visible: boolean;
   user: UserSession | null;
+  initialUpdateInfo?: AppUpdateStatus | null;
+  onUpdateFound?: (status: AppUpdateStatus) => void;
+  onTriggerUpdate?: () => void;
   onClose: () => void;
   onLogout: () => void;
 }
@@ -42,6 +46,9 @@ interface AccountSettingsModalProps {
 export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
   visible,
   user,
+  initialUpdateInfo = null,
+  onUpdateFound,
+  onTriggerUpdate,
   onClose,
   onLogout,
 }) => {
@@ -56,7 +63,11 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
   const [devicesLoading, setDevicesLoading] = useState(false);
   const [autoplayNext, setAutoplayNext] = useState(true);
   const [updateChecking, setUpdateChecking] = useState(false);
-  const [updateInfo, setUpdateInfo] = useState<AppUpdateStatus | null>(null);
+  const [updateInfo, setUpdateInfo] = useState<AppUpdateStatus | null>(initialUpdateInfo);
+
+  useEffect(() => {
+    if (initialUpdateInfo) setUpdateInfo(initialUpdateInfo);
+  }, [initialUpdateInfo]);
 
   const loadDevices = useCallback(async () => {
     setDevicesLoading(true);
@@ -72,13 +83,17 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
   const runUpdateCheck = useCallback(async () => {
     setUpdateChecking(true);
     try {
-      setUpdateInfo(await checkForAppUpdate());
+      const res = await checkForAppUpdate();
+      setUpdateInfo(res);
+      if (res.updateAvailable) {
+        onUpdateFound?.(res);
+      }
     } catch {
       setUpdateInfo(null);
     } finally {
       setUpdateChecking(false);
     }
-  }, []);
+  }, [onUpdateFound]);
 
   const fetchCode = useCallback(async () => {
     setLoading(true);
@@ -138,8 +153,8 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-      <View style={styles.backdrop}>
-        <View style={styles.card}>
+      <Pressable style={styles.backdrop} onPress={onClose}>
+        <Pressable style={styles.card} onPress={(e) => e.stopPropagation()}>
           <View style={styles.header}>
             <View style={styles.headerLeft}>
               <Settings size={17} color="#fafafa" />
@@ -331,11 +346,19 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
                   <Text style={styles.buildLabel}>Checking for app updates...</Text>
                 ) : updateInfo?.updateAvailable && updateInfo.downloadUrl ? (
                   <TouchableOpacity
-                    onPress={() => Linking.openURL(updateInfo.downloadUrl!)}
+                    onPress={() => {
+                      if (onTriggerUpdate) {
+                        onTriggerUpdate();
+                      } else {
+                        Linking.openURL(updateInfo.downloadUrl!);
+                      }
+                    }}
                     style={styles.updateAvailBtn}
                   >
                     <ArrowDownToLine size={14} color="#09090b" />
-                    <Text style={styles.updateAvailText}>Update Available ({updateInfo.latestLabel})</Text>
+                    <Text numberOfLines={1} style={styles.updateAvailText}>
+                      Update Now ({updateInfo.latestLabel})
+                    </Text>
                   </TouchableOpacity>
                 ) : (
                   <View style={styles.buildRow}>
@@ -355,8 +378,8 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
               <Text style={styles.logoutText}>Sign Out</Text>
             </TouchableOpacity>
           </ScrollView>
-        </View>
-      </View>
+        </Pressable>
+      </Pressable>
     </Modal>
   );
 };
@@ -526,11 +549,12 @@ const styles = StyleSheet.create({
     height: 36,
     borderRadius: 10,
     backgroundColor: '#fafafa',
+    paddingHorizontal: 12,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
   },
-  updateAvailText: { color: '#09090b', fontSize: 12, fontWeight: '800' },
+  updateAvailText: { color: '#09090b', fontSize: 12, fontWeight: '800', flexShrink: 1 },
   checkAgainText: { color: '#fafafa', fontSize: 11, fontWeight: '700' },
 });

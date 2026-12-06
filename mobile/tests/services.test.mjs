@@ -14,6 +14,7 @@ import {
   classifySniffedMediaKind,
   buildAdblockAndSnifferScript,
 } from '../src/services/adblock.ts';
+import { parseReleaseUpdateStatus } from '../src/utils/updateParser.ts';
 
 test('isDomainBlocked catches exact tracker domains and subdomains', () => {
   assert.equal(AD_TRACKER_DOMAINS.has('doubleclick.net'), true);
@@ -190,4 +191,55 @@ test('adult/creative ad blocking, primary player isolation, and bundled domain l
   for (const allowed of ['pornhub.com', 'phncdn.com', 'youtube.com', 'driveconnector.site']) {
     assert.equal(domains.has(allowed), false, `Domain must not be blocked: ${allowed}`);
   }
+});
+
+test('parseReleaseUpdateStatus detects new android-latest builds, formats label/size, and validates GitHub URLs', () => {
+  const newer = parseReleaseUpdateStatus(
+    {
+      tag_name: 'android-latest',
+      name: 'Cloud Cinema Android APK (Latest)',
+      body: 'Automated Android release build of Cloud Cinema (`75b7d50`) with native adblocker.',
+      published_at: '2026-12-06T02:00:00Z',
+      assets: [
+        {
+          name: 'CloudCinema-Android.apk',
+          size: 66_200_000,
+          browser_download_url:
+            'https://github.com/HummaX/driveConnector/releases/download/android-latest/CloudCinema-Android.apk',
+        },
+      ],
+    },
+    '1d4a174',
+    '2.2.0'
+  );
+  assert.equal(newer.updateAvailable, true);
+  assert.equal(newer.checkedCommit, '75b7d50');
+  assert.equal(newer.assetSizeBytes, 66_200_000);
+  assert.equal(newer.latestLabel, 'Build 75b7d50');
+  assert.equal(
+    newer.downloadUrl,
+    'https://github.com/HummaX/driveConnector/releases/download/android-latest/CloudCinema-Android.apk'
+  );
+
+  // Matching commit prefix must NOT flag a false update even if release body mentions a version or longer hash
+  const same = parseReleaseUpdateStatus(
+    {
+      tag_name: 'android-latest',
+      name: 'Cloud Cinema Android APK (Latest)',
+      body: 'Automated Android release build (`75b7d50abc123`)',
+      assets: [
+        {
+          name: 'CloudCinema-Android.apk',
+          browser_download_url: 'https://evil.example.com/fake.apk',
+        },
+      ],
+    },
+    '75b7d50',
+    '2.2.0'
+  );
+  assert.equal(same.updateAvailable, false);
+  assert.equal(
+    same.downloadUrl,
+    'https://github.com/HummaX/driveConnector/releases/tag/android-latest'
+  );
 });
