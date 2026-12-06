@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   CheckSquare,
@@ -60,25 +60,39 @@ interface Crumb {
   name: string;
 }
 
+const VIDEO_EXT_RE = /\.(mp4|mkv|webm|mov|avi|m4v|ts)$/i;
+
+function isVideoBrowseItem(it: BrowseItem): boolean {
+  if (it.is_folder || it.is_workspace_doc) return false;
+  return String(it.mime_type || '').toLowerCase().startsWith('video/') || VIDEO_EXT_RE.test(it.name || '');
+}
+
 export const DriveTransferPanel: React.FC<{
   oauthConfigured: boolean;
-}> = ({ oauthConfigured }) => {
+  onSyncComplete?: (count: number) => void;
+}> = ({ oauthConfigured, onSyncComplete }) => {
   const [accounts, setAccounts] = useState<ConnectedAccount[]>([]);
   const [loadingAccounts, setLoadingAccounts] = useState(true);
   const [addingAccount, setAddingAccount] = useState(false);
+  const [syncingAccountId, setSyncingAccountId] = useState<string | null>(null);
 
   const [srcAccountId, setSrcAccountId] = useState('');
   const [dstAccountId, setDstAccountId] = useState('');
 
   const [srcPath, setSrcPath] = useState<Crumb[]>([{ id: 'root', name: 'My Drive' }]);
   const [srcSearch, setSrcSearch] = useState('');
+  const [debouncedSrcSearch, setDebouncedSrcSearch] = useState('');
   const [srcItems, setSrcItems] = useState<BrowseItem[]>([]);
   const [srcLoading, setSrcLoading] = useState(false);
+  const [srcLoadingMore, setSrcLoadingMore] = useState(false);
+  const [srcNextPageToken, setSrcNextPageToken] = useState<string | null>(null);
   const [selectedMap, setSelectedMap] = useState<Record<string, BrowseItem>>({});
 
   const [dstPath, setDstPath] = useState<Crumb[]>([{ id: 'root', name: 'My Drive' }]);
   const [dstItems, setDstItems] = useState<BrowseItem[]>([]);
   const [dstLoading, setDstLoading] = useState(false);
+  const [dstLoadingMore, setDstLoadingMore] = useState(false);
+  const [dstNextPageToken, setDstNextPageToken] = useState<string | null>(null);
   const [newFolderOpen, setNewFolderOpen] = useState(false);
   const [newFolderName, setNewFolderName] = useState('');
 
@@ -87,8 +101,20 @@ export const DriveTransferPanel: React.FC<{
   const [jobs, setJobs] = useState<TransferJob[]>([]);
   const [feedback, setFeedback] = useState<{ msg: string; ok: boolean } | null>(null);
 
+  const srcReqSeqRef = useRef(0);
+  const dstReqSeqRef = useRef(0);
+  const jobsInitRef = useRef(false);
+  const completedJobsRef = useRef<Set<string>>(new Set());
+
   const currentSrcFolder = srcPath[srcPath.length - 1] || { id: 'root', name: 'My Drive' };
   const currentDstFolder = dstPath[dstPath.length - 1] || { id: 'root', name: 'My Drive' };
+
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      setDebouncedSrcSearch(srcSearch);
+    }, 250);
+    return () => window.clearTimeout(t);
+  }, [srcSearch]);
 
   const loadAccounts = useCallback(async () => {
     setLoadingAccounts(true);
@@ -107,48 +133,113 @@ export const DriveTransferPanel: React.FC<{
     }
   }, []);
 
-  const loadJobs = useCallback(async () => {
-    try {
-      const list = await api.getDriveTransferJobs();
-      setJobs(list);
-    } catch {
-      // ignore transient polling errors
-    }
-  }, []);
-
   const loadSourceFolder = useCallback(async () => {
+    const seq = ++srcReqSeqRef.current;
     if (!srcAccountId) {
       setSrcItems([]);
+      setSrcNextPageToken(null);
       return;
     }
     setSrcLoading(true);
     try {
-      const res = await api.browseDriveAccount(srcAccountId, currentSrcFolder.id, srcSearch);
+      const res = await api.browseDriveAccount(srcAccountId, currentSrcFolder.id, debouncedSrcSearch, '', true);
+      if (seq !== srcReqSeqRef.current) return;
       setSrcItems(res.items || []);
+      setSrcNextPageToken(res.next_page_token || null);
     } catch (err: unknown) {
+      if (seq !== srcReqSeqRef.current) return;
       setFeedback({ msg: err instanceof Error ? err.message : 'Could not browse source Drive', ok: false });
       setSrcItems([]);
+      setSrcNextPageToken(null);
     } finally {
-      setSrcLoading(false);
+      if (seq === srcReqSeqRef.current) setSrcLoading(false);
     }
-  }, [srcAccountId, currentSrcFolder.id, srcSearch]);
+  }, [srcAccountId, currentSrcFolder.id, debouncedSrcSearch]);
+
+  const loadMoreSourceItems = async () => {
+    if (!srcAccountId || !srcNextPageToken || srcLoadingMore) return;
+    setSrcLoadingMore(true);
+    try {
+      const res = await api.browseDriveAccount(srcAccountId, currentSrcFolder.id, debouncedSrcSearch, srcNextPageToken, false);
+      setSrcItems((prev) => {
+        const seen = new Set(prev.map((x) => x.id));
+        const extra = (res.items || []).filter((x) => !seen.has(x.id));
+        return [...prev, ...extra];
+      });
+      setSrcNextPageToken(res.next_page_token || null);
+    } catch (err: unknown) {
+      setFeedback({ msg: err instanceof Error ? err.message : 'Failed to load remaining files', ok: false });
+    } finally {
+      setSrcLoadingMore(false);
+    }
+  };
 
   const loadDestFolder = useCallback(async () => {
+    const seq = ++dstReqSeqRef.current;
     if (!dstAccountId) {
       setDstItems([]);
+      setDstNextPageToken(null);
       return;
     }
     setDstLoading(true);
     try {
-      const res = await api.browseDriveAccount(dstAccountId, currentDstFolder.id);
+      const res = await api.browseDriveAccount(dstAccountId, currentDstFolder.id, '', '', true);
+      if (seq !== dstReqSeqRef.current) return;
       setDstItems(res.items || []);
+      setDstNextPageToken(res.next_page_token || null);
     } catch (err: unknown) {
+      if (seq !== dstReqSeqRef.current) return;
       setFeedback({ msg: err instanceof Error ? err.message : 'Could not browse destination Drive', ok: false });
       setDstItems([]);
+      setDstNextPageToken(null);
     } finally {
-      setDstLoading(false);
+      if (seq === dstReqSeqRef.current) setDstLoading(false);
     }
   }, [dstAccountId, currentDstFolder.id]);
+
+  const loadMoreDestItems = async () => {
+    if (!dstAccountId || !dstNextPageToken || dstLoadingMore) return;
+    setDstLoadingMore(true);
+    try {
+      const res = await api.browseDriveAccount(dstAccountId, currentDstFolder.id, '', dstNextPageToken, false);
+      setDstItems((prev) => {
+        const seen = new Set(prev.map((x) => x.id));
+        const extra = (res.items || []).filter((x) => !seen.has(x.id));
+        return [...prev, ...extra];
+      });
+      setDstNextPageToken(res.next_page_token || null);
+    } catch {
+      // ignore incremental pagination error
+    } finally {
+      setDstLoadingMore(false);
+    }
+  };
+
+  const loadJobs = useCallback(async () => {
+    try {
+      const list = await api.getDriveTransferJobs();
+      setJobs(list);
+      const finishedIds = list.filter((j) => j.status === 'LOCAL_READY').map((j) => j.transfer_id);
+      if (!jobsInitRef.current) {
+        jobsInitRef.current = true;
+        finishedIds.forEach((id) => completedJobsRef.current.add(id));
+      } else {
+        let newlyDone = false;
+        for (const id of finishedIds) {
+          if (!completedJobsRef.current.has(id)) {
+            completedJobsRef.current.add(id);
+            newlyDone = true;
+          }
+        }
+        if (newlyDone) {
+          loadSourceFolder();
+          loadDestFolder();
+        }
+      }
+    } catch {
+      // ignore transient polling errors
+    }
+  }, [loadSourceFolder, loadDestFolder]);
 
   useEffect(() => {
     loadAccounts();
@@ -217,6 +308,11 @@ export const DriveTransferPanel: React.FC<{
     [selectedItems]
   );
 
+  const selectableSrcItems = useMemo(() => srcItems.filter((it) => !it.is_workspace_doc), [srcItems]);
+  const videoSrcItems = useMemo(() => selectableSrcItems.filter(isVideoBrowseItem), [selectableSrcItems]);
+  const allSelectableChecked =
+    selectableSrcItems.length > 0 && selectableSrcItems.every((it) => Boolean(selectedMap[it.id]));
+
   const toggleSelectItem = (item: BrowseItem) => {
     setSelectedMap((prev) => {
       const copy = { ...prev };
@@ -224,6 +320,52 @@ export const DriveTransferPanel: React.FC<{
       else copy[item.id] = item;
       return copy;
     });
+  };
+
+  const toggleSelectAll = () => {
+    if (selectableSrcItems.length === 0) return;
+    setSelectedMap((prev) => {
+      const next = { ...prev };
+      if (allSelectableChecked) {
+        selectableSrcItems.forEach((it) => {
+          delete next[it.id];
+        });
+      } else {
+        selectableSrcItems.forEach((it) => {
+          next[it.id] = it;
+        });
+      }
+      return next;
+    });
+  };
+
+  const selectAllVideos = () => {
+    if (videoSrcItems.length === 0) return;
+    setSelectedMap((prev) => {
+      const next = { ...prev };
+      videoSrcItems.forEach((it) => {
+        next[it.id] = it;
+      });
+      return next;
+    });
+  };
+
+  const handleSyncAccount = async (acct: ConnectedAccount) => {
+    setSyncingAccountId(acct.account_id);
+    setFeedback(null);
+    try {
+      const res = await api.triggerSync(null, acct.account_id);
+      const count = Number(res.total_cataloged || 0);
+      setFeedback({
+        msg: `Synced ${count} ${count === 1 ? 'video' : 'videos'} from ${acct.email || acct.display_name}.`,
+        ok: true,
+      });
+      onSyncComplete?.(count);
+    } catch (err: unknown) {
+      setFeedback({ msg: err instanceof Error ? err.message : 'Sync failed', ok: false });
+    } finally {
+      setSyncingAccountId(null);
+    }
   };
 
   const handleStartTransfer = async () => {
@@ -326,19 +468,31 @@ export const DriveTransferPanel: React.FC<{
                     <p className="text-[10px] text-neutral-400">{a.display_name}</p>
                   )}
                 </div>
-                {!a.is_primary && (
+                <div className="flex items-center gap-1 shrink-0">
                   <button
                     type="button"
-                    title="Remove account"
-                    onClick={async () => {
-                      await api.removeDriveAccount(a.account_id).catch(() => {});
-                      loadAccounts();
-                    }}
-                    className="p-1.5 rounded-lg hover:bg-red-500/20 text-neutral-400 hover:text-red-300 transition shrink-0"
+                    disabled={syncingAccountId !== null}
+                    title="Sync videos from this Drive into Media Library"
+                    onClick={() => handleSyncAccount(a)}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white/5 hover:bg-white/15 text-[10px] text-neutral-200 transition disabled:opacity-50"
                   >
-                    <Trash2 className="w-3.5 h-3.5" />
+                    <RefreshCw className={`w-3 h-3 ${syncingAccountId === a.account_id ? 'animate-spin' : ''}`} />
+                    <span>Sync</span>
                   </button>
-                )}
+                  {!a.is_primary && (
+                    <button
+                      type="button"
+                      title="Remove account"
+                      onClick={async () => {
+                        await api.removeDriveAccount(a.account_id).catch(() => {});
+                        loadAccounts();
+                      }}
+                      className="p-1.5 rounded-lg hover:bg-red-500/20 text-neutral-400 hover:text-red-300 transition shrink-0"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
               </div>
             ))}
           </div>
@@ -350,7 +504,9 @@ export const DriveTransferPanel: React.FC<{
         {/* Source Pane */}
         <div className="rounded-2xl bg-white/[0.03] border border-white/10 p-3 space-y-2.5 flex flex-col">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[10px] font-mono uppercase tracking-wider text-neutral-400">Source Drive</span>
+            <span className="text-[10px] font-mono uppercase tracking-wider text-neutral-400">
+              Source Drive {srcItems.length > 0 ? `(${srcItems.length})` : ''}
+            </span>
             <button
               type="button"
               onClick={loadSourceFolder}
@@ -367,6 +523,7 @@ export const DriveTransferPanel: React.FC<{
             onChange={(e) => {
               setSrcAccountId(e.target.value);
               setSrcPath([{ id: 'root', name: 'My Drive' }]);
+              setSrcNextPageToken(null);
               setSelectedMap({});
             }}
             className="w-full px-3 py-2 rounded-xl bg-black/50 border border-white/15 text-xs text-white"
@@ -394,22 +551,55 @@ export const DriveTransferPanel: React.FC<{
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-1 text-[11px] text-neutral-400">
-            {srcPath.map((c, idx) => (
-              <React.Fragment key={c.id}>
-                {idx > 0 && <ChevronRight className="w-3 h-3 text-neutral-600" />}
+          <div className="flex flex-wrap items-center justify-between gap-1.5">
+            <div className="flex flex-wrap items-center gap-1 text-[11px] text-neutral-400">
+              {srcPath.map((c, idx) => (
+                <React.Fragment key={c.id}>
+                  {idx > 0 && <ChevronRight className="w-3 h-3 text-neutral-600" />}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSrcSearch('');
+                      setSrcPath((prev) => prev.slice(0, idx + 1));
+                    }}
+                    className={`hover:text-white ${idx === srcPath.length - 1 ? 'text-white font-semibold' : ''}`}
+                  >
+                    {c.name}
+                  </button>
+                </React.Fragment>
+              ))}
+            </div>
+
+            {selectableSrcItems.length > 0 && (
+              <div className="flex items-center gap-1">
                 <button
                   type="button"
-                  onClick={() => {
-                    setSrcSearch('');
-                    setSrcPath((prev) => prev.slice(0, idx + 1));
-                  }}
-                  className={`hover:text-white ${idx === srcPath.length - 1 ? 'text-white font-semibold' : ''}`}
+                  onClick={toggleSelectAll}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-white/10 hover:bg-white/15 text-[10px] font-medium text-white transition"
                 >
-                  {c.name}
+                  {allSelectableChecked ? <CheckSquare className="w-3 h-3 text-violet-300" /> : <Square className="w-3 h-3" />}
+                  <span>{allSelectableChecked ? 'Deselect All' : `Select All (${selectableSrcItems.length})`}</span>
                 </button>
-              </React.Fragment>
-            ))}
+                {videoSrcItems.length > 0 && videoSrcItems.length < selectableSrcItems.length && (
+                  <button
+                    type="button"
+                    onClick={selectAllVideos}
+                    className="px-2 py-0.5 rounded-lg bg-white/5 hover:bg-white/15 text-[10px] font-medium text-sky-200 transition"
+                  >
+                    Videos ({videoSrcItems.length})
+                  </button>
+                )}
+                {selectedItems.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedMap({})}
+                    className="px-1.5 py-0.5 rounded-lg bg-white/5 hover:bg-white/15 text-[10px] text-neutral-400 hover:text-white transition"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+            )}
           </div>
 
           <div className="h-56 overflow-y-auto space-y-1 pr-1">
@@ -472,6 +662,16 @@ export const DriveTransferPanel: React.FC<{
                 );
               })
             )}
+            {srcNextPageToken && !srcLoading && (
+              <button
+                type="button"
+                disabled={srcLoadingMore}
+                onClick={loadMoreSourceItems}
+                className="w-full py-1.5 rounded-xl bg-white/5 hover:bg-white/10 text-[11px] text-neutral-300 font-medium transition disabled:opacity-50"
+              >
+                {srcLoadingMore ? 'Loading more...' : 'Load more files'}
+              </button>
+            )}
           </div>
         </div>
 
@@ -507,6 +707,7 @@ export const DriveTransferPanel: React.FC<{
             onChange={(e) => {
               setDstAccountId(e.target.value);
               setDstPath([{ id: 'root', name: 'My Drive' }]);
+              setDstNextPageToken(null);
             }}
             className="w-full px-3 py-2 rounded-xl bg-black/50 border border-white/15 text-xs text-white"
           >
@@ -588,6 +789,16 @@ export const DriveTransferPanel: React.FC<{
                   </div>
                 )
               )
+            )}
+            {dstNextPageToken && !dstLoading && (
+              <button
+                type="button"
+                disabled={dstLoadingMore}
+                onClick={loadMoreDestItems}
+                className="w-full py-1.5 rounded-xl bg-white/5 hover:bg-white/10 text-[11px] text-neutral-300 font-medium transition disabled:opacity-50"
+              >
+                {dstLoadingMore ? 'Loading more...' : 'Load more folders'}
+              </button>
             )}
           </div>
         </div>

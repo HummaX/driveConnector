@@ -4,6 +4,7 @@ import base64
 import hashlib
 import html
 import json
+import logging
 import os
 from pathlib import Path
 import secrets
@@ -41,6 +42,8 @@ except ImportError:
         create_drive_folder,
     )
 
+logger = logging.getLogger("driveconnector.sync")
+
 router = APIRouter(
     prefix="/api/sync",
     tags=["sync"],
@@ -69,6 +72,7 @@ class SyncConfigRequest(BaseModel):
 class SyncTriggerRequest(BaseModel):
     folder_id: Optional[str] = None
     root_label: Optional[str] = None
+    account_id: Optional[str] = None
 
 
 class AddFolderRequest(BaseModel):
@@ -83,12 +87,14 @@ class SyncScheduleRequest(BaseModel):
 async def _reset_user_cloud_provider(request: Request, username: str) -> None:
     by_user = getattr(request.app.state, "cloud_providers_by_user", None)
     if isinstance(by_user, dict):
-        old_user_prov = by_user.pop(username, None)
-        if old_user_prov is not None and hasattr(old_user_prov, "close"):
-            try:
-                await old_user_prov.close()
-            except Exception:
-                pass
+        stale_keys = [k for k in list(by_user.keys()) if k == username or k.startswith(f"{username}:")]
+        for k in stale_keys:
+            old_user_prov = by_user.pop(k, None)
+            if old_user_prov is not None and hasattr(old_user_prov, "close"):
+                try:
+                    await old_user_prov.close()
+                except Exception:
+                    pass
     old_provider = getattr(request.app.state, "cloud_provider", None)
     request.app.state.cloud_provider = None
     if old_provider is not None and hasattr(old_provider, "close"):
@@ -214,6 +220,26 @@ async def trigger_drive_sync(
 
     try:
         drive_client = getattr(request.app.state, "drive_client", None)
+        requested_account_id = (payload.account_id or "").strip() if payload else ""
+        if requested_account_id and requested_account_id != "primary":
+            try:
+                sec_acct = await drive_accounts.get_drive_account(repo, username, requested_account_id)
+            except KeyError as exc:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+            sec_cfg = {
+                "auth_type": sec_acct.get("auth_type") or "oauth",
+                "oauth_token": sec_acct.get("oauth_token") or "",
+                "drive_account": sec_acct.get("drive_account"),
+            }
+            return await drive_catalog.sync_drive_catalog(
+                folder_id=folder_id,
+                repo_override=repo,
+                username=username,
+                custom_config=sec_cfg,
+                drive_account_email=sec_acct.get("email"),
+                drive_account_id=sec_acct["account_id"],
+            )
+
         cfg = await drive_catalog.get_drive_config(username=username)
         folders = cfg.get("drive_folders") or []
         if not folder_id and folders and drive_client is None:
@@ -222,15 +248,47 @@ async def trigger_drive_sync(
             for entry in folders:
                 res = await drive_catalog.sync_drive_catalog(
                     folder_id=entry.get("folder_id"),
-                    repo_override=getattr(request.app.state, "repository", None) or get_repository(),
+                    repo_override=repo,
                     root_label=entry.get("name", ""),
                     username=username,
                 )
                 total_cataloged += res.get("total_cataloged", 0)
                 all_items.extend(res.get("items", []))
-            return {"status": "success", "total_cataloged": total_cataloged, "items": all_items}
+            result: Dict[str, Any] = {"status": "success", "total_cataloged": total_cataloged, "items": all_items}
+        else:
+            result = await sync_service.trigger_sync(folder_id=folder_id, username=username)
 
-        result = await sync_service.trigger_sync(folder_id=folder_id, username=username)
+        if not folder_id and drive_client is None and requested_account_id != "primary":
+            all_accts = await drive_accounts.list_drive_accounts(repo, username, include_secrets=True)
+            for sec in all_accts:
+                if sec.get("is_primary"):
+                    continue
+                try:
+                    sec_cfg = {
+                        "auth_type": sec.get("auth_type") or "oauth",
+                        "oauth_token": sec.get("oauth_token") or "",
+                        "drive_account": sec.get("drive_account"),
+                    }
+                    sec_res = await drive_catalog.sync_drive_catalog(
+                        folder_id=None,
+                        repo_override=repo,
+                        username=username,
+                        custom_config=sec_cfg,
+                        drive_account_email=sec.get("email"),
+                        drive_account_id=sec["account_id"],
+                    )
+                    result["total_cataloged"] = int(result.get("total_cataloged") or 0) + int(
+                        sec_res.get("total_cataloged") or 0
+                    )
+                    if isinstance(result.get("items"), list) and isinstance(sec_res.get("items"), list):
+                        result["items"].extend(sec_res["items"])
+                except Exception as sec_exc:
+                    logger.warning(
+                        "Secondary Google Drive sync skipped for %s (%s): %s",
+                        sec.get("email") or sec.get("account_id"),
+                        username,
+                        sec_exc,
+                    )
         return result
     except drive_catalog.DriveSyncRateLimitError as e:
         raise HTTPException(
@@ -850,6 +908,7 @@ async def browse_connected_drive_account(
     folder_id: str = Query("root"),
     search: str = Query(""),
     page_token: str = Query(""),
+    fetch_all: bool = Query(True),
     current_user: Dict[str, Any] = Depends(get_current_user),
 ) -> Dict[str, Any]:
     """Browse folders and files on any connected Google Drive account."""
@@ -868,6 +927,7 @@ async def browse_connected_drive_account(
             folder_id=folder_id,
             search=search,
             page_token=page_token,
+            fetch_all=fetch_all and not bool(page_token),
         )
     except Exception as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc

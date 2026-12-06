@@ -185,13 +185,25 @@ export const App: React.FC = () => {
     queryFn: ({ pageParam }) =>
       api.listMedia({
         page: Number(pageParam || 1),
-        limit: 24,
+        limit: 200,
         status: serverStatusParam,
         search: searchQuery || undefined,
       }),
     getNextPageParam: (lastPage) =>
       lastPage.page < lastPage.total_pages ? lastPage.page + 1 : undefined,
   });
+
+  const { data: driveAccounts = [] } = useQuery({
+    queryKey: ['drive-accounts', user?.username || ''],
+    enabled: Boolean(user),
+    staleTime: 60_000,
+    queryFn: () => api.listDriveAccounts().catch(() => []),
+  });
+
+  const primaryDriveEmail = useMemo(() => {
+    const p = driveAccounts.find((a) => a.is_primary) || driveAccounts[0];
+    return (p?.email || '').trim().toLowerCase();
+  }, [driveAccounts]);
 
   const { data: playlists = [] } = useQuery<PlaylistItem[]>({
     queryKey: ['playlists', user?.username || ''],
@@ -707,6 +719,18 @@ export const App: React.FC = () => {
     deleteMutation.mutate(videoId);
   };
 
+  const handleSyncDrives = useCallback(async () => {
+    try {
+      const res = await api.triggerSync(null);
+      const count = Number(res.total_cataloged || 0);
+      await queryClient.invalidateQueries({ queryKey: ['drive-accounts'] });
+      await loadLibrary();
+      showToast(`Synced ${count} ${count === 1 ? 'video' : 'videos'} from Google Drive`, 'success');
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Google Drive sync failed', 'error');
+    }
+  }, [loadLibrary, queryClient, showToast]);
+
   const handleScanLocal = async () => {
     try {
       const res = await api.scanLocal();
@@ -1180,6 +1204,9 @@ export const App: React.FC = () => {
               onResetFilters={resetFiltersForAllMedia}
               onConnectDrive={() => setIsDriveOpen(true)}
               onScanLocal={handleScanLocal}
+              driveAccounts={driveAccounts}
+              primaryDriveEmail={primaryDriveEmail}
+              onSyncDrives={handleSyncDrives}
             />
           </div>
         )}
@@ -1293,6 +1320,7 @@ export const App: React.FC = () => {
             onRequestConfirm={requestConfirm}
             onSyncComplete={(count) => {
               resetFiltersForAllMedia();
+              queryClient.invalidateQueries({ queryKey: ['drive-accounts'] });
               loadLibrary();
               if (count > 0) {
                 showToast(`Synced ${count} ${count === 1 ? 'video' : 'videos'} from Google Drive`, 'success');

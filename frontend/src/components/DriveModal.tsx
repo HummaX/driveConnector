@@ -288,7 +288,10 @@ export const DriveModal: React.FC<DriveModalProps> = ({
 
         <div className="p-4 sm:p-5 space-y-4 overflow-y-auto">
           {activeTab === 'transfer' ? (
-            <DriveTransferPanel oauthConfigured={Boolean(oauthStatus?.configured)} />
+            <DriveTransferPanel
+              oauthConfigured={Boolean(oauthStatus?.configured)}
+              onSyncComplete={onSyncComplete}
+            />
           ) : (
           <>
           {!isConnected ? (

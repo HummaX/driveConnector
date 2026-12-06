@@ -1,21 +1,26 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
+  ArrowLeft,
+  ChevronRight,
   Clapperboard,
+  Cloud,
   Download,
   Film,
   Folder,
   LayoutGrid,
   List,
+  Mail,
   Play,
   Plus,
+  RefreshCw,
   Search,
   Trash2,
   Tv,
   X,
 } from 'lucide-react';
 import { PlaylistItem, VideoItem } from '../types';
-import { formatBytes, formatDisplayTitle, formatDuration } from '../utils/format';
+import { formatBytes, formatDisplayTitle, formatDuration, isCloudVideo } from '../utils/format';
 import { isPlayableVideo } from '../utils/libraryGrouping';
 import { inferNetworkFromTitle, PlatformBadge } from './PlatformBadge';
 import { MediaCard } from './MediaCard';
@@ -64,6 +69,14 @@ interface MediaLibraryProps {
   onResetFilters: () => void;
   onConnectDrive: () => void;
   onScanLocal: () => void;
+  driveAccounts?: Array<{
+    account_id: string;
+    email: string;
+    display_name: string;
+    is_primary?: boolean;
+  }>;
+  primaryDriveEmail?: string;
+  onSyncDrives?: () => Promise<void> | void;
 }
 
 const FILTER_PILLS: Array<{ value: FilterType; label: string }> = [
@@ -113,13 +126,126 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
   onResetFilters,
   onConnectDrive,
   onScanLocal,
+  driveAccounts = [],
+  primaryDriveEmail = '',
+  onSyncDrives,
 }) => {
   const isFiltered = Boolean(searchQuery || statusFilter !== 'all' || activePlaylistId || currentFolder);
   const folderParts = currentFolder ? currentFolder.split('/').filter(Boolean) : [];
 
   const [activeSeriesKey, setActiveSeriesKey] = useState<string | null>(null);
   const [selectedSeason, setSelectedSeason] = useState<number>(1);
+  // null = main library (with 1 Google Drive folder card), 'root' = email list, '<email>' = videos of that email
+  const [driveView, setDriveView] = useState<'root' | string | null>(null);
+  const [syncingDrives, setSyncingDrives] = useState(false);
   const loadMoreRef = useRef<HTMLDivElement>(null);
+
+  const cloudVideos = useMemo(() => videos.filter((v) => isCloudVideo(v)), [videos]);
+  const localVideos = useMemo(() => videos.filter((v) => !isCloudVideo(v)), [videos]);
+
+  const resolveDriveEmail = (v: VideoItem): string => {
+    const raw = (v.drive_account_email || '').trim().toLowerCase();
+    if (raw) return raw;
+    if (primaryDriveEmail) return primaryDriveEmail.trim().toLowerCase();
+    return 'google-drive';
+  };
+
+  const emailGroups = useMemo(() => {
+    const map = new Map<
+      string,
+      { key: string; email: string; videos: VideoItem[]; totalBytes: number; poster?: string | null }
+    >();
+    const normalizeDisplayEmail = (key: string) => (key === 'google-drive' ? 'Primary Google Drive' : key);
+
+    cloudVideos.forEach((v) => {
+      const key = resolveDriveEmail(v);
+      const existing = map.get(key);
+      const sz = Number(v.file_size_bytes || 0);
+      if (!existing) {
+        map.set(key, {
+          key,
+          email: normalizeDisplayEmail(key),
+          videos: [v],
+          totalBytes: sz,
+          poster: v.poster_url || null,
+        });
+      } else {
+        existing.videos.push(v);
+        existing.totalBytes += sz;
+        if (!existing.poster && v.poster_url) existing.poster = v.poster_url;
+      }
+    });
+
+    driveAccounts.forEach((acct) => {
+      const em = (acct.email || '').trim().toLowerCase();
+      if (!em || map.has(em)) return;
+      map.set(em, {
+        key: em,
+        email: acct.email || em,
+        videos: [],
+        totalBytes: 0,
+        poster: null,
+      });
+    });
+
+    return Array.from(map.values()).sort((a, b) => a.email.localeCompare(b.email));
+  }, [cloudVideos, driveAccounts, primaryDriveEmail]);
+
+  const isDriveHierarchyActive =
+    viewMode !== 'folders' &&
+    !currentFolder &&
+    !activePlaylistId &&
+    statusFilter !== 'LOCAL_READY' &&
+    statusFilter !== 'favorites';
+
+  const effectiveDriveView: 'root' | string | null = useMemo(() => {
+    if (!isDriveHierarchyActive) return null;
+    if (searchQuery.trim()) {
+      return driveView && driveView !== 'root' ? driveView : null;
+    }
+    if (statusFilter === 'REMOTE_ONLY') {
+      return driveView && driveView !== 'root' ? driveView : 'root';
+    }
+    return driveView;
+  }, [isDriveHierarchyActive, searchQuery, driveView, statusFilter]);
+
+  const scopedVideosForEntries = useMemo(() => {
+    if (effectiveDriveView && effectiveDriveView !== 'root') {
+      return cloudVideos.filter((v) => resolveDriveEmail(v) === effectiveDriveView);
+    }
+    if (effectiveDriveView === null && isDriveHierarchyActive && !searchQuery.trim() && statusFilter === 'all') {
+      return localVideos;
+    }
+    return videos;
+  }, [effectiveDriveView, cloudVideos, isDriveHierarchyActive, searchQuery, statusFilter, localVideos, videos]);
+
+  const showTopLevelDriveCard =
+    isDriveHierarchyActive &&
+    effectiveDriveView === null &&
+    !searchQuery.trim() &&
+    statusFilter === 'all' &&
+    (cloudVideos.length > 0 || driveAccounts.length > 0);
+
+  const activeEmailGroup = useMemo(() => {
+    if (!effectiveDriveView || effectiveDriveView === 'root') return null;
+    return emailGroups.find((g) => g.key === effectiveDriveView) || {
+      key: effectiveDriveView,
+      email: effectiveDriveView === 'google-drive' ? 'Primary Google Drive' : effectiveDriveView,
+      videos: cloudVideos.filter((v) => resolveDriveEmail(v) === effectiveDriveView),
+      totalBytes: 0,
+      poster: null,
+    };
+  }, [effectiveDriveView, emailGroups, cloudVideos]);
+
+  const handleSyncClick = async () => {
+    if (!onSyncDrives || syncingDrives) return;
+    setSyncingDrives(true);
+    try {
+      await onSyncDrives();
+    } finally {
+      setSyncingDrives(false);
+    }
+  };
 
   useEffect(() => {
     const el = loadMoreRef.current;
@@ -139,7 +265,7 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
   // Group TV series episodes when browsing Grid view without active bulk/search
   const displayEntries = useMemo(() => {
     const seenIds = new Set<string>();
-    const uniqueVideos = videos.filter((v) => {
+    const uniqueVideos = scopedVideosForEntries.filter((v) => {
       if (!v.video_id || seenIds.has(v.video_id)) return false;
       seenIds.add(v.video_id);
       return true;
@@ -210,7 +336,7 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
       }
     });
     return entries;
-  }, [videos, viewMode, bulkMode, searchQuery]);
+  }, [scopedVideosForEntries, viewMode, bulkMode, searchQuery]);
 
   const activeSeriesEntry = useMemo(() => {
     if (!activeSeriesKey) return null;
@@ -233,7 +359,10 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
     const map = new Map<string, { path: string; name: string; count: number; poster?: string | null }>();
     allLoadedVideos.forEach((v) => {
       const rawFp = (v.folder_path || '').trim();
-      const fp = !rawFp ? 'Root Library' : rawFp;
+      const cloudPrefix = isCloudVideo(v)
+        ? `Google Drive / ${((v.drive_account_email || '').trim().toLowerCase() || primaryDriveEmail || 'Primary')}`
+        : '';
+      const fp = cloudPrefix ? (rawFp ? `${cloudPrefix} / ${rawFp}` : cloudPrefix) : !rawFp ? 'Root Library' : rawFp;
       const existing = map.get(fp);
       if (!existing) {
         map.set(fp, { path: rawFp, name: fp, count: 1, poster: v.poster_url });
@@ -243,7 +372,7 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
       }
     });
     return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name));
-  }, [allLoadedVideos]);
+  }, [allLoadedVideos, primaryDriveEmail]);
 
   return (
     <section className="space-y-3.5">
@@ -339,7 +468,10 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
               type="button"
               aria-label="Folder view"
               aria-pressed={viewMode === 'folders'}
-              onClick={() => onViewModeChange('folders')}
+              onClick={() => {
+                setDriveView(null);
+                onViewModeChange('folders');
+              }}
               className={`p-1.5 rounded-lg transition ${
                 viewMode === 'folders' ? 'bg-white/15 text-white' : 'text-neutral-400 hover:text-white'
               }`}
@@ -359,7 +491,11 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
               <button
                 key={pill.value}
                 type="button"
-                onClick={() => onFilterChange(pill.value)}
+                onClick={() => {
+                  if (pill.value === 'REMOTE_ONLY') setDriveView('root');
+                  else setDriveView(null);
+                  onFilterChange(pill.value);
+                }}
                 className={`whitespace-nowrap px-2.5 sm:px-3.5 py-2 sm:py-1.5 rounded-xl text-xs text-center transition ${
                   active
                     ? 'btn-accent font-semibold shadow-sm'
@@ -426,6 +562,71 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
         </div>
       )}
 
+      {/* Google Drive Folder Breadcrumb (when browsing Google Drive or an email account inside it) */}
+      {effectiveDriveView !== null && (
+        <div className="dc-surface px-3.5 py-2.5 rounded-2xl bg-white/[0.04] border border-white/10 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5 text-xs">
+            <button
+              type="button"
+              onClick={() => {
+                if (effectiveDriveView !== 'root') {
+                  setDriveView('root');
+                } else {
+                  setDriveView(null);
+                  if (statusFilter === 'REMOTE_ONLY') onFilterChange('all');
+                }
+              }}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/15 text-white font-medium transition"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>{effectiveDriveView !== 'root' ? 'Google Drive' : 'Library'}</span>
+            </button>
+            <ChevronRight className="w-3.5 h-3.5 text-neutral-500" />
+            <button
+              type="button"
+              onClick={() => setDriveView('root')}
+              className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-lg transition ${
+                effectiveDriveView === 'root' ? 'text-white font-semibold' : 'text-neutral-300 hover:text-white'
+              }`}
+            >
+              <Cloud className="w-3.5 h-3.5 text-accent" />
+              <span>Google Drive</span>
+            </button>
+            {activeEmailGroup && (
+              <>
+                <ChevronRight className="w-3.5 h-3.5 text-neutral-500" />
+                <span className="inline-flex items-center gap-1.5 px-2 py-1 text-white font-semibold truncate max-w-[260px]">
+                  <Mail className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+                  <span className="truncate">{activeEmailGroup.email}</span>
+                </span>
+              </>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onConnectDrive}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs text-neutral-200 transition"
+            >
+              <Cloud className="w-3.5 h-3.5" />
+              <span>Manage Drives</span>
+            </button>
+            {onSyncDrives && (
+              <button
+                type="button"
+                disabled={syncingDrives}
+                onClick={handleSyncClick}
+                className="btn-accent inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition disabled:opacity-60"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${syncingDrives ? 'animate-spin' : ''}`} />
+                <span>{syncingDrives ? 'Syncing...' : 'Sync Drives'}</span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Skeleton Loader */}
       {loading && allLoadedVideos.length === 0 ? (
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3.5 sm:gap-5">
@@ -477,14 +678,90 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
             ))}
           </div>
         )
-      ) : videos.length === 0 ? (
+      ) : effectiveDriveView === 'root' ? (
+        emailGroups.length === 0 ? (
+          <div className="rounded-2xl border border-dashed border-white/15 bg-white/[0.02] p-12 text-center space-y-4">
+            <div className="w-14 h-14 mx-auto rounded-2xl bg-white/5 border border-white/10 flex items-center justify-center text-accent">
+              <Cloud className="w-7 h-7" />
+            </div>
+            <div className="space-y-1 max-w-md mx-auto">
+              <h3 className="text-base font-semibold text-white">No Google Drive videos synced yet</h3>
+              <p className="text-xs text-neutral-400">
+                Connect your Google Drive accounts and sync them to browse videos grouped by email address.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <button
+                type="button"
+                onClick={onConnectDrive}
+                className="btn-accent px-4 py-2 rounded-xl text-xs font-semibold transition"
+              >
+                Connect Google Drive
+              </button>
+              {onSyncDrives && (
+                <button
+                  type="button"
+                  disabled={syncingDrives}
+                  onClick={handleSyncClick}
+                  className="px-4 py-2 rounded-xl text-xs font-medium bg-white/5 hover:bg-white/10 text-neutral-200 border border-white/10 transition"
+                >
+                  Sync Now
+                </button>
+              )}
+            </div>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+            {emailGroups.map((grp) => (
+              <button
+                key={grp.key}
+                type="button"
+                onClick={() => setDriveView(grp.key)}
+                className="cinema-card text-left rounded-2xl bg-white/[0.03] hover:bg-white/[0.07] border border-white/10 hover:border-white/25 overflow-hidden transition group"
+              >
+                <div className="aspect-video bg-neutral-900 relative flex items-center justify-center overflow-hidden">
+                  {grp.poster ? (
+                    <img
+                      src={grp.poster}
+                      alt={grp.email}
+                      className="w-full h-full object-cover opacity-75 group-hover:opacity-95 transition"
+                    />
+                  ) : (
+                    <div className="w-12 h-12 rounded-2xl bg-white/10 border border-white/15 flex items-center justify-center text-sky-300">
+                      <Mail className="w-6 h-6" />
+                    </div>
+                  )}
+                  <div className="absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-black/80 via-black/30 to-transparent pointer-events-none" />
+                  <span className="dc-poster-overlay-pill absolute top-2.5 left-2.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-black/80 border border-white/20 text-[10px] font-semibold text-white">
+                    <Cloud className="w-3 h-3 text-accent" />
+                    <span>Drive Account</span>
+                  </span>
+                  <span className="dc-poster-overlay-pill absolute bottom-2.5 right-2.5 px-2 py-0.5 rounded-md bg-black/80 border border-white/15 text-[11px] font-mono text-white">
+                    {grp.videos.length} {grp.videos.length === 1 ? 'video' : 'videos'}
+                    {grp.totalBytes > 0 ? ` · ${formatBytes(grp.totalBytes)}` : ''}
+                  </span>
+                </div>
+                <div className="p-3.5 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Mail className="w-4 h-4 text-sky-300 shrink-0" />
+                    <span className="text-xs sm:text-sm font-semibold text-white truncate">{grp.email}</span>
+                  </div>
+                  <ChevronRight className="w-4 h-4 text-neutral-500 group-hover:text-white shrink-0 transition" />
+                </div>
+              </button>
+            ))}
+          </div>
+        )
+      ) : !showTopLevelDriveCard && scopedVideosForEntries.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-white/15 bg-white/[0.02] p-12 text-center space-y-4">
           <div className="w-14 h-14 mx-auto rounded-2xl bg-white/5 border border-white/10 flex items-center justify-center text-accent">
             <Film className="w-7 h-7" />
           </div>
           <div className="space-y-1 max-w-md mx-auto">
             <h3 className="text-base font-semibold text-white">
-              {isFiltered
+              {activeEmailGroup
+                ? `No videos found for ${activeEmailGroup.email}`
+                : isFiltered
                 ? searchQuery
                   ? `No results for "${searchQuery}"`
                   : 'No media matches the active filter'
@@ -495,7 +772,10 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
             {isFiltered && (
               <button
                 type="button"
-                onClick={onResetFilters}
+                onClick={() => {
+                  setDriveView(null);
+                  onResetFilters();
+                }}
                 className="btn-accent px-4 py-2 rounded-xl text-xs font-semibold transition"
               >
                 Clear Filters
@@ -529,6 +809,65 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
               : 'grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3.5 sm:gap-5'
           }
         >
+          {showTopLevelDriveCard && (
+            viewMode === 'list' ? (
+              <button
+                type="button"
+                onClick={() => setDriveView('root')}
+                className="dc-surface flex items-center justify-between gap-3 p-3 rounded-2xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/15 hover:border-white/30 text-left transition"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-11 h-11 rounded-xl bg-white/10 border border-white/15 flex items-center justify-center text-accent shrink-0">
+                    <Cloud className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="text-sm font-semibold text-white">Google Drive</h3>
+                    <p className="text-xs text-neutral-400 truncate">
+                      {cloudVideos.length} {cloudVideos.length === 1 ? 'video' : 'videos'} · {emailGroups.length}{' '}
+                      {emailGroups.length === 1 ? 'email account' : 'email accounts'}
+                    </p>
+                  </div>
+                </div>
+                <ChevronRight className="w-4 h-4 text-neutral-400 shrink-0" />
+              </button>
+            ) : (
+              <article
+                onClick={() => setDriveView('root')}
+                className="cinema-card dc-card-enter group flex flex-col cursor-pointer select-none"
+              >
+                <div className="relative aspect-[2/3] w-full rounded-2xl bg-gradient-to-b from-neutral-800/80 to-neutral-950 overflow-hidden border border-white/15 group-hover:border-white/35 shadow-lg flex items-center justify-center">
+                  {cloudVideos.find((v) => v.poster_url)?.poster_url ? (
+                    <img
+                      src={cloudVideos.find((v) => v.poster_url)?.poster_url || ''}
+                      alt="Google Drive"
+                      loading="lazy"
+                      decoding="async"
+                      className="card-poster w-full h-full object-cover opacity-55 group-hover:opacity-75 transition"
+                    />
+                  ) : null}
+                  <div className="absolute inset-0 flex flex-col items-center justify-center p-3 text-center">
+                    <div className="w-12 h-12 rounded-2xl bg-black/70 border border-white/20 backdrop-blur-md flex items-center justify-center text-accent shadow-lg">
+                      <Cloud className="w-6 h-6" />
+                    </div>
+                  </div>
+                  <div className="absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-black/80 via-black/25 to-transparent pointer-events-none" />
+                  <span className="dc-poster-overlay-pill absolute top-2.5 left-2.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-bold tracking-wide backdrop-blur-md bg-black/80 text-white border-white/25">
+                    <Folder className="w-3 h-3 text-amber-300" />
+                    <span>FOLDER</span>
+                  </span>
+                  <span className="dc-poster-overlay-pill absolute bottom-2.5 right-2.5 px-2 py-0.5 rounded-md bg-black/80 text-[10px] font-mono text-white border border-white/20">
+                    {emailGroups.length} {emailGroups.length === 1 ? 'Email' : 'Emails'} · {cloudVideos.length}
+                  </span>
+                </div>
+                <div className="pt-2 px-0.5 space-y-0.5 min-w-0">
+                  <h3 className="text-xs sm:text-sm font-semibold text-white truncate">Google Drive</h3>
+                  <p className="text-[11px] text-neutral-400 truncate">
+                    {cloudVideos.length} {cloudVideos.length === 1 ? 'video' : 'videos'} by email
+                  </p>
+                </div>
+              </article>
+            )
+          )}
           {displayEntries.map((entry, idx) =>
             entry.kind === 'series' ? (
               <article

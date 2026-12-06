@@ -80,9 +80,11 @@ async def browse_drive_folder(
     folder_id: str = "root",
     search: str = "",
     page_token: str = "",
-    page_size: int = 100,
+    page_size: int = 200,
+    fetch_all: bool = False,
+    max_pages: int = 25,
 ) -> Dict[str, Any]:
-    """List folders and files inside a Google Drive folder (or search across the Drive)."""
+    """List folders and files inside a Google Drive folder (optionally fetching all pages)."""
     clean_folder = (folder_id or "root").strip() or "root"
     clean_search = (search or "").strip()
 
@@ -91,40 +93,58 @@ async def browse_drive_folder(
     else:
         q = f"'{_escape_drive_q(clean_folder)}' in parents and trashed = false"
 
-    params: Dict[str, Any] = {
-        "q": q,
-        "pageSize": max(1, min(200, int(page_size))),
-        "fields": "nextPageToken, files(id, name, mimeType, size, modifiedTime)",
-        "orderBy": "folder,name",
-        "supportsAllDrives": "true",
-        "includeItemsFromAllDrives": "true",
-    }
-    if page_token:
-        params["pageToken"] = page_token
-
-    resp = await _drive_api_request(provider, "GET", f"{provider.DRIVE_API_BASE}/files", params=params)
-    payload = resp.json() or {}
+    eff_size = max(1, min(1000, int(page_size)))
     items: List[Dict[str, Any]] = []
-    for f in payload.get("files") or []:
-        mime = str(f.get("mimeType") or "application/octet-stream")
-        is_folder = mime == DRIVE_FOLDER_MIME
-        items.append(
-            {
-                "id": str(f.get("id") or ""),
-                "name": str(f.get("name") or "Untitled"),
-                "mime_type": mime,
-                "is_folder": is_folder,
-                "is_workspace_doc": mime.startswith("application/vnd.google-apps.") and not is_folder,
-                "size": 0 if is_folder else int(f.get("size") or 0),
-                "modified_time": f.get("modifiedTime"),
-            }
-        )
+    seen_ids = set()
+    cur_token = (page_token or "").strip()
+    pages_fetched = 0
+    max_loop = max(1, int(max_pages)) if fetch_all else 1
+
+    while pages_fetched < max_loop:
+        params: Dict[str, Any] = {
+            "q": q,
+            "pageSize": eff_size,
+            "fields": "nextPageToken, files(id, name, mimeType, size, modifiedTime)",
+            "orderBy": "folder,name",
+            "supportsAllDrives": "true",
+            "includeItemsFromAllDrives": "true",
+        }
+        if cur_token:
+            params["pageToken"] = cur_token
+
+        resp = await _drive_api_request(provider, "GET", f"{provider.DRIVE_API_BASE}/files", params=params)
+        payload = resp.json() or {}
+        for f in payload.get("files") or []:
+            fid = str(f.get("id") or "")
+            if not fid or fid in seen_ids:
+                continue
+            seen_ids.add(fid)
+            mime = str(f.get("mimeType") or "application/octet-stream")
+            is_folder = mime == DRIVE_FOLDER_MIME
+            items.append(
+                {
+                    "id": fid,
+                    "name": str(f.get("name") or "Untitled"),
+                    "mime_type": mime,
+                    "is_folder": is_folder,
+                    "is_workspace_doc": mime.startswith("application/vnd.google-apps.") and not is_folder,
+                    "size": 0 if is_folder else int(f.get("size") or 0),
+                    "modified_time": f.get("modifiedTime"),
+                }
+            )
+
+        cur_token = str(payload.get("nextPageToken") or "").strip()
+        pages_fetched += 1
+        if not fetch_all or not cur_token:
+            break
+
     items.sort(key=lambda it: (0 if it["is_folder"] else 1, it["name"].lower()))
     return {
         "folder_id": clean_folder,
         "search": clean_search,
-        "next_page_token": payload.get("nextPageToken"),
+        "next_page_token": cur_token or None,
         "items": items,
+        "total_count": len(items),
     }
 
 

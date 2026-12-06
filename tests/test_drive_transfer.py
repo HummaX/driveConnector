@@ -457,6 +457,172 @@ class DriveTransferTests(unittest.TestCase):
             self.assertEqual(c_cancel.status_code, 200)
             self.assertEqual(c_cancel.json()["transfer"]["status"], "CANCELLED")
 
+    def test_browse_drive_folder_fetch_all_pagination_and_dedupe(self):
+        pages = {
+            "": {
+                "files": [
+                    {"id": "v3", "name": "z_video.mp4", "mimeType": "video/mp4", "size": "300"},
+                    {"id": "f1", "name": "Albums", "mimeType": DRIVE_FOLDER_MIME, "size": "0"},
+                ],
+                "nextPageToken": "tok_page_2",
+            },
+            "tok_page_2": {
+                "files": [
+                    {"id": "v1", "name": "a_video.mp4", "mimeType": "video/mp4", "size": "100"},
+                    {"id": "v3", "name": "z_video.mp4", "mimeType": "video/mp4", "size": "300"},  # duplicate id across pages
+                ],
+                "nextPageToken": "tok_page_3",
+            },
+            "tok_page_3": {
+                "files": [
+                    {"id": "v2", "name": "m_video.mp4", "mimeType": "video/mp4", "size": "200"},
+                ],
+                "nextPageToken": "",
+            },
+        }
+
+        class _PagedHTTPClient:
+            async def request(self, method: str, url: str, params=None, json=None, headers=None):
+                tok = str((params or {}).get("pageToken") or "")
+                return _FakeHTTPResponse(200, pages[tok])
+
+        class _PagedProvider(_FakeDriveProvider):
+            def __init__(self):
+                super().__init__({"items": [], "blobs": {}, "uploads": {}, "trashed_ids": []})
+                self._client = _PagedHTTPClient()
+
+        # fetch_all=False stops on page 1 and preserves next_page_token
+        one_page = asyncio.run(browse_drive_folder(_PagedProvider(), folder_id="root", fetch_all=False))
+        self.assertEqual(len(one_page["items"]), 2)
+        self.assertEqual(one_page["next_page_token"], "tok_page_2")
+
+        # fetch_all=True aggregates all 3 pages, deduplicates v3, sorts folders-first then name
+        all_pages = asyncio.run(browse_drive_folder(_PagedProvider(), folder_id="root", fetch_all=True))
+        self.assertIsNone(all_pages["next_page_token"])
+        self.assertEqual(all_pages["total_count"], 4)
+        self.assertEqual(
+            [it["name"] for it in all_pages["items"]],
+            ["Albums", "a_video.mp4", "m_video.mp4", "z_video.mp4"],
+        )
+
+        # HTTP endpoint defaults fetch_all=True when page_token is omitted
+        asyncio.run(
+            drive_catalog.save_drive_config(
+                {
+                    "auth_type": "oauth",
+                    "oauth_token": json.dumps({"token": "tok-paged"}),
+                    "drive_account": {"email": "paged@example.com", "display_name": "Paged Drive"},
+                },
+                username="admin",
+            )
+        )
+        with patch("backend.routes.sync.drive_accounts.build_provider_for_account", return_value=_PagedProvider()):
+            api_res = self.client.get("/api/sync/accounts/primary/browse?folder_id=root")
+        self.assertEqual(api_res.status_code, 200)
+        body = api_res.json()
+        self.assertEqual(body["total_count"], 4)
+        self.assertEqual(len(body["items"]), 4)
+        self.assertIsNone(body["next_page_token"])
+
+    def test_sync_tags_videos_by_drive_email_and_streams_matching_account(self):
+        async def _seed():
+            await drive_catalog.save_drive_config(
+                {
+                    "auth_type": "oauth",
+                    "oauth_token": json.dumps({"token": "pri-tok"}),
+                    "drive_account": {"email": "alpha@example.com", "display_name": "Alpha Drive"},
+                },
+                username="admin",
+            )
+            return await drive_accounts.upsert_drive_account(
+                self.repo,
+                "admin",
+                {
+                    "auth_type": "oauth",
+                    "oauth_token": json.dumps({"token": "sec-tok"}),
+                    "drive_account": {"email": "beta@example.com", "display_name": "Beta Drive"},
+                },
+            )
+
+        sec = asyncio.run(_seed())
+        sec_id = sec["account_id"]
+
+        class _FakeExec:
+            def __init__(self, payload):
+                self._payload = payload
+
+            def execute(self):
+                return self._payload
+
+        class _FakeDriveService:
+            def __init__(self, files):
+                self._files = files
+
+            def files(self):
+                files = self._files
+
+                class _F:
+                    def list(self, **kwargs):
+                        return _FakeExec({"files": files, "nextPageToken": None})
+
+                return _F()
+
+        pri_svc = _FakeDriveService([{"id": "df-alpha-1", "name": "Alpha Movie.mp4", "size": "1024", "mimeType": "video/mp4"}])
+        sec_svc = _FakeDriveService([{"id": "df-beta-1", "name": "Beta Movie.mp4", "size": "2048", "mimeType": "video/mp4"}])
+
+        asyncio.run(
+            drive_catalog.sync_drive_catalog(
+                service_override=pri_svc,
+                repo_override=self.repo,
+                username="admin",
+                drive_account_email="alpha@example.com",
+                drive_account_id="primary",
+            )
+        )
+        with patch("backend.drive_catalog.get_drive_service", return_value=sec_svc), patch(
+            "backend.drive_catalog.get_auth_headers", return_value={}
+        ):
+            trig = self.client.post("/api/sync/trigger", json={"account_id": sec_id})
+        self.assertEqual(trig.status_code, 200, trig.text)
+        self.assertEqual(trig.json()["total_cataloged"], 1)
+
+        media_items = self.client.get("/api/media?limit=50").json()["items"]
+        by_dfid = {it["drive_file_id"]: it for it in media_items}
+        self.assertEqual(by_dfid["df-alpha-1"]["drive_account_email"], "alpha@example.com")
+        self.assertEqual(by_dfid["df-alpha-1"]["drive_account_id"], "primary")
+        self.assertEqual(by_dfid["df-beta-1"]["drive_account_email"], "beta@example.com")
+        self.assertEqual(by_dfid["df-beta-1"]["drive_account_id"], sec_id)
+
+        # Streaming the secondary-account video resolves the secondary account provider
+        from types import SimpleNamespace
+
+        class _StreamProv:
+            async def get_metadata(self, fid):
+                return SimpleNamespace(size=10, mime_type="video/mp4")
+
+            async def read_range(self, fid, start, end):
+                yield b"0123456789"[start : end + 1]
+
+        seen_acct_ids: List[str] = []
+
+        def _fake_build(acct):
+            seen_acct_ids.append(acct["account_id"])
+            return _StreamProv()
+
+        orig_sp = getattr(self.client.app.state, "storage_provider", None)
+        self.client.app.state.storage_provider = None
+        try:
+            with patch("backend.routes.media.drive_accounts.build_provider_for_account", side_effect=_fake_build):
+                stream_res = self.client.get(
+                    f"/api/media/{by_dfid['df-beta-1']['video_id']}/stream",
+                    headers={"Range": "bytes=0-4"},
+                )
+        finally:
+            self.client.app.state.storage_provider = orig_sp
+        self.assertEqual(stream_res.status_code, 206)
+        self.assertEqual(stream_res.content, b"01234")
+        self.assertEqual(seen_acct_ids, [sec_id])
+
 
 if __name__ == "__main__":
     unittest.main()

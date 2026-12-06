@@ -19,6 +19,8 @@ export interface VideoItem {
   source?: string;
   status: 'REMOTE_ONLY' | 'LOCAL_READY' | 'READY' | 'DOWNLOADING' | 'PROCESSING' | 'FAILED' | string;
   drive_file_id?: string | null;
+  drive_account_email?: string | null;
+  drive_account_id?: string | null;
   owner_username?: string;
   file_size_bytes?: number;
   duration_seconds?: number;

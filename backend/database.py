@@ -36,6 +36,8 @@ class VideoModel(BaseModel):
     title: str
     source: str = "GDRIVE"  # "GDRIVE", "LOCAL", or "URL"
     drive_file_id: Optional[str] = None
+    drive_account_email: Optional[str] = None
+    drive_account_id: Optional[str] = None
     url: Optional[str] = None
     file_size_bytes: int = 0
     local_path: Optional[str] = None
@@ -116,6 +118,8 @@ class AbstractMediaRepository(ABC):
         assigned_video_id: Optional[str] = None,
         folder_path: Optional[str] = None,
         owner_username: Optional[str] = None,
+        drive_account_email: Optional[str] = None,
+        drive_account_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Atomically upsert a video from Google Drive."""
         ...
@@ -251,6 +255,8 @@ class InMemoryMediaRepository(AbstractMediaRepository):
         assigned_video_id: Optional[str] = None,
         folder_path: Optional[str] = None,
         owner_username: Optional[str] = None,
+        drive_account_email: Optional[str] = None,
+        drive_account_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         async with self._lock:
             now = datetime.utcnow()
@@ -277,6 +283,10 @@ class InMemoryMediaRepository(AbstractMediaRepository):
                     doc["poster_url"] = poster_url
                 if folder_path is not None:
                     doc["folder_path"] = folder_path
+                if drive_account_email is not None:
+                    doc["drive_account_email"] = drive_account_email
+                if drive_account_id is not None:
+                    doc["drive_account_id"] = drive_account_id
                 return dict(doc)
 
             new_vid = assigned_video_id or str(uuid.uuid4())
@@ -285,6 +295,8 @@ class InMemoryMediaRepository(AbstractMediaRepository):
                 "title": title,
                 "source": "GDRIVE",
                 "drive_file_id": drive_file_id,
+                "drive_account_email": drive_account_email,
+                "drive_account_id": drive_account_id,
                 "owner_username": owner_username or "",
                 "file_size_bytes": file_size_bytes,
                 "status": "REMOTE_ONLY",
@@ -465,6 +477,8 @@ class MongoMediaRepository(AbstractMediaRepository):
         assigned_video_id: Optional[str] = None,
         folder_path: Optional[str] = None,
         owner_username: Optional[str] = None,
+        drive_account_email: Optional[str] = None,
+        drive_account_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         now = datetime.utcnow()
         video_id = assigned_video_id or str(uuid.uuid4())
@@ -477,6 +491,10 @@ class MongoMediaRepository(AbstractMediaRepository):
             set_fields["poster_url"] = poster_url
         if folder_path is not None:
             set_fields["folder_path"] = folder_path
+        if drive_account_email is not None:
+            set_fields["drive_account_email"] = drive_account_email
+        if drive_account_id is not None:
+            set_fields["drive_account_id"] = drive_account_id
 
         set_on_insert: Dict[str, Any] = {
             "video_id": video_id,
@@ -741,6 +759,8 @@ class SQLiteMediaRepository(AbstractMediaRepository):
         assigned_video_id: Optional[str] = None,
         folder_path: Optional[str] = None,
         owner_username: Optional[str] = None,
+        drive_account_email: Optional[str] = None,
+        drive_account_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         now_iso = datetime.utcnow().isoformat()
 
@@ -777,6 +797,10 @@ class SQLiteMediaRepository(AbstractMediaRepository):
                             doc["poster_url"] = poster_url
                         if folder_path is not None:
                             doc["folder_path"] = folder_path
+                        if drive_account_email is not None:
+                            doc["drive_account_email"] = drive_account_email
+                        if drive_account_id is not None:
+                            doc["drive_account_id"] = drive_account_id
                         conn.execute(
                             """
                             UPDATE videos
@@ -793,6 +817,8 @@ class SQLiteMediaRepository(AbstractMediaRepository):
                         "title": title,
                         "source": "GDRIVE",
                         "drive_file_id": drive_file_id,
+                        "drive_account_email": drive_account_email,
+                        "drive_account_id": drive_account_id,
                         "owner_username": owner_username or "",
                         "file_size_bytes": file_size_bytes,
                         "status": "REMOTE_ONLY",
@@ -1151,6 +1177,8 @@ async def upsert_drive_video(
     assigned_video_id: Optional[str] = None,
     folder_path: Optional[str] = None,
     owner_username: Optional[str] = None,
+    drive_account_email: Optional[str] = None,
+    drive_account_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     repo = get_repository()
     return await repo.upsert_drive_video(
@@ -1161,6 +1189,8 @@ async def upsert_drive_video(
         assigned_video_id=assigned_video_id,
         folder_path=folder_path,
         owner_username=owner_username,
+        drive_account_email=drive_account_email,
+        drive_account_id=drive_account_id,
     )
 
 

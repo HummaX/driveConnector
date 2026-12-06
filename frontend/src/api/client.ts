@@ -421,10 +421,16 @@ export const api = {
     return await request('/api/sync/drive-info');
   },
 
-  async triggerSync(folderId?: string | null): Promise<{ status: string; total_cataloged: number }> {
+  async triggerSync(
+    folderId?: string | null,
+    accountId?: string | null
+  ): Promise<{ status: string; total_cataloged: number }> {
     return await request('/api/sync/trigger', {
       method: 'POST',
-      body: JSON.stringify({ folder_id: folderId || null }),
+      body: JSON.stringify({
+        folder_id: folderId || null,
+        account_id: accountId || undefined,
+      }),
     });
   },
 
@@ -510,11 +516,14 @@ export const api = {
   async browseDriveAccount(
     accountId: string,
     folderId: string = 'root',
-    search: string = ''
+    search: string = '',
+    pageToken: string = '',
+    fetchAll: boolean = true
   ): Promise<{
     folder_id: string;
     search: string;
     next_page_token?: string | null;
+    total_count?: number;
     items: Array<{
       id: string;
       name: string;
@@ -528,6 +537,8 @@ export const api = {
     const params = new URLSearchParams();
     params.set('folder_id', folderId || 'root');
     if (search.trim()) params.set('search', search.trim());
+    if (pageToken) params.set('page_token', pageToken);
+    params.set('fetch_all', fetchAll ? 'true' : 'false');
     return await request(`/api/sync/accounts/${encodeURIComponent(accountId)}/browse?${params.toString()}`);
   },
 

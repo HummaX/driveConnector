@@ -847,19 +847,40 @@ async def sync_drive_catalog(
     repo_override: Optional[Any] = None,
     root_label: str = "",
     username: Optional[str] = None,
+    custom_config: Optional[Dict[str, Any]] = None,
+    drive_account_email: Optional[str] = None,
+    drive_account_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Lightweight Google Drive Catalog Sync:
     Scans Google Drive for all video files, downloads thumbnails, and inserts REMOTE_ONLY records.
     Supports subfolder traversal with folder_path preservation.
     """
-    config = await get_drive_config(username=username) if username else get_active_drive_config()
+    config = (
+        custom_config
+        if custom_config is not None
+        else (await get_drive_config(username=username) if username else get_active_drive_config())
+    )
     if service_override is not None:
         service = service_override
         auth_headers = {}
     else:
         service = get_drive_service(custom_config=config, username=username)
         auth_headers = get_auth_headers(service)
+
+    da = config.get("drive_account") if isinstance(config.get("drive_account"), dict) else {}
+    resolved_email = (drive_account_email or da.get("email") or "").strip().lower() or None
+    if not resolved_email and service_override is None:
+        try:
+            about_user = await _execute_drive_call(
+                lambda: service.about().get(fields="user(emailAddress)").execute()
+            )
+            em = str((about_user or {}).get("user", {}).get("emailAddress") or "").strip().lower()
+            if em:
+                resolved_email = em
+        except Exception:
+            pass
+    resolved_account_id = (drive_account_id or "primary").strip() or "primary"
 
     raw_folder = folder_id or config.get("folder_id") or ("" if username else settings.GOOGLE_DRIVE_FOLDER_ID)
     target_folder = extract_drive_id(raw_folder)
@@ -951,6 +972,8 @@ async def sync_drive_catalog(
                             assigned_video_id=video_id,
                             folder_path=current_path,
                             owner_username=username,
+                            drive_account_email=resolved_email,
+                            drive_account_id=resolved_account_id,
                         )
                     else:
                         doc = await upsert_drive_video(
@@ -961,6 +984,8 @@ async def sync_drive_catalog(
                             assigned_video_id=video_id,
                             folder_path=current_path,
                             owner_username=username,
+                            drive_account_email=resolved_email,
+                            drive_account_id=resolved_account_id,
                         )
                     try:
                         try:

@@ -26,6 +26,7 @@ try:
     from backend.config import settings as global_settings
     from backend.database import VideoModel, get_repository
     from backend.downloader import get_media_extension, validate_external_url
+    import backend.drive_accounts as drive_accounts
     import backend.drive_catalog as drive_catalog
     from backend.hls_manager import (
         ABR_PROFILES,
@@ -77,6 +78,7 @@ except ImportError:
     from config import settings as global_settings
     from database import VideoModel, get_repository
     from downloader import get_media_extension, validate_external_url
+    import drive_accounts  # type: ignore
     import drive_catalog
     from hls_manager import (
         ABR_PROFILES,
@@ -220,11 +222,45 @@ def _ensure_ssd_reserve_available(app_settings: Any, incoming_bytes: int = 0) ->
         )
 
 
-async def _get_cloud_provider(request: Request, username: Optional[str] = None):
+async def _get_cloud_provider(
+    request: Request,
+    username: Optional[str] = None,
+    account_id: Optional[str] = None,
+    account_email: Optional[str] = None,
+):
     """Resolve active cloud StorageProvider for a user (preserving test mocks when injected)."""
     injected = getattr(request.app.state, "storage_provider", None)
     if injected is not None and not isinstance(injected, LocalFileSystemProvider):
         return injected
+
+    clean_acct_id = (account_id or "").strip()
+    clean_acct_email = (account_email or "").strip().lower()
+    if username and ((clean_acct_id and clean_acct_id != "primary") or clean_acct_email):
+        by_user = getattr(request.app.state, "cloud_providers_by_user", None)
+        if not isinstance(by_user, dict):
+            by_user = {}
+            request.app.state.cloud_providers_by_user = by_user
+        repo = getattr(request.app.state, "repository", None) or get_repository()
+        try:
+            accts = await drive_accounts.list_drive_accounts(repo, username, include_secrets=True)
+            matched_sec = None
+            for acct in accts:
+                if acct.get("is_primary"):
+                    continue
+                a_id = str(acct.get("account_id") or "").strip()
+                a_em = str(acct.get("email") or "").strip().lower()
+                if (clean_acct_id and a_id == clean_acct_id) or (clean_acct_email and a_em == clean_acct_email):
+                    matched_sec = acct
+                    break
+            if matched_sec is not None:
+                cache_key = f"{username}:{matched_sec['account_id']}"
+                if cache_key in by_user and by_user[cache_key] is not None:
+                    return by_user[cache_key]
+                sec_provider = drive_accounts.build_provider_for_account(matched_sec)
+                by_user[cache_key] = sec_provider
+                return sec_provider
+        except Exception as exc:
+            logger.debug("Secondary Drive provider lookup skipped: %s", exc)
 
     if username:
         by_user = getattr(request.app.state, "cloud_providers_by_user", None)
@@ -1398,7 +1434,12 @@ async def download_cloud_media_to_local(
     if not drive_file_id:
         raise HTTPException(status_code=400, detail="Video is not linked to a cloud file.")
 
-    provider = await _get_cloud_provider(request, username=current_user["username"])
+    provider = await _get_cloud_provider(
+        request,
+        username=current_user["username"],
+        account_id=video.get("drive_account_id"),
+        account_email=video.get("drive_account_email"),
+    )
     if provider is None:
         raise HTTPException(
             status_code=400,
@@ -1636,7 +1677,12 @@ async def stream_media(
 
     # Cloud / StorageProvider proxy streaming
     cloud_owner = (video.get("owner_username") or "").strip() or current_user["username"]
-    storage_provider = await _get_cloud_provider(request, username=cloud_owner)
+    storage_provider = await _get_cloud_provider(
+        request,
+        username=cloud_owner,
+        account_id=video.get("drive_account_id"),
+        account_email=video.get("drive_account_email"),
+    )
     drive_file_id = video.get("drive_file_id")
 
     if storage_provider and drive_file_id:
