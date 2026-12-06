@@ -22,6 +22,7 @@ import {
   Captions,
   Check,
   CircleHelp,
+  Cloud,
   Download,
   Languages,
   Lock,
@@ -41,7 +42,7 @@ import { PlayerLaunchRequest } from '../types';
 import { api } from '../services/api';
 import { getAuthToken } from '../services/authStorage';
 import { getServerUrl } from '../services/serverConfig';
-import { formatCleanTitle, formatDuration } from '../utils/format';
+import { formatCleanTitle, formatDriveFetchTelemetry, formatDuration, formatSpeed } from '../utils/format';
 import {
   computeHorizontalSeek,
   computeVerticalLevel,
@@ -82,7 +83,17 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
   const [isBuffering, setIsBuffering] = useState(true);
   const [isPlaying, setIsPlaying] = useState(true);
   const [currentTime, setCurrentTime] = useState(0);
+  const [bufferedTime, setBufferedTime] = useState(0);
   const [duration, setDuration] = useState(0);
+  const [fetchStats, setFetchStats] = useState<{
+    speedBps: number;
+    cachedBytes: number;
+    activeWorkers: number;
+    fetching: boolean;
+  }>({ speedBps: 0, cachedBytes: 0, activeWorkers: 0, fetching: false });
+  const [clientSpeedBps, setClientSpeedBps] = useState(0);
+  const lastBufSampleRef = useRef<{ t: number; pos: number }>({ t: 0, pos: 0 });
+  const statusEndpointMissingRef = useRef(false);
   const [hudVisible, setHudVisible] = useState(true);
   const [locked, setLocked] = useState(false);
   const [aspectIdx, setAspectIdx] = useState(0);
@@ -173,10 +184,18 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
     const resumeAt = request.resumeSeconds && request.resumeSeconds > 5 ? Math.floor(request.resumeSeconds) : 0;
     setIsBuffering(true);
     setCurrentTime(0);
+    setBufferedTime(0);
     setDuration(0);
     setStreamOffsetSec(0);
     setKnownDurationSec(0);
+    setFetchStats({ speedBps: 0, cachedBytes: 0, activeWorkers: 0, fetching: Boolean(request.isCloudStream) });
+    setClientSpeedBps(0);
+    lastBufSampleRef.current = { t: Date.now(), pos: 0 };
+    statusEndpointMissingRef.current = false;
     setResolvedUri(request.uri);
+    if (request.isCloudStream && request.videoId) {
+      api.prewarmVideo(request.videoId).catch(() => {});
+    }
     setHlsSessionId(null);
     hlsSessionIdRef.current = null;
     pendingSeekRef.current = resumeAt > 0 ? resumeAt : null;
@@ -258,6 +277,16 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
   const player = useVideoPlayer(videoSource, (p) => {
     p.loop = false;
     p.timeUpdateEventInterval = 0.25;
+    try {
+      p.bufferOptions = {
+        preferredForwardBufferDuration: 60,
+        minBufferForPlayback: 1.5,
+        maxBufferBytes: 64 * 1024 * 1024,
+        prioritizeTimeOverSizeThreshold: false,
+      };
+    } catch {
+      // ignore if platform does not support bufferOptions
+    }
     p.volume = volumeRef.current;
     p.muted = volumeRef.current <= 0.005;
     p.playbackRate = SPEED_OPTIONS[speedIdx];
@@ -362,6 +391,23 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
       if (isScrubbingRef.current) return;
       setCurrentTime(ev.currentTime || 0);
       if (player.duration > 0) setDuration(player.duration);
+      const bufPos = Math.max(0, Number(ev.bufferedPosition || 0));
+      setBufferedTime(bufPos);
+      const curReq = requestRef.current;
+      const totalDur = player.duration > 0 ? player.duration : displayDurationRef.current;
+      const fileBytes = Number(curReq?.fileSizeBytes || 0);
+      if (curReq?.isCloudStream && bufPos > lastBufSampleRef.current.pos + 0.15 && totalDur > 0 && fileBytes > 0) {
+        const now = Date.now();
+        const dt = (now - lastBufSampleRef.current.t) / 1000;
+        if (dt >= 0.25) {
+          const deltaSec = bufPos - lastBufSampleRef.current.pos;
+          const estBps = Math.min(250 * 1024 * 1024, Math.round((deltaSec * (fileBytes / totalDur)) / dt));
+          if (estBps > 0) setClientSpeedBps(estBps);
+          lastBufSampleRef.current = { t: now, pos: bufPos };
+        }
+      } else if (bufPos < lastBufSampleRef.current.pos) {
+        lastBufSampleRef.current = { t: Date.now(), pos: bufPos };
+      }
     });
     return () => {
       s1.remove();
@@ -369,6 +415,37 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
       s3.remove();
     };
   }, [player]);
+
+  // Poll backend Drive stream telemetry while playing/fetching cloud content
+  useEffect(() => {
+    if (!request?.isCloudStream || !request?.videoId || statusEndpointMissingRef.current) return;
+    let alive = true;
+    const vid = request.videoId;
+    const pollMs = isBuffering ? 1000 : 3000;
+    const tick = async () => {
+      if (!alive || statusEndpointMissingRef.current) return;
+      try {
+        const st = await api.getStreamStatus(vid);
+        if (!alive) return;
+        setFetchStats({
+          speedBps: Number(st.speed_bytes_sec || 0),
+          cachedBytes: Number(st.cached_bytes || 0),
+          activeWorkers: Number(st.active_workers || 0),
+          fetching: Boolean(st.fetching),
+        });
+      } catch (err) {
+        if (err instanceof Error && err.message.includes('HTTP 404')) {
+          statusEndpointMissingRef.current = true;
+        }
+      }
+    };
+    tick();
+    const iv = setInterval(tick, pollMs);
+    return () => {
+      alive = false;
+      clearInterval(iv);
+    };
+  }, [request?.isCloudStream, request?.videoId, isBuffering]);
 
   // Periodically persist watch progress to Cloud Cinema backend (10s interval + unmount)
   useEffect(() => {
@@ -789,6 +866,22 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
       (request?.subtitleTracks && request.subtitleTracks.length > 0)
   );
 
+  const bufferedAheadSec = Math.max(0, bufferedTime - currentTime);
+  const effectiveSpeedBps = fetchStats.speedBps > 0 ? fetchStats.speedBps : clientSpeedBps;
+  const driveTelemetryText = formatDriveFetchTelemetry({
+    speedBps: effectiveSpeedBps,
+    bufferedAheadSec,
+    cachedBytes: fetchStats.cachedBytes,
+    activeWorkers: fetchStats.activeWorkers,
+  });
+  const driveSpeedStr = formatSpeed(effectiveSpeedBps);
+  const drivePillText =
+    fetchStats.fetching && driveSpeedStr
+      ? `Drive · ${driveSpeedStr}`
+      : bufferedAheadSec >= 1
+      ? `Drive · ${Math.round(bufferedAheadSec)}s`
+      : 'Google Drive';
+
   return (
     <Modal visible animationType="fade" presentationStyle="fullScreen" statusBarTranslucent onRequestClose={onClose}>
       <StatusBar hidden />
@@ -813,13 +906,34 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
         {/* Full-screen Gesture Layer */}
         <View style={StyleSheet.absoluteFill} {...panResponder.panHandlers} />
 
-        {/* Buffering Spinner */}
+        {/* Buffering / Drive Fetching Spinner */}
         {(isBuffering || switchingAudio) && (
           <View style={styles.centerOverlay} pointerEvents="none">
-            <View style={styles.bannerPill}>
-              <ActivityIndicator size="small" color="#fafafa" />
-              <Text style={styles.bannerText}>{switchingAudio ? 'Switching audio...' : 'Buffering...'}</Text>
-            </View>
+            {request.isCloudStream && !switchingAudio ? (
+              <View style={styles.driveFetchCard}>
+                <View style={styles.driveFetchTop}>
+                  <Cloud size={17} color="#c4b5fd" />
+                  <Text style={styles.driveFetchTitle}>Fetching from Google Drive...</Text>
+                  <ActivityIndicator size="small" color="#a78bfa" />
+                </View>
+                <Text style={styles.driveFetchMeta}>{driveTelemetryText}</Text>
+                <View style={styles.driveFetchTrack}>
+                  <View
+                    style={[
+                      styles.driveFetchFill,
+                      {
+                        width: `${Math.max(12, Math.min(100, Math.round((bufferedAheadSec / 4) * 100)))}%`,
+                      },
+                    ]}
+                  />
+                </View>
+              </View>
+            ) : (
+              <View style={styles.bannerPill}>
+                <ActivityIndicator size="small" color="#fafafa" />
+                <Text style={styles.bannerText}>{switchingAudio ? 'Switching audio...' : 'Buffering...'}</Text>
+              </View>
+            )}
           </View>
         )}
 
@@ -887,9 +1001,17 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
             </TouchableOpacity>
 
             <View style={styles.titleWrap}>
-              <Text numberOfLines={1} style={styles.title}>
-                {formatCleanTitle(request.title)}
-              </Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <Text numberOfLines={1} style={[styles.title, { flexShrink: 1 }]}>
+                  {formatCleanTitle(request.title)}
+                </Text>
+                {request.isCloudStream && (
+                  <View style={styles.driveHudPill}>
+                    <Cloud size={11} color="#c4b5fd" />
+                    <Text style={styles.driveHudPillText}>{drivePillText}</Text>
+                  </View>
+                )}
+              </View>
               {request.subtitle ? (
                 <Text numberOfLines={1} style={styles.subtitle}>
                   {request.subtitle}
@@ -940,6 +1062,7 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
             {/* Lightweight 60fps Draggable Seekbar */}
             <PlayerSeekBar
               currentTime={displayTime}
+              bufferedTime={hlsSessionId ? streamOffsetSec + bufferedTime : bufferedTime}
               duration={displayDuration}
               disabled={locked}
               onScrubStart={() => {
@@ -1231,6 +1354,61 @@ const styles = StyleSheet.create({
   bannerText: {
     color: '#fafafa',
     fontSize: 13,
+    fontWeight: '700',
+  },
+  driveFetchCard: {
+    backgroundColor: 'rgba(13,13,22,0.92)',
+    borderWidth: 1,
+    borderColor: 'rgba(167,139,250,0.4)',
+    borderRadius: 18,
+    paddingHorizontal: 18,
+    paddingVertical: 13,
+    gap: 8,
+    minWidth: 256,
+    maxWidth: 320,
+    alignItems: 'center',
+  },
+  driveFetchTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  driveFetchTitle: {
+    color: '#fafafa',
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  driveFetchMeta: {
+    color: '#c4b5fd',
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  driveFetchTrack: {
+    width: '100%',
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: 'rgba(255,255,255,0.14)',
+    overflow: 'hidden',
+  },
+  driveFetchFill: {
+    height: '100%',
+    borderRadius: 2,
+    backgroundColor: '#a78bfa',
+  },
+  driveHudPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 2.5,
+    borderRadius: 999,
+    backgroundColor: 'rgba(139,92,246,0.22)',
+    borderWidth: 1,
+    borderColor: 'rgba(167,139,250,0.45)',
+  },
+  driveHudPillText: {
+    color: '#ddd6fe',
+    fontSize: 10,
     fontWeight: '700',
   },
   levelTrack: {

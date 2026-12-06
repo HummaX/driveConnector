@@ -15,6 +15,7 @@ import {
   buildAdblockAndSnifferScript,
 } from '../src/services/adblock.ts';
 import { parseReleaseUpdateStatus } from '../src/utils/updateParser.ts';
+import { formatDriveFetchTelemetry } from '../src/utils/format.ts';
 
 test('isDomainBlocked catches exact tracker domains and subdomains', () => {
   assert.equal(AD_TRACKER_DOMAINS.has('doubleclick.net'), true);
@@ -241,5 +242,31 @@ test('parseReleaseUpdateStatus detects new android-latest builds, formats label/
   assert.equal(
     same.downloadUrl,
     'https://github.com/HummaX/driveConnector/releases/tag/android-latest'
+  );
+});
+
+test('formatDriveFetchTelemetry formats speed, buffer seconds, cached bytes, and parallel streams', () => {
+  assert.equal(
+    formatDriveFetchTelemetry({
+      speedBps: 24.5 * 1024 * 1024,
+      bufferedAheadSec: 14.2,
+      activeWorkers: 4,
+    }),
+    '24.5 MB/s · 14s buffered · 4 streams'
+  );
+  assert.equal(
+    formatDriveFetchTelemetry({
+      speedBps: 8 * 1024 * 1024,
+      cachedBytes: 12 * 1024 * 1024,
+    }),
+    '8.0 MB/s · 12.0 MB cached'
+  );
+  assert.equal(
+    formatDriveFetchTelemetry({ bufferedAheadSec: 6.4 }),
+    '6s buffered'
+  );
+  assert.equal(
+    formatDriveFetchTelemetry({}),
+    'Connecting at full speed...'
   );
 });

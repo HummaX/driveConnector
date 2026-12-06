@@ -71,6 +71,12 @@ export default function App() {
       const found = list.find((v) => v.video_id === videoId);
       const serverBase = getServerUrl();
       if (found) {
+        const isCloudStream =
+          found.status === 'REMOTE_ONLY' ||
+          (found.source === 'GDRIVE' && found.status !== 'LOCAL_READY');
+        if (isCloudStream) {
+          api.prewarmVideo(found.video_id).catch(() => {});
+        }
         setPlayerRequest({
           uri: api.getStreamUrl(found.video_id),
           title: formatDisplayTitle(found.title),
@@ -78,6 +84,8 @@ export default function App() {
           videoId: found.video_id,
           resumeSeconds: Number(found.last_position_seconds || 0),
           posterUrl: resolveAbsoluteUrl(serverBase, found.poster_url),
+          isCloudStream,
+          fileSizeBytes: Number(found.file_size_bytes || 0),
           downloadUrl: api.getDeviceDownloadUrl(found.video_id),
           audioTracks: found.audio_tracks || [],
           subtitleTracks: found.subtitle_tracks || [],

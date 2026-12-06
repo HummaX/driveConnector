@@ -4,6 +4,7 @@ import {
   CatalogStream,
   DeviceSessionItem,
   SeasonPackResult,
+  StreamFetchStatus,
   TransferItem,
   UserSession,
   VideoItem,
@@ -311,6 +312,10 @@ export const api = {
 
   async prewarmVideo(videoId: string): Promise<void> {
     await request(`/api/media/${encodeURIComponent(videoId)}/prewarm`, { method: 'POST' });
+  },
+
+  async getStreamStatus(videoId: string): Promise<StreamFetchStatus> {
+    return request<StreamFetchStatus>(`/api/media/${encodeURIComponent(videoId)}/stream-status`);
   },
 
   async downloadSeasonPack(payload: {

@@ -186,12 +186,25 @@ export interface PlayerLaunchRequest {
   resumeSeconds?: number;
   posterUrl?: string | null;
   isLocalFile?: boolean;
+  isCloudStream?: boolean;
+  fileSizeBytes?: number;
   downloadUrl?: string;
   headers?: Record<string, string>;
   audioTracks?: AudioTrack[];
   subtitleTracks?: SubtitleTrack[];
   nextEpisode?: VideoItem | null;
   onPlayNext?: (video: VideoItem) => void;
+}
+
+export interface StreamFetchStatus {
+  video_id: string;
+  mode: 'cloud' | 'local' | string;
+  fetching: boolean;
+  speed_bytes_sec: number;
+  speed_mbs: number;
+  cached_bytes: number;
+  total_bytes: number;
+  active_workers: number;
 }
 
 export interface DeviceSessionItem {

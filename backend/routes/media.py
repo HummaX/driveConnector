@@ -27,6 +27,7 @@ try:
     from backend.downloader import get_media_extension, validate_external_url
     import backend.drive_accounts as drive_accounts
     import backend.drive_catalog as drive_catalog
+    from backend.drive_stream_cache import drive_stream_accelerator
     from backend.hls_manager import (
         ABR_PROFILES,
         detect_hw_video_encoder,
@@ -79,6 +80,7 @@ except ImportError:
     from downloader import get_media_extension, validate_external_url
     import drive_accounts  # type: ignore
     import drive_catalog
+    from drive_stream_cache import drive_stream_accelerator  # type: ignore
     from hls_manager import (
         ABR_PROFILES,
         detect_hw_video_encoder,
@@ -317,6 +319,7 @@ async def _get_cloud_provider(
     return provider
 
 
+CLOUD_STREAM_BURST_BYTES: int = 64 * 1024 * 1024  # 64 MB max burst per cloud Drive range request
 AUDIO_STREAM_BURST_BYTES: int = 2 * 1024 * 1024  # 2 MB max burst per audio range request
 AUDIO_READ_CHUNK_BYTES: int = 256 * 1024          # 256 KB read chunks for companion audio
 _AUDIO_EXTRACT_LOCKS: Dict[str, asyncio.Lock] = {}
@@ -1686,7 +1689,7 @@ async def stream_media(
 
     if storage_provider and drive_file_id:
         try:
-            meta = await storage_provider.get_metadata(drive_file_id)
+            meta = await drive_stream_accelerator.get_metadata_cached(storage_provider, drive_file_id)
             file_size = meta.size
             mime_type = meta.mime_type or "video/mp4"
             cache_control = "no-store" if download else "private, max-age=3600"
@@ -1696,6 +1699,7 @@ async def stream_media(
                 "Cache-Control": cache_control,
                 "ETag": f'"{clean_id}-{file_size}"',
                 "X-Content-Type-Options": "nosniff",
+                "X-Cloud-Stream": "gdrive",
             }
             if download:
                 cloud_base_headers["Content-Disposition"] = _build_download_disposition(
@@ -1726,7 +1730,7 @@ async def stream_media(
 
             try:
                 byte_range = select_byte_range(
-                    range_header, file_size, STREAM_BURST_CHUNK_SIZE_BYTES
+                    range_header, file_size, CLOUD_STREAM_BURST_BYTES
                 )
             except UnsatisfiableRange:
                 return PlainResponse(
@@ -1740,6 +1744,13 @@ async def stream_media(
                 status_code = status.HTTP_200_OK
                 headers = {
                     **cloud_base_headers,
+                    "X-Stream-Cache": (
+                        "hit"
+                        if drive_stream_accelerator.is_range_cached(
+                            storage_provider, drive_file_id, start
+                        )
+                        else "miss"
+                    ),
                     "Content-Length": str(file_size),
                 }
             else:
@@ -1748,12 +1759,26 @@ async def stream_media(
                 status_code = status.HTTP_206_PARTIAL_CONTENT
                 headers = {
                     **cloud_base_headers,
+                    "X-Stream-Cache": (
+                        "hit"
+                        if drive_stream_accelerator.is_range_cached(
+                            storage_provider, drive_file_id, start
+                        )
+                        else "miss"
+                    ),
                     "Content-Range": format_content_range(start, end, file_size),
                     "Content-Length": str(content_length),
                 }
 
             async def cloud_stream():
-                async for chunk in storage_provider.read_range(drive_file_id, start, end):
+                async for chunk in drive_stream_accelerator.stream_range_fast(
+                    storage_provider,
+                    drive_file_id,
+                    start,
+                    end,
+                    file_size,
+                    video_id=clean_id,
+                ):
                     yield chunk
 
             return StreamingResponse(
@@ -2408,7 +2433,62 @@ async def prewarm_video_startup(
         warmed = await asyncio.to_thread(_warm_head)
         return {"warmed": True, "mode": "local", "bytes_warmed": warmed, "video_id": clean_id}
 
-    return {"warmed": True, "mode": "cloud", "bytes_warmed": 0, "video_id": clean_id}
+    bytes_warmed = 0
+    drive_file_id = video.get("drive_file_id")
+    if drive_file_id:
+        cloud_owner = (video.get("owner_username") or "").strip() or current_user["username"]
+        storage_provider = await _get_cloud_provider(
+            request,
+            username=cloud_owner,
+            account_id=video.get("drive_account_id"),
+            account_email=video.get("drive_account_email"),
+        )
+        if storage_provider is not None:
+            try:
+                bytes_warmed = await drive_stream_accelerator.prewarm_cloud_file(
+                    storage_provider, drive_file_id, video_id=clean_id
+                )
+            except Exception as exc:
+                logger.debug("Cloud prewarm skipped for %s: %s", clean_id, exc)
+                bytes_warmed = 0
+
+    return {"warmed": True, "mode": "cloud", "bytes_warmed": bytes_warmed, "video_id": clean_id}
+
+
+@router.get("/{video_id}/stream-status")
+async def get_video_stream_status(
+    video_id: str,
+    request: Request,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Return live Drive fetch throughput and RAM block cache status for the mobile player."""
+    clean_id = validate_video_id(video_id)
+    app_settings = _get_settings(request)
+    repo = getattr(request.app.state, "repository", None) or get_repository()
+    video = await repo.get_by_id(clean_id)
+    if not video or not _video_belongs_to_user(video, current_user, app_settings):
+        raise HTTPException(status_code=404, detail=f"Video '{clean_id}' not found.")
+
+    is_local = False
+    if video.get("local_path"):
+        try:
+            cand = validate_storage_path(video["local_path"], storage_dir=app_settings.storage_dir)
+            if cand.is_file():
+                is_local = True
+        except HTTPException:
+            is_local = False
+    if not is_local:
+        for ext in MEDIA_EXTENSIONS:
+            if (app_settings.videos_dir / f"{clean_id}{ext}").is_file():
+                is_local = True
+                break
+
+    telemetry = drive_stream_accelerator.get_stream_status(clean_id)
+    return {
+        **telemetry,
+        "mode": "local" if is_local else "cloud",
+        "file_size_bytes": int(video.get("file_size_bytes") or telemetry.get("total_bytes") or 0),
+    }
 
 
 @router.post("/deduplicate")

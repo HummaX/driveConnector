@@ -69,3 +69,28 @@ export function resolveAbsoluteUrl(baseUrl: string, maybeRelative?: string | nul
   const cleanBase = baseUrl.replace(/\/+$/, '');
   return `${cleanBase}${trimmed.startsWith('/') ? '' : '/'}${trimmed}`;
 }
+
+export function formatDriveFetchTelemetry(opts: {
+  speedBps?: number;
+  bufferedAheadSec?: number;
+  cachedBytes?: number;
+  activeWorkers?: number;
+}): string {
+  const parts: string[] = [];
+  const speedText = formatSpeed(opts.speedBps);
+  if (speedText) parts.push(speedText);
+
+  const bufSec = Math.max(0, Math.round(Number(opts.bufferedAheadSec || 0)));
+  if (bufSec > 0) {
+    parts.push(`${bufSec}s buffered`);
+  } else if (Number(opts.cachedBytes || 0) > 0) {
+    parts.push(`${formatBytes(opts.cachedBytes)} cached`);
+  }
+
+  const workers = Math.max(0, Math.floor(Number(opts.activeWorkers || 0)));
+  if (workers > 1 && parts.length < 3) {
+    parts.push(`${workers} streams`);
+  }
+
+  return parts.length > 0 ? parts.join(' · ') : 'Connecting at full speed...';
+}

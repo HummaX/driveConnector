@@ -277,21 +277,35 @@ class GoogleDriveProvider:
                 yield sliced[i : i + chunk_size]
             return
 
-        await self._ensure_access_token()
         client = await self._get_client()
         url = f"{self.DRIVE_API_BASE}/files/{file_id}"
-        params = self._get_auth_params()
-        params["alt"] = "media"
-        params["supportsAllDrives"] = "true"
 
-        headers = self._get_auth_headers()
-        headers["Range"] = f"bytes={start}-{end}"
+        for attempt in range(2):
+            await self._ensure_access_token()
+            params = self._get_auth_params()
+            params["alt"] = "media"
+            params["supportsAllDrives"] = "true"
 
-        async with client.stream("GET", url, params=params, headers=headers) as resp:
-            if resp.status_code not in (200, 206):
-                resp.raise_for_status()
-            async for chunk in resp.aiter_bytes(chunk_size=1024 * 1024):
-                yield chunk
+            headers = self._get_auth_headers()
+            headers["Range"] = f"bytes={start}-{end}"
+
+            sent_any = False
+            try:
+                async with client.stream("GET", url, params=params, headers=headers) as resp:
+                    if resp.status_code == 401 and attempt == 0:
+                        self._access_token = None
+                        continue
+                    if resp.status_code not in (200, 206):
+                        resp.raise_for_status()
+                    async for chunk in resp.aiter_bytes(chunk_size=128 * 1024):
+                        sent_any = True
+                        yield chunk
+                    return
+            except httpx.TransportError:
+                if attempt == 0 and not sent_any:
+                    await asyncio.sleep(0.15)
+                    continue
+                raise
 
     async def download_file(
         self,

@@ -5,6 +5,7 @@ import { computeScrubRatio } from '../utils/playerGestures';
 
 interface PlayerSeekBarProps {
   currentTime: number;
+  bufferedTime?: number;
   duration: number;
   disabled?: boolean;
   onScrubStart?: () => void;
@@ -13,6 +14,7 @@ interface PlayerSeekBarProps {
 
 const PlayerSeekBarInner: React.FC<PlayerSeekBarProps> = ({
   currentTime,
+  bufferedTime = 0,
   duration,
   disabled = false,
   onScrubStart,
@@ -43,6 +45,8 @@ const PlayerSeekBarInner: React.FC<PlayerSeekBarProps> = ({
   const thumbScaleAnim = useRef(new Animated.Value(1)).current;
 
   const liveRatio = duration > 0 ? Math.max(0, Math.min(1, currentTime / duration)) : 0;
+  const bufferedRatio =
+    duration > 0 ? Math.max(liveRatio, Math.min(1, Math.max(0, bufferedTime) / duration)) : 0;
 
   useEffect(() => {
     if (isDraggingRef.current) return;
@@ -169,6 +173,14 @@ const PlayerSeekBarInner: React.FC<PlayerSeekBarProps> = ({
       )}
 
       <View style={[styles.track, isDragging && styles.trackActive]}>
+        {bufferedRatio > 0 && (
+          <View
+            style={[
+              styles.bufferedFill,
+              { width: `${Math.round(bufferedRatio * 1000) / 10}%` },
+            ]}
+          />
+        )}
         <Animated.View
           style={[
             styles.fill,
@@ -206,9 +218,18 @@ const styles = StyleSheet.create({
     borderRadius: 2,
     backgroundColor: 'rgba(255,255,255,0.22)',
     overflow: 'hidden',
+    position: 'relative',
   },
   trackActive: {
     height: 5,
+    borderRadius: 3,
+  },
+  bufferedFill: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    bottom: 0,
+    backgroundColor: 'rgba(196,181,253,0.45)',
     borderRadius: 3,
   },
   fill: {

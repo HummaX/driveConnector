@@ -161,6 +161,11 @@ export const CinemaScreen: React.FC<CinemaScreenProps> = ({
       const uri = api.getStreamUrl(v.video_id);
       const dlUrl = api.getDeviceDownloadUrl(v.video_id);
       const nextEp = findNextEpisode(v, videos);
+      const isCloudStream =
+        v.status === 'REMOTE_ONLY' || (v.source === 'GDRIVE' && v.status !== 'LOCAL_READY');
+      if (isCloudStream) {
+        api.prewarmVideo(v.video_id).catch(() => {});
+      }
       onLaunchPlayer({
         uri,
         title: formatDisplayTitle(v.title),
@@ -168,6 +173,8 @@ export const CinemaScreen: React.FC<CinemaScreenProps> = ({
         videoId: v.video_id,
         resumeSeconds: resumeSec ?? Number(v.last_position_seconds || 0),
         posterUrl: resolveAbsoluteUrl(serverBase, v.poster_url),
+        isCloudStream,
+        fileSizeBytes: Number(v.file_size_bytes || 0),
         downloadUrl: dlUrl,
         audioTracks: v.audio_tracks || [],
         subtitleTracks: v.subtitle_tracks || [],
@@ -179,6 +186,9 @@ export const CinemaScreen: React.FC<CinemaScreenProps> = ({
   );
 
   const openDetail = (v: VideoItem) => {
+    if (v.status === 'REMOTE_ONLY') {
+      api.prewarmVideo(v.video_id).catch(() => {});
+    }
     setSelectedVideo(v);
   };
 
