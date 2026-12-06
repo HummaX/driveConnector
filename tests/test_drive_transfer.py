@@ -623,6 +623,134 @@ class DriveTransferTests(unittest.TestCase):
         self.assertEqual(stream_res.content, b"01234")
         self.assertEqual(seen_acct_ids, [sec_id])
 
+    def test_parallel_drive_download_and_concurrent_transfer_manager(self):
+        from pathlib import Path
+        import tempfile
+        from types import SimpleNamespace
+        from backend.providers.gdrive import GoogleDriveProvider
+
+        payload = bytes(((i * 7 + 13) % 253 for i in range(300_000)))
+        prov = GoogleDriveProvider(oauth_token='{"token":"tok","refresh_token":"rt"}')
+        prov._access_token = "tok"
+        prov._token_expiry = 9999999999.0
+
+        seen_ranges: List[Tuple[int, int]] = []
+        in_flight = 0
+        max_in_flight = 0
+
+        async def _fake_get_metadata(file_id: str):
+            return SimpleNamespace(size=len(payload), mime_type="video/mp4")
+
+        async def _fake_read_range(file_id: str, start: int, end: int):
+            nonlocal in_flight, max_in_flight
+            in_flight += 1
+            max_in_flight = max(max_in_flight, in_flight)
+            seen_ranges.append((start, end))
+            await asyncio.sleep(0.02)
+            in_flight -= 1
+            yield payload[start : end + 1]
+
+        prov.get_metadata = _fake_get_metadata  # type: ignore[method-assign]
+        prov.read_range = _fake_read_range  # type: ignore[method-assign]
+
+        progress_events: List[Tuple[int, int]] = []
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp) / "parallel_movie.mp4"
+            written = asyncio.run(
+                prov.download_file(
+                    "drv-parallel-1",
+                    dest,
+                    progress_cb=lambda d, t: progress_events.append((d, t)),
+                    max_concurrency=4,
+                    part_size=65536,
+                )
+            )
+            self.assertEqual(written, len(payload))
+            self.assertEqual(dest.read_bytes(), payload)
+
+        self.assertEqual(
+            sorted(seen_ranges),
+            [
+                (0, 65535),
+                (65536, 131071),
+                (131072, 196607),
+                (196608, 262143),
+                (262144, 299999),
+            ],
+        )
+        self.assertGreaterEqual(max_in_flight, 2)
+        self.assertEqual(progress_events[-1], (len(payload), len(payload)))
+
+        # Verify concurrent multi-file DriveTransferManager (max_concurrent_files=3)
+        multi_items = []
+        multi_blobs: Dict[str, bytes] = {}
+        for idx in range(4):
+            fid = f"mfile_{idx}"
+            blob = bytes(((idx + j) % 241 for j in range(12_000)))
+            multi_blobs[fid] = blob
+            multi_items.append(
+                {
+                    "id": fid,
+                    "name": f"ep_{idx}.mp4",
+                    "mime_type": "video/mp4",
+                    "size": len(blob),
+                    "is_folder": False,
+                }
+            )
+
+        class _ConcurrentSrc(_FakeDriveProvider):
+            def __init__(self, state):
+                super().__init__(state, read_delay=0.04)
+                self.active = 0
+                self.peak = 0
+
+            async def read_range(self, file_id: str, start: int, end: int):
+                self.active += 1
+                self.peak = max(self.peak, self.active)
+                try:
+                    async for ch in super().read_range(file_id, start, end):
+                        yield ch
+                finally:
+                    self.active -= 1
+
+        c_src = _ConcurrentSrc({"items": [], "blobs": multi_blobs, "uploads": {}, "trashed_ids": []})
+        c_dst_state = {"items": [], "blobs": {}, "uploads": {}, "trashed_ids": []}
+        c_dst = _FakeDriveProvider(c_dst_state)
+
+        mgr = DriveTransferManager(max_concurrent_files=3)
+
+        async def _run_concurrent_job():
+            fake_app = SimpleNamespace(state=SimpleNamespace(transfers={}, transfer_broker=None))
+            job = await mgr.start_transfer(
+                app=fake_app,
+                username="admin",
+                src_provider=c_src,
+                dst_provider=c_dst,
+                src_label="src@example.com",
+                dst_label="dst@example.com",
+                items=multi_items,
+                dest_folder_id="root",
+                mode="copy",
+            )
+            tid = job["transfer_id"]
+            deadline = time.monotonic() + 5.0
+            while time.monotonic() < deadline:
+                cur = next((j for j in mgr.list_jobs("admin") if j["transfer_id"] == tid), None)
+                if cur and cur["status"] in ("LOCAL_READY", "FAILED", "CANCELLED"):
+                    return cur
+                await asyncio.sleep(0.02)
+            return None
+
+        finished = asyncio.run(_run_concurrent_job())
+        self.assertIsNotNone(finished)
+        self.assertEqual(finished["status"], "LOCAL_READY")
+        self.assertEqual(finished["files_completed"], 4)
+        self.assertEqual(finished["percentage"], 100.0)
+        self.assertGreaterEqual(c_src.peak, 2)
+        dst_by_name = {it["name"]: it for it in c_dst_state["items"]}
+        for idx in range(4):
+            self.assertEqual(c_dst_state["blobs"][dst_by_name[f"ep_{idx}.mp4"]["id"]], multi_blobs[f"mfile_{idx}"])
+
 
 if __name__ == "__main__":
     unittest.main()

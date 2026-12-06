@@ -26,7 +26,8 @@ except ImportError:  # pragma: no cover
 logger = logging.getLogger("driveconnector.drive_transfer")
 
 DRIVE_FOLDER_MIME = "application/vnd.google-apps.folder"
-DEFAULT_CHUNK_SIZE = 8 * 1024 * 1024  # 8 MB chunked RAM buffer (0 disk bytes written)
+DEFAULT_CHUNK_SIZE = 32 * 1024 * 1024  # 32 MB pipelined RAM buffer (0 disk bytes written)
+DEFAULT_MAX_CONCURRENT_FILES = 3
 
 
 def _escape_drive_q(value: str) -> str:
@@ -275,71 +276,99 @@ async def stream_copy_file(
             progress_cb(0, 0)
         return put_resp.json()
 
-    offset = 0
-    final_data: Dict[str, Any] = {}
-    while offset < size_int:
-        if cancel_event and cancel_event.is_set():
-            raise asyncio.CancelledError("Transfer cancelled by user.")
+    eff_chunk = max(65536, int(chunk_size))
 
-        req_end = min(size_int - 1, offset + max(65536, chunk_size) - 1)
+    async def _read_source_chunk(start_off: int, end_off: int) -> bytes:
         buf = bytearray()
-        async for piece in src_provider.read_range(src_file_id, offset, req_end):
+        async for piece in src_provider.read_range(src_file_id, start_off, end_off):
             if cancel_event and cancel_event.is_set():
                 raise asyncio.CancelledError("Transfer cancelled by user.")
             buf.extend(piece)
+        return bytes(buf)
 
-        chunk = bytes(buf)
-        if not chunk:
-            raise RuntimeError(f"Source Google Drive returned empty chunk at offset {offset} for '{target_name}'.")
+    offset = 0
+    final_data: Dict[str, Any] = {}
+    prefetch_task: Optional[asyncio.Task[bytes]] = None
+    prefetch_offset = -1
+    try:
+        while offset < size_int:
+            if cancel_event and cancel_event.is_set():
+                raise asyncio.CancelledError("Transfer cancelled by user.")
 
-        end_byte = offset + len(chunk) - 1
-        put_headers = {
-            "Content-Length": str(len(chunk)),
-            "Content-Range": f"bytes {offset}-{end_byte}/{size_int}",
-            "Content-Type": resolved_mime,
-        }
-
-        put_resp = None
-        for attempt in range(max_retries + 1):
-            try:
-                put_resp = await dst_client.put(upload_url, headers=put_headers, content=chunk)
-            except httpx.TransportError as exc:
-                if attempt < max_retries:
-                    await asyncio.sleep(_compute_backoff_delay(attempt, retry_base_delay))
-                    continue
-                raise RuntimeError(f"Destination Drive chunk upload failed: {exc}") from exc
-
-            if _is_retryable_drive_error(put_resp.status_code, put_resp.text or "") and attempt < max_retries:
-                await asyncio.sleep(
-                    _compute_backoff_delay(attempt, retry_base_delay, put_resp.headers.get("Retry-After"))
-                )
-                continue
-            break
-
-        assert put_resp is not None
-        if put_resp.status_code == 308:
-            range_hdr = put_resp.headers.get("Range") or put_resp.headers.get("range")
-            if range_hdr and "-" in range_hdr:
-                offset = int(range_hdr.split("-")[-1]) + 1
+            req_end = min(size_int - 1, offset + eff_chunk - 1)
+            if prefetch_task is not None and prefetch_offset == offset:
+                chunk = await prefetch_task
+                prefetch_task = None
+                prefetch_offset = -1
             else:
-                offset = end_byte + 1
-            if progress_cb:
-                progress_cb(min(offset, size_int), size_int)
-            continue
-        if put_resp.status_code in (200, 201):
-            offset = size_int
-            if progress_cb:
-                progress_cb(size_int, size_int)
-            try:
-                final_data = put_resp.json()
-            except Exception:
-                final_data = {}
-            break
+                if prefetch_task is not None:
+                    prefetch_task.cancel()
+                    await asyncio.gather(prefetch_task, return_exceptions=True)
+                    prefetch_task = None
+                    prefetch_offset = -1
+                chunk = await _read_source_chunk(offset, req_end)
 
-        raise RuntimeError(
-            f"Destination Drive upload failed ({put_resp.status_code}): "
-            f"{_extract_drive_error_message(put_resp.text or '')}"
-        )
+            if not chunk:
+                raise RuntimeError(f"Source Google Drive returned empty chunk at offset {offset} for '{target_name}'.")
+
+            end_byte = offset + len(chunk) - 1
+            next_off = end_byte + 1
+            if next_off < size_int:
+                next_end = min(size_int - 1, next_off + eff_chunk - 1)
+                prefetch_offset = next_off
+                prefetch_task = asyncio.create_task(_read_source_chunk(next_off, next_end))
+
+            put_headers = {
+                "Content-Length": str(len(chunk)),
+                "Content-Range": f"bytes {offset}-{end_byte}/{size_int}",
+                "Content-Type": resolved_mime,
+            }
+
+            put_resp = None
+            for attempt in range(max_retries + 1):
+                try:
+                    put_resp = await dst_client.put(upload_url, headers=put_headers, content=chunk)
+                except httpx.TransportError as exc:
+                    if attempt < max_retries:
+                        await asyncio.sleep(_compute_backoff_delay(attempt, retry_base_delay))
+                        continue
+                    raise RuntimeError(f"Destination Drive chunk upload failed: {exc}") from exc
+
+                if _is_retryable_drive_error(put_resp.status_code, put_resp.text or "") and attempt < max_retries:
+                    await asyncio.sleep(
+                        _compute_backoff_delay(attempt, retry_base_delay, put_resp.headers.get("Retry-After"))
+                    )
+                    continue
+                break
+
+            assert put_resp is not None
+            if put_resp.status_code == 308:
+                range_hdr = put_resp.headers.get("Range") or put_resp.headers.get("range")
+                if range_hdr and "-" in range_hdr:
+                    offset = int(range_hdr.split("-")[-1]) + 1
+                else:
+                    offset = end_byte + 1
+                if progress_cb:
+                    progress_cb(min(offset, size_int), size_int)
+                continue
+            if put_resp.status_code in (200, 201):
+                offset = size_int
+                if progress_cb:
+                    progress_cb(size_int, size_int)
+                try:
+                    final_data = put_resp.json()
+                except Exception:
+                    final_data = {}
+                break
+
+            raise RuntimeError(
+                f"Destination Drive upload failed ({put_resp.status_code}): "
+                f"{_extract_drive_error_message(put_resp.text or '')}"
+            )
+    finally:
+        if prefetch_task is not None:
+            prefetch_task.cancel()
+            await asyncio.gather(prefetch_task, return_exceptions=True)
 
     return final_data
 
@@ -347,10 +376,11 @@ async def stream_copy_file(
 class DriveTransferManager:
     """Manages background Drive-to-Drive streaming transfers and publishes live progress."""
 
-    def __init__(self) -> None:
+    def __init__(self, max_concurrent_files: int = DEFAULT_MAX_CONCURRENT_FILES) -> None:
         self._jobs: Dict[str, Dict[str, Any]] = {}
         self._tasks: Dict[str, asyncio.Task[None]] = {}
         self._cancel_events: Dict[str, asyncio.Event] = {}
+        self._max_concurrent_files = max(1, int(max_concurrent_files))
 
     def _publish_to_app(self, app: Any, job: Dict[str, Any]) -> None:
         transfers = getattr(getattr(app, "state", None), "transfers", None)
@@ -533,58 +563,76 @@ class DriveTransferManager:
                 if path_parts:
                     await _ensure_dest_path(path_parts)
 
-            completed_bytes = 0
+            file_bytes_done: Dict[int, int] = {}
             completed_files = 0
-            for path_parts, fitem in file_entries:
-                if cancel_event.is_set():
-                    raise asyncio.CancelledError()
-                fsize = max(0, int(fitem.get("size") or 0))
-                fname = str(fitem.get("name") or "File")
-                target_parent = await _ensure_dest_path(path_parts)
-                job["current_file"] = fname
-                job["stage"] = f"Streaming {fname} ({completed_files + 1}/{len(file_entries)})"
-                self._publish_to_app(app, job)
+            last_publish_ts = 0.0
+            sem = asyncio.Semaphore(self._max_concurrent_files)
 
-                def _on_chunk_progress(done_in_file: int, _total_in_file: int) -> None:
-                    now_bytes = completed_bytes + done_in_file
-                    elapsed = max(0.25, time.monotonic() - started_at)
-                    bps = now_bytes / elapsed
-                    rem = max(0, total_bytes - now_bytes)
-                    job["downloaded_bytes"] = now_bytes
-                    job["percentage"] = round(min(99.5, (now_bytes / total_bytes) * 100.0), 1) if total_bytes > 0 else 50.0
-                    job["speed_bytes_sec"] = int(bps)
-                    job["speed_mbs"] = round(bps / (1024 * 1024), 2)
-                    job["eta_seconds"] = int(rem / bps) if bps > 0 and total_bytes > 0 else 0
-                    self._publish_to_app(app, job)
-
-                await stream_copy_file(
-                    src_provider,
-                    dst_provider,
-                    str(fitem["id"]),
-                    fname,
-                    fitem.get("mime_type"),
-                    fsize,
-                    target_parent,
-                    progress_cb=_on_chunk_progress,
-                    cancel_event=cancel_event,
+            def _publish_metrics(*, force: bool = False) -> None:
+                nonlocal last_publish_ts
+                now = time.monotonic()
+                if not force and (now - last_publish_ts) < 0.2:
+                    return
+                last_publish_ts = now
+                now_bytes = sum(file_bytes_done.values())
+                if total_bytes > 0:
+                    now_bytes = min(total_bytes, now_bytes)
+                elapsed = max(0.25, now - started_at)
+                bps = now_bytes / elapsed
+                rem = max(0, total_bytes - now_bytes)
+                pct = (
+                    100.0
+                    if (completed_files >= len(file_entries) and (total_bytes == 0 or now_bytes >= total_bytes))
+                    else (round(min(99.5, (now_bytes / total_bytes) * 100.0), 1) if total_bytes > 0 else 50.0)
                 )
-
-                if mode == "move":
-                    try:
-                        await trash_drive_file(src_provider, str(fitem["id"]))
-                    except Exception as exc:
-                        logger.warning("Failed to trash source file %s after move: %s", fitem.get("id"), exc)
-
-                completed_bytes += fsize
-                completed_files += 1
-                elapsed = max(0.25, time.monotonic() - started_at)
-                bps = completed_bytes / elapsed
-                job["downloaded_bytes"] = completed_bytes
+                job["downloaded_bytes"] = now_bytes
                 job["files_completed"] = completed_files
-                job["percentage"] = round((completed_bytes / total_bytes) * 100.0, 1) if total_bytes > 0 else 100.0
+                job["percentage"] = pct
                 job["speed_bytes_sec"] = int(bps)
                 job["speed_mbs"] = round(bps / (1024 * 1024), 2)
+                job["eta_seconds"] = int(rem / bps) if bps > 0 and total_bytes > 0 else 0
                 self._publish_to_app(app, job)
+
+            async def _transfer_one(idx: int, path_parts: Tuple[str, ...], fitem: Dict[str, Any]) -> None:
+                nonlocal completed_files
+                fsize = max(0, int(fitem.get("size") or 0))
+                fname = str(fitem.get("name") or "File")
+                target_parent = folder_cache.get(path_parts, dest_folder_id)
+                async with sem:
+                    if cancel_event.is_set():
+                        raise asyncio.CancelledError()
+                    job["current_file"] = fname
+                    job["stage"] = f"Streaming {fname} ({completed_files + 1}/{len(file_entries)})"
+                    _publish_metrics(force=True)
+
+                    def _on_chunk_progress(done_in_file: int, _total_in_file: int) -> None:
+                        file_bytes_done[idx] = min(fsize, done_in_file) if fsize > 0 else done_in_file
+                        _publish_metrics(force=False)
+
+                    await stream_copy_file(
+                        src_provider,
+                        dst_provider,
+                        str(fitem["id"]),
+                        fname,
+                        fitem.get("mime_type"),
+                        fsize,
+                        target_parent,
+                        progress_cb=_on_chunk_progress,
+                        cancel_event=cancel_event,
+                    )
+
+                    if mode == "move":
+                        try:
+                            await trash_drive_file(src_provider, str(fitem["id"]))
+                        except Exception as exc:
+                            logger.warning("Failed to trash source file %s after move: %s", fitem.get("id"), exc)
+
+                    file_bytes_done[idx] = fsize
+                    completed_files += 1
+                    _publish_metrics(force=True)
+
+            if file_entries:
+                await asyncio.gather(*(_transfer_one(idx, pp, fi) for idx, (pp, fi) in enumerate(file_entries)))
 
             if mode == "move" and skipped_docs == 0:
                 for rf_id in root_folder_ids:

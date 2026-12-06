@@ -9,12 +9,18 @@ from pathlib import Path
 import random
 import re
 import time
-from typing import Any, AsyncIterator, Callable, Dict, Optional, Union
+from typing import Any, AsyncIterator, Callable, Dict, List, Optional, Tuple, Union
 
 from google.auth.transport.requests import Request as GoogleAuthRequest
 from google.oauth2 import service_account
 from google.oauth2.credentials import Credentials as OAuthCredentials
 import httpx
+
+try:
+    import h2  # type: ignore  # noqa: F401
+    _HTTP2_AVAILABLE = True
+except ImportError:
+    _HTTP2_AVAILABLE = False
 
 from backend.providers.base import ConnectionStatus, PageResult, RemoteFileMetadata
 from backend.streaming import MIME_MAP
@@ -103,9 +109,14 @@ class GoogleDriveProvider:
     async def _get_client(self) -> httpx.AsyncClient:
         if self._http_client is None or self._http_client.is_closed:
             self._http_client = httpx.AsyncClient(
-                timeout=httpx.Timeout(30.0, read=180.0, write=180.0),
+                http2=_HTTP2_AVAILABLE,
+                timeout=httpx.Timeout(30.0, read=300.0, write=300.0),
                 follow_redirects=True,
-                limits=httpx.Limits(max_connections=100, max_keepalive_connections=20),
+                limits=httpx.Limits(
+                    max_connections=100,
+                    max_keepalive_connections=40,
+                    keepalive_expiry=60.0,
+                ),
             )
         return self._http_client
 
@@ -267,7 +278,6 @@ class GoogleDriveProvider:
             return
 
         await self._ensure_access_token()
-        await self._ensure_access_token()
         client = await self._get_client()
         url = f"{self.DRIVE_API_BASE}/files/{file_id}"
         params = self._get_auth_params()
@@ -280,7 +290,7 @@ class GoogleDriveProvider:
         async with client.stream("GET", url, params=params, headers=headers) as resp:
             if resp.status_code not in (200, 206):
                 resp.raise_for_status()
-            async for chunk in resp.aiter_bytes(chunk_size=64 * 1024):
+            async for chunk in resp.aiter_bytes(chunk_size=1024 * 1024):
                 yield chunk
 
     async def download_file(
@@ -288,22 +298,102 @@ class GoogleDriveProvider:
         file_id: str,
         dest_path: Path,
         progress_cb: Optional[Callable[[int, int], None]] = None,
+        *,
+        max_concurrency: int = 4,
+        part_size: int = 16 * 1024 * 1024,
+        max_retries: int = 3,
     ) -> int:
+        """Download a Google Drive file using multi-stream parallel HTTP Range workers."""
         dest_path = Path(dest_path).resolve()
         dest_path.parent.mkdir(parents=True, exist_ok=True)
 
         meta = await self.get_metadata(file_id)
-        total_size = meta.size
+        total_size = max(0, int(meta.size or 0))
+        if total_size == 0:
+            await asyncio.to_thread(dest_path.write_bytes, b"")
+            if progress_cb:
+                progress_cb(0, 0)
+            return 0
+
+        eff_part = max(65536, int(part_size))
+        eff_conc = max(1, int(max_concurrency))
+        if total_size <= eff_part or eff_conc <= 1 or self._drive_service is not None:
+            bytes_downloaded = 0
+            fh = await asyncio.to_thread(open, dest_path, "wb")
+            try:
+                async for chunk in self.read_range(file_id, 0, total_size - 1):
+                    await asyncio.to_thread(fh.write, chunk)
+                    bytes_downloaded += len(chunk)
+                    if progress_cb:
+                        progress_cb(min(bytes_downloaded, total_size), total_size)
+            finally:
+                await asyncio.to_thread(fh.close)
+            return bytes_downloaded
+
+        def _preallocate_file() -> Any:
+            fobj = open(dest_path, "w+b")
+            fobj.truncate(total_size)
+            return fobj
+
+        fh = await asyncio.to_thread(_preallocate_file)
+        write_lock = asyncio.Lock()
+        sem = asyncio.Semaphore(eff_conc)
         bytes_downloaded = 0
+        ranges: List[Tuple[int, int]] = [
+            (s, min(total_size - 1, s + eff_part - 1)) for s in range(0, total_size, eff_part)
+        ]
 
-        with open(dest_path, "wb") as f:
-            async for chunk in self.read_range(file_id, 0, total_size - 1):
-                f.write(chunk)
-                bytes_downloaded += len(chunk)
-                if progress_cb:
-                    progress_cb(bytes_downloaded, total_size)
+        async def _write_at(pos: int, data: bytes) -> None:
+            async with write_lock:
+                def _do_write() -> None:
+                    fh.seek(pos)
+                    fh.write(data)
+                await asyncio.to_thread(_do_write)
 
-        return bytes_downloaded
+        async def _download_part(start: int, end: int) -> None:
+            nonlocal bytes_downloaded
+            part_len = end - start + 1
+            async with sem:
+                for attempt in range(max_retries + 1):
+                    cur_offset = start
+                    try:
+                        buf = bytearray()
+                        async for piece in self.read_range(file_id, start, end):
+                            buf.extend(piece)
+                            if len(buf) >= 2 * 1024 * 1024:
+                                block = bytes(buf)
+                                buf.clear()
+                                await _write_at(cur_offset, block)
+                                cur_offset += len(block)
+                                bytes_downloaded += len(block)
+                                if progress_cb:
+                                    progress_cb(min(bytes_downloaded, total_size), total_size)
+                        if buf:
+                            block = bytes(buf)
+                            await _write_at(cur_offset, block)
+                            cur_offset += len(block)
+                            bytes_downloaded += len(block)
+                            if progress_cb:
+                                progress_cb(min(bytes_downloaded, total_size), total_size)
+                        if cur_offset - start < part_len:
+                            raise RuntimeError(
+                                f"Truncated range {start}-{end}: got {cur_offset - start}/{part_len} bytes"
+                            )
+                        return
+                    except Exception as exc:
+                        written_so_far = cur_offset - start
+                        if written_so_far > 0:
+                            bytes_downloaded = max(0, bytes_downloaded - written_so_far)
+                        if attempt >= max_retries:
+                            raise RuntimeError(f"Parallel Drive download failed ({start}-{end}): {exc}") from exc
+                        await asyncio.sleep(_compute_backoff_delay(attempt, 1.0))
+
+        try:
+            await asyncio.gather(*(_download_part(s, e) for s, e in ranges))
+        finally:
+            await asyncio.to_thread(fh.close)
+
+        return total_size
 
     async def upload_file(
         self,
@@ -417,13 +507,35 @@ class GoogleDriveProvider:
         offset = 0
         final_data: Dict[str, Any] = {}
         fh = await asyncio.to_thread(open, path_obj, "rb")
+        prefetch_task: Optional[asyncio.Task[bytes]] = None
+        prefetch_offset = -1
+
+        def _read_chunk_at(pos: int, size: int) -> bytes:
+            fh.seek(pos)
+            return fh.read(size)
+
         try:
             while offset < total_size:
-                await asyncio.to_thread(fh.seek, offset)
-                chunk = await asyncio.to_thread(fh.read, chunk_size)
+                if prefetch_task is not None and prefetch_offset == offset:
+                    chunk = await prefetch_task
+                    prefetch_task = None
+                    prefetch_offset = -1
+                else:
+                    if prefetch_task is not None:
+                        await asyncio.gather(prefetch_task, return_exceptions=True)
+                        prefetch_task = None
+                        prefetch_offset = -1
+                    chunk = await asyncio.to_thread(_read_chunk_at, offset, chunk_size)
+
                 if not chunk:
                     break
                 end_byte = offset + len(chunk) - 1
+                next_off = offset + len(chunk)
+                if next_off < total_size:
+                    prefetch_offset = next_off
+                    prefetch_task = asyncio.create_task(
+                        asyncio.to_thread(_read_chunk_at, next_off, chunk_size)
+                    )
                 put_headers = {
                     "Content-Length": str(len(chunk)),
                     "Content-Range": f"bytes {offset}-{end_byte}/{total_size}",
@@ -498,6 +610,8 @@ class GoogleDriveProvider:
                     f"{_extract_drive_error_message(put_resp.text or '')}"
                 )
         finally:
+            if prefetch_task is not None:
+                await asyncio.gather(prefetch_task, return_exceptions=True)
             await asyncio.to_thread(fh.close)
 
         return final_data or {"id": "", "name": target_name, "size": total_size}
