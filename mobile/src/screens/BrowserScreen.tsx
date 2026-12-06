@@ -504,14 +504,20 @@ export function BrowserScreen({ isActive = true, onLaunchPlayer, onStartDownload
 
   return (
     <View style={styles.root}>
-      {/* Brave Omnibox Header */}
+      {/* Unified Brave Omnibox Header */}
       <View style={[styles.omniboxRow, activeTab?.isPrivate && styles.omniboxRowPrivate]}>
-        <View style={[styles.omniboxPill, activeTab?.isPrivate && styles.omniboxPillPrivate]}>
+        <View
+          style={[
+            styles.omniboxPill,
+            omniboxFocused && styles.omniboxPillFocused,
+            activeTab?.isPrivate && styles.omniboxPillPrivate,
+          ]}
+        >
           <View style={styles.omniboxLeadingIcon}>
             {activeTab?.isPrivate ? (
               <EyeOff size={15} color="#c084fc" />
             ) : isNtp ? (
-              <Search size={15} color="#a1a1aa" />
+              <Search size={15} color="#7dd3fc" />
             ) : isHttps ? (
               <Lock size={14} color="#34d399" />
             ) : (
@@ -523,7 +529,7 @@ export function BrowserScreen({ isActive = true, onLaunchPlayer, onStartDownload
             ref={omniboxInputRef}
             style={styles.omniboxInput}
             value={omniboxFocused ? omniboxText : isNtp ? '' : getHostLabel(activeTab.url)}
-            placeholder={activeTab?.isPrivate ? 'Search Private...' : 'Search or type URL'}
+            placeholder={activeTab?.isPrivate ? 'Search privately or enter URL' : 'Search or enter website URL'}
             placeholderTextColor="#71717a"
             autoCapitalize="none"
             autoCorrect={false}
@@ -646,26 +652,30 @@ export function BrowserScreen({ isActive = true, onLaunchPlayer, onStartDownload
                 showsVerticalScrollIndicator={false}
               >
                 {/* Brave Privacy Stats Strip */}
-                <View style={styles.braveStatsCard}>
+                <View style={[styles.braveStatsCard, tab.isPrivate && styles.braveStatsCardPrivate]}>
                   <View style={styles.braveBrandHeader}>
-                    <View style={styles.braveLionDot}>
+                    <View style={[styles.braveLionDot, tab.isPrivate && styles.braveLionDotPrivate]}>
                       {tab.isPrivate ? (
-                        <EyeOff size={16} color="#c084fc" />
+                        <EyeOff size={15} color="#c084fc" />
                       ) : (
-                        <Flame size={16} color="#FB542B" />
+                        <Flame size={15} color="#FB542B" />
                       )}
                     </View>
                     <Text style={styles.braveWordmark}>
                       {tab.isPrivate ? 'Private Browsing' : 'Brave Shields'}
                     </Text>
+                    <View style={styles.braveFilterPill}>
+                      <Text style={styles.braveFilterPillText}>45K+ Filters</Text>
+                    </View>
                   </View>
                   <View style={styles.braveStatGrid}>
                     <View style={styles.braveStatCell}>
                       <Text style={[styles.braveStatValue, { color: '#FB542B' }]}>
                         {lifetimeBlocked}
                       </Text>
-                      <Text style={styles.braveStatLabel}>Trackers & ads blocked</Text>
+                      <Text style={styles.braveStatLabel}>Trackers &amp; ads blocked</Text>
                     </View>
+                    <View style={styles.braveStatDivider} />
                     <View style={styles.braveStatCell}>
                       <Text style={[styles.braveStatValue, { color: '#a855f7' }]}>
                         {formatBytes(estimatedDataSavedBytes)}
@@ -674,16 +684,6 @@ export function BrowserScreen({ isActive = true, onLaunchPlayer, onStartDownload
                     </View>
                   </View>
                 </View>
-
-                {/* Quick Search Trigger */}
-                <TouchableOpacity
-                  style={styles.ntpSearchBar}
-                  onPress={() => omniboxInputRef.current?.focus()}
-                  activeOpacity={0.85}
-                >
-                  <Search size={16} color="#a1a1aa" />
-                  <Text style={styles.ntpSearchPlaceholder}>Search Brave or enter a website address</Text>
-                </TouchableOpacity>
 
                 {/* Speed Dial Top Sites */}
                 <Text style={styles.ntpSectionTitle}>Top Sites</Text>
@@ -1430,38 +1430,42 @@ export function BrowserScreen({ isActive = true, onLaunchPlayer, onStartDownload
 const styles = StyleSheet.create({
   root: {
     flex: 1,
-    backgroundColor: '#0e0e14',
+    backgroundColor: '#09090d',
   },
   omniboxRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    backgroundColor: '#17171f',
+    gap: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    backgroundColor: '#09090d',
     borderBottomWidth: 1,
-    borderBottomColor: 'rgba(255,255,255,0.06)',
+    borderBottomColor: 'rgba(255,255,255,0.07)',
   },
   omniboxRowPrivate: {
-    backgroundColor: '#1a1226',
+    backgroundColor: '#120a1e',
   },
   omniboxPill: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: '#23232f',
-    paddingHorizontal: 10,
+    height: 44,
+    borderRadius: 15,
+    backgroundColor: '#151520',
+    paddingHorizontal: 12,
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.08)',
+    borderColor: 'rgba(255,255,255,0.1)',
+  },
+  omniboxPillFocused: {
+    borderColor: 'rgba(56,189,248,0.5)',
+    backgroundColor: '#191926',
   },
   omniboxPillPrivate: {
-    backgroundColor: '#291d3b',
+    backgroundColor: '#221634',
     borderColor: 'rgba(192,132,252,0.35)',
   },
   omniboxLeadingIcon: {
-    marginRight: 7,
+    marginRight: 8,
   },
   omniboxInput: {
     flex: 1,
@@ -1474,18 +1478,21 @@ const styles = StyleSheet.create({
     marginLeft: 4,
   },
   shieldsBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
+    width: 40,
+    height: 40,
+    borderRadius: 13,
     alignItems: 'center',
     justifyContent: 'center',
     position: 'relative',
+    borderWidth: 1,
   },
   shieldsBtnOn: {
     backgroundColor: 'rgba(251,84,43,0.14)',
+    borderColor: 'rgba(251,84,43,0.3)',
   },
   shieldsBtnOff: {
-    backgroundColor: 'rgba(255,255,255,0.06)',
+    backgroundColor: '#151520',
+    borderColor: 'rgba(255,255,255,0.08)',
   },
   shieldsCountPill: {
     position: 'absolute',
@@ -1534,7 +1541,7 @@ const styles = StyleSheet.create({
   webStage: {
     flex: 1,
     position: 'relative',
-    backgroundColor: '#0e0e14',
+    backgroundColor: '#09090d',
   },
   webWrap: {
     ...StyleSheet.absoluteFillObject,
@@ -1545,23 +1552,27 @@ const styles = StyleSheet.create({
   },
   ntpCanvas: {
     flex: 1,
-    backgroundColor: '#0e0e14',
+    backgroundColor: '#09090d',
   },
   ntpCanvasPrivate: {
-    backgroundColor: '#130b1f',
+    backgroundColor: '#120a1e',
   },
   ntpContent: {
     padding: 16,
-    paddingBottom: 96,
+    paddingBottom: 32,
     gap: 16,
   },
   braveStatsCard: {
-    borderRadius: 16,
-    backgroundColor: '#191924',
+    borderRadius: 20,
+    backgroundColor: '#13131d',
     padding: 16,
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.08)',
-    gap: 12,
+    borderColor: 'rgba(251,84,43,0.22)',
+    gap: 14,
+  },
+  braveStatsCardPrivate: {
+    borderColor: 'rgba(192,132,252,0.28)',
+    backgroundColor: '#191029',
   },
   braveBrandHeader: {
     flexDirection: 'row',
@@ -1571,22 +1582,45 @@ const styles = StyleSheet.create({
   braveLionDot: {
     width: 28,
     height: 28,
-    borderRadius: 14,
+    borderRadius: 10,
     backgroundColor: 'rgba(251,84,43,0.14)',
     alignItems: 'center',
     justifyContent: 'center',
   },
+  braveLionDotPrivate: {
+    backgroundColor: 'rgba(192,132,252,0.16)',
+  },
   braveWordmark: {
+    flex: 1,
     color: '#f4f4f5',
     fontSize: 14,
     fontWeight: '700',
   },
+  braveFilterPill: {
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    borderRadius: 999,
+    backgroundColor: 'rgba(52,211,153,0.12)',
+    borderWidth: 1,
+    borderColor: 'rgba(52,211,153,0.3)',
+  },
+  braveFilterPillText: {
+    color: '#6ee7b7',
+    fontSize: 10,
+    fontWeight: '800',
+  },
   braveStatGrid: {
     flexDirection: 'row',
-    gap: 16,
+    alignItems: 'center',
+    gap: 14,
   },
   braveStatCell: {
     flex: 1,
+  },
+  braveStatDivider: {
+    width: 1,
+    height: 32,
+    backgroundColor: 'rgba(255,255,255,0.08)',
   },
   braveStatValue: {
     fontSize: 22,
@@ -1597,40 +1631,33 @@ const styles = StyleSheet.create({
     fontSize: 11,
     marginTop: 2,
   },
-  ntpSearchBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    height: 46,
-    borderRadius: 23,
-    paddingHorizontal: 16,
-    backgroundColor: '#1e1e2a',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.08)',
-  },
-  ntpSearchPlaceholder: {
-    color: '#a1a1aa',
-    fontSize: 13.5,
-  },
   ntpSectionTitle: {
     color: '#d4d4d8',
-    fontSize: 13,
+    fontSize: 12.5,
     fontWeight: '700',
-    marginTop: 4,
+    letterSpacing: 0.4,
+    textTransform: 'uppercase',
+    marginTop: 2,
   },
   dialGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 12,
+    gap: 10,
   },
   dialTile: {
-    width: '22%',
+    width: '31%',
+    paddingVertical: 13,
+    paddingHorizontal: 6,
+    borderRadius: 16,
+    backgroundColor: '#13131d',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.07)',
     alignItems: 'center',
-    gap: 6,
+    gap: 8,
   },
   dialAvatar: {
-    width: 52,
-    height: 52,
+    width: 46,
+    height: 46,
     borderRadius: 14,
     alignItems: 'center',
     justifyContent: 'center',
@@ -1641,8 +1668,9 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   dialLabel: {
-    color: '#d4d4d8',
-    fontSize: 11,
+    color: '#e4e4e7',
+    fontSize: 11.5,
+    fontWeight: '600',
     textAlign: 'center',
   },
   errorBanner: {
@@ -1713,16 +1741,17 @@ const styles = StyleSheet.create({
     fontWeight: '900',
   },
   bottomBar: {
-    height: 48,
+    height: 44,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-around',
-    backgroundColor: '#17171f',
+    paddingHorizontal: 8,
+    backgroundColor: '#0f0f17',
     borderTopWidth: 1,
-    borderTopColor: 'rgba(255,255,255,0.06)',
+    borderTopColor: 'rgba(255,255,255,0.07)',
   },
   bottomBarPrivate: {
-    backgroundColor: '#1a1226',
+    backgroundColor: '#160d24',
   },
   bottomBtn: {
     flex: 1,

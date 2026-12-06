@@ -180,7 +180,7 @@ export const DownloadsScreen: React.FC<DownloadsScreenProps> = ({ onLaunchPlayer
                 </View>
 
                 <View style={styles.progressTrack}>
-                  <View style={[styles.progressFill, { width: `${pct}%` }]} />
+                  <View style={[styles.progressFill, styles.progressFillPhone, { width: `${pct}%` }]} />
                 </View>
 
                 <View style={styles.metaRow}>
@@ -337,7 +337,7 @@ export const DownloadsScreen: React.FC<DownloadsScreenProps> = ({ onLaunchPlayer
                 </Text>
 
                 <View style={styles.progressTrack}>
-                  <View style={[styles.progressFill, { width: `${pct}%` }]} />
+                  <View style={[styles.progressFill, styles.progressFillPhone, { width: `${pct}%` }]} />
                 </View>
 
                 <View style={styles.metaRow}>
@@ -428,17 +428,24 @@ export const DownloadsScreen: React.FC<DownloadsScreenProps> = ({ onLaunchPlayer
 };
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: '#09090b' },
+  root: { flex: 1, backgroundColor: '#09090d' },
   header: {
     paddingHorizontal: 14,
     paddingTop: 12,
     paddingBottom: 10,
     gap: 10,
     borderBottomWidth: 1,
-    borderBottomColor: 'rgba(255,255,255,0.08)',
+    borderBottomColor: 'rgba(255,255,255,0.07)',
   },
   title: { color: '#fafafa', fontSize: 18, fontWeight: '800' },
-  switcher: { flexDirection: 'row', padding: 3, borderRadius: 12, backgroundColor: 'rgba(255,255,255,0.06)' },
+  switcher: {
+    flexDirection: 'row',
+    padding: 3,
+    borderRadius: 14,
+    backgroundColor: '#14141e',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.08)',
+  },
   switchBtn: {
     flex: 1,
     flexDirection: 'row',
@@ -447,7 +454,7 @@ const styles = StyleSheet.create({
     gap: 5,
     paddingHorizontal: 10,
     paddingVertical: 7,
-    borderRadius: 9,
+    borderRadius: 11,
   },
   switchActive: { backgroundColor: '#fafafa' },
   switchText: { color: '#a1a1aa', fontSize: 11, fontWeight: '600' },
@@ -458,11 +465,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    height: 40,
-    borderRadius: 12,
-    backgroundColor: 'rgba(255,255,255,0.06)',
+    height: 42,
+    borderRadius: 14,
+    backgroundColor: '#14141e',
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.1)',
+    borderColor: 'rgba(255,255,255,0.09)',
     paddingHorizontal: 12,
   },
   pasteInput: {
@@ -474,9 +481,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    height: 40,
-    paddingHorizontal: 14,
-    borderRadius: 12,
+    height: 42,
+    paddingHorizontal: 15,
+    borderRadius: 14,
     backgroundColor: '#fafafa',
   },
   addBtnText: { color: '#09090b', fontSize: 12, fontWeight: '700' },
@@ -484,9 +491,9 @@ const styles = StyleSheet.create({
   emptyBox: {
     padding: 32,
     borderRadius: 20,
-    backgroundColor: '#111116',
+    backgroundColor: '#12121a',
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.1)',
+    borderColor: 'rgba(255,255,255,0.09)',
     alignItems: 'center',
     gap: 10,
   },
@@ -509,17 +516,18 @@ const styles = StyleSheet.create({
   emptySub: { color: '#a1a1aa', fontSize: 12, textAlign: 'center', lineHeight: 18 },
   card: {
     padding: 14,
-    borderRadius: 16,
-    backgroundColor: '#111116',
+    borderRadius: 18,
+    backgroundColor: '#12121a',
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.12)',
+    borderColor: 'rgba(255,255,255,0.09)',
     gap: 8,
   },
   cardTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
   cardTitle: { color: '#fafafa', fontSize: 13, fontWeight: '700', flex: 1 },
   pctText: { color: '#c4b5fd', fontSize: 12, fontWeight: '800' },
-  progressTrack: { height: 5, borderRadius: 3, backgroundColor: 'rgba(255,255,255,0.12)', overflow: 'hidden' },
-  progressFill: { height: '100%', backgroundColor: '#6366f1' },
+  progressTrack: { height: 5, borderRadius: 3, backgroundColor: 'rgba(255,255,255,0.1)', overflow: 'hidden' },
+  progressFill: { height: '100%', backgroundColor: '#818cf8' },
+  progressFillPhone: { backgroundColor: '#34d399' },
   metaRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   metaText: { color: '#a1a1aa', fontSize: 11 },
   statusPill: {

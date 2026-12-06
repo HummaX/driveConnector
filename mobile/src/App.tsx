@@ -321,37 +321,39 @@ export default function App() {
               )}
             </View>
 
-            {/* Upgraded 4-Tab Bottom Navigation */}
-            <View style={styles.tabBar}>
-              <TouchableOpacity onPress={() => setActiveTab('cinema')} style={styles.tabBtn}>
-                <View style={[styles.tabIconWrap, activeTab === 'cinema' && styles.tabWrapHome]}>
-                  <House size={19} color={activeTab === 'cinema' ? '#a78bfa' : '#71717a'} />
-                </View>
-                <Text style={[styles.tabLabel, activeTab === 'cinema' && { color: '#e9d5ff' }]}>Home</Text>
-              </TouchableOpacity>
-              <TouchableOpacity onPress={() => setActiveTab('discover')} style={styles.tabBtn}>
-                <View style={[styles.tabIconWrap, activeTab === 'discover' && styles.tabWrapDiscover]}>
-                  <Compass size={19} color={activeTab === 'discover' ? '#fb923c' : '#71717a'} />
-                </View>
-                <Text style={[styles.tabLabel, activeTab === 'discover' && { color: '#fed7aa' }]}>Discover</Text>
-              </TouchableOpacity>
-              <TouchableOpacity onPress={() => setActiveTab('browser')} style={styles.tabBtn}>
-                <View style={[styles.tabIconWrap, activeTab === 'browser' && styles.tabWrapBrowser]}>
-                  <Globe size={19} color={activeTab === 'browser' ? '#38bdf8' : '#71717a'} />
-                </View>
-                <Text style={[styles.tabLabel, activeTab === 'browser' && { color: '#bae6fd' }]}>Browser</Text>
-              </TouchableOpacity>
-              <TouchableOpacity onPress={() => setActiveTab('downloads')} style={styles.tabBtn}>
-                <View style={[styles.tabIconWrap, activeTab === 'downloads' && styles.tabWrapDownloads]}>
-                  <ArrowDownToLine size={19} color={activeTab === 'downloads' ? '#34d399' : '#71717a'} />
-                  {downloadsBadgeCount > 0 && (
-                    <View style={styles.badge}>
-                      <Text style={styles.badgeText}>{downloadsBadgeCount}</Text>
-                    </View>
-                  )}
-                </View>
-                <Text style={[styles.tabLabel, activeTab === 'downloads' && { color: '#a7f3d0' }]}>Downloads</Text>
-              </TouchableOpacity>
+            {/* Upgraded Floating 4-Tab Bottom Dock */}
+            <View style={styles.tabBarOuter}>
+              <View style={styles.tabBar}>
+                <TouchableOpacity onPress={() => setActiveTab('cinema')} style={styles.tabBtn} activeOpacity={0.75}>
+                  <View style={[styles.tabIconWrap, activeTab === 'cinema' && styles.tabWrapHome]}>
+                    <House size={19} color={activeTab === 'cinema' ? '#c4b5fd' : '#71717a'} />
+                  </View>
+                  <Text style={[styles.tabLabel, activeTab === 'cinema' && styles.tabLabelHome]}>Home</Text>
+                </TouchableOpacity>
+                <TouchableOpacity onPress={() => setActiveTab('discover')} style={styles.tabBtn} activeOpacity={0.75}>
+                  <View style={[styles.tabIconWrap, activeTab === 'discover' && styles.tabWrapDiscover]}>
+                    <Compass size={19} color={activeTab === 'discover' ? '#fdba74' : '#71717a'} />
+                  </View>
+                  <Text style={[styles.tabLabel, activeTab === 'discover' && styles.tabLabelDiscover]}>Discover</Text>
+                </TouchableOpacity>
+                <TouchableOpacity onPress={() => setActiveTab('browser')} style={styles.tabBtn} activeOpacity={0.75}>
+                  <View style={[styles.tabIconWrap, activeTab === 'browser' && styles.tabWrapBrowser]}>
+                    <Globe size={19} color={activeTab === 'browser' ? '#7dd3fc' : '#71717a'} />
+                  </View>
+                  <Text style={[styles.tabLabel, activeTab === 'browser' && styles.tabLabelBrowser]}>Browser</Text>
+                </TouchableOpacity>
+                <TouchableOpacity onPress={() => setActiveTab('downloads')} style={styles.tabBtn} activeOpacity={0.75}>
+                  <View style={[styles.tabIconWrap, activeTab === 'downloads' && styles.tabWrapDownloads]}>
+                    <ArrowDownToLine size={19} color={activeTab === 'downloads' ? '#6ee7b7' : '#71717a'} />
+                    {downloadsBadgeCount > 0 && (
+                      <View style={styles.badge}>
+                        <Text style={styles.badgeText}>{downloadsBadgeCount}</Text>
+                      </View>
+                    )}
+                  </View>
+                  <Text style={[styles.tabLabel, activeTab === 'downloads' && styles.tabLabelDownloads]}>Downloads</Text>
+                </TouchableOpacity>
+              </View>
             </View>
           </>
         )}
@@ -430,44 +432,63 @@ export default function App() {
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: '#09090b' },
+  root: { flex: 1, backgroundColor: '#09090d' },
   content: { flex: 1 },
+  tabBarOuter: {
+    backgroundColor: '#09090d',
+    paddingHorizontal: 12,
+    paddingTop: 6,
+    paddingBottom: 8,
+  },
   tabBar: {
     flexDirection: 'row',
-    backgroundColor: '#0c0c10',
-    borderTopWidth: 1,
-    borderTopColor: 'rgba(255,255,255,0.1)',
-    paddingTop: 8,
-    paddingBottom: 8,
-    paddingHorizontal: 8,
+    backgroundColor: '#13131c',
+    borderRadius: 22,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.1)',
+    paddingVertical: 6,
+    paddingHorizontal: 6,
+    elevation: 10,
+    shadowColor: '#000',
+    shadowOpacity: 0.45,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 6 },
   },
   tabBtn: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 3, paddingVertical: 2 },
   tabIconWrap: {
-    paddingHorizontal: 14,
-    paddingVertical: 5,
-    borderRadius: 999,
+    paddingHorizontal: 16,
+    paddingVertical: 6,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: 'transparent',
   },
-  tabWrapHome: { backgroundColor: 'rgba(167,139,250,0.16)' },
-  tabWrapDiscover: { backgroundColor: 'rgba(251,146,60,0.16)' },
-  tabWrapBrowser: { backgroundColor: 'rgba(56,189,248,0.16)' },
-  tabWrapDownloads: { backgroundColor: 'rgba(52,211,153,0.16)' },
-  tabLabel: { fontSize: 11, color: '#71717a', fontWeight: '600' },
+  tabWrapHome: { backgroundColor: 'rgba(167,139,250,0.16)', borderColor: 'rgba(167,139,250,0.34)' },
+  tabWrapDiscover: { backgroundColor: 'rgba(251,146,60,0.16)', borderColor: 'rgba(251,146,60,0.34)' },
+  tabWrapBrowser: { backgroundColor: 'rgba(56,189,248,0.16)', borderColor: 'rgba(56,189,248,0.34)' },
+  tabWrapDownloads: { backgroundColor: 'rgba(52,211,153,0.16)', borderColor: 'rgba(52,211,153,0.34)' },
+  tabLabel: { fontSize: 10.5, color: '#71717a', fontWeight: '600', letterSpacing: 0.2 },
+  tabLabelHome: { color: '#e9d5ff', fontWeight: '700' },
+  tabLabelDiscover: { color: '#fed7aa', fontWeight: '700' },
+  tabLabelBrowser: { color: '#bae6fd', fontWeight: '700' },
+  tabLabelDownloads: { color: '#a7f3d0', fontWeight: '700' },
   badge: {
     position: 'absolute',
     top: 1,
     right: 6,
-    minWidth: 16,
-    height: 16,
-    borderRadius: 8,
-    backgroundColor: '#fafafa',
+    minWidth: 17,
+    height: 17,
+    borderRadius: 9,
+    backgroundColor: '#34d399',
+    borderWidth: 1.5,
+    borderColor: '#13131c',
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 3,
   },
-  badgeText: { color: '#09090b', fontSize: 10, fontWeight: '800' },
+  badgeText: { color: '#052e16', fontSize: 9.5, fontWeight: '900' },
   toast: {
     position: 'absolute',
-    bottom: 84,
+    bottom: 92,
     alignSelf: 'center',
     backgroundColor: '#18181b',
     borderWidth: 1,
