@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Animated,
   Dimensions,
   Modal,
   PanResponder,
@@ -32,6 +33,7 @@ import {
   Sun,
   Unlock,
   Volume2,
+  VolumeX,
   X,
   Zap,
 } from 'lucide-react-native';
@@ -40,7 +42,13 @@ import { api } from '../services/api';
 import { getAuthToken } from '../services/authStorage';
 import { getServerUrl } from '../services/serverConfig';
 import { formatCleanTitle, formatDuration } from '../utils/format';
+import {
+  computeHorizontalSeek,
+  computeVerticalLevel,
+  resolveInitialBrightness,
+} from '../utils/playerGestures';
 import { findActiveCueText, parseWebVttCues, VttCaptionCue } from '../utils/vtt';
+import { PlayerSeekBar } from './PlayerSeekBar';
 
 interface CinemaVideoPlayerProps {
   request: PlayerLaunchRequest | null;
@@ -80,8 +88,15 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
   const [aspectIdx, setAspectIdx] = useState(0);
   const [speedIdx, setSpeedIdx] = useState(1);
   const [isLandscape, setIsLandscape] = useState(true);
-  const [volumeLevel, setVolumeLevel] = useState(1.0);
-  const [brightnessLevel, setBrightnessLevel] = useState(0.7);
+  const [dimOverlayOpacity, setDimOverlayOpacity] = useState(0);
+
+  const brightnessRef = useRef(0.6);
+  const volumeRef = useRef(1.0);
+  const brightnessFallbackActiveRef = useRef(false);
+  const lastBrightnessWriteRef = useRef(0);
+  const lastVolumeWriteRef = useRef(0);
+  const isScrubbingRef = useRef(false);
+  const hudOpacity = useRef(new Animated.Value(1)).current;
 
   // Audio track, subtitle, next-episode & telemetry state
   const [switchingAudio, setSwitchingAudio] = useState(false);
@@ -102,6 +117,7 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
   const [hudBanner, setHudBanner] = useState<{
     kind: 'brightness' | 'volume' | 'seek' | 'speed' | 'skip' | 'audio';
     text: string;
+    progress?: number;
   } | null>(null);
   const [boost2x, setBoost2x] = useState(false);
 
@@ -109,12 +125,12 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
   const bannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastTapRef = useRef<{ time: number; side: 'left' | 'right' | 'center' }>({ time: 0, side: 'center' });
-  const seekBarWidthRef = useRef(260);
   const gestureRef = useRef<{
     mode: 'none' | 'brightness' | 'volume' | 'seek';
+    startX: number;
     startVal: number;
     seekTarget: number;
-  }>({ mode: 'none', startVal: 0, seekTarget: 0 });
+  }>({ mode: 'none', startX: 0, startVal: 0, seekTarget: 0 });
 
   const displayTime = hlsSessionId ? streamOffsetSec + currentTime : currentTime;
   const displayDuration = Math.max(duration, knownDurationSec);
@@ -124,9 +140,13 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
   displayDurationRef.current = displayDuration;
 
   const flashBanner = useCallback(
-    (kind: 'brightness' | 'volume' | 'seek' | 'speed' | 'skip' | 'audio', text: string) => {
+    (
+      kind: 'brightness' | 'volume' | 'seek' | 'speed' | 'skip' | 'audio',
+      text: string,
+      progress?: number
+    ) => {
       if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
-      setHudBanner({ kind, text });
+      setHudBanner({ kind, text, progress });
     },
     []
   );
@@ -181,25 +201,40 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
     };
   }, [request]);
 
-  // Lock landscape on open; unlock & stop active HLS session ONLY when player closes
+  // Lock landscape on open; initialize brightness & clean up on close
   useEffect(() => {
     if (!request) return;
+    let activeInit = true;
     ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.LANDSCAPE).catch(() => {});
     setIsLandscape(true);
-    Brightness.getBrightnessAsync()
-      .then((b) => {
-        if (typeof b === 'number' && b >= 0 && b <= 1) setBrightnessLevel(b);
-      })
-      .catch(() => {});
+    setDimOverlayOpacity(0);
+    brightnessFallbackActiveRef.current = false;
+
+    (async () => {
+      try {
+        const appB = await Brightness.getBrightnessAsync().catch(() => -1);
+        const sysB = appB < 0 ? await Brightness.getSystemBrightnessAsync().catch(() => -1) : -1;
+        if (!activeInit) return;
+        brightnessRef.current = resolveInitialBrightness(appB, sysB, 0.6);
+      } catch {
+        // keep default 0.6
+      }
+    })();
 
     return () => {
+      activeInit = false;
       ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP).catch(() => {});
+      Brightness.restoreSystemBrightnessAsync().catch(() => {});
       const activeSid = hlsSessionIdRef.current;
       if (activeSid) {
         hlsSessionIdRef.current = null;
         api.stopHlsSession(activeSid).catch(() => {});
       }
       if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
+      if (longPressTimerRef.current) {
+        clearTimeout(longPressTimerRef.current);
+        longPressTimerRef.current = null;
+      }
     };
   }, [request]);
 
@@ -222,11 +257,46 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
 
   const player = useVideoPlayer(videoSource, (p) => {
     p.loop = false;
-    p.timeUpdateEventInterval = 0.5;
-    p.volume = volumeLevel;
+    p.timeUpdateEventInterval = 0.25;
+    p.volume = volumeRef.current;
+    p.muted = volumeRef.current <= 0.005;
     p.playbackRate = SPEED_OPTIONS[speedIdx];
     p.play();
   });
+
+  const requestRef = useRef(request);
+  requestRef.current = request;
+  const playerRef = useRef(player);
+  playerRef.current = player;
+
+  const applyBrightness = useCallback((nextB: number, flush = false) => {
+    brightnessRef.current = nextB;
+    const now = Date.now();
+    if (!flush && now - lastBrightnessWriteRef.current < 28) return;
+    lastBrightnessWriteRef.current = now;
+    if (!brightnessFallbackActiveRef.current) {
+      Brightness.setBrightnessAsync(nextB).catch(() => {
+        brightnessFallbackActiveRef.current = true;
+        setDimOverlayOpacity(Math.max(0, (1 - nextB) * 0.72));
+      });
+    } else {
+      setDimOverlayOpacity(Math.max(0, (1 - nextB) * 0.72));
+    }
+  }, []);
+
+  const applyVolume = useCallback((nextV: number, flush = false) => {
+    volumeRef.current = nextV;
+    const now = Date.now();
+    if (!flush && now - lastVolumeWriteRef.current < 28) return;
+    lastVolumeWriteRef.current = now;
+    try {
+      const p = playerRef.current;
+      if (p) {
+        p.volume = nextV;
+        p.muted = nextV <= 0.005;
+      }
+    } catch {}
+  }, []);
 
   useEffect(() => {
     if (!player) return;
@@ -234,11 +304,12 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
       setIsPlaying(ev.isPlaying);
       if (ev.isPlaying) {
         setIsBuffering(false);
-        if (request?.videoId && !startupReportedRef.current) {
+        const curReq = requestRef.current;
+        if (curReq?.videoId && !startupReportedRef.current) {
           startupReportedRef.current = true;
           api
             .reportPlaybackTelemetry({
-              video_id: request.videoId,
+              video_id: curReq.videoId,
               startup_ms: Math.max(0, Date.now() - playStartRef.current),
               rebuffer_count: 0,
               quality: 'source',
@@ -249,22 +320,23 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
       }
     });
     const s2 = player.addListener('statusChange', (ev) => {
+      const curReq = requestRef.current;
       if (ev.status === 'loading') {
         setIsBuffering(true);
-        if (request?.videoId && startupReportedRef.current) {
+        if (curReq?.videoId && startupReportedRef.current) {
           api
             .reportPlaybackTelemetry({
-              video_id: request.videoId,
+              video_id: curReq.videoId,
               rebuffer_count: 1,
               quality: 'source',
               platform: 'android',
             })
             .catch(() => {});
         }
-      } else if (ev.status === 'error' && request?.videoId) {
+      } else if (ev.status === 'error' && curReq?.videoId) {
         api
           .reportPlaybackTelemetry({
-            video_id: request.videoId,
+            video_id: curReq.videoId,
             error_message: 'Android player error',
             quality: 'source',
             platform: 'android',
@@ -273,6 +345,10 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
       } else if (ev.status === 'readyToPlay') {
         setIsBuffering(false);
         if (player.duration > 0) setDuration(player.duration);
+        try {
+          player.volume = volumeRef.current;
+          player.muted = volumeRef.current <= 0.005;
+        } catch {}
         if (pendingSeekRef.current !== null && !hlsSessionIdRef.current) {
           const target = pendingSeekRef.current;
           pendingSeekRef.current = null;
@@ -283,6 +359,7 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
       }
     });
     const s3 = player.addListener('timeUpdate', (ev) => {
+      if (isScrubbingRef.current) return;
       setCurrentTime(ev.currentTime || 0);
       if (player.duration > 0) setDuration(player.duration);
     });
@@ -319,10 +396,18 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
   const wakeHud = useCallback(() => {
     setHudVisible(true);
     if (hudTimerRef.current) clearTimeout(hudTimerRef.current);
-    if (!audioMenuOpen && !helpOpen) {
+    if (!audioMenuOpen && !helpOpen && !isScrubbingRef.current) {
       hudTimerRef.current = setTimeout(() => setHudVisible(false), 3800);
     }
   }, [audioMenuOpen, helpOpen]);
+
+  useEffect(() => {
+    Animated.timing(hudOpacity, {
+      toValue: !locked && hudVisible ? 1 : 0,
+      duration: 180,
+      useNativeDriver: true,
+    }).start();
+  }, [hudVisible, locked, hudOpacity]);
 
   const showNextEpisodeCard = Boolean(
     request?.nextEpisode &&
@@ -503,135 +588,191 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
     ).catch(() => {});
   };
 
-  const panResponder = useMemo(
-    () =>
-      PanResponder.create({
-        onStartShouldSetPanResponder: () => true,
-        onMoveShouldSetPanResponder: () => true,
-        onPanResponderGrant: (evt) => {
-          const { locationX } = evt.nativeEvent;
-          const width = Dimensions.get('window').width || 400;
-          gestureRef.current = {
-            mode: 'none',
-            startVal: locationX < width * 0.5 ? brightnessLevel : volumeLevel,
-            seekTarget: displayTime,
-          };
-          if (!locked && !audioMenuOpen && !helpOpen && longPressTimerRef.current === null) {
-            longPressTimerRef.current = setTimeout(() => {
-              longPressTimerRef.current = null;
-              if (gestureRef.current.mode === 'none') {
-                setBoost2x(true);
-                try {
-                  player.playbackRate = 2.0;
-                } catch {}
-                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-              }
-            }, 420);
-          }
-        },
-        onPanResponderMove: (evt, gs) => {
-          if (Math.abs(gs.dx) > 10 || Math.abs(gs.dy) > 10) {
-            if (longPressTimerRef.current) {
-              clearTimeout(longPressTimerRef.current);
-              longPressTimerRef.current = null;
-            }
-          }
-          if (locked || audioMenuOpen || helpOpen) return;
+  const lockedRef = useRef(locked);
+  lockedRef.current = locked;
+  const audioMenuOpenRef = useRef(audioMenuOpen);
+  audioMenuOpenRef.current = audioMenuOpen;
+  const helpOpenRef = useRef(helpOpen);
+  helpOpenRef.current = helpOpen;
+  const boost2xRef = useRef(boost2x);
+  boost2xRef.current = boost2x;
+  const speedIdxRef = useRef(speedIdx);
+  speedIdxRef.current = speedIdx;
+  const hudVisibleRef = useRef(hudVisible);
+  hudVisibleRef.current = hudVisible;
+  const applyBrightnessRef = useRef(applyBrightness);
+  applyBrightnessRef.current = applyBrightness;
+  const applyVolumeRef = useRef(applyVolume);
+  applyVolumeRef.current = applyVolume;
+  const seekToAbsoluteRef = useRef(seekToAbsolute);
+  seekToAbsoluteRef.current = seekToAbsolute;
+  const handleSkipByRef = useRef(handleSkipBy);
+  handleSkipByRef.current = handleSkipBy;
+  const wakeHudRef = useRef(wakeHud);
+  wakeHudRef.current = wakeHud;
+  const flashBannerRef = useRef(flashBanner);
+  flashBannerRef.current = flashBanner;
+  const clearBannerSoonRef = useRef(clearBannerSoon);
+  clearBannerSoonRef.current = clearBannerSoon;
 
-          const win = Dimensions.get('window');
-          if (gestureRef.current.mode === 'none') {
-            if (Math.abs(gs.dx) > 18 && Math.abs(gs.dx) > Math.abs(gs.dy)) {
-              gestureRef.current.mode = 'seek';
-              gestureRef.current.startVal = displayTime;
-            } else if (Math.abs(gs.dy) > 18 && Math.abs(gs.dy) > Math.abs(gs.dx)) {
-              const isLeft = evt.nativeEvent.locationX < (win.width || 400) * 0.5;
-              gestureRef.current.mode = isLeft ? 'brightness' : 'volume';
-              gestureRef.current.startVal = isLeft ? brightnessLevel : volumeLevel;
+  // Permanent single PanResponder instance reading live values from refs so active drags never drop
+  const panResponder = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onMoveShouldSetPanResponder: () => true,
+      onPanResponderGrant: (evt) => {
+        const pageX = Number.isFinite(evt.nativeEvent.pageX)
+          ? evt.nativeEvent.pageX
+          : evt.nativeEvent.locationX;
+        const width = Dimensions.get('window').width || 400;
+        const isLeft = pageX < width * 0.5;
+        gestureRef.current = {
+          mode: 'none',
+          startX: pageX,
+          startVal: isLeft ? brightnessRef.current : volumeRef.current,
+          seekTarget: displayTimeRef.current,
+        };
+        if (
+          !lockedRef.current &&
+          !audioMenuOpenRef.current &&
+          !helpOpenRef.current &&
+          longPressTimerRef.current === null
+        ) {
+          longPressTimerRef.current = setTimeout(() => {
+            longPressTimerRef.current = null;
+            if (gestureRef.current.mode === 'none') {
+              setBoost2x(true);
+              try {
+                if (playerRef.current) playerRef.current.playbackRate = 2.0;
+              } catch {}
+              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
             }
-          }
-
-          if (gestureRef.current.mode === 'brightness') {
-            const nextB = Math.max(0.05, Math.min(1, gestureRef.current.startVal - gs.dy / 220));
-            setBrightnessLevel(nextB);
-            Brightness.setBrightnessAsync(nextB).catch(() => {});
-            flashBanner('brightness', `Brightness ${Math.round(nextB * 100)}%`);
-          } else if (gestureRef.current.mode === 'volume') {
-            const nextV = Math.max(0, Math.min(1, gestureRef.current.startVal - gs.dy / 220));
-            setVolumeLevel(nextV);
-            try {
-              player.volume = nextV;
-            } catch {}
-            flashBanner('volume', `Volume ${Math.round(nextV * 100)}%`);
-          } else if (gestureRef.current.mode === 'seek') {
-            const deltaSec = (gs.dx / Math.max(240, win.width)) * 90;
-            const target = Math.max(0, Math.min(displayDuration || 99999, gestureRef.current.startVal + deltaSec));
-            gestureRef.current.seekTarget = target;
-            const sign = deltaSec >= 0 ? '+' : '';
-            flashBanner('seek', `${formatDuration(target) || '0:00'} (${sign}${Math.round(deltaSec)}s)`);
-          }
-        },
-        onPanResponderRelease: (evt) => {
+          }, 420);
+        }
+      },
+      onPanResponderMove: (_evt, gs) => {
+        if (Math.abs(gs.dx) > 10 || Math.abs(gs.dy) > 10) {
           if (longPressTimerRef.current) {
             clearTimeout(longPressTimerRef.current);
             longPressTimerRef.current = null;
           }
-          if (boost2x) {
-            setBoost2x(false);
-            try {
-              player.playbackRate = SPEED_OPTIONS[speedIdx];
-            } catch {}
-            return;
-          }
+        }
+        if (lockedRef.current || audioMenuOpenRef.current || helpOpenRef.current) return;
 
-          const mode = gestureRef.current.mode;
-          if (mode === 'seek' && !locked) {
-            seekToAbsolute(gestureRef.current.seekTarget);
-            clearBannerSoon();
-            return;
-          }
-          if (mode !== 'none') {
-            clearBannerSoon();
-            return;
-          }
+        const win = Dimensions.get('window');
+        const winW = win.width || 400;
+        const winH = win.height || 400;
 
-          // Tap / Double-tap
-          if (locked) {
-            wakeHud();
-            return;
+        if (gestureRef.current.mode === 'none') {
+          if (Math.abs(gs.dy) > 14 && Math.abs(gs.dy) > Math.abs(gs.dx) * 1.15) {
+            const isLeft = gestureRef.current.startX < winW * 0.5;
+            gestureRef.current.mode = isLeft ? 'brightness' : 'volume';
+            gestureRef.current.startVal = isLeft ? brightnessRef.current : volumeRef.current;
+          } else if (Math.abs(gs.dx) > 16 && Math.abs(gs.dx) > Math.abs(gs.dy) * 1.15) {
+            gestureRef.current.mode = 'seek';
+            gestureRef.current.startVal = displayTimeRef.current;
+            gestureRef.current.seekTarget = displayTimeRef.current;
           }
-          const winW = Dimensions.get('window').width || 400;
-          const x = evt.nativeEvent.locationX;
-          const side: 'left' | 'right' | 'center' = x < winW * 0.35 ? 'left' : x > winW * 0.65 ? 'right' : 'center';
-          const now = Date.now();
-          if (side !== 'center' && now - lastTapRef.current.time < 300 && lastTapRef.current.side === side) {
-            lastTapRef.current = { time: 0, side: 'center' };
-            handleSkipBy(side === 'left' ? -10 : 10);
-            return;
-          }
-          lastTapRef.current = { time: now, side };
-          if (hudVisible) setHudVisible(false);
-          else wakeHud();
-        },
-      }),
-    [
-      brightnessLevel,
-      volumeLevel,
-      displayTime,
-      displayDuration,
-      locked,
-      audioMenuOpen,
-      helpOpen,
-      boost2x,
-      speedIdx,
-      hudVisible,
-      player,
-      wakeHud,
-      flashBanner,
-      clearBannerSoon,
-      seekToAbsolute,
-      handleSkipBy,
-    ]
-  );
+        }
+
+        if (gestureRef.current.mode === 'brightness') {
+          const nextB = computeVerticalLevel(gestureRef.current.startVal, gs.dy, winH, 0.02, 1);
+          applyBrightnessRef.current(nextB, false);
+          flashBannerRef.current('brightness', `Brightness ${Math.round(nextB * 100)}%`, nextB);
+        } else if (gestureRef.current.mode === 'volume') {
+          const nextV = computeVerticalLevel(gestureRef.current.startVal, gs.dy, winH, 0, 1);
+          applyVolumeRef.current(nextV, false);
+          flashBannerRef.current('volume', `Volume ${Math.round(nextV * 100)}%`, nextV);
+        } else if (gestureRef.current.mode === 'seek') {
+          const { targetSec, deltaSec } = computeHorizontalSeek(
+            gestureRef.current.startVal,
+            gs.dx,
+            winW,
+            displayDurationRef.current
+          );
+          gestureRef.current.seekTarget = targetSec;
+          const sign = deltaSec >= 0 ? '+' : '';
+          flashBannerRef.current(
+            'seek',
+            `${formatDuration(targetSec) || '0:00'} (${sign}${Math.round(deltaSec)}s)`
+          );
+        }
+      },
+      onPanResponderRelease: (evt) => {
+        if (longPressTimerRef.current) {
+          clearTimeout(longPressTimerRef.current);
+          longPressTimerRef.current = null;
+        }
+        if (boost2xRef.current) {
+          setBoost2x(false);
+          try {
+            if (playerRef.current) playerRef.current.playbackRate = SPEED_OPTIONS[speedIdxRef.current];
+          } catch {}
+          return;
+        }
+
+        const mode = gestureRef.current.mode;
+        gestureRef.current.mode = 'none';
+        if (mode === 'brightness') {
+          applyBrightnessRef.current(brightnessRef.current, true);
+          clearBannerSoonRef.current();
+          return;
+        }
+        if (mode === 'volume') {
+          applyVolumeRef.current(volumeRef.current, true);
+          clearBannerSoonRef.current();
+          return;
+        }
+        if (mode === 'seek' && !lockedRef.current) {
+          seekToAbsoluteRef.current(gestureRef.current.seekTarget);
+          clearBannerSoonRef.current();
+          return;
+        }
+
+        // Tap / Double-tap
+        if (lockedRef.current) {
+          wakeHudRef.current();
+          return;
+        }
+        const winW = Dimensions.get('window').width || 400;
+        const pageX = Number.isFinite(evt.nativeEvent.pageX)
+          ? evt.nativeEvent.pageX
+          : evt.nativeEvent.locationX;
+        const side: 'left' | 'right' | 'center' =
+          pageX < winW * 0.35 ? 'left' : pageX > winW * 0.65 ? 'right' : 'center';
+        const now = Date.now();
+        if (side !== 'center' && now - lastTapRef.current.time < 300 && lastTapRef.current.side === side) {
+          lastTapRef.current = { time: 0, side: 'center' };
+          handleSkipByRef.current(side === 'left' ? -10 : 10);
+          return;
+        }
+        lastTapRef.current = { time: now, side };
+        if (hudVisibleRef.current) {
+          if (hudTimerRef.current) clearTimeout(hudTimerRef.current);
+          setHudVisible(false);
+        } else {
+          wakeHudRef.current();
+        }
+      },
+      onPanResponderTerminate: () => {
+        if (longPressTimerRef.current) {
+          clearTimeout(longPressTimerRef.current);
+          longPressTimerRef.current = null;
+        }
+        if (boost2xRef.current) {
+          setBoost2x(false);
+          try {
+            if (playerRef.current) playerRef.current.playbackRate = SPEED_OPTIONS[speedIdxRef.current];
+          } catch {}
+        }
+        const mode = gestureRef.current.mode;
+        gestureRef.current.mode = 'none';
+        if (mode === 'brightness') applyBrightnessRef.current(brightnessRef.current, true);
+        if (mode === 'volume') applyVolumeRef.current(volumeRef.current, true);
+        if (mode !== 'none') clearBannerSoonRef.current();
+      },
+    })
+  ).current;
 
   const activeSubtitleText = useMemo(
     () => findActiveCueText(subtitleCues, displayTime),
@@ -640,7 +781,6 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
 
   if (!request) return null;
 
-  const pct = displayDuration > 0 ? Math.min(100, Math.max(0, (displayTime / displayDuration) * 100)) : 0;
   const aspect = ASPECT_OPTIONS[aspectIdx];
   const speed = SPEED_OPTIONS[speedIdx];
   const canOpenTrackMenu = Boolean(
@@ -661,6 +801,14 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
           nativeControls={false}
           allowsPictureInPicture
         />
+
+        {/* Software dim fallback overlay (only non-zero if OS rejects setBrightnessAsync) */}
+        {dimOverlayOpacity > 0 && (
+          <View
+            pointerEvents="none"
+            style={[StyleSheet.absoluteFill, { backgroundColor: '#000000', opacity: dimOverlayOpacity }]}
+          />
+        )}
 
         {/* Full-screen Gesture Layer */}
         <View style={StyleSheet.absoluteFill} {...panResponder.panHandlers} />
@@ -690,9 +838,26 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
           <View style={styles.centerOverlay} pointerEvents="none">
             <View style={styles.bannerPill}>
               {hudBanner.kind === 'brightness' && <Sun size={16} color="#fafafa" />}
-              {hudBanner.kind === 'volume' && <Volume2 size={16} color="#fafafa" />}
+              {hudBanner.kind === 'volume' &&
+                ((hudBanner.progress ?? 1) <= 0.01 ? (
+                  <VolumeX size={16} color="#f87171" />
+                ) : (
+                  <Volume2 size={16} color="#fafafa" />
+                ))}
               {hudBanner.kind === 'audio' && <Languages size={15} color="#fafafa" />}
-              <Text style={styles.bannerText}>{hudBanner.text}</Text>
+              <View style={{ gap: 5 }}>
+                <Text style={styles.bannerText}>{hudBanner.text}</Text>
+                {typeof hudBanner.progress === 'number' && (
+                  <View style={styles.levelTrack}>
+                    <View
+                      style={[
+                        styles.levelFill,
+                        { width: `${Math.round(Math.max(0, Math.min(1, hudBanner.progress)) * 100)}%` },
+                      ]}
+                    />
+                  </View>
+                )}
+              </View>
             </View>
           </View>
         )}
@@ -711,8 +876,11 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
           </TouchableOpacity>
         )}
 
-        {/* Synchronized Top HUD */}
-        {!locked && hudVisible && (
+        {/* Synchronized Top & Bottom HUD (mounted continuously for smooth native opacity fade) */}
+        <Animated.View
+          pointerEvents={!locked && hudVisible ? 'box-none' : 'none'}
+          style={[StyleSheet.absoluteFill, { opacity: hudOpacity }]}
+        >
           <View style={styles.topBar}>
             <TouchableOpacity onPress={onClose} style={styles.iconPill} accessibilityLabel="Close player">
               <ArrowLeft size={20} color="#fafafa" />
@@ -767,40 +935,23 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
               </TouchableOpacity>
             </View>
           </View>
-        )}
 
-        {/* Synchronized Subtitle Captions */}
-        {activeSubtitleText ? (
-          <View
-            style={[styles.captionWrap, hudVisible && !locked ? styles.captionWrapHudUp : null]}
-            pointerEvents="none"
-          >
-            <Text style={styles.captionText}>{activeSubtitleText}</Text>
-          </View>
-        ) : null}
-
-        {/* Synchronized Bottom HUD */}
-        {!locked && hudVisible && (
           <View style={styles.bottomBar}>
-            {/* Interactive Seekbar */}
-            <TouchableOpacity
-              activeOpacity={1}
-              onLayout={(e) => {
-                seekBarWidthRef.current = e.nativeEvent.layout.width || 260;
+            {/* Lightweight 60fps Draggable Seekbar */}
+            <PlayerSeekBar
+              currentTime={displayTime}
+              duration={displayDuration}
+              disabled={locked}
+              onScrubStart={() => {
+                isScrubbingRef.current = true;
+                if (hudTimerRef.current) clearTimeout(hudTimerRef.current);
               }}
-              onPress={(e) => {
-                if (!displayDuration) return;
-                const ratio = Math.max(0, Math.min(1, e.nativeEvent.locationX / seekBarWidthRef.current));
-                seekToAbsolute(ratio * displayDuration);
+              onScrubEnd={(targetSeconds) => {
+                isScrubbingRef.current = false;
+                seekToAbsolute(targetSeconds);
                 wakeHud();
               }}
-              style={styles.seekHitArea}
-            >
-              <View style={styles.seekTrack}>
-                <View style={[styles.seekFill, { width: `${pct}%` }]} />
-                <View style={[styles.seekThumb, { left: `${pct}%` }]} />
-              </View>
-            </TouchableOpacity>
+            />
 
             <View style={styles.bottomControls}>
               <View style={styles.bottomLeft}>
@@ -870,7 +1021,17 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
               </View>
             </View>
           </View>
-        )}
+        </Animated.View>
+
+        {/* Synchronized Subtitle Captions */}
+        {activeSubtitleText ? (
+          <View
+            style={[styles.captionWrap, hudVisible && !locked ? styles.captionWrapHudUp : null]}
+            pointerEvents="none"
+          >
+            <Text style={styles.captionText}>{activeSubtitleText}</Text>
+          </View>
+        ) : null}
 
         {/* Quick Controls Guide Overlay */}
         {helpOpen && (
@@ -1072,6 +1233,18 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '700',
   },
+  levelTrack: {
+    width: 120,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: 'rgba(255,255,255,0.22)',
+    overflow: 'hidden',
+  },
+  levelFill: {
+    height: '100%',
+    borderRadius: 2,
+    backgroundColor: '#a78bfa',
+  },
   topBar: {
     position: 'absolute',
     top: 0,
@@ -1165,34 +1338,10 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     paddingHorizontal: 16,
-    paddingTop: 12,
-    paddingBottom: 20,
-    backgroundColor: 'rgba(0,0,0,0.72)',
-    gap: 10,
-  },
-  seekHitArea: {
-    paddingVertical: 10,
-  },
-  seekTrack: {
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: 'rgba(255,255,255,0.25)',
-    position: 'relative',
-    justifyContent: 'center',
-  },
-  seekFill: {
-    height: '100%',
-    borderRadius: 2,
-    backgroundColor: '#a78bfa',
-  },
-  seekThumb: {
-    position: 'absolute',
-    width: 12,
-    height: 12,
-    borderRadius: 6,
-    backgroundColor: '#fafafa',
-    marginLeft: -6,
-    top: -4,
+    paddingTop: 10,
+    paddingBottom: 18,
+    backgroundColor: 'rgba(0,0,0,0.68)',
+    gap: 6,
   },
   bottomControls: {
     flexDirection: 'row',
