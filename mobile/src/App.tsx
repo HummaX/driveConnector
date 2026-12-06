@@ -74,9 +74,6 @@ export default function App() {
         const isCloudStream =
           found.status === 'REMOTE_ONLY' ||
           (found.source === 'GDRIVE' && found.status !== 'LOCAL_READY');
-        if (isCloudStream) {
-          api.prewarmVideo(found.video_id).catch(() => {});
-        }
         setPlayerRequest({
           uri: api.getStreamUrl(found.video_id),
           title: formatDisplayTitle(found.title),

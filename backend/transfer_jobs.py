@@ -18,10 +18,12 @@ import uuid
 import httpx
 
 try:
+    import backend.drive_accounts as drive_accounts
     import backend.drive_catalog as drive_catalog
     from backend.downloader import validate_external_url
     from backend.providers.gdrive import GoogleDriveProvider
 except ImportError:  # pragma: no cover - script-style imports
+    import drive_accounts  # type: ignore
     import drive_catalog  # type: ignore
     from downloader import validate_external_url  # type: ignore
     from providers.gdrive import GoogleDriveProvider  # type: ignore
@@ -54,9 +56,30 @@ async def _live_entry(broker: Any, transfer_id: str, fallback: Dict[str, Any]) -
 
 
 async def build_cloud_provider(
-    app_settings: Any, username: Optional[str], drive_client: Any = None
+    app_settings: Any,
+    username: Optional[str],
+    drive_client: Any = None,
+    *,
+    repo: Any = None,
+    account_id: Optional[str] = None,
+    account_email: Optional[str] = None,
 ) -> Optional[GoogleDriveProvider]:
     """Create the user's Google Drive provider without needing an HTTP request."""
+    clean_acct_id = (account_id or "").strip()
+    clean_acct_email = (account_email or "").strip().lower()
+    if repo is not None and username and ((clean_acct_id and clean_acct_id != "primary") or clean_acct_email):
+        try:
+            accts = await drive_accounts.list_drive_accounts(repo, username, include_secrets=True)
+            for acct in accts:
+                if acct.get("is_primary"):
+                    continue
+                a_id = str(acct.get("account_id") or "").strip()
+                a_em = str(acct.get("email") or "").strip().lower()
+                if (clean_acct_id and a_id == clean_acct_id) or (clean_acct_email and a_em == clean_acct_email):
+                    return drive_accounts.build_provider_for_account(acct)
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Secondary Drive lookup skipped in job worker: %s", exc)
+
     cfg = await drive_catalog.get_drive_config(username=username)
     auth_type = str(cfg.get("auth_type") or "").strip().lower()
     api_key = (cfg.get("api_key") or ("" if username else app_settings.GOOGLE_API_KEY) or "").strip() or None
@@ -107,7 +130,7 @@ class _ProgressTracker:
     def sample(self, done: int, total: int, stage: Optional[str] = None) -> Optional[Dict[str, Any]]:
         now = time.monotonic()
         dt = now - self.last_t
-        if dt < 0.35 and not (total > 0 and done >= total):
+        if dt < 0.25 and not (total > 0 and done >= total):
             return None
         bps = (done - self.last_b) / dt if dt > 0 else 0.0
         pct = round((done / total) * 100.0, 1) if total > 0 else 0.0
@@ -207,7 +230,13 @@ async def run_download_drive_job(
     tracker = _ProgressTracker()
     entry.update({"status": "DOWNLOADING", "error": None})
     try:
-        provider = provider_override or await build_cloud_provider(app_settings, username)
+        provider = provider_override or await build_cloud_provider(
+            app_settings,
+            username,
+            repo=repo,
+            account_id=payload.get("drive_account_id"),
+            account_email=payload.get("drive_account_email"),
+        )
         if provider is None:
             raise RuntimeError("Google Drive credentials are not configured.")
 
@@ -220,15 +249,15 @@ async def run_download_drive_job(
         await asyncio.to_thread(os.replace, str(part_path), str(dest_path))
         await repo.update_video(
             video_id,
-            {"status": "PROCESSING", "local_path": str(dest_path), "file_size_bytes": written},
+            {"status": "LOCAL_READY", "local_path": str(dest_path), "file_size_bytes": written},
         )
         entry.update(
             {
-                "status": "PROCESSING",
-                "stage": "Probing streams & generating media assets",
+                "status": "LOCAL_READY",
+                "stage": "Ready to stream",
                 "downloaded_bytes": written,
                 "total_bytes": written,
-                "percentage": 10.0,
+                "percentage": 100.0,
                 **_idle_progress(),
             }
         )
@@ -236,9 +265,10 @@ async def run_download_drive_job(
             from backend.routes.media import _extract_and_save_metadata
         except ImportError:  # pragma: no cover
             from routes.media import _extract_and_save_metadata  # type: ignore
-        await _extract_and_save_metadata(repo, app_settings, video_id, dest_path, transfer_entry=entry)
-        await repo.update_video(video_id, {"status": "LOCAL_READY"})
-        entry.update({"status": "LOCAL_READY", "stage": "Ready to stream", "percentage": 100.0})
+        try:
+            await _extract_and_save_metadata(repo, app_settings, video_id, dest_path)
+        except Exception as meta_exc:  # noqa: BLE001
+            logger.debug("Post-download metadata enrichment skipped for %s: %s", video_id, meta_exc)
     except Exception as exc:  # noqa: BLE001
         logger.error("Cloud download failed for %s: %s", video_id, exc)
         try:

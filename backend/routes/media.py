@@ -1430,15 +1430,44 @@ async def download_cloud_media_to_local(
     video = await repo.get_by_id(clean_id)
     if not video or not _video_belongs_to_user(video, current_user, app_settings):
         raise HTTPException(status_code=404, detail=f"Video '{clean_id}' not found.")
+
+    # Fast-path: already downloaded to local storage
+    existing_local: Optional[Path] = None
+    if video.get("local_path"):
+        try:
+            cand = validate_storage_path(video["local_path"], storage_dir=app_settings.storage_dir)
+            if cand.is_file():
+                existing_local = cand
+        except HTTPException:
+            existing_local = None
+    if existing_local is None:
+        for ext_cand in (".mp4", ".mkv", ".webm", ".mov", ".m4v", ".avi"):
+            cand = app_settings.videos_dir / f"{clean_id}{ext_cand}"
+            if cand.is_file():
+                existing_local = cand
+                break
+    if existing_local is not None and existing_local.is_file():
+        if video.get("status") != "LOCAL_READY":
+            await repo.update_video(
+                clean_id, {"status": "LOCAL_READY", "local_path": str(existing_local)}
+            )
+        return {"status": "already_ready", "video_id": clean_id}
+
+    broker = _get_broker(request)
+    existing_transfer = transfers.get(clean_id) or await broker.get_transfer(clean_id)
+    if existing_transfer and existing_transfer.get("status") in ("DOWNLOADING", "PROCESSING"):
+        return {"status": "already_downloading", "video_id": clean_id}
+
     _ensure_ssd_reserve_available(app_settings, incoming_bytes=int(video.get("file_size_bytes") or 0))
 
     drive_file_id = video.get("drive_file_id")
     if not drive_file_id:
         raise HTTPException(status_code=400, detail="Video is not linked to a cloud file.")
 
+    cloud_owner = (video.get("owner_username") or "").strip() or current_user["username"]
     provider = await _get_cloud_provider(
         request,
-        username=current_user["username"],
+        username=cloud_owner,
         account_id=video.get("drive_account_id"),
         account_email=video.get("drive_account_email"),
     )
@@ -1447,9 +1476,6 @@ async def download_cloud_media_to_local(
             status_code=400,
             detail="Google Drive credentials are not configured.",
         )
-
-    if transfers.get(clean_id, {}).get("status") == "DOWNLOADING":
-        return {"status": "already_downloading", "video_id": clean_id}
 
     title = video.get("title", clean_id)
     ext = Path(title).suffix.lower()
@@ -1475,12 +1501,13 @@ async def download_cloud_media_to_local(
         "updated_at": datetime.utcnow().isoformat(),
     }
 
-    broker = _get_broker(request)
     await broker.set_transfer(clean_id, transfers[clean_id])
     download_job_payload = {
         "video_id": clean_id,
-        "owner_username": current_user["username"],
+        "owner_username": cloud_owner,
         "drive_file_id": drive_file_id,
+        "drive_account_id": video.get("drive_account_id"),
+        "drive_account_email": video.get("drive_account_email"),
         "dest_path": str(dest_path),
         "title": title,
         "file_size_bytes": int(video.get("file_size_bytes") or 0),

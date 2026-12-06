@@ -38,11 +38,18 @@ import {
   X,
   Zap,
 } from 'lucide-react-native';
-import { PlayerLaunchRequest } from '../types';
+import { AudioTrack, PlayerLaunchRequest, SubtitleTrack } from '../types';
 import { api } from '../services/api';
 import { getAuthToken } from '../services/authStorage';
 import { getServerUrl } from '../services/serverConfig';
-import { formatCleanTitle, formatDriveFetchTelemetry, formatDuration, formatSpeed } from '../utils/format';
+import {
+  formatBytes,
+  formatCleanTitle,
+  formatDriveFetchTelemetry,
+  formatDuration,
+  formatEta,
+  formatSpeed,
+} from '../utils/format';
 import {
   computeHorizontalSeek,
   computeVerticalLevel,
@@ -63,6 +70,30 @@ const ASPECT_OPTIONS: Array<{ key: VideoContentFit; label: string }> = [
   { key: 'cover', label: 'Fill' },
   { key: 'fill', label: 'Stretch' },
 ];
+
+type ServerFetchState = {
+  active: boolean;
+  phase: 'starting' | 'downloading' | 'error';
+  percentage: number;
+  downloadedBytes: number;
+  totalBytes: number;
+  speedBps: number;
+  etaSeconds: number;
+  stage: string;
+  error: string | null;
+};
+
+const EMPTY_SERVER_FETCH: ServerFetchState = {
+  active: false,
+  phase: 'starting',
+  percentage: 0,
+  downloadedBytes: 0,
+  totalBytes: 0,
+  speedBps: 0,
+  etaSeconds: 0,
+  stage: '',
+  error: null,
+};
 
 function buildHlsPlaylistUrl(playlistPath: string, tag?: string): string {
   const base = getServerUrl().replace(/\/+$/, '');
@@ -94,6 +125,13 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
   const [clientSpeedBps, setClientSpeedBps] = useState(0);
   const lastBufSampleRef = useRef<{ t: number; pos: number }>({ t: 0, pos: 0 });
   const statusEndpointMissingRef = useRef(false);
+  const [serverFetch, setServerFetch] = useState<ServerFetchState>(EMPTY_SERVER_FETCH);
+  const [fetchAttempt, setFetchAttempt] = useState(0);
+  const [directFallback, setDirectFallback] = useState(false);
+  const [serverSyncedTracks, setServerSyncedTracks] = useState<{
+    audio?: AudioTrack[];
+    subs?: SubtitleTrack[];
+  } | null>(null);
   const [hudVisible, setHudVisible] = useState(true);
   const [locked, setLocked] = useState(false);
   const [aspectIdx, setAspectIdx] = useState(0);
@@ -182,7 +220,10 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
 
     let active = true;
     const resumeAt = request.resumeSeconds && request.resumeSeconds > 5 ? Math.floor(request.resumeSeconds) : 0;
-    setIsBuffering(true);
+    const shouldDownloadFirst = Boolean(request.isCloudStream && request.videoId);
+    setDirectFallback(false);
+    setFetchAttempt(0);
+    setServerSyncedTracks(null);
     setCurrentTime(0);
     setBufferedTime(0);
     setDuration(0);
@@ -192,9 +233,24 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
     setClientSpeedBps(0);
     lastBufSampleRef.current = { t: Date.now(), pos: 0 };
     statusEndpointMissingRef.current = false;
-    setResolvedUri(request.uri);
-    if (request.isCloudStream && request.videoId) {
-      api.prewarmVideo(request.videoId).catch(() => {});
+    if (shouldDownloadFirst) {
+      setIsBuffering(false);
+      setResolvedUri('');
+      setServerFetch({
+        active: true,
+        phase: 'starting',
+        percentage: 0,
+        downloadedBytes: 0,
+        totalBytes: Number(request.fileSizeBytes || 0),
+        speedBps: 0,
+        etaSeconds: 0,
+        stage: 'Fetching full file from Google Drive to server...',
+        error: null,
+      });
+    } else {
+      setIsBuffering(true);
+      setServerFetch(EMPTY_SERVER_FETCH);
+      setResolvedUri(request.uri);
     }
     setHlsSessionId(null);
     hlsSessionIdRef.current = null;
@@ -416,9 +472,168 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
     };
   }, [player]);
 
-  // Poll backend Drive stream telemetry while playing/fetching cloud content
+  // Download entire Drive file to server SSD before starting local server stream playback
   useEffect(() => {
-    if (!request?.isCloudStream || !request?.videoId || statusEndpointMissingRef.current) return;
+    if (!request?.isCloudStream || !request?.videoId || directFallback) return;
+    let alive = true;
+    const vid = request.videoId;
+    const baseStreamUrl = request.uri;
+    const readyStreamUrl = `${baseStreamUrl}${baseStreamUrl.includes('?') ? '&' : '?'}local=${Date.now()}`;
+    let timer: ReturnType<typeof setInterval> | null = null;
+    let tickCount = 0;
+
+    try {
+      playerRef.current?.pause();
+    } catch {}
+
+    const activateLocalStream = async () => {
+      try {
+        const metaItem = await api.getMediaItem(vid);
+        if (!alive) return;
+        if (metaItem?.audio_tracks?.length || metaItem?.subtitle_tracks?.length) {
+          setServerSyncedTracks({
+            audio: metaItem.audio_tracks,
+            subs: metaItem.subtitle_tracks,
+          });
+        }
+      } catch {
+        // non-fatal
+      }
+      if (!alive) return;
+      if (timer) {
+        clearInterval(timer);
+        timer = null;
+      }
+      setServerFetch(EMPTY_SERVER_FETCH);
+      setIsBuffering(true);
+      setResolvedUri(readyStreamUrl);
+    };
+
+    const pollProgress = async () => {
+      if (!alive) return;
+      tickCount += 1;
+      try {
+        const transfers = await api.getActiveTransfers();
+        if (!alive) return;
+        const match = transfers.find((t) => t.video_id === vid);
+        if (match) {
+          if (match.status === 'LOCAL_READY' || match.status === 'PROCESSING') {
+            await activateLocalStream();
+            return;
+          }
+          if (match.status === 'FAILED' || match.status === 'CANCELLED') {
+            if (timer) {
+              clearInterval(timer);
+              timer = null;
+            }
+            setServerFetch((prev) => ({
+              ...prev,
+              active: true,
+              phase: 'error',
+              error: match.error || 'Server failed to download video from Google Drive.',
+            }));
+            return;
+          }
+          const speedBps =
+            Number(match.speed_bytes_sec || 0) ||
+            Math.round(Number(match.speed_mbs || 0) * 1024 * 1024);
+          setServerFetch((prev) => ({
+            ...prev,
+            active: true,
+            phase: 'downloading',
+            percentage: Math.max(0, Math.min(100, Number(match.percentage || 0))),
+            downloadedBytes: Number(match.downloaded_bytes || prev.downloadedBytes || 0),
+            totalBytes: Number(match.total_bytes || prev.totalBytes || request.fileSizeBytes || 0),
+            speedBps,
+            etaSeconds: Number(match.eta_seconds || 0),
+            stage: match.stage || 'Downloading full file to server...',
+            error: null,
+          }));
+        }
+
+        if (!match || tickCount % 2 === 0) {
+          const item = await api.getMediaItem(vid).catch(() => null);
+          if (!alive || !item) return;
+          if (
+            item.status === 'LOCAL_READY' ||
+            item.status === 'READY' ||
+            item.status === 'PROCESSING'
+          ) {
+            await activateLocalStream();
+            return;
+          }
+          if (item.status === 'FAILED') {
+            if (timer) {
+              clearInterval(timer);
+              timer = null;
+            }
+            setServerFetch((prev) => ({
+              ...prev,
+              active: true,
+              phase: 'error',
+              error: 'Server failed to download video from Google Drive.',
+            }));
+          }
+        }
+      } catch {
+        // transient poll error; retry next tick
+      }
+    };
+
+    (async () => {
+      try {
+        setServerFetch({
+          active: true,
+          phase: 'starting',
+          percentage: 0,
+          downloadedBytes: 0,
+          totalBytes: Number(request.fileSizeBytes || 0),
+          speedBps: 0,
+          etaSeconds: 0,
+          stage: 'Starting full-speed server fetch from Google Drive...',
+          error: null,
+        });
+        const res = await api.downloadCloudToServer(vid);
+        if (!alive) return;
+        if (res.status === 'already_ready') {
+          await activateLocalStream();
+          return;
+        }
+        await pollProgress();
+        if (alive && !timer) {
+          timer = setInterval(pollProgress, 650);
+        }
+      } catch (err) {
+        if (!alive) return;
+        setServerFetch((prev) => ({
+          ...prev,
+          active: true,
+          phase: 'error',
+          error:
+            err instanceof Error
+              ? err.message
+              : 'Could not start Google Drive download on server.',
+        }));
+      }
+    })();
+
+    return () => {
+      alive = false;
+      if (timer) clearInterval(timer);
+    };
+  }, [request, fetchAttempt, directFallback]);
+
+  // Poll backend Drive stream telemetry ONLY when playing via direct Drive fallback
+  useEffect(() => {
+    if (
+      !request?.isCloudStream ||
+      !directFallback ||
+      serverFetch.active ||
+      !request?.videoId ||
+      statusEndpointMissingRef.current
+    ) {
+      return;
+    }
     let alive = true;
     const vid = request.videoId;
     const pollMs = isBuffering ? 1000 : 3000;
@@ -858,12 +1073,17 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
 
   if (!request) return null;
 
+  const effectiveAudioTracks = serverSyncedTracks?.audio?.length
+    ? serverSyncedTracks.audio
+    : request?.audioTracks || [];
+  const effectiveSubtitleTracks = serverSyncedTracks?.subs?.length
+    ? serverSyncedTracks.subs
+    : request?.subtitleTracks || [];
+
   const aspect = ASPECT_OPTIONS[aspectIdx];
   const speed = SPEED_OPTIONS[speedIdx];
   const canOpenTrackMenu = Boolean(
-    request?.videoId ||
-      (request?.audioTracks && request.audioTracks.length > 0) ||
-      (request?.subtitleTracks && request.subtitleTracks.length > 0)
+    request?.videoId || effectiveAudioTracks.length > 0 || effectiveSubtitleTracks.length > 0
   );
 
   const bufferedAheadSec = Math.max(0, bufferedTime - currentTime);
@@ -907,7 +1127,7 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
         <View style={StyleSheet.absoluteFill} {...panResponder.panHandlers} />
 
         {/* Buffering / Drive Fetching Spinner */}
-        {(isBuffering || switchingAudio) && (
+        {!serverFetch.active && (isBuffering || switchingAudio) && (
           <View style={styles.centerOverlay} pointerEvents="none">
             {request.isCloudStream && !switchingAudio ? (
               <View style={styles.driveFetchCard}>
@@ -934,6 +1154,85 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
                 <Text style={styles.bannerText}>{switchingAudio ? 'Switching audio...' : 'Buffering...'}</Text>
               </View>
             )}
+          </View>
+        )}
+
+        {/* Full-File Server Download Progress Overlay before Streaming */}
+        {serverFetch.active && (
+          <View style={styles.serverFetchOverlay}>
+            <View style={styles.serverFetchHeader}>
+              <TouchableOpacity onPress={onClose} style={styles.iconPill} accessibilityLabel="Close player">
+                <ArrowLeft size={20} color="#fafafa" />
+              </TouchableOpacity>
+              <Text numberOfLines={1} style={[styles.title, { flex: 1 }]}>
+                {formatCleanTitle(request.title)}
+              </Text>
+            </View>
+
+            <View style={styles.serverFetchCard}>
+              <View style={styles.serverFetchTopRow}>
+                <View style={styles.serverFetchIconBox}>
+                  <Cloud size={18} color="#c4b5fd" />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.serverFetchHeading}>Downloading to Server First</Text>
+                  <Text numberOfLines={1} style={styles.serverFetchSub}>
+                    {serverFetch.stage || 'Fetching full file from Google Drive...'}
+                  </Text>
+                </View>
+                <Text style={styles.serverFetchPct}>{Math.round(serverFetch.percentage)}%</Text>
+              </View>
+
+              <View style={styles.serverFetchTrack}>
+                <View
+                  style={[
+                    styles.serverFetchFill,
+                    { width: `${Math.max(3, Math.round(serverFetch.percentage))}%` },
+                  ]}
+                />
+              </View>
+
+              <View style={styles.serverFetchStatsRow}>
+                <Text style={styles.serverFetchStatText}>
+                  {formatSpeed(serverFetch.speedBps) || (serverFetch.phase === 'starting' ? 'Connecting...' : '0 MB/s')}
+                </Text>
+                <Text style={styles.serverFetchStatText}>
+                  {serverFetch.totalBytes > 0
+                    ? `${formatBytes(serverFetch.downloadedBytes)} / ${formatBytes(serverFetch.totalBytes)}`
+                    : formatBytes(serverFetch.downloadedBytes)}
+                  {serverFetch.etaSeconds > 0 ? ` · ${formatEta(serverFetch.etaSeconds)} left` : ''}
+                </Text>
+              </View>
+
+              {serverFetch.phase === 'error' && serverFetch.error ? (
+                <View style={styles.serverFetchErrBox}>
+                  <Text style={styles.serverFetchErrText}>{serverFetch.error}</Text>
+                  <View style={styles.serverFetchErrBtns}>
+                    <TouchableOpacity
+                      onPress={() => setFetchAttempt((n) => n + 1)}
+                      style={styles.serverFetchRetryBtn}
+                    >
+                      <Text style={styles.serverFetchRetryText}>Retry Fetch</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      onPress={() => {
+                        setDirectFallback(true);
+                        setServerFetch(EMPTY_SERVER_FETCH);
+                        setIsBuffering(true);
+                        setResolvedUri(request.uri);
+                      }}
+                      style={styles.serverFetchFallbackBtn}
+                    >
+                      <Text style={styles.serverFetchFallbackText}>Stream Directly</Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              ) : (
+                <Text style={styles.serverFetchHint}>
+                  Playback starts automatically at full server speed once the download finishes.
+                </Text>
+              )}
+            </View>
           </View>
         )}
 
@@ -1222,7 +1521,7 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
                     </View>
                     {selectedAudioTrack === -1 ? <Check size={16} color="#a78bfa" /> : null}
                   </TouchableOpacity>
-                  {(request?.audioTracks || []).map((trk, i) => {
+                  {effectiveAudioTracks.map((trk, i) => {
                     const active = selectedAudioTrack === trk.index;
                     const title = trk.title || trk.language?.toUpperCase() || `Audio Track ${i + 1}`;
                     const desc = [
@@ -1261,10 +1560,10 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
                     </View>
                     {selectedSubtitleTrack === null ? <Check size={16} color="#a78bfa" /> : null}
                   </TouchableOpacity>
-                  {(request?.subtitleTracks || []).length === 0 ? (
+                  {effectiveSubtitleTracks.length === 0 ? (
                     <Text style={styles.qualityDesc}>No embedded subtitle tracks detected for this video.</Text>
                   ) : (
-                    (request?.subtitleTracks || []).map((sub, i) => {
+                    effectiveSubtitleTracks.map((sub, i) => {
                       const active = selectedSubtitleTrack === sub.index;
                       const title = sub.title || sub.language?.toUpperCase() || `Subtitle ${i + 1}`;
                       return (
@@ -1409,6 +1708,136 @@ const styles = StyleSheet.create({
   driveHudPillText: {
     color: '#ddd6fe',
     fontSize: 10,
+    fontWeight: '700',
+  },
+  serverFetchOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'rgba(6,8,16,0.95)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 20,
+    zIndex: 25,
+  },
+  serverFetchHeader: {
+    position: 'absolute',
+    top: 18,
+    left: 16,
+    right: 16,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  serverFetchCard: {
+    width: '100%',
+    maxWidth: 420,
+    backgroundColor: '#11121d',
+    borderWidth: 1,
+    borderColor: 'rgba(167,139,250,0.38)',
+    borderRadius: 20,
+    padding: 18,
+    gap: 12,
+  },
+  serverFetchTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  serverFetchIconBox: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    backgroundColor: 'rgba(139,92,246,0.2)',
+    borderWidth: 1,
+    borderColor: 'rgba(167,139,250,0.45)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  serverFetchHeading: {
+    color: '#fafafa',
+    fontSize: 15,
+    fontWeight: '800',
+  },
+  serverFetchSub: {
+    color: '#a1a1aa',
+    fontSize: 11,
+    marginTop: 2,
+  },
+  serverFetchPct: {
+    color: '#c4b5fd',
+    fontSize: 18,
+    fontWeight: '900',
+  },
+  serverFetchTrack: {
+    width: '100%',
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: 'rgba(255,255,255,0.12)',
+    overflow: 'hidden',
+  },
+  serverFetchFill: {
+    height: '100%',
+    borderRadius: 3,
+    backgroundColor: '#a78bfa',
+  },
+  serverFetchStatsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  serverFetchStatText: {
+    color: '#d4d4d8',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  serverFetchHint: {
+    color: '#71717a',
+    fontSize: 11,
+    lineHeight: 16,
+  },
+  serverFetchErrBox: {
+    gap: 10,
+    padding: 12,
+    borderRadius: 12,
+    backgroundColor: 'rgba(239,68,68,0.12)',
+    borderWidth: 1,
+    borderColor: 'rgba(248,113,113,0.35)',
+  },
+  serverFetchErrText: {
+    color: '#fca5a5',
+    fontSize: 12,
+    lineHeight: 17,
+  },
+  serverFetchErrBtns: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  serverFetchRetryBtn: {
+    flex: 1,
+    height: 36,
+    borderRadius: 10,
+    backgroundColor: '#fafafa',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  serverFetchRetryText: {
+    color: '#09090b',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  serverFetchFallbackBtn: {
+    flex: 1,
+    height: 36,
+    borderRadius: 10,
+    backgroundColor: 'rgba(255,255,255,0.1)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.18)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  serverFetchFallbackText: {
+    color: '#e4e4e7',
+    fontSize: 12,
     fontWeight: '700',
   },
   levelTrack: {

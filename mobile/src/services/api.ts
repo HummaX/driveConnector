@@ -115,6 +115,16 @@ export const api = {
     return request(`/api/media${q ? `?${q}` : ''}`);
   },
 
+  async getMediaItem(videoId: string): Promise<VideoItem> {
+    return request<VideoItem>(`/api/media/${encodeURIComponent(videoId)}`);
+  },
+
+  async downloadCloudToServer(videoId: string): Promise<{ status: string; video_id: string }> {
+    return request(`/api/media/${encodeURIComponent(videoId)}/download`, {
+      method: 'POST',
+    });
+  },
+
   async setMediaFlags(videoId: string, flags: { is_favorite?: boolean }): Promise<VideoItem> {
     return request(`/api/media/${encodeURIComponent(videoId)}/flags`, {
       method: 'POST',

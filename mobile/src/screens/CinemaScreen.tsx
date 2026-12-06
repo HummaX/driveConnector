@@ -137,7 +137,7 @@ export const CinemaScreen: React.FC<CinemaScreenProps> = ({
       const dur = Number(v.duration_seconds || 0);
       return pos > 10 && !v.watched && (dur === 0 || pos / dur < 0.9);
     });
-    if (!topCw || prewarmedRef.current === topCw.video_id) return;
+    if (!topCw || topCw.status !== 'LOCAL_READY' || prewarmedRef.current === topCw.video_id) return;
     prewarmedRef.current = topCw.video_id;
     api.prewarmVideo(topCw.video_id).catch(() => {});
   }, [videos]);
@@ -163,9 +163,6 @@ export const CinemaScreen: React.FC<CinemaScreenProps> = ({
       const nextEp = findNextEpisode(v, videos);
       const isCloudStream =
         v.status === 'REMOTE_ONLY' || (v.source === 'GDRIVE' && v.status !== 'LOCAL_READY');
-      if (isCloudStream) {
-        api.prewarmVideo(v.video_id).catch(() => {});
-      }
       onLaunchPlayer({
         uri,
         title: formatDisplayTitle(v.title),
@@ -186,9 +183,6 @@ export const CinemaScreen: React.FC<CinemaScreenProps> = ({
   );
 
   const openDetail = (v: VideoItem) => {
-    if (v.status === 'REMOTE_ONLY') {
-      api.prewarmVideo(v.video_id).catch(() => {});
-    }
     setSelectedVideo(v);
   };
 
@@ -667,6 +661,19 @@ export const CinemaScreen: React.FC<CinemaScreenProps> = ({
                       <Text style={styles.secondaryBtnText}>Save Offline</Text>
                     </TouchableOpacity>
                   </>
+                ) : selectedVideo.status === 'DOWNLOADING' &&
+                  (selectedVideo.source === 'GDRIVE' || Boolean(selectedVideo.drive_file_id)) ? (
+                  <TouchableOpacity
+                    onPress={() => {
+                      const target = selectedVideo;
+                      setSelectedVideo(null);
+                      openVideoInPlayer(target);
+                    }}
+                    style={[styles.primaryBtn, { flex: 1 }]}
+                  >
+                    <Play size={14} color="#09090b" />
+                    <Text style={styles.primaryBtnText}>Fetching to Server — Watch</Text>
+                  </TouchableOpacity>
                 ) : (
                   <View
                     style={[

@@ -313,7 +313,7 @@ class GoogleDriveProvider:
         dest_path: Path,
         progress_cb: Optional[Callable[[int, int], None]] = None,
         *,
-        max_concurrency: int = 4,
+        max_concurrency: int = 8,
         part_size: int = 16 * 1024 * 1024,
         max_retries: int = 3,
     ) -> int:
