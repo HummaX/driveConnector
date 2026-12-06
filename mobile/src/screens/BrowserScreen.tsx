@@ -54,6 +54,7 @@ import {
   rankAndDedupeSniffedMedia,
 } from '../services/adblock';
 import { api } from '../services/api';
+import { nativeBrowserBridge } from '../services/nativeBrowserBridge';
 import { formatBytes } from '../utils/format';
 
 interface BrowserScreenProps {
@@ -181,6 +182,7 @@ export function BrowserScreen({ isActive = true, onLaunchPlayer, onStartDownload
   const webViewRefs = useRef<Record<string, WebView | null>>({});
   const omniboxInputRef = useRef<TextInput | null>(null);
   const pageBaseByTabRef = useRef<Record<string, string>>({});
+  const lastNativeBlockedRef = useRef<number>(0);
 
   useEffect(() => {
     (async () => {
@@ -209,16 +211,45 @@ export function BrowserScreen({ isActive = true, onLaunchPlayer, onStartDownload
     setTabs((prev) => prev.map((t) => (t.id === id ? { ...t, ...patch } : t)));
   }, []);
 
-  const incrementBlocked = useCallback((tabId: string) => {
+  const incrementBlocked = useCallback((tabId: string, delta: number = 1) => {
+    const amount = Math.max(1, Math.floor(delta));
     setTabs((prev) =>
-      prev.map((t) => (t.id === tabId ? { ...t, blockedCount: (t.blockedCount || 0) + 1 } : t))
+      prev.map((t) => (t.id === tabId ? { ...t, blockedCount: (t.blockedCount || 0) + amount } : t))
     );
     setLifetimeBlocked((prev) => {
-      const next = prev + 1;
+      const next = prev + amount;
       AsyncStorage.setItem(BLOCKED_TOTAL_KEY, String(next)).catch(() => {});
       return next;
     });
   }, []);
+
+  const syncNativeBlockedDelta = useCallback(
+    async (tabId: string) => {
+      if (!nativeBrowserBridge.isAvailable()) return;
+      const total = await nativeBrowserBridge.getNativeBlockedCount();
+      const delta = total - lastNativeBlockedRef.current;
+      if (delta > 0) {
+        lastNativeBlockedRef.current = total;
+        incrementBlocked(tabId, delta);
+      } else if (lastNativeBlockedRef.current === 0 && total > 0) {
+        lastNativeBlockedRef.current = total;
+      }
+    },
+    [incrementBlocked]
+  );
+
+  useEffect(() => {
+    nativeBrowserBridge.setAdblockEnabled(activeTab?.adblockEnabled ?? true);
+  }, [activeTab?.id, activeTab?.adblockEnabled]);
+
+  useEffect(() => {
+    if (!isActive || !activeTab || isNewTabUrl(activeTab.url)) return;
+    syncNativeBlockedDelta(activeTab.id);
+    const iv = setInterval(() => {
+      syncNativeBlockedDelta(activeTab.id);
+    }, 2000);
+    return () => clearInterval(iv);
+  }, [isActive, activeTab?.id, activeTab?.url, syncNativeBlockedDelta]);
 
   const pushHistory = useCallback((url: string, title: string, isPrivate?: boolean) => {
     if (isPrivate || isNewTabUrl(url) || !/^https?:/i.test(url)) return;
@@ -412,21 +443,36 @@ export function BrowserScreen({ isActive = true, onLaunchPlayer, onStartDownload
           const kind = msg.kind || classifySniffedMediaKind(msg.url);
           if (!kind) return;
           const ua = desktopMode ? DESKTOP_CHROME_UA : MOBILE_CHROME_UA;
+          const resolvedPageUrl = String(msg.pageUrl || tabUrl);
+          let resolvedOrigin = typeof msg.pageOrigin === 'string' ? msg.pageOrigin : '';
+          if (!resolvedOrigin) {
+            try {
+              resolvedOrigin = new URL(resolvedPageUrl).origin;
+            } catch {
+              resolvedOrigin = '';
+            }
+          }
+          const headers: Record<string, string> = {
+            Referer: resolvedPageUrl,
+            'User-Agent': ua,
+            Accept: '*/*',
+          };
+          if (resolvedOrigin) {
+            headers.Origin = resolvedOrigin;
+          }
           const item: SniffedMediaItem = {
             url: msg.url,
             kind,
             title: String(msg.title || getHostLabel(tabUrl) || 'Web Video'),
-            pageUrl: String(msg.pageUrl || tabUrl),
+            pageUrl: resolvedPageUrl,
             detectedAt: Date.now(),
-            headers: {
-              Referer: String(msg.pageUrl || tabUrl),
-              'User-Agent': ua,
-            },
+            headers,
             height: typeof msg.height === 'number' ? msg.height : undefined,
             qualityLabel: typeof msg.qualityLabel === 'string' ? msg.qualityLabel : undefined,
             bitrateKbps: typeof msg.bitrateKbps === 'number' ? msg.bitrateKbps : undefined,
             sizeBytes: typeof msg.sizeBytes === 'number' ? msg.sizeBytes : undefined,
             isMaster: typeof msg.isMaster === 'boolean' ? msg.isMaster : undefined,
+            isPrimaryPlayer: Boolean(msg.isPrimaryPlayer),
           };
           setSniffedByTab((prev) => {
             const existing = prev[tabId] || [];
@@ -713,7 +759,10 @@ export function BrowserScreen({ isActive = true, onLaunchPlayer, onStartDownload
                 onLoadProgress={(ev) =>
                   updateTab(tab.id, { progress: ev.nativeEvent.progress || 0.3 })
                 }
-                onLoadEnd={() => updateTab(tab.id, { loading: false, progress: 1 })}
+                onLoadEnd={() => {
+                  updateTab(tab.id, { loading: false, progress: 1 });
+                  syncNativeBlockedDelta(tab.id);
+                }}
                 onError={(ev) =>
                   updateTab(tab.id, {
                     loading: false,
@@ -760,10 +809,19 @@ export function BrowserScreen({ isActive = true, onLaunchPlayer, onStartDownload
                   const dlUrl = nativeEvent?.downloadUrl;
                   if (dlUrl) {
                     const ua = tab.desktopMode ? DESKTOP_CHROME_UA : MOBILE_CHROME_UA;
-                    onStartDownload(dlUrl, tab.title || 'Download', {
+                    let origin = '';
+                    try {
+                      origin = new URL(tab.url).origin;
+                    } catch {
+                      origin = '';
+                    }
+                    const dlHeaders: Record<string, string> = {
                       Referer: tab.url,
                       'User-Agent': ua,
-                    });
+                      Accept: '*/*',
+                    };
+                    if (origin) dlHeaders.Origin = origin;
+                    onStartDownload(dlUrl, tab.title || 'Download', dlHeaders);
                     onNotify('Download queued');
                   }
                 }}
@@ -1291,7 +1349,7 @@ export function BrowserScreen({ isActive = true, onLaunchPlayer, onStartDownload
                                   await api.ingestUrl(item.url, cleanTitle, item.headers);
                                   setIngestedUrls((p) => ({ ...p, [item.url]: true }));
                                   setMediaSheetOpen(false);
-                                  onNotify('HLS stream queued to Cloud Library');
+                                  onNotify('HLS queued in Cloud Queue (Downloads → Cloud Queue)');
                                 } catch (err: unknown) {
                                   onNotify(err instanceof Error ? err.message : 'Cloud save failed');
                                 } finally {

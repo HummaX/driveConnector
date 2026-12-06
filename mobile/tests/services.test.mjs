@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   AD_TRACKER_DOMAINS,
   isDomainBlocked,
@@ -117,4 +120,74 @@ test('noise filter, quality extraction, HLS variant parsing, and ranking select 
   assert.equal(ranked[1].qualityLabel, '1080p');
   assert.equal(ranked[1].kind, 'hls');
   assert.equal(ranked[1].isRecommended, false);
+});
+
+test('adult/creative ad blocking, primary player isolation, and bundled domain list integrity', () => {
+  for (const adUrl of [
+    'https://hw-cdn.trafficjunky.net/creatives/123/ad.mp4',
+    'https://a.trafficjunky.com/delivery/banner.mp4',
+    'https://cdn.adtng.com/a/banner_video.webm',
+    'https://syndication.etahub.com/video/preroll.mp4',
+    'https://hubtraffic.com/ads/popunder.js',
+    'https://www.pornhub.com/creatives/promo.mp4',
+  ]) {
+    assert.equal(isBlockedRequest(adUrl, 'pornhub.com'), true, `expected blocked: ${adUrl}`);
+  }
+
+  assert.equal(isNoiseMediaUrl('https://cdn.site.com/creatives/ad_video.mp4'), true);
+  assert.equal(isNoiseMediaUrl('https://cdn.site.com/postroll/promo.webm'), true);
+
+  // Main Pornhub/tube primary player streams survive and hide secondary background banner <video> clips
+  const deduped = rankAndDedupeSniffedMedia([
+    {
+      url: 'https://cdn.adtng.com/creatives/banner.mp4',
+      kind: 'mp4',
+      title: 'Ad Video',
+      pageUrl: 'https://www.pornhub.com/view_video.php?viewkey=1',
+      detectedAt: 1,
+    },
+    {
+      url: 'https://randomcdn.example.net/looping-banner.mp4',
+      kind: 'mp4',
+      title: 'Background Promo',
+      pageUrl: 'https://www.pornhub.com/view_video.php?viewkey=1',
+      detectedAt: 2,
+      isPrimaryPlayer: false,
+    },
+    {
+      url: 'https://ev-h.phncdn.com/hls/videos/720P_4000K_123.mp4',
+      kind: 'mp4',
+      title: 'Main Video',
+      pageUrl: 'https://www.pornhub.com/view_video.php?viewkey=1',
+      detectedAt: 3,
+      isPrimaryPlayer: true,
+    },
+  ]);
+
+  assert.equal(deduped.length, 1);
+  assert.equal(deduped[0].url, 'https://ev-h.phncdn.com/hls/videos/720P_4000K_123.mp4');
+  assert.equal(deduped[0].isRecommended, true);
+
+  const script = buildAdblockAndSnifferScript(true);
+  assert.match(script, /MutationObserver/);
+  assert.match(script, /isPrimaryPlayer/);
+  assert.doesNotThrow(() => new Function(script));
+
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const domainAssetPath = path.resolve(here, '..', 'assets', 'adblock_domains.txt');
+  assert.equal(fs.existsSync(domainAssetPath), true);
+  const domains = new Set(
+    fs
+      .readFileSync(domainAssetPath, 'utf8')
+      .split(/\r?\n/)
+      .map((s) => s.trim())
+      .filter(Boolean)
+  );
+  assert.ok(domains.size >= 5000, `Expected >= 5000 domains, got ${domains.size}`);
+  for (const required of ['trafficjunky.net', 'adtng.com', 'doubleclick.net', 'exoclick.com']) {
+    assert.equal(domains.has(required), true, `Missing blocked domain: ${required}`);
+  }
+  for (const allowed of ['pornhub.com', 'phncdn.com', 'youtube.com', 'driveconnector.site']) {
+    assert.equal(domains.has(allowed), false, `Domain must not be blocked: ${allowed}`);
+  }
 });

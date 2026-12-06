@@ -1,0 +1,545 @@
+const fs = require('node:fs');
+const path = require('node:path');
+const { withDangerousMod, withMainApplication } = require('@expo/config-plugins');
+
+const SENTINEL = 'CLOUDCINEMA_NATIVE_ADBLOCK';
+
+const CC_ADBLOCK_ENGINE_JAVA = `package com.reactnativecommunity.webview;
+
+import android.content.Context;
+import android.net.Uri;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+
+import java.io.BufferedReader;
+import java.io.ByteArrayInputStream;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.regex.Pattern;
+
+public final class CCAdBlockEngine {
+    private static final Set<String> DEFAULT_DOMAINS = new HashSet<>(Arrays.asList(
+            "doubleclick.net", "googlesyndication.com", "pagead2.googlesyndication.com",
+            "tpc.googlesyndication.com", "googleadservices.com", "google-analytics.com",
+            "googletagmanager.com", "googletagservices.com", "adservice.google.com",
+            "imasdk.googleapis.com", "2mdn.net", "amazon-adsystem.com",
+            "trafficjunky.net", "trafficjunky.com", "adtng.com", "hubtraffic.com",
+            "etahub.com", "exoclick.com", "exosrv.com", "realsrv.com",
+            "syndication.realsrv.com", "magsrv.com", "a.magsrv.com", "pemsrv.com",
+            "tsyndicate.com", "tsyndicate.net", "juicyads.com", "jads.co",
+            "trafficstars.com", "trafficfactory.biz", "ero-advertising.com",
+            "plugrush.com", "adspyglass.com", "adxadserv.com", "crakrevenue.com",
+            "xlirdr.com", "mnaspm.com", "go.oclasrv.com", "betterbannerscloud.com",
+            "popads.net", "popcash.net", "propellerads.com", "propellerclick.com",
+            "propu.sh", "adsterra.com", "adsterratech.com", "highperformanceformat.com",
+            "topcreativeformat.com", "hilltopads.net", "monetag.com", "clickadu.com",
+            "admaven.com", "adcash.com", "criteo.com", "criteo.net",
+            "taboola.com", "outbrain.com", "mgid.com", "revcontent.com",
+            "pubmatic.com", "openx.net", "rubiconproject.com", "adnxs.com",
+            "adsrvr.org", "teads.tv", "spotxchange.com", "spotx.tv",
+            "springserve.com", "innovid.com", "moatads.com", "doubleverify.com",
+            "adsafeprotected.com", "scorecardresearch.com", "quantserve.com",
+            "stripchat.com", "chaturbate.com", "bongacams.com", "livejasmin.com"
+    ));
+
+    private static final Pattern AD_URL_PATTERN = Pattern.compile(
+            "(/pagead/|/vast\\\\.xml|/vast\\\\?|/vpaid|/popunder|/adserver|/adservice|/ad-provider|/clicktrack|/ad_tag|/preroll|/midroll|/postroll|/bannerad|/gpt/pubads|/imasdk|/trafficjunky|/adtng|/exoclick|/get_ads|/creatives/)",
+            Pattern.CASE_INSENSITIVE
+    );
+
+    private static final Pattern VIDEO_PAYLOAD_PATTERN = Pattern.compile(
+            "\\\\.(?:mp4|m3u8|mpd|ts|m4s|webm)(?:[?#]|$)",
+            Pattern.CASE_INSENSITIVE
+    );
+
+    private static final Pattern AD_VIDEO_PATH_PATTERN = Pattern.compile(
+            "(/vast|/vpaid|/preroll|/midroll|/postroll|/creatives/|/ads/|/banner)",
+            Pattern.CASE_INSENSITIVE
+    );
+
+    private static volatile Set<String> blockedDomains = Collections.unmodifiableSet(DEFAULT_DOMAINS);
+    private static final AtomicBoolean loadStarted = new AtomicBoolean(false);
+    private static volatile boolean enabled = true;
+    private static final AtomicLong blockedCount = new AtomicLong(0);
+
+    private CCAdBlockEngine() {}
+
+    public static void ensureLoaded(final Context appContext) {
+        if (appContext == null || !loadStarted.compareAndSet(false, true)) {
+            return;
+        }
+        Thread loader = new Thread(() -> {
+            try {
+                Set<String> next = new HashSet<>(DEFAULT_DOMAINS);
+                try (BufferedReader reader = new BufferedReader(
+                        new InputStreamReader(appContext.getAssets().open("adblock_domains.txt"), StandardCharsets.UTF_8)
+                )) {
+                    String line;
+                    while ((line = reader.readLine()) != null) {
+                        String clean = cleanHost(line);
+                        if (!clean.isEmpty()) {
+                            next.add(clean);
+                        }
+                    }
+                }
+                blockedDomains = Collections.unmodifiableSet(next);
+            } catch (Throwable ignored) {
+                // Keep DEFAULT_DOMAINS active if asset read fails
+            }
+        }, "CCAdBlockLoader");
+        loader.setDaemon(true);
+        loader.start();
+    }
+
+    public static void setEnabled(boolean value) {
+        enabled = value;
+    }
+
+    public static boolean isEnabled() {
+        return enabled;
+    }
+
+    public static long getBlockedCount() {
+        return blockedCount.get();
+    }
+
+    private static String cleanHost(String raw) {
+        if (raw == null) return "";
+        String s = raw.trim().toLowerCase(Locale.US);
+        if (s.startsWith("www.")) {
+            s = s.substring(4);
+        }
+        return s;
+    }
+
+    private static boolean isPrivateOrLocalHost(String host) {
+        if (host.isEmpty() || "localhost".equals(host) || "127.0.0.1".equals(host)) {
+            return true;
+        }
+        if ("driveconnector.site".equals(host) || host.endsWith(".driveconnector.site")) {
+            return true;
+        }
+        if (host.startsWith("10.") || host.startsWith("192.168.")) {
+            return true;
+        }
+        if (host.startsWith("172.")) {
+            int dot = host.indexOf('.', 4);
+            if (dot > 4) {
+                try {
+                    int second = Integer.parseInt(host.substring(4, dot));
+                    if (second >= 16 && second <= 31) return true;
+                } catch (NumberFormatException ignored) {}
+            }
+        }
+        return false;
+    }
+
+    public static boolean isHostBlocked(String rawHost) {
+        String clean = cleanHost(rawHost);
+        if (clean.isEmpty()) return false;
+        Set<String> set = blockedDomains;
+        if (set.contains(clean)) return true;
+        int idx = clean.indexOf('.');
+        while (idx != -1) {
+            String parent = clean.substring(idx + 1);
+            if (parent.indexOf('.') == -1) break;
+            if (set.contains(parent)) return true;
+            idx = clean.indexOf('.', idx + 1);
+        }
+        return false;
+    }
+
+    public static WebResourceResponse maybeBlock(WebResourceRequest request) {
+        if (!enabled || request == null || request.isForMainFrame()) {
+            return null;
+        }
+        Uri uri = request.getUrl();
+        if (uri == null) return null;
+        String scheme = uri.getScheme();
+        if (scheme == null) return null;
+        String lowerScheme = scheme.toLowerCase(Locale.US);
+        if (!"http".equals(lowerScheme) && !"https".equals(lowerScheme)) {
+            return null;
+        }
+
+        String url = uri.toString();
+        String host = cleanHost(uri.getHost());
+        if (isPrivateOrLocalHost(host)) {
+            return null;
+        }
+
+        Map<String, String> reqHeaders = request.getRequestHeaders();
+        String refererHost = "";
+        String accept = "";
+        if (reqHeaders != null) {
+            for (Map.Entry<String, String> entry : reqHeaders.entrySet()) {
+                String k = entry.getKey();
+                if (k == null) continue;
+                if ("referer".equalsIgnoreCase(k) && entry.getValue() != null) {
+                    try {
+                        refererHost = cleanHost(Uri.parse(entry.getValue()).getHost());
+                    } catch (Throwable ignored) {}
+                } else if ("accept".equalsIgnoreCase(k) && entry.getValue() != null) {
+                    accept = entry.getValue().toLowerCase(Locale.US);
+                }
+            }
+        }
+
+        boolean hostBlocked = isHostBlocked(host);
+        boolean isVideoPayload = VIDEO_PAYLOAD_PATTERN.matcher(url).find();
+        boolean isExplicitAdPath = AD_VIDEO_PATH_PATTERN.matcher(url).find();
+
+        // Protect same-host video payloads unless it is explicitly an ad creative/VAST path or ad domain
+        if (!hostBlocked && isVideoPayload && !isExplicitAdPath && !refererHost.isEmpty() && host.equals(refererHost)) {
+            return null;
+        }
+
+        boolean patternBlocked = !hostBlocked && AD_URL_PATTERN.matcher(url).find();
+        if (!hostBlocked && !patternBlocked) {
+            return null;
+        }
+
+        blockedCount.incrementAndGet();
+        Map<String, String> respHeaders = new HashMap<>();
+        respHeaders.put("Access-Control-Allow-Origin", "*");
+        respHeaders.put("Cache-Control", "no-store");
+        String mime = accept.contains("text/html") ? "text/html" : "text/plain";
+        return new WebResourceResponse(
+                mime,
+                "utf-8",
+                200,
+                "OK",
+                respHeaders,
+                new ByteArrayInputStream(new byte[0])
+        );
+    }
+}
+`;
+
+function buildBridgeModuleKt(androidPackage) {
+  return `package ${androidPackage}
+
+import android.app.DownloadManager
+import android.content.Context
+import android.net.Uri
+import android.os.Environment
+import android.webkit.CookieManager
+import com.facebook.react.bridge.Promise
+import com.facebook.react.bridge.ReactApplicationContext
+import com.facebook.react.bridge.ReactContextBaseJavaModule
+import com.facebook.react.bridge.ReactMethod
+import com.reactnativecommunity.webview.CCAdBlockEngine
+import org.json.JSONArray
+import org.json.JSONObject
+
+class CCBrowserBridgeModule(private val reactContext: ReactApplicationContext) :
+    ReactContextBaseJavaModule(reactContext) {
+
+    init {
+        CCAdBlockEngine.ensureLoaded(reactContext.applicationContext)
+    }
+
+    override fun getName(): String = "CCBrowserBridge"
+
+    @ReactMethod
+    fun setAdblockEnabled(enabled: Boolean) {
+        CCAdBlockEngine.setEnabled(enabled)
+    }
+
+    @ReactMethod
+    fun getNativeBlockedCount(promise: Promise) {
+        try {
+            promise.resolve(CCAdBlockEngine.getBlockedCount().toDouble())
+        } catch (t: Throwable) {
+            promise.reject("ADBLOCK_COUNT_ERR", t)
+        }
+    }
+
+    @ReactMethod
+    fun getCookiesForUrl(url: String, promise: Promise) {
+        try {
+            val cm = CookieManager.getInstance()
+            cm.flush()
+            promise.resolve(cm.getCookie(url) ?: "")
+        } catch (t: Throwable) {
+            promise.resolve("")
+        }
+    }
+
+    @ReactMethod
+    fun enqueueNativeDownload(
+        url: String,
+        title: String,
+        filename: String,
+        headersJson: String,
+        promise: Promise
+    ) {
+        try {
+            val dm = reactContext.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+            val safeFilename = filename
+                .replace(Regex("[\\\\/:*?\\"<>|]+"), "_")
+                .trim()
+                .ifBlank { "video_" + System.currentTimeMillis() + ".mp4" }
+
+            val req = DownloadManager.Request(Uri.parse(url))
+                .setTitle(title.ifBlank { safeFilename })
+                .setDescription("Cloud Cinema")
+                .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                .setAllowedOverMetered(true)
+                .setAllowedOverRoaming(true)
+                .setDestinationInExternalFilesDir(reactContext, Environment.DIRECTORY_DOWNLOADS, safeFilename)
+
+            var hasCookie = false
+            var refererUrl = ""
+            if (headersJson.isNotBlank()) {
+                val obj = JSONObject(headersJson)
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    val rawVal = obj.optString(key, "").replace("\\r", "").replace("\\n", "").trim()
+                    if (rawVal.isNotEmpty()) {
+                        req.addRequestHeader(key, rawVal)
+                        if (key.equals("Cookie", ignoreCase = true)) {
+                            hasCookie = true
+                        }
+                        if (key.equals("Referer", ignoreCase = true)) {
+                            refererUrl = rawVal
+                        }
+                    }
+                }
+            }
+
+            if (!hasCookie) {
+                try {
+                    val cm = CookieManager.getInstance()
+                    var cookie = cm.getCookie(url) ?: ""
+                    if (cookie.isBlank() && refererUrl.isNotBlank()) {
+                        cookie = cm.getCookie(refererUrl) ?: ""
+                    }
+                    if (cookie.isNotBlank()) {
+                        req.addRequestHeader("Cookie", cookie)
+                    }
+                } catch (_: Throwable) {
+                }
+            }
+
+            val id = dm.enqueue(req)
+            promise.resolve(id.toString())
+        } catch (t: Throwable) {
+            promise.reject("ENQUEUE_ERR", t.message ?: "Download enqueue failed", t)
+        }
+    }
+
+    @ReactMethod
+    fun queryNativeDownloads(idsJson: String, promise: Promise) {
+        try {
+            val dm = reactContext.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+            val arr = if (idsJson.isNotBlank()) JSONArray(idsJson) else JSONArray()
+            val idList = ArrayList<Long>()
+            for (i in 0 until arr.length()) {
+                val parsed = arr.optString(i, "").toLongOrNull()
+                if (parsed != null) idList.add(parsed)
+            }
+            val result = JSONObject()
+            if (idList.isEmpty()) {
+                promise.resolve(result.toString())
+                return
+            }
+
+            val query = DownloadManager.Query().setFilterById(*idList.toLongArray())
+            dm.query(query)?.use { cursor ->
+                val idIdx = cursor.getColumnIndex(DownloadManager.COLUMN_ID)
+                val statusIdx = cursor.getColumnIndex(DownloadManager.COLUMN_STATUS)
+                val bytesIdx = cursor.getColumnIndex(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)
+                val totalIdx = cursor.getColumnIndex(DownloadManager.COLUMN_TOTAL_SIZE_BYTES)
+                val uriIdx = cursor.getColumnIndex(DownloadManager.COLUMN_LOCAL_URI)
+                val reasonIdx = cursor.getColumnIndex(DownloadManager.COLUMN_REASON)
+
+                while (cursor.moveToNext()) {
+                    val id = if (idIdx >= 0) cursor.getLong(idIdx) else -1L
+                    if (id < 0) continue
+                    val rawStatus = if (statusIdx >= 0) cursor.getInt(statusIdx) else DownloadManager.STATUS_PENDING
+                    val statusStr = when (rawStatus) {
+                        DownloadManager.STATUS_PENDING -> "pending"
+                        DownloadManager.STATUS_RUNNING -> "running"
+                        DownloadManager.STATUS_PAUSED -> "paused"
+                        DownloadManager.STATUS_SUCCESSFUL -> "successful"
+                        DownloadManager.STATUS_FAILED -> "failed"
+                        else -> "pending"
+                    }
+                    val itemObj = JSONObject()
+                    itemObj.put("status", statusStr)
+                    itemObj.put("downloadedBytes", if (bytesIdx >= 0) cursor.getLong(bytesIdx).coerceAtLeast(0L) else 0L)
+                    itemObj.put("totalBytes", if (totalIdx >= 0) cursor.getLong(totalIdx).coerceAtLeast(0L) else 0L)
+                    itemObj.put("localUri", if (uriIdx >= 0) (cursor.getString(uriIdx) ?: "") else "")
+                    itemObj.put("reason", if (reasonIdx >= 0) cursor.getInt(reasonIdx) else 0)
+                    result.put(id.toString(), itemObj)
+                }
+            }
+            promise.resolve(result.toString())
+        } catch (t: Throwable) {
+            promise.reject("QUERY_ERR", t.message ?: "Download query failed", t)
+        }
+    }
+
+    @ReactMethod
+    fun cancelNativeDownload(downloadIdStr: String, promise: Promise) {
+        try {
+            val id = downloadIdStr.toLongOrNull()
+            if (id != null) {
+                val dm = reactContext.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+                dm.remove(id)
+            }
+            promise.resolve(true)
+        } catch (t: Throwable) {
+            promise.resolve(false)
+        }
+    }
+}
+`;
+}
+
+function buildBridgePackageKt(androidPackage) {
+  return `package ${androidPackage}
+
+import com.facebook.react.ReactPackage
+import com.facebook.react.bridge.NativeModule
+import com.facebook.react.bridge.ReactApplicationContext
+import com.facebook.react.uimanager.ViewManager
+
+class CCBrowserBridgePackage : ReactPackage {
+    override fun createNativeModules(reactContext: ReactApplicationContext): List<NativeModule> =
+        listOf(CCBrowserBridgeModule(reactContext))
+
+    override fun createViewManagers(reactContext: ReactApplicationContext): List<ViewManager<*, *>> =
+        emptyList()
+}
+`;
+}
+
+function patchRncWebViewClient(filePath) {
+  if (!fs.existsSync(filePath)) {
+    throw new Error(`Expected react-native-webview file not found: ${filePath}`);
+  }
+  let src = fs.readFileSync(filePath, 'utf8');
+  if (src.includes(SENTINEL)) {
+    return;
+  }
+
+  const pageStartedHook = 'super.onPageStarted(webView, url, favicon);';
+  if (!src.includes(pageStartedHook)) {
+    throw new Error('Could not find onPageStarted hook in RNCWebViewClient.java');
+  }
+  src = src.replace(
+    pageStartedHook,
+    `${pageStartedHook}\n      CCAdBlockEngine.ensureLoaded(webView.getContext().getApplicationContext()); /* ${SENTINEL} */`
+  );
+
+  const classDecl = 'public class RNCWebViewClient extends WebViewClient {';
+  if (!src.includes(classDecl)) {
+    throw new Error('Could not find RNCWebViewClient class declaration');
+  }
+  const interceptMethod = `${classDecl}
+    @Override
+    public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+        WebResourceResponse blocked = CCAdBlockEngine.maybeBlock(request);
+        if (blocked != null) {
+            return blocked;
+        }
+        return super.shouldInterceptRequest(view, request);
+    }`;
+
+  src = src.replace(classDecl, interceptMethod);
+  fs.writeFileSync(filePath, src, 'utf8');
+}
+
+const withNativeAdblock = (config) => {
+  config = withDangerousMod(config, [
+    'android',
+    async (modConfig) => {
+      const projectRoot = modConfig.modRequest.projectRoot;
+      const platformRoot = modConfig.modRequest.platformProjectRoot;
+      const androidPackage = modConfig.android?.package || 'com.cloudcinema.app';
+
+      // 1. Copy bundled domain list into Android assets
+      const srcDomains = path.join(projectRoot, 'assets', 'adblock_domains.txt');
+      if (!fs.existsSync(srcDomains)) {
+        throw new Error(`Missing adblock domain asset at ${srcDomains}. Run node scripts/update-adblock-list.mjs first.`);
+      }
+      const destAssetsDir = path.join(platformRoot, 'app', 'src', 'main', 'assets');
+      fs.mkdirSync(destAssetsDir, { recursive: true });
+      fs.copyFileSync(srcDomains, path.join(destAssetsDir, 'adblock_domains.txt'));
+
+      // 2. Write CCAdBlockEngine.java & patch RNCWebViewClient.java inside react-native-webview
+      const rncDir = path.join(
+        projectRoot,
+        'node_modules',
+        'react-native-webview',
+        'android',
+        'src',
+        'main',
+        'java',
+        'com',
+        'reactnativecommunity',
+        'webview'
+      );
+      if (!fs.existsSync(rncDir)) {
+        throw new Error(`react-native-webview Android directory missing: ${rncDir}`);
+      }
+      fs.writeFileSync(path.join(rncDir, 'CCAdBlockEngine.java'), CC_ADBLOCK_ENGINE_JAVA, 'utf8');
+      patchRncWebViewClient(path.join(rncDir, 'RNCWebViewClient.java'));
+
+      // 3. Write CCBrowserBridgeModule.kt and CCBrowserBridgePackage.kt in Android app package
+      const appPkgDir = path.join(
+        platformRoot,
+        'app',
+        'src',
+        'main',
+        'java',
+        ...androidPackage.split('.')
+      );
+      fs.mkdirSync(appPkgDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(appPkgDir, 'CCBrowserBridgeModule.kt'),
+        buildBridgeModuleKt(androidPackage),
+        'utf8'
+      );
+      fs.writeFileSync(
+        path.join(appPkgDir, 'CCBrowserBridgePackage.kt'),
+        buildBridgePackageKt(androidPackage),
+        'utf8'
+      );
+
+      return modConfig;
+    },
+  ]);
+
+  config = withMainApplication(config, (modConfig) => {
+    let contents = modConfig.modResults.contents;
+    if (!contents.includes('CCBrowserBridgePackage')) {
+      if (contents.includes('return packages')) {
+        contents = contents.replace(
+          'return packages',
+          'packages.add(CCBrowserBridgePackage())\n            return packages'
+        );
+      } else {
+        throw new Error('Could not locate "return packages" inside MainApplication');
+      }
+      modConfig.modResults.contents = contents;
+    }
+    return modConfig;
+  });
+
+  return config;
+};
+
+module.exports = withNativeAdblock;

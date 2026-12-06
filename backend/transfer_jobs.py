@@ -369,6 +369,12 @@ def _build_hls_ingest_ffmpeg_command(
         cmd.extend(["-headers", header_blob])
     cmd.extend(
         [
+            "-reconnect",
+            "1",
+            "-reconnect_streamed",
+            "1",
+            "-reconnect_delay_max",
+            "5",
             "-i",
             str(url),
             "-c",

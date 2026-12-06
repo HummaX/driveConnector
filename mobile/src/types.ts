@@ -164,6 +164,8 @@ export interface LocalDownloadItem {
   totalBytes: number;
   speedBps: number;
   etaSeconds: number;
+  headers?: Record<string, string>;
+  nativeDownloadId?: string;
   resumeData?: string;
   error?: string;
   createdAt: number;
@@ -182,6 +184,7 @@ export interface SniffedMediaItem {
   sizeBytes?: number;
   isMaster?: boolean;
   isRecommended?: boolean;
+  isPrimaryPlayer?: boolean;
 }
 
 export interface BrowserTab {

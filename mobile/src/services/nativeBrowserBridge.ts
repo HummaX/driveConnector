@@ -1,0 +1,102 @@
+import { NativeModules, Platform } from 'react-native';
+
+export interface NativeDownloadSnapshot {
+  status: 'pending' | 'running' | 'paused' | 'successful' | 'failed';
+  downloadedBytes: number;
+  totalBytes: number;
+  localUri: string;
+  reason: number;
+}
+
+interface CCBrowserBridgeNative {
+  setAdblockEnabled(enabled: boolean): void;
+  getNativeBlockedCount(): Promise<number>;
+  getCookiesForUrl(url: string): Promise<string>;
+  enqueueNativeDownload(
+    url: string,
+    title: string,
+    filename: string,
+    headersJson: string
+  ): Promise<string>;
+  queryNativeDownloads(idsJson: string): Promise<string>;
+  cancelNativeDownload(downloadId: string): Promise<boolean>;
+}
+
+const nativeBridge: CCBrowserBridgeNative | undefined =
+  Platform.OS === 'android'
+    ? (NativeModules?.CCBrowserBridge as CCBrowserBridgeNative | undefined)
+    : undefined;
+
+export const nativeBrowserBridge = {
+  isAvailable(): boolean {
+    return Boolean(
+      nativeBridge &&
+        typeof nativeBridge.enqueueNativeDownload === 'function' &&
+        typeof nativeBridge.queryNativeDownloads === 'function'
+    );
+  },
+
+  setAdblockEnabled(enabled: boolean): void {
+    try {
+      nativeBridge?.setAdblockEnabled(Boolean(enabled));
+    } catch {
+      // ignore when native module is absent
+    }
+  },
+
+  async getNativeBlockedCount(): Promise<number> {
+    if (!nativeBridge?.getNativeBlockedCount) return 0;
+    try {
+      const val = await nativeBridge.getNativeBlockedCount();
+      return Number.isFinite(val) ? val : 0;
+    } catch {
+      return 0;
+    }
+  },
+
+  async getCookiesForUrl(url: string): Promise<string> {
+    if (!nativeBridge?.getCookiesForUrl || !url) return '';
+    try {
+      return (await nativeBridge.getCookiesForUrl(url)) || '';
+    } catch {
+      return '';
+    }
+  },
+
+  async enqueueNativeDownload(
+    url: string,
+    title: string,
+    filename: string,
+    headers: Record<string, string>
+  ): Promise<string> {
+    if (!nativeBridge?.enqueueNativeDownload) {
+      throw new Error('Native DownloadManager bridge unavailable');
+    }
+    return nativeBridge.enqueueNativeDownload(
+      url,
+      title,
+      filename,
+      JSON.stringify(headers || {})
+    );
+  },
+
+  async queryNativeDownloads(ids: string[]): Promise<Record<string, NativeDownloadSnapshot>> {
+    if (!nativeBridge?.queryNativeDownloads || ids.length === 0) return {};
+    try {
+      const raw = await nativeBridge.queryNativeDownloads(JSON.stringify(ids));
+      const parsed = JSON.parse(raw || '{}');
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+      return {};
+    }
+  },
+
+  async cancelNativeDownload(downloadId: string): Promise<boolean> {
+    if (!nativeBridge?.cancelNativeDownload || !downloadId) return false;
+    try {
+      return Boolean(await nativeBridge.cancelNativeDownload(downloadId));
+    } catch {
+      return false;
+    }
+  },
+};
