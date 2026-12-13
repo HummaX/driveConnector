@@ -6,7 +6,6 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Switch,
   Text,
   TouchableOpacity,
   View,
@@ -17,25 +16,27 @@ import {
   CircleUserRound,
   GitBranch,
   Globe,
+  HardDrive,
   KeyRound,
   LogOut,
   RefreshCw,
   Settings,
   Smartphone,
+  Trash2,
   X,
 } from 'lucide-react-native';
 import { APP_BUILD_DATE, APP_GIT_COMMIT, APP_VERSION } from '../buildInfo';
 import { DeviceSessionItem, UserSession, WebLoginCodeInfo } from '../types';
 import { api } from '../services/api';
+import { AppStorageUsage, clearAppCache, getAppStorageUsage } from '../services/appStorage';
 import { checkServerHealth, getServerUrl } from '../services/serverConfig';
 import { AppUpdateStatus, checkForAppUpdate } from '../services/updateChecker';
+import { formatBytes } from '../utils/format';
 
 interface AccountSettingsModalProps {
   visible: boolean;
   user: UserSession | null;
   initialUpdateInfo?: AppUpdateStatus | null;
-  showRgTab?: boolean;
-  onToggleRgTab?: (next: boolean) => void;
   onUpdateFound?: (status: AppUpdateStatus) => void;
   onTriggerUpdate?: () => void;
   onClose: () => void;
@@ -46,8 +47,6 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
   visible,
   user,
   initialUpdateInfo = null,
-  showRgTab = true,
-  onToggleRgTab,
   onUpdateFound,
   onTriggerUpdate,
   onClose,
@@ -64,6 +63,8 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
   const [devicesLoading, setDevicesLoading] = useState(false);
   const [updateChecking, setUpdateChecking] = useState(false);
   const [updateInfo, setUpdateInfo] = useState<AppUpdateStatus | null>(initialUpdateInfo);
+  const [storageUsage, setStorageUsage] = useState<AppStorageUsage | null>(null);
+  const [clearingCache, setClearingCache] = useState(false);
 
   useEffect(() => {
     if (initialUpdateInfo) setUpdateInfo(initialUpdateInfo);
@@ -120,6 +121,11 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
     }
     let active = true;
     runUpdateCheck();
+    getAppStorageUsage()
+      .then((usage) => {
+        if (active) setStorageUsage(usage);
+      })
+      .catch(() => {});
     checkServerHealth(getServerUrl(), 4000)
       .then((res) => {
         if (!active) return;
@@ -239,21 +245,64 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
               </View>
             )}
 
-            {/* Show RG Tab Stealth Toggle */}
-            {onToggleRgTab ? (
-              <View style={styles.settingItem}>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.settingTitle}>Show RG Tab</Text>
-                  <Text style={styles.settingSub}>Display the RG feed tab in the bottom dock</Text>
+            {/* On-Device App Storage Breakdown */}
+            <View style={styles.buildCard}>
+              <View style={styles.buildRow}>
+                <View style={styles.buildLabelRow}>
+                  <HardDrive size={13} color="#a78bfa" />
+                  <Text style={styles.storageHeading}>App Storage (This Phone)</Text>
                 </View>
-                <Switch
-                  value={showRgTab}
-                  onValueChange={onToggleRgTab}
-                  trackColor={{ false: '#27272a', true: '#fb7185' }}
-                  thumbColor={showRgTab ? '#09090b' : '#a1a1aa'}
-                />
+                <Text style={styles.buildVal}>
+                  {storageUsage ? formatBytes(storageUsage.totalBytes) : 'Checking...'}
+                </Text>
               </View>
-            ) : null}
+              {storageUsage && (
+                <>
+                  <View style={styles.buildRow}>
+                    <Text style={styles.buildLabel}>Offline Downloads</Text>
+                    <Text style={styles.buildVal}>
+                      {formatBytes(storageUsage.downloadsBytes)} ({storageUsage.downloadsCount}{' '}
+                      {storageUsage.downloadsCount === 1 ? 'file' : 'files'})
+                    </Text>
+                  </View>
+                  <View style={styles.buildRow}>
+                    <Text style={styles.buildLabel}>App Cache</Text>
+                    <Text style={styles.buildVal}>{formatBytes(storageUsage.cacheBytes)}</Text>
+                  </View>
+                  {storageUsage.deviceFreeBytes !== null && (
+                    <View style={styles.buildRow}>
+                      <Text style={styles.buildLabel}>Phone Free Space</Text>
+                      <Text style={styles.buildVal}>{formatBytes(storageUsage.deviceFreeBytes)}</Text>
+                    </View>
+                  )}
+                  <TouchableOpacity
+                    disabled={clearingCache || storageUsage.cacheBytes === 0}
+                    onPress={async () => {
+                      setClearingCache(true);
+                      try {
+                        await clearAppCache();
+                        setStorageUsage(await getAppStorageUsage());
+                      } finally {
+                        setClearingCache(false);
+                      }
+                    }}
+                    style={[
+                      styles.clearCacheBtn,
+                      (clearingCache || storageUsage.cacheBytes === 0) && { opacity: 0.45 },
+                    ]}
+                  >
+                    <Trash2 size={13} color="#e4e4e7" />
+                    <Text style={styles.clearCacheText}>
+                      {clearingCache
+                        ? 'Clearing Cache...'
+                        : storageUsage.cacheBytes === 0
+                        ? 'Cache Empty'
+                        : 'Clear App Cache'}
+                    </Text>
+                  </TouchableOpacity>
+                </>
+              )}
+            </View>
 
             {/* Active Devices & Per-Device Sign Out */}
             <TouchableOpacity
@@ -498,6 +547,20 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   buildLabelRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  storageHeading: { color: '#fafafa', fontSize: 12, fontWeight: '700' },
+  clearCacheBtn: {
+    marginTop: 4,
+    height: 32,
+    borderRadius: 9,
+    backgroundColor: 'rgba(255,255,255,0.08)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.1)',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  clearCacheText: { color: '#e4e4e7', fontSize: 11, fontWeight: '700' },
   buildLabel: { color: '#71717a', fontSize: 11, fontWeight: '600' },
   buildVal: {
     color: '#d4d4d8',

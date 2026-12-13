@@ -25,6 +25,7 @@ import {
   Heart,
   Maximize2,
   Play,
+  RotateCw,
   Volume2,
   VolumeX,
 } from 'lucide-react-native';
@@ -53,8 +54,8 @@ interface RgFeedModalProps {
 
 interface ActiveVideoProps {
   streamUrl: string;
+  fallbackUrl: string;
   posterUrl: string;
-  isActive: boolean;
   muted: boolean;
   fallbackDuration: number;
   bottomSafe: number;
@@ -63,26 +64,51 @@ interface ActiveVideoProps {
 
 const RgActiveVideo: React.FC<ActiveVideoProps> = ({
   streamUrl,
+  fallbackUrl,
   posterUrl,
-  isActive,
   muted,
   fallbackDuration,
   bottomSafe,
   onToggleMute,
 }) => {
+  const [activeUrl, setActiveUrl] = useState(streamUrl);
   const [userPaused, setUserPaused] = useState(false);
   const [isBuffering, setIsBuffering] = useState(true);
+  const [hasStarted, setHasStarted] = useState(false);
+  const [playbackError, setPlaybackError] = useState<string | null>(null);
   const [currentTime, setCurrentTime] = useState(0);
   const [bufferedTime, setBufferedTime] = useState(0);
   const [duration, setDuration] = useState(fallbackDuration);
 
+  const triedFallbackRef = useRef(false);
+  const userPausedRef = useRef(false);
+  userPausedRef.current = userPaused;
+  const hasStartedRef = useRef(false);
+  hasStartedRef.current = hasStarted;
+  const playbackErrorRef = useRef<string | null>(null);
+  playbackErrorRef.current = playbackError;
+  const activeUrlRef = useRef(activeUrl);
+  activeUrlRef.current = activeUrl;
+  const fallbackUrlRef = useRef(fallbackUrl);
+  fallbackUrlRef.current = fallbackUrl;
+
+  useEffect(() => {
+    triedFallbackRef.current = false;
+    setActiveUrl(streamUrl);
+    setHasStarted(false);
+    setPlaybackError(null);
+    setIsBuffering(true);
+    setCurrentTime(0);
+    setBufferedTime(0);
+  }, [streamUrl]);
+
   const videoSource: VideoSource = useMemo(() => {
-    if (!streamUrl) return null;
+    if (!activeUrl) return null;
     return {
-      uri: streamUrl,
+      uri: activeUrl,
       headers: getRgMediaHeaders(),
     };
-  }, [streamUrl]);
+  }, [activeUrl]);
 
   const player = useVideoPlayer(videoSource, (p) => {
     p.loop = true;
@@ -98,9 +124,7 @@ const RgActiveVideo: React.FC<ActiveVideoProps> = ({
     } catch {
       // ignore on platforms without bufferOptions
     }
-    if (isActive) {
-      p.play();
-    }
+    p.play();
   });
 
   useEffect(() => {
@@ -112,11 +136,8 @@ const RgActiveVideo: React.FC<ActiveVideoProps> = ({
   }, [player, muted]);
 
   useEffect(() => {
-    if (!isActive) {
-      setUserPaused(false);
-    }
     try {
-      if (isActive && !userPaused) {
+      if (!userPaused) {
         player.play();
       } else {
         player.pause();
@@ -124,7 +145,7 @@ const RgActiveVideo: React.FC<ActiveVideoProps> = ({
     } catch {
       // ignore if unmounted
     }
-  }, [player, isActive, userPaused]);
+  }, [player, userPaused]);
 
   useEffect(() => {
     const s1 = player.addListener('statusChange', (ev) => {
@@ -132,17 +153,44 @@ const RgActiveVideo: React.FC<ActiveVideoProps> = ({
         setIsBuffering(true);
       } else if (ev.status === 'readyToPlay') {
         setIsBuffering(false);
+        setPlaybackError(null);
         if (player.duration > 0) setDuration(player.duration);
+        if (!userPausedRef.current) {
+          try {
+            player.play();
+          } catch {
+            // ignore play race
+          }
+        }
       } else if (ev.status === 'error') {
-        setIsBuffering(false);
+        const fb = fallbackUrlRef.current;
+        if (fb && fb !== activeUrlRef.current && !triedFallbackRef.current) {
+          triedFallbackRef.current = true;
+          setPlaybackError(null);
+          setIsBuffering(true);
+          setHasStarted(false);
+          setActiveUrl(fb);
+        } else {
+          setIsBuffering(false);
+          setPlaybackError('Unable to load video');
+        }
       }
     });
     const s2 = player.addListener('playingChange', (ev) => {
-      if (ev.isPlaying) setIsBuffering(false);
+      if (ev.isPlaying) {
+        setIsBuffering(false);
+        setHasStarted(true);
+        setPlaybackError(null);
+      }
     });
     const s3 = player.addListener('timeUpdate', (ev) => {
-      setCurrentTime(Math.max(0, Number(ev.currentTime || 0)));
+      const t = Math.max(0, Number(ev.currentTime || 0));
+      setCurrentTime(t);
       setBufferedTime(Math.max(0, Number(ev.bufferedPosition || 0)));
+      if (t > 0.05) {
+        setHasStarted(true);
+        setIsBuffering(false);
+      }
       if (player.duration > 0) setDuration(player.duration);
     });
     return () => {
@@ -152,14 +200,50 @@ const RgActiveVideo: React.FC<ActiveVideoProps> = ({
     };
   }, [player]);
 
+  // Stall watchdog: if ExoPlayer stalls before first frame, fall back or re-trigger play
+  useEffect(() => {
+    if (hasStarted || userPaused || playbackError) return;
+    const timer = setTimeout(() => {
+      if (hasStartedRef.current || userPausedRef.current || playbackErrorRef.current) return;
+      const fb = fallbackUrlRef.current;
+      if (fb && fb !== activeUrlRef.current && !triedFallbackRef.current) {
+        triedFallbackRef.current = true;
+        setHasStarted(false);
+        setIsBuffering(true);
+        setActiveUrl(fb);
+      } else {
+        try {
+          player.play();
+        } catch {
+          // ignore play retry failure
+        }
+      }
+    }, 4500);
+    return () => clearTimeout(timer);
+  }, [hasStarted, userPaused, playbackError, activeUrl, player]);
+
+  const handleRetry = useCallback(() => {
+    triedFallbackRef.current = false;
+    setPlaybackError(null);
+    setHasStarted(false);
+    setIsBuffering(true);
+    setUserPaused(false);
+    try {
+      if (activeUrlRef.current !== streamUrl) {
+        setActiveUrl(streamUrl);
+      } else if (videoSource) {
+        player.replace(videoSource);
+        player.play();
+      }
+    } catch {
+      // ignore replace error
+    }
+  }, [player, streamUrl, videoSource]);
+
   const effectiveDuration = Math.max(duration, fallbackDuration, 0.1);
 
   return (
     <View style={StyleSheet.absoluteFill}>
-      {posterUrl ? (
-        <Image source={{ uri: posterUrl, headers: getRgMediaHeaders() }} style={StyleSheet.absoluteFill} resizeMode="contain" />
-      ) : null}
-
       <VideoView
         player={player}
         style={StyleSheet.absoluteFill}
@@ -167,18 +251,28 @@ const RgActiveVideo: React.FC<ActiveVideoProps> = ({
         nativeControls={false}
       />
 
+      {(!hasStarted || Boolean(playbackError)) && posterUrl ? (
+        <View style={StyleSheet.absoluteFill} pointerEvents="none">
+          <Image
+            source={{ uri: posterUrl, headers: getRgMediaHeaders() }}
+            style={StyleSheet.absoluteFill}
+            resizeMode="contain"
+          />
+        </View>
+      ) : null}
+
       <Pressable
         style={StyleSheet.absoluteFill}
         onPress={() => setUserPaused((p) => !p)}
       />
 
-      {isActive && isBuffering && !userPaused ? (
+      {isBuffering && !userPaused && !playbackError ? (
         <View style={styles.centerSpinner} pointerEvents="none">
           <ActivityIndicator size="large" color="#fb7185" />
         </View>
       ) : null}
 
-      {isActive && userPaused ? (
+      {userPaused && !playbackError ? (
         <Pressable
           onPress={() => setUserPaused(false)}
           style={styles.centerSpinner}
@@ -187,6 +281,15 @@ const RgActiveVideo: React.FC<ActiveVideoProps> = ({
             <Play size={28} color="#ffffff" fill="#ffffff" />
           </View>
         </Pressable>
+      ) : null}
+
+      {playbackError ? (
+        <View style={styles.centerSpinner}>
+          <TouchableOpacity onPress={handleRetry} style={styles.retryPill}>
+            <RotateCw size={15} color="#fafafa" />
+            <Text style={styles.retryPillText}>Tap to Retry</Text>
+          </TouchableOpacity>
+        </View>
       ) : null}
 
       {/* Bottom Interactive GIF Progress Bar */}
@@ -230,7 +333,6 @@ interface SlideProps {
   topInset: number;
   bottomSafe: number;
   isActive: boolean;
-  isNearActive: boolean;
   muted: boolean;
   quality: 'hd' | 'sd';
   isFavorited: boolean;
@@ -256,7 +358,6 @@ const RgSlide: React.FC<SlideProps> = React.memo(
     topInset,
     bottomSafe,
     isActive,
-    isNearActive,
     muted,
     quality,
     isFavorited,
@@ -273,15 +374,18 @@ const RgSlide: React.FC<SlideProps> = React.memo(
     onOpenFull,
   }) => {
     const streamUrl = quality === 'hd' ? item.hdUrl || item.sdUrl : item.sdUrl || item.hdUrl;
+    const altUrl = quality === 'hd' ? item.sdUrl : item.hdUrl;
+    const fallbackUrl = altUrl && altUrl !== streamUrl ? altUrl : '';
     const poster = item.posterUrl || item.thumbnailUrl;
 
     return (
       <View style={[styles.slide, { height: slideHeight }]}>
-        {isNearActive ? (
+        {isActive ? (
           <RgActiveVideo
+            key={item.id}
             streamUrl={streamUrl}
+            fallbackUrl={fallbackUrl}
             posterUrl={poster}
-            isActive={isActive}
             muted={muted}
             fallbackDuration={item.duration}
             bottomSafe={bottomSafe}
@@ -422,7 +526,26 @@ export const RgFeedModal: React.FC<RgFeedModalProps> = ({
   const flatListRef = useRef<FlatList<RgGifItem>>(null);
   const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const wasVisibleRef = useRef(false);
+  const didInitialAlignRef = useRef(false);
   const viewabilityConfig = useRef({ itemVisiblePercentThreshold: 60 }).current;
+
+  useEffect(() => {
+    if (!visible) {
+      didInitialAlignRef.current = false;
+      return;
+    }
+    if (containerHeight > 0 && !didInitialAlignRef.current) {
+      didInitialAlignRef.current = true;
+      if (safeInitialIndex > 0) {
+        requestAnimationFrame(() => {
+          flatListRef.current?.scrollToOffset({
+            offset: safeInitialIndex * containerHeight,
+            animated: false,
+          });
+        });
+      }
+    }
+  }, [visible, containerHeight, safeInitialIndex]);
 
   const flashNotice = useCallback((msg: string) => {
     setInlineNotice(msg);
@@ -533,7 +656,6 @@ export const RgFeedModal: React.FC<RgFeedModalProps> = ({
               topInset={topInset}
               bottomSafe={bottomSafe}
               isActive={index === activeIndex}
-              isNearActive={Math.abs(index - activeIndex) <= 1}
               muted={muted}
               quality={quality}
               isFavorited={Boolean(favoriteIds[item.id])}
@@ -614,6 +736,22 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     paddingLeft: 3,
+  },
+  retryPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 999,
+    backgroundColor: 'rgba(17,17,24,0.88)',
+    borderWidth: 1,
+    borderColor: 'rgba(251,113,133,0.5)',
+  },
+  retryPillText: {
+    color: '#fafafa',
+    fontSize: 13,
+    fontWeight: '700',
   },
   topOverlay: {
     position: 'absolute',

@@ -30,7 +30,6 @@ import { BrowserScreen } from './screens/BrowserScreen';
 import { DownloadsScreen } from './screens/DownloadsScreen';
 
 const DISMISSED_UPDATE_KEY = 'cc_dismissed_update_commit_v1';
-const SHOW_RG_TAB_KEY = 'cc_show_rg_tab_v1';
 
 const DownloadsTabBadge = React.memo(({ enabled }: { enabled: boolean }) => {
   const { items: localDownloads } = useDownloads();
@@ -69,7 +68,6 @@ export default function App() {
   const notifiedPacksRef = useRef<Set<string>>(new Set());
   const [appUpdate, setAppUpdate] = useState<AppUpdateStatus | null>(null);
   const [updateModalOpen, setUpdateModalOpen] = useState(false);
-  const [showRgTab, setShowRgTab] = useState(true);
 
   const notify = useCallback((msg: string) => {
     setToast(msg);
@@ -145,13 +143,7 @@ export default function App() {
     (async () => {
       await downloadManager.init();
       await loadServerUrl();
-      const [savedAuth, rgTabRaw] = await Promise.all([
-        loadAuthSession(),
-        AsyncStorage.getItem(SHOW_RG_TAB_KEY).catch(() => null),
-      ]);
-      if (rgTabRaw === '0') {
-        setShowRgTab(false);
-      }
+      const savedAuth = await loadAuthSession();
       if (savedAuth.token && savedAuth.user) {
         setUser(savedAuth.user);
       }
@@ -296,14 +288,6 @@ export default function App() {
     notify('Signed out');
   }, [notify]);
 
-  const handleToggleRgTab = useCallback((next: boolean) => {
-    setShowRgTab(next);
-    AsyncStorage.setItem(SHOW_RG_TAB_KEY, next ? '1' : '0').catch(() => {});
-    if (!next) {
-      setActiveTab((cur) => (cur === 'rg' ? 'cinema' : cur));
-    }
-  }, []);
-
   const handleStartPhoneDownload = useCallback(
     async (
       url: string,
@@ -362,7 +346,7 @@ export default function App() {
                   onNotify={notify}
                 />
               )}
-              {activeTab === 'rg' && showRgTab && (
+              {activeTab === 'rg' && (
                 <RGScreen
                   onLaunchPlayer={setPlayerRequest}
                   onStartDownload={handleStartPhoneDownload}
@@ -397,14 +381,12 @@ export default function App() {
                   </View>
                   <Text style={[styles.tabLabel, activeTab === 'discover' && styles.tabLabelDiscover]}>Discover</Text>
                 </TouchableOpacity>
-                {showRgTab && (
-                  <TouchableOpacity onPress={() => setActiveTab('rg')} style={styles.tabBtn} activeOpacity={0.75}>
-                    <View style={[styles.tabIconWrap, activeTab === 'rg' && styles.tabWrapRg]}>
-                      <Flame size={19} color={activeTab === 'rg' ? '#fb7185' : '#71717a'} />
-                    </View>
-                    <Text style={[styles.tabLabel, activeTab === 'rg' && styles.tabLabelRg]}>RG</Text>
-                  </TouchableOpacity>
-                )}
+                <TouchableOpacity onPress={() => setActiveTab('rg')} style={styles.tabBtn} activeOpacity={0.75}>
+                  <View style={[styles.tabIconWrap, activeTab === 'rg' && styles.tabWrapRg]}>
+                    <Flame size={19} color={activeTab === 'rg' ? '#fb7185' : '#71717a'} />
+                  </View>
+                  <Text style={[styles.tabLabel, activeTab === 'rg' && styles.tabLabelRg]}>RG</Text>
+                </TouchableOpacity>
                 <TouchableOpacity onPress={() => setActiveTab('browser')} style={styles.tabBtn} activeOpacity={0.75}>
                   <View style={[styles.tabIconWrap, activeTab === 'browser' && styles.tabWrapBrowser]}>
                     <Globe size={19} color={activeTab === 'browser' ? '#7dd3fc' : '#71717a'} />
@@ -468,8 +450,6 @@ export default function App() {
           visible={accountOpen}
           user={user}
           initialUpdateInfo={appUpdate}
-          showRgTab={showRgTab}
-          onToggleRgTab={handleToggleRgTab}
           onUpdateFound={setAppUpdate}
           onTriggerUpdate={() => {
             setAccountOpen(false);
