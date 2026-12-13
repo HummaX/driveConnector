@@ -7,6 +7,7 @@ import { LocalDownloadItem } from '../types';
 import { getAuthToken } from './authStorage';
 import { nativeBrowserBridge } from './nativeBrowserBridge';
 import { getServerUrl } from './serverConfig';
+import { looksLikeHtmlOrPlaylistPayload } from '../utils/format';
 
 const DOWNLOADS_STORAGE_KEY = 'cc_mobile_downloads_v1';
 const DOWNLOAD_DIR = `${FileSystem.documentDirectory || ''}downloads/`;
@@ -109,6 +110,36 @@ class DownloadManager {
       .replace(/\s+/g, '_')
       .slice(0, 60);
     return `${stem || 'video'}_${Date.now().toString(36)}${ext}`;
+  }
+
+  private async detectInvalidVideoFile(
+    fileUri: string,
+    contentType?: string,
+    sizeBytes?: number
+  ): Promise<string | null> {
+    const errMsg = 'Link returned a webpage instead of a video. Play the video first, then tap Download.';
+    if (contentType && /text\/html|application\/xhtml/i.test(contentType)) {
+      return errMsg;
+    }
+    if (
+      fileUri &&
+      sizeBytes !== undefined &&
+      sizeBytes > 0 &&
+      sizeBytes < 256 * 1024 &&
+      /\.(?:mp4|mkv|webm|mov|m4v)(?:[?#]|$)/i.test(fileUri)
+    ) {
+      try {
+        const sample = await FileSystem.readAsStringAsync(fileUri, {
+          encoding: FileSystem.EncodingType.UTF8,
+        });
+        if (looksLikeHtmlOrPlaylistPayload(sample.slice(0, 512))) {
+          return errMsg;
+        }
+      } catch {
+        // ignore binary / unreadable URIs
+      }
+    }
+    return null;
   }
 
   private async buildRequestHeaders(
@@ -229,12 +260,31 @@ class DownloadManager {
 
       if (snap.status === 'successful') {
         const finalBytes = Math.max(snap.totalBytes || 0, snap.downloadedBytes || 0, item.downloadedBytes);
+        const targetUri = snap.localUri || item.fileUri;
+        const invalidReason = await this.detectInvalidVideoFile(targetUri, undefined, finalBytes);
+        if (invalidReason) {
+          await FileSystem.deleteAsync(targetUri, { idempotent: true }).catch(() => {});
+          this.items = this.items.map((x) =>
+            x.id === item.id
+              ? {
+                  ...x,
+                  status: 'failed',
+                  speedBps: 0,
+                  etaSeconds: 0,
+                  error: invalidReason,
+                }
+              : x
+          );
+          this.speedTrack.delete(item.id);
+          changed = true;
+          continue;
+        }
         this.items = this.items.map((x) =>
           x.id === item.id
             ? {
                 ...x,
                 status: 'completed',
-                fileUri: snap.localUri || x.fileUri,
+                fileUri: targetUri,
                 downloadedBytes: finalBytes,
                 totalBytes: finalBytes,
                 speedBps: 0,
@@ -504,6 +554,30 @@ class DownloadManager {
             }
           } catch {
             // ignore stat error
+          }
+          const respCt =
+            result.headers?.['content-type'] || result.headers?.['Content-Type'];
+          const invalidReason = await this.detectInvalidVideoFile(
+            result.uri,
+            respCt,
+            finalSize
+          );
+          if (invalidReason) {
+            await FileSystem.deleteAsync(result.uri, { idempotent: true }).catch(() => {});
+            this.items = this.items.map((it) =>
+              it.id === id
+                ? {
+                    ...it,
+                    status: 'failed',
+                    speedBps: 0,
+                    etaSeconds: 0,
+                    resumeData: undefined,
+                    error: invalidReason,
+                  }
+                : it
+            );
+            this.emit();
+            return;
           }
           const resolvedTotal = Math.max(cur.totalBytes, finalSize);
           this.items = this.items.map((it) =>

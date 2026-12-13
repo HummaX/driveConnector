@@ -207,3 +207,61 @@ export function parseNativeWebViewDownloadPayload(
     contentLength: typeof obj.contentLength === 'number' ? obj.contentLength : undefined,
   };
 }
+
+export interface NativeWebViewMediaEvent {
+  url: string;
+  kind: 'mp4' | 'hls' | 'dash' | 'video';
+  referer?: string;
+  origin?: string;
+  userAgent?: string;
+}
+
+export function parseNativeWebViewMediaPayload(
+  raw: unknown
+): NativeWebViewMediaEvent | null {
+  if (!raw) return null;
+  let obj: Record<string, unknown> | null = null;
+  if (typeof raw === 'string') {
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') {
+        obj = parsed as Record<string, unknown>;
+      }
+    } catch {
+      return null;
+    }
+  } else if (typeof raw === 'object') {
+    obj = raw as Record<string, unknown>;
+  }
+  if (!obj) return null;
+  const url = typeof obj.url === 'string' ? obj.url.trim() : '';
+  if (!/^https?:\/\//i.test(url)) return null;
+  const rawKind = typeof obj.kind === 'string' ? obj.kind.trim().toLowerCase() : 'video';
+  const kind: NativeWebViewMediaEvent['kind'] =
+    rawKind === 'mp4' || rawKind === 'hls' || rawKind === 'dash' ? rawKind : 'video';
+  return {
+    url,
+    kind,
+    referer: typeof obj.referer === 'string' && obj.referer.trim() ? obj.referer.trim() : undefined,
+    origin: typeof obj.origin === 'string' && obj.origin.trim() ? obj.origin.trim() : undefined,
+    userAgent:
+      typeof obj.userAgent === 'string' && obj.userAgent.trim() ? obj.userAgent.trim() : undefined,
+  };
+}
+
+export function looksLikeHtmlOrPlaylistPayload(sampleText: string): boolean {
+  const s = String(sampleText || '')
+    .replace(/^\uFEFF/, '')
+    .trimStart()
+    .toLowerCase();
+  if (!s) return false;
+  return (
+    s.startsWith('<!doctype') ||
+    s.startsWith('<html') ||
+    s.startsWith('<head') ||
+    s.startsWith('<body') ||
+    s.startsWith('<script') ||
+    s.startsWith('<?xml') ||
+    s.startsWith('#extm3u')
+  );
+}

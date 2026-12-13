@@ -23,11 +23,15 @@ import java.util.HashSet;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.regex.Pattern;
 
 public final class CCAdBlockEngine {
+    public interface MediaListener {
+        void onMediaDetected(String url, String kind, String referer, String origin, String userAgent);
+    }
     private static final Set<String> DEFAULT_DOMAINS = new HashSet<>(Arrays.asList(
             "doubleclick.net", "googlesyndication.com", "pagead2.googlesyndication.com",
             "tpc.googlesyndication.com", "googleadservices.com", "google-analytics.com",
@@ -67,12 +71,37 @@ public final class CCAdBlockEngine {
             Pattern.CASE_INSENSITIVE
     );
 
+    private static final Pattern EMBED_PAGE_PATTERN = Pattern.compile(
+            "((?:^|\\\\.|//)(?:streamtape|strtape|stape|mixdrop|mxdrop|dood|d0000d|ds2play|doodstream|filemoon|voe|vidoza|upstream|streamwish|vidhide|lulustream|vtube|supervideo|vidmoly|wolfstream)\\\\.[a-z]{2,6}/(?:e|v|d|f|embed|watch)/|(?:^|/)(?:e|embed)/[A-Za-z0-9_-]{6,}/[^/?#]+\\\\.(?:mp4|webm|mkv|mov)(?:[?#]|$))",
+            Pattern.CASE_INSENSITIVE
+    );
+
+    private static final Pattern NOISE_MEDIA_PATTERN = Pattern.compile(
+            "((?:^|/)(?:seg|chunk|frag)[_-]?\\\\d+[^/]*\\\\.(?:m4s|ts)(?:[?#]|$)|(?:^|[/_.-])(?:preview|preview[_-]?clips?|thumb|thumbnails?|tmb\\\\d*|sample|storyboard|mediabook|teaser|hover|preroll|midroll|postroll|bumper|creatives|banner[_-]?video|ad[_-]?video|promo[_-]?clip|subtitles?|caption|audio[_-]?only)(?:$|[/_?.?-])|\\\\.(?:vtt|bif|srt)(?:[?#]|$))",
+            Pattern.CASE_INSENSITIVE
+    );
+
+    private static final Pattern STREAM_ENDPOINT_PATTERN = Pattern.compile(
+            "(/get_video\\\\?|mxcontent\\\\.net/|tapecontent\\\\.net/)",
+            Pattern.CASE_INSENSITIVE
+    );
+
+    private static final Pattern HLS_URL_PATTERN = Pattern.compile("\\\\.m3u8(?:[?#]|$)", Pattern.CASE_INSENSITIVE);
+    private static final Pattern DASH_URL_PATTERN = Pattern.compile("\\\\.mpd(?:[?#]|$)", Pattern.CASE_INSENSITIVE);
+    private static final Pattern MP4_URL_PATTERN = Pattern.compile("\\\\.(?:mp4|m4v|webm|mkv|mov)(?:[?#]|$)", Pattern.CASE_INSENSITIVE);
+
     private static volatile Set<String> blockedDomains = Collections.unmodifiableSet(DEFAULT_DOMAINS);
     private static final AtomicBoolean loadStarted = new AtomicBoolean(false);
     private static volatile boolean enabled = true;
     private static final AtomicLong blockedCount = new AtomicLong(0);
+    private static volatile MediaListener mediaListener = null;
+    private static final ConcurrentHashMap<String, Long> recentSniffedMedia = new ConcurrentHashMap<>();
 
     private CCAdBlockEngine() {}
+
+    public static void setMediaListener(MediaListener listener) {
+        mediaListener = listener;
+    }
 
     public static void ensureLoaded(final Context appContext) {
         if (appContext == null || !loadStarted.compareAndSet(false, true)) {
@@ -223,6 +252,105 @@ public final class CCAdBlockEngine {
                 new ByteArrayInputStream(new byte[0])
         );
     }
+
+    public static void inspectMediaRequest(WebResourceRequest request) {
+        MediaListener listener = mediaListener;
+        if (listener == null || request == null) return;
+
+        String method = request.getMethod();
+        if (method != null && !"GET".equalsIgnoreCase(method)) return;
+
+        Uri uri = request.getUrl();
+        if (uri == null) return;
+        String scheme = uri.getScheme();
+        if (scheme == null) return;
+        String lowerScheme = scheme.toLowerCase(Locale.US);
+        if (!"http".equals(lowerScheme) && !"https".equals(lowerScheme)) return;
+
+        String url = uri.toString();
+        String host = cleanHost(uri.getHost());
+        if (host.isEmpty() || isPrivateOrLocalHost(host)) return;
+
+        String referer = "";
+        String origin = "";
+        String userAgent = "";
+        String accept = "";
+        String range = "";
+        String secFetchDest = "";
+        Map<String, String> reqHeaders = request.getRequestHeaders();
+        if (reqHeaders != null) {
+            for (Map.Entry<String, String> entry : reqHeaders.entrySet()) {
+                String k = entry.getKey();
+                String v = entry.getValue();
+                if (k == null || v == null) continue;
+                if ("referer".equalsIgnoreCase(k)) referer = v.trim();
+                else if ("origin".equalsIgnoreCase(k)) origin = v.trim();
+                else if ("user-agent".equalsIgnoreCase(k)) userAgent = v.trim();
+                else if ("accept".equalsIgnoreCase(k)) accept = v.trim().toLowerCase(Locale.US);
+                else if ("range".equalsIgnoreCase(k)) range = v.trim().toLowerCase(Locale.US);
+                else if ("sec-fetch-dest".equalsIgnoreCase(k)) secFetchDest = v.trim().toLowerCase(Locale.US);
+            }
+        }
+
+        if (request.isForMainFrame() && !"video".equals(secFetchDest)) return;
+        if ("document".equals(secFetchDest) || "iframe".equals(secFetchDest)
+                || "image".equals(secFetchDest) || "script".equals(secFetchDest)
+                || "style".equals(secFetchDest) || "font".equals(secFetchDest)) {
+            return;
+        }
+        if (accept.contains("text/html") || accept.contains("application/xhtml")
+                || accept.contains("image/") || accept.contains("text/css")) {
+            return;
+        }
+
+        if (EMBED_PAGE_PATTERN.matcher(url).find() || NOISE_MEDIA_PATTERN.matcher(url).find()) {
+            return;
+        }
+        if (enabled && (isHostBlocked(host) || AD_VIDEO_PATH_PATTERN.matcher(url).find()
+                || (AD_URL_PATTERN.matcher(url).find() && !VIDEO_PAYLOAD_PATTERN.matcher(url).find()))) {
+            return;
+        }
+
+        String kind = null;
+        if (HLS_URL_PATTERN.matcher(url).find()) {
+            kind = "hls";
+        } else if (DASH_URL_PATTERN.matcher(url).find()) {
+            kind = "dash";
+        } else if (MP4_URL_PATTERN.matcher(url).find()) {
+            kind = "mp4";
+        } else if (STREAM_ENDPOINT_PATTERN.matcher(url).find() || "video".equals(secFetchDest)) {
+            kind = "video";
+        } else if (range.startsWith("bytes=")
+                && (accept.isEmpty() || accept.contains("*/*") || accept.contains("video/"))
+                && !accept.contains("application/json")) {
+            kind = "video";
+        }
+
+        if (kind == null) return;
+
+        long now = System.currentTimeMillis();
+        Long prev = recentSniffedMedia.get(url);
+        if (prev != null && (now - prev) < 5000L) {
+            return;
+        }
+        if (recentSniffedMedia.size() >= 256) {
+            recentSniffedMedia.clear();
+        }
+        recentSniffedMedia.put(url, now);
+
+        if (origin.isEmpty() && !referer.isEmpty()) {
+            try {
+                Uri refUri = Uri.parse(referer);
+                if (refUri.getScheme() != null && refUri.getAuthority() != null) {
+                    origin = refUri.getScheme() + "://" + refUri.getAuthority();
+                }
+            } catch (Throwable ignored) {}
+        }
+
+        try {
+            listener.onMediaDetected(url, kind, referer, origin, userAgent);
+        } catch (Throwable ignored) {}
+    }
 }
 `;
 
@@ -242,6 +370,7 @@ import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
+import com.facebook.react.modules.core.DeviceEventManagerModule
 import com.reactnativecommunity.webview.CCAdBlockEngine
 import org.json.JSONArray
 import org.json.JSONObject
@@ -252,6 +381,22 @@ class CCBrowserBridgeModule(private val reactContext: ReactApplicationContext) :
 
     init {
         CCAdBlockEngine.ensureLoaded(reactContext.applicationContext)
+        CCAdBlockEngine.setMediaListener { url, kind, referer, origin, userAgent ->
+            try {
+                if (reactContext.hasActiveReactInstance()) {
+                    val payload = JSONObject()
+                    payload.put("url", url)
+                    payload.put("kind", kind)
+                    if (referer.isNotEmpty()) payload.put("referer", referer)
+                    if (origin.isNotEmpty()) payload.put("origin", origin)
+                    if (userAgent.isNotEmpty()) payload.put("userAgent", userAgent)
+                    reactContext
+                        .getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
+                        .emit("CCWebViewMedia", payload.toString())
+                }
+            } catch (_: Throwable) {
+            }
+        }
     }
 
     override fun getName(): String = "CCBrowserBridge"
@@ -503,6 +648,7 @@ function patchRncWebViewClient(filePath) {
         if (blocked != null) {
             return blocked;
         }
+        CCAdBlockEngine.inspectMediaRequest(request);
         return super.shouldInterceptRequest(view, request);
     }`;
 

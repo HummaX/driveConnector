@@ -1,11 +1,13 @@
 import { DeviceEventEmitter, NativeModules, Platform } from 'react-native';
 import {
   NativeWebViewDownloadEvent,
+  NativeWebViewMediaEvent,
   parseNativeWebViewDownloadPayload,
+  parseNativeWebViewMediaPayload,
 } from '../utils/format';
 
-export type { NativeWebViewDownloadEvent };
-export { parseNativeWebViewDownloadPayload };
+export type { NativeWebViewDownloadEvent, NativeWebViewMediaEvent };
+export { parseNativeWebViewDownloadPayload, parseNativeWebViewMediaPayload };
 
 export interface NativeDownloadSnapshot {
   status: 'pending' | 'running' | 'paused' | 'successful' | 'failed';
@@ -119,6 +121,14 @@ export const nativeBrowserBridge = {
   addWebViewDownloadListener(cb: (ev: NativeWebViewDownloadEvent) => void): () => void {
     const sub = DeviceEventEmitter.addListener('CCWebViewDownload', (raw: unknown) => {
       const ev = parseNativeWebViewDownloadPayload(raw);
+      if (ev) cb(ev);
+    });
+    return () => sub.remove();
+  },
+
+  addWebViewMediaListener(cb: (ev: NativeWebViewMediaEvent) => void): () => void {
+    const sub = DeviceEventEmitter.addListener('CCWebViewMedia', (raw: unknown) => {
+      const ev = parseNativeWebViewMediaPayload(raw);
       if (ev) cb(ev);
     });
     return () => sub.remove();

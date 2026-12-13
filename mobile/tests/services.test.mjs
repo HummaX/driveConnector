@@ -7,6 +7,7 @@ import {
   AD_TRACKER_DOMAINS,
   isDomainBlocked,
   isBlockedRequest,
+  isEmbedPageUrl,
   isNoiseMediaUrl,
   parseQualityFromUrl,
   parseHlsMasterVariants,
@@ -18,8 +19,10 @@ import { parseReleaseUpdateStatus } from '../src/utils/updateParser.ts';
 import {
   formatDriveFetchTelemetry,
   formatUptime,
+  looksLikeHtmlOrPlaylistPayload,
   parseMagnetLink,
   parseNativeWebViewDownloadPayload,
+  parseNativeWebViewMediaPayload,
 } from '../src/utils/format.ts';
 import {
   formatCompactCount,
@@ -504,4 +507,47 @@ test('formatUptime and parseMagnetLink handle hex, base32, raw hash, and direct 
   const httpUrl = parseMagnetLink('https://example.com/video.mp4');
   assert.equal(httpUrl.isTorrent, false);
   assert.equal(httpUrl.infohash, '');
+});
+
+test('embed HTML wrappers are rejected while real CDN streams, /get_video, and native sniffer bridge work', () => {
+  const stEmbed =
+    'https://streamtape.com/e/Rw7oOvMMG0iddbO/Transangels_2026.12.11_Cherry_Kiss_The_Squirty_Prisoner.mp4';
+  const mxEmbed = 'https://mxdrop.sx/e/7kk76893fvevqm';
+  const realCdn = 'https://a-1-2.mxcontent.net/v/7kk76893fvevqm.mp4?s=abc&e=123';
+  const realStStream =
+    'https://streamtape.com/get_video?id=Rw7oOvMMG0iddbO&expires=1797270747&ip=1.2.3.4&token=xyz';
+
+  assert.equal(isEmbedPageUrl(stEmbed), true);
+  assert.equal(isEmbedPageUrl(mxEmbed), true);
+  assert.equal(isNoiseMediaUrl(stEmbed), true);
+  assert.equal(classifySniffedMediaKind(stEmbed), null);
+  assert.equal(classifySniffedMediaKind(mxEmbed), null);
+
+  assert.equal(isEmbedPageUrl(realCdn), false);
+  assert.equal(classifySniffedMediaKind(realCdn), 'mp4');
+  assert.equal(isEmbedPageUrl(realStStream), false);
+  assert.equal(classifySniffedMediaKind(realStStream), 'video');
+
+  const nativeEvt = parseNativeWebViewMediaPayload(
+    JSON.stringify({
+      url: realCdn,
+      kind: 'mp4',
+      referer: 'https://mxdrop.sx/e/7kk76893fvevqm',
+      origin: 'https://mxdrop.sx',
+    })
+  );
+  assert.ok(nativeEvt);
+  assert.equal(nativeEvt.url, realCdn);
+  assert.equal(nativeEvt.kind, 'mp4');
+  assert.equal(nativeEvt.referer, 'https://mxdrop.sx/e/7kk76893fvevqm');
+
+  assert.equal(looksLikeHtmlOrPlaylistPayload('<!DOCTYPE html><html><head>'), true);
+  assert.equal(looksLikeHtmlOrPlaylistPayload('  #EXTM3U\n#EXT-X-VERSION:3'), true);
+  assert.equal(looksLikeHtmlOrPlaylistPayload('\x00\x00\x00 ftypisom'), false);
+
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const pluginSrc = fs.readFileSync(path.join(here, '..', 'plugins', 'withNativeAdblock.js'), 'utf8');
+  assert.match(pluginSrc, /inspectMediaRequest/);
+  assert.match(pluginSrc, /setMediaListener/);
+  assert.match(pluginSrc, /CCWebViewMedia/);
 });

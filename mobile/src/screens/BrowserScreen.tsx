@@ -35,6 +35,8 @@ import {
   classifySniffedMediaKind,
   DESKTOP_CHROME_UA,
   isBlockedRequest,
+  isEmbedPageUrl,
+  isNoiseMediaUrl,
   MOBILE_CHROME_UA,
   rankAndDedupeSniffedMedia,
 } from '../services/adblock';
@@ -277,6 +279,53 @@ export function BrowserScreen({ isActive = true, onLaunchPlayer, onStartDownload
       }
 
       onStartDownloadRef.current(url, cleanTitle, dlHeaders);
+    });
+  }, []);
+
+  useEffect(() => {
+    return nativeBrowserBridge.addWebViewMediaListener((ev) => {
+      const url = (ev.url || '').trim();
+      if (!url || isNoiseMediaUrl(url) || isEmbedPageUrl(url)) return;
+      const curTab = activeTabRef.current;
+      if (!curTab || isNewTabUrl(curTab.url)) return;
+      const refUrl = (ev.referer || curTab.url || '').trim();
+      if ((curTab.adblockEnabled ?? true) && isBlockedRequest(url, getHostLabel(refUrl))) {
+        return;
+      }
+      let origin = (ev.origin || '').trim();
+      if (!origin && refUrl) {
+        try {
+          origin = new URL(refUrl).origin;
+        } catch {
+          origin = '';
+        }
+      }
+      const headers: Record<string, string> = {
+        'User-Agent':
+          (ev.userAgent || '').trim() ||
+          (curTab.desktopMode ? DESKTOP_CHROME_UA : MOBILE_CHROME_UA),
+        Accept: '*/*',
+      };
+      if (refUrl && /^https?:\/\//i.test(refUrl)) {
+        headers.Referer = refUrl;
+      }
+      if (origin) {
+        headers.Origin = origin;
+      }
+      const item: SniffedMediaItem = {
+        url,
+        kind: ev.kind,
+        title: (curTab.title || getHostLabel(curTab.url) || 'Web Video').trim(),
+        pageUrl: refUrl || curTab.url,
+        detectedAt: Date.now(),
+        headers,
+        isPrimaryPlayer: true,
+      };
+      setSniffedByTab((prev) => {
+        const existing = prev[curTab.id] || [];
+        if (existing.some((x) => x.url === item.url)) return prev;
+        return { ...prev, [curTab.id]: [...existing, item] };
+      });
     });
   }, []);
 

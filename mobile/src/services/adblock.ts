@@ -209,6 +209,11 @@ export const AD_URL_PATTERNS: RegExp[] = [
 ];
 
 const VIDEO_EXT_RE = /\.(?:mp4|m3u8|mpd|webm|mkv|mov)(?:[?#]|$)/i;
+const STREAM_ENDPOINT_RE = /\/get_video\?/i;
+const EMBED_HOST_PAGE_RE =
+  /(?:^|\.|\/\/)(?:streamtape|strtape|stape|mixdrop|mxdrop|dood|d0000d|ds2play|doodstream|filemoon|voe|vidoza|upstream|streamwish|vidhide|lulustream|vtube|supervideo|vidmoly|wolfstream)\.[a-z]{2,6}\/(?:e|v|d|f|embed|watch)\//i;
+const GENERIC_EMBED_MEDIA_PATH_RE =
+  /(?:^|\/)(?:e|embed)\/[A-Za-z0-9_-]{6,}\/[^/?#]+\.(?:mp4|webm|mkv|mov)(?:[?#]|$)/i;
 const AD_CREATIVE_PATH_RE = /(?:\/vast|\/vpaid|\/preroll|\/midroll|\/postroll|\/creatives\/|\/ads\/|\/ad_video|\/banner|\/trafficjunky|\/adtng|\/exoclick)/i;
 const CHUNK_IGNORE_RE = /(?:^|\/)(?:seg[_-]?\d+|chunk[_-]?\d+|frag[_-]?\d+)[^/]*\.(?:m4s|ts)(?:[?#]|$)/i;
 const NOISE_MEDIA_RE =
@@ -274,9 +279,16 @@ export function isBlockedRequest(url: string, currentPageHost?: string): boolean
   return false;
 }
 
+export function isEmbedPageUrl(url: string): boolean {
+  const raw = String(url || '').trim();
+  if (!raw) return false;
+  return EMBED_HOST_PAGE_RE.test(raw) || GENERIC_EMBED_MEDIA_PATH_RE.test(raw);
+}
+
 export function isNoiseMediaUrl(url: string): boolean {
   const raw = String(url || '').trim();
   if (!raw) return true;
+  if (isEmbedPageUrl(raw)) return true;
   if (CHUNK_IGNORE_RE.test(raw)) return true;
   return NOISE_MEDIA_RE.test(raw);
 }
@@ -492,6 +504,7 @@ export function classifySniffedMediaKind(url: string): 'mp4' | 'hls' | 'dash' | 
   if (/\.m3u8(?:[?#]|$)/i.test(raw)) return 'hls';
   if (/\.mpd(?:[?#]|$)/i.test(raw)) return 'dash';
   if (/\.(?:mp4|m4v|webm|mkv|mov)(?:[?#]|$)/i.test(raw)) return 'mp4';
+  if (STREAM_ENDPOINT_RE.test(raw)) return 'video';
   return null;
 }
 
@@ -551,8 +564,12 @@ export function buildAdblockAndSnifferScript(adblockEnabled: boolean): string {
     return false;
   }
 
+  var EMBED_PAGE_RE = /(?:^|\\.|\\/\\/)(?:streamtape|strtape|stape|mixdrop|mxdrop|dood|d0000d|ds2play|doodstream|filemoon|voe|vidoza|upstream|streamwish|vidhide|lulustream|vtube|supervideo|vidmoly|wolfstream)\\.[a-z]{2,6}\\/(?:e|v|d|f|embed|watch)\\//i;
+  var GENERIC_EMBED_MEDIA_RE = /(?:^|\\/)(?:e|embed)\\/[A-Za-z0-9_-]{6,}\\/[^/?#]+\\.(?:mp4|webm|mkv|mov)(?:[?#]|$)/i;
+
   function isNoiseUrl(abs) {
     if (!abs) return true;
+    if (EMBED_PAGE_RE.test(abs) || GENERIC_EMBED_MEDIA_RE.test(abs)) return true;
     if (/(?:^|\\/)(?:seg|chunk|frag)[_-]?\\d+[^/]*\\.(?:m4s|ts)(?:[?#]|$)/i.test(abs)) return true;
     if (/(?:^|[\\/_.-])(?:preview|preview[_-]?clips?|thumb|thumbnails?|tmb\\d*|sample|storyboard|mediabook|teaser|hover|preroll|midroll|postroll|bumper|creatives|banner[_-]?video|ad[_-]?video|promo[_-]?clip|subtitles?|caption|audio[_-]?only)(?:$|[\\/_.?-])|\\/ads\\/|\\.(?:vtt|bif|srt)(?:[?#]|$)/i.test(abs)) return true;
     return false;
@@ -667,6 +684,7 @@ export function buildAdblockAndSnifferScript(adblockEnabled: boolean): string {
       if (/\\.m3u8(?:[?#]|$)/i.test(abs)) kind = 'hls';
       else if (/\\.mpd(?:[?#]|$)/i.test(abs)) kind = 'dash';
       else if (/\\.(?:mp4|m4v|webm|mkv|mov)(?:[?#]|$)/i.test(abs)) kind = 'mp4';
+      else if (/\\/get_video\\?/i.test(abs)) kind = 'video';
       if (kind) emitMedia(abs, kind);
     } catch (e) {}
   }
@@ -788,6 +806,7 @@ export function buildAdblockAndSnifferScript(adblockEnabled: boolean): string {
           var clRaw = (resp.headers && resp.headers.get && resp.headers.get('content-length')) || '';
           var clNum = Number(clRaw) || 0;
           var rUrl = resp.url || '';
+          if (/text\\/html|application\\/xhtml/i.test(ct)) return resp;
           if (/\\.m3u8(?:[?#]|$)|mpegurl/i.test(rUrl + ' ' + ct) && resp.clone) {
             resp.clone().text().then(function(txt) {
               parseM3u8Variants(txt, rUrl || u);
@@ -825,6 +844,7 @@ export function buildAdblockAndSnifferScript(adblockEnabled: boolean): string {
       this.addEventListener('load', function() {
         try {
           var ct = (this.getResponseHeader && this.getResponseHeader('content-type')) || '';
+          if (/text\\/html|application\\/xhtml/i.test(ct)) return;
           var rUrl = this.responseURL || this.__ccUrl || '';
           if (/\\.m3u8(?:[?#]|$)|mpegurl/i.test(rUrl + ' ' + ct) && typeof this.responseText === 'string') {
             var absBase = new URL(String(rUrl), location.href).href;
