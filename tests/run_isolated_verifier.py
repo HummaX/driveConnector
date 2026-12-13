@@ -32,11 +32,11 @@ BASE = None
 SNAPSHOT = None
 TESTS = (
     'test_auth_security.py', 'test_streaming.py', 'test_http_streaming.py', 'test_metadata_paths.py', 'test_resource_governance.py',
-    'test_media_jobs.py', 'test_deployment_helper.py', 'test_frontend_contract.py',
+    'test_media_jobs.py', 'test_frontend_contract.py',
 )
-NEW = ('backend/job_events.py', 'tests/memory_mongo.py', 'scripts/deploy_claude.sh', 'backend/job_queue.py', 'backend/media_worker.py', 'backend/resource_governance.py',
-       'backend/streaming.py', 'scripts/prepare_environment.py',
-       'tests/run_isolated_verifier.py', 'tests/deployment_fixture_launcher.py') + tuple('tests/' + name for name in TESTS)
+NEW = ('backend/job_events.py', 'tests/memory_mongo.py', 'backend/job_queue.py', 'backend/media_worker.py', 'backend/resource_governance.py',
+       'backend/streaming.py',
+       'tests/run_isolated_verifier.py') + tuple('tests/' + name for name in TESTS)
 
 def digest(data):
     return hashlib.sha256(data).hexdigest()
@@ -232,7 +232,6 @@ def child(source, root, run, target):
     import platform
     platform._syscmd_ver = lambda *a, **k: ('Windows', '11', '10.0.26300')
     original_popen = subprocess.Popen
-    helper_hash = digest((root / 'scripts/prepare_environment.py').read_bytes())
     synthetic_code = {'import time; time.sleep(30)'}
     def allowed(command):
         if not isinstance(command, (list, tuple)) or not command:
@@ -246,9 +245,6 @@ def child(source, root, run, target):
             return Path(args[2]).resolve().is_relative_to(root / 'backend')
         if len(args) == 2 and args[0] == '-c':
             return target == 'unittest:test_media_jobs.py' and args[1] in synthetic_code
-        if len(args) >= 3 and args[1] in ('init', 'validate', 'storage') and target == 'unittest:test_deployment_helper.py':
-            path = Path(args[0]).resolve()
-            return path.is_relative_to(run) and path.name == 'prepare_environment.py' and digest(path.read_bytes()) == helper_hash
         return False
     class GuardedPopen(original_popen):
         def __init__(self, args, *a, **k):
