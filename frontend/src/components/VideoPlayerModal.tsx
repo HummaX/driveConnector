@@ -198,14 +198,16 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
         durationSeconds: dur || null,
         watched: dur > 0 ? pos / dur >= 0.9 : null,
       });
-      await api.saveContinueWatching({
-        item_id: activeVideo.video_id,
-        title: activeVideo.title,
-        position_seconds: pos,
-        duration_seconds: dur,
-        poster_url: activeVideo.poster_url || null,
-        source_type: 'library',
-      });
+      if (!activeVideo.is_hidden) {
+        await api.saveContinueWatching({
+          item_id: activeVideo.video_id,
+          title: activeVideo.title,
+          position_seconds: pos,
+          duration_seconds: dur,
+          poster_url: activeVideo.poster_url || null,
+          source_type: 'library',
+        });
+      }
     } catch {
       // ignore background save failure
     }

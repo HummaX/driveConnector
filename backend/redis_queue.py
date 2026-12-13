@@ -39,7 +39,14 @@ def _dumps(value: Any) -> str:
     return json.dumps(value, default=str, separators=(",", ":"))
 
 
-def _visible(entry: Dict[str, Any], username: Optional[str], is_admin: bool) -> bool:
+def _visible(
+    entry: Dict[str, Any],
+    username: Optional[str],
+    is_admin: bool,
+    include_hidden: bool = False,
+) -> bool:
+    if not include_hidden and bool(entry.get("is_hidden")):
+        return False
     owner = entry.get("owner_username") or entry.get("username")
     if username is None or is_admin:
         return True
@@ -201,7 +208,10 @@ class TransferJobBroker:
                 self._loop.call_soon_threadsafe(_spawn)
 
     async def list_transfers(
-        self, username: Optional[str] = None, is_admin: bool = False
+        self,
+        username: Optional[str] = None,
+        is_admin: bool = False,
+        include_hidden: bool = False,
     ) -> List[Dict[str, Any]]:
         merged: Dict[str, Dict[str, Any]] = {k: dict(v) for k, v in self.transfers_mirror.items()}
         if self.use_redis:
@@ -214,7 +224,7 @@ class TransferJobBroker:
                         continue
             except Exception:  # noqa: BLE001
                 pass
-        items = [t for t in merged.values() if _visible(t, username, is_admin)]
+        items = [t for t in merged.values() if _visible(t, username, is_admin, include_hidden=include_hidden)]
         items.sort(key=lambda t: str(t.get("updated_at") or ""), reverse=True)
         return items
 
@@ -348,11 +358,12 @@ class TransferJobBroker:
         once: bool = False,
         heartbeat_seconds: float = 15.0,
         tick_seconds: float = 0.5,
+        include_hidden: bool = False,
     ) -> AsyncIterator[str]:
         queue: "asyncio.Queue[None]" = asyncio.Queue(maxsize=32)
         self._subscribers.append(queue)
         try:
-            transfers = await self.list_transfers(username, is_admin)
+            transfers = await self.list_transfers(username, is_admin, include_hidden=include_hidden)
             last_payload = _dumps({"transfers": transfers})
             yield f"event: snapshot\ndata: {last_payload}\n\n"
             if once:
@@ -374,7 +385,7 @@ class TransferJobBroker:
                         await extra_refresh_fn()
                     except Exception:  # noqa: BLE001
                         pass
-                transfers = await self.list_transfers(username, is_admin)
+                transfers = await self.list_transfers(username, is_admin, include_hidden=include_hidden)
                 payload = _dumps({"transfers": transfers})
                 if payload != last_payload:
                     last_payload = payload

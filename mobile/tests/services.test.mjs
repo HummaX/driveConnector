@@ -17,6 +17,10 @@ import {
 } from '../src/services/adblock.ts';
 import { parseReleaseUpdateStatus } from '../src/utils/updateParser.ts';
 import {
+  buildSearchUrl,
+  shouldBlockStrictRedirect,
+} from '../src/utils/browserConfig.ts';
+import {
   formatDriveFetchTelemetry,
   formatUptime,
   hasCatalogTrailer,
@@ -559,4 +563,69 @@ test('hasCatalogTrailer only shows trailers for items with IMDB or TMDB metadata
   assert.equal(hasCatalogTrailer({ imdb_id: '   ', tmdb_id: '' }), false);
   assert.equal(hasCatalogTrailer({ imdb_id: 'tt1375666', tmdb_id: null }), true);
   assert.equal(hasCatalogTrailer({ imdb_id: null, tmdb_id: '27205' }), true);
+});
+
+test('browser comfort: search engines, strict redirect lock, auto-mute/gate script, and keep-screen-on', () => {
+  assert.equal(buildSearchUrl('blonde solo', 'ddg'), 'https://duckduckgo.com/?kp=-2&q=blonde%20solo');
+  assert.equal(buildSearchUrl('solo', 'yandex'), 'https://yandex.com/search/?family=no&text=solo');
+  assert.equal(buildSearchUrl('solo', 'bing'), 'https://www.bing.com/search?adlt=off&q=solo');
+  assert.equal(
+    buildSearchUrl('cherry kiss', 'ddg', 'pornhub.com'),
+    'https://duckduckgo.com/?kp=-2&q=site%3Apornhub.com%20cherry%20kiss'
+  );
+  assert.equal(buildSearchUrl('trannyteca.com', 'ddg'), 'https://trannyteca.com');
+
+  // Strict popup lock blocks unknown cross-domain hijacks while allowing same-domain, embeds, search, & intentional nav
+  assert.equal(
+    shouldBlockStrictRedirect('https://shady-ad-redirect.xyz/offer', 'https://www.trannyteca.com/video/1', {
+      strictMode: true,
+      isIntentionalNav: false,
+    }),
+    true
+  );
+  assert.equal(
+    shouldBlockStrictRedirect('https://www.trannyteca.com/video/2', 'https://www.trannyteca.com/video/1', {
+      strictMode: true,
+      isIntentionalNav: false,
+    }),
+    false
+  );
+  assert.equal(
+    shouldBlockStrictRedirect('https://streamtape.com/e/abc123', 'https://www.trannyteca.com/video/1', {
+      strictMode: true,
+      isIntentionalNav: false,
+    }),
+    false
+  );
+  assert.equal(
+    shouldBlockStrictRedirect('https://www.pornhub.com/', 'https://duckduckgo.com/?kp=-2&q=test', {
+      strictMode: true,
+      isIntentionalNav: false,
+    }),
+    false
+  );
+  assert.equal(
+    shouldBlockStrictRedirect('https://external-site.com/', 'https://www.trannyteca.com/video/1', {
+      strictMode: true,
+      isIntentionalNav: true,
+    }),
+    false
+  );
+
+  const comfortScript = buildAdblockAndSnifferScript({
+    adblockEnabled: true,
+    autoMute: true,
+    autoSkipGates: true,
+    strictPopupLock: true,
+  });
+  assert.match(comfortScript, /AUTO_MUTE = true/);
+  assert.match(comfortScript, /AUTO_SKIP_GATES = true/);
+  assert.match(comfortScript, /STRICT_POPUP_LOCK = true/);
+  assert.match(comfortScript, /VIDEO_STATE/);
+  assert.match(comfortScript, /BLOCKED_REDIRECT/);
+  assert.doesNotThrow(() => new Function(comfortScript));
+
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const pluginSrc = fs.readFileSync(path.join(here, '..', 'plugins', 'withNativeAdblock.js'), 'utf8');
+  assert.match(pluginSrc, /fun setKeepScreenOn/);
 });

@@ -28,6 +28,7 @@ export interface VideoItem {
   watched?: boolean;
   is_favorite?: boolean;
   watch_later?: boolean;
+  is_hidden?: boolean;
   folder_path?: string;
   poster_url?: string | null;
   resolution_tag?: string | null;
@@ -156,6 +157,7 @@ export interface TransferItem {
   episode_number?: number | null;
   pack_id?: string | null;
   pack_title?: string | null;
+  is_hidden?: boolean;
   status: 'DOWNLOADING' | 'PROCESSING' | 'UPLOADING' | 'PAUSED' | 'LOCAL_READY' | 'FAILED' | 'CANCELLED' | string;
   stage?: string;
   percentage?: number;

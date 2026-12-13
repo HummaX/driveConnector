@@ -7,10 +7,11 @@ const ACTIVE_STATUSES = new Set(['DOWNLOADING', 'PROCESSING', 'UPLOADING', 'PAUS
 
 interface UseTransfersSSEOptions {
   enabled: boolean;
+  includeHidden?: boolean;
   onTransferReady?: (title: string) => void;
 }
 
-export function useTransfersSSE({ enabled, onTransferReady }: UseTransfersSSEOptions) {
+export function useTransfersSSE({ enabled, includeHidden = false, onTransferReady }: UseTransfersSSEOptions) {
   const [transfers, setTransfers] = useState<TransferItem[]>([]);
   const [isLive, setIsLive] = useState<boolean>(false);
 
@@ -83,7 +84,7 @@ export function useTransfersSSE({ enabled, onTransferReady }: UseTransfersSSEOpt
     if (pollTimerRef.current !== null) return;
     const fetchOnce = async () => {
       try {
-        const list = await api.getActiveTransfers();
+        const list = await api.getActiveTransfers(includeHidden);
         applyServerList(list);
       } catch {
         // ignore transient poll failures
@@ -91,7 +92,7 @@ export function useTransfersSSE({ enabled, onTransferReady }: UseTransfersSSEOpt
     };
     fetchOnce();
     pollTimerRef.current = window.setInterval(fetchOnce, 2500);
-  }, [applyServerList]);
+  }, [applyServerList, includeHidden]);
 
   const disconnect = useCallback(() => {
     if (esRef.current) {
@@ -114,7 +115,7 @@ export function useTransfersSSE({ enabled, onTransferReady }: UseTransfersSSEOpt
     }
 
     // Also do an immediate REST fetch so initial drawer open isn't blank
-    api.getActiveTransfers().then(applyServerList).catch(() => {});
+    api.getActiveTransfers(includeHidden).then(applyServerList).catch(() => {});
 
     if (typeof EventSource !== 'function') {
       startPollingFallback();
@@ -122,9 +123,11 @@ export function useTransfersSSE({ enabled, onTransferReady }: UseTransfersSSEOpt
     }
 
     const token = getAuthToken();
-    const sseUrl = token
-      ? `/api/media/transfers/stream?token=${encodeURIComponent(token)}`
-      : '/api/media/transfers/stream';
+    const qs = new URLSearchParams();
+    if (token) qs.set('token', token);
+    if (includeHidden) qs.set('include_hidden', '1');
+    const q = qs.toString();
+    const sseUrl = `/api/media/transfers/stream${q ? `?${q}` : ''}`;
 
     try {
       const es = new EventSource(sseUrl);
@@ -171,7 +174,7 @@ export function useTransfersSSE({ enabled, onTransferReady }: UseTransfersSSEOpt
       setIsLive(false);
       startPollingFallback();
     }
-  }, [enabled, applyServerList, startPollingFallback, stopPolling]);
+  }, [enabled, includeHidden, applyServerList, startPollingFallback, stopPolling]);
 
   useEffect(() => {
     if (!enabled) {

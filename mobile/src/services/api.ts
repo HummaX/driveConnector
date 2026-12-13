@@ -114,6 +114,7 @@ export const api = {
     if (params.limit) qs.set('limit', String(Math.min(100, Math.max(1, Math.floor(params.limit)))));
     if (params.status) qs.set('status', params.status);
     if (params.search?.trim()) qs.set('search', params.search.trim());
+    qs.set('include_hidden', '1');
     const q = qs.toString();
     return request(`/api/media${q ? `?${q}` : ''}`);
   },
@@ -155,7 +156,8 @@ export const api = {
   async ingestUrl(
     url: string,
     title?: string,
-    headers?: Record<string, string>
+    headers?: Record<string, string>,
+    opts?: { isHidden?: boolean; folderPath?: string }
   ): Promise<{ status: string; video?: VideoItem }> {
     return request('/api/media/ingest-url', {
       method: 'POST',
@@ -163,8 +165,14 @@ export const api = {
         url,
         title: title || undefined,
         headers: headers && Object.keys(headers).length > 0 ? headers : undefined,
+        is_hidden: Boolean(opts?.isHidden),
+        folder_path: opts?.folderPath || undefined,
       }),
     });
+  },
+
+  async getVaultInfo(): Promise<{ vault_path: string }> {
+    return request<{ vault_path: string }>('/api/media/vault-info');
   },
 
   async startLocalHls(
@@ -280,7 +288,7 @@ export const api = {
 
   // Transfers
   async getActiveTransfers(): Promise<TransferItem[]> {
-    const res = await request<{ transfers: TransferItem[] }>('/api/media/transfers/active');
+    const res = await request<{ transfers: TransferItem[] }>('/api/media/transfers/active?include_hidden=1');
     return res.transfers || [];
   },
 

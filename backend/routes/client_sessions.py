@@ -339,6 +339,11 @@ async def save_browser_continue_watching(
     resolved_id = _resolve_requested_client_id(
         request, body_id=payload.client_id, current_user=current_user
     )
+    existing = await repo.get_by_id(payload.item_id)
+    if existing and bool(existing.get("is_hidden")):
+        stored = await repo.get_setting(f"{_PROFILE_PREFIX}{resolved_id}")
+        active = _active_continue_items(stored) if stored else []
+        return {"status": "skipped_hidden", "client_id": resolved_id, "count": len(active), "items": active}
     now_iso = datetime.now(timezone.utc).isoformat()
     is_finished = bool(
         payload.watched

@@ -8,6 +8,7 @@ import {
   StyleSheet,
   Switch,
   Text,
+  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
@@ -19,6 +20,7 @@ import {
   EyeOff,
   Globe,
   History,
+  Lock,
   Monitor,
   Play,
   Plus,
@@ -26,12 +28,16 @@ import {
   Share2,
   ShieldCheck,
   ShieldOff,
+  Sparkles,
   Trash2,
+  VolumeX,
   X,
 } from 'lucide-react-native';
 import { BrowserTab, PlayerLaunchRequest, SniffedMediaItem } from '../types';
 import { rankAndDedupeSniffedMedia } from '../services/adblock';
 import { api } from '../services/api';
+import { nativeBrowserBridge } from '../services/nativeBrowserBridge';
+import { BrowserPrefs, normalizeSpeedDialUrl, SpeedDialItem } from '../utils/browserConfig';
 import { formatBytes } from '../utils/format';
 
 export interface BookmarkItem {
@@ -64,6 +70,8 @@ export function getHostLabel(u: string): string {
   }
 }
 
+const DIAL_COLORS = ['#f97316', '#ec4899', '#a855f7', '#fb7185', '#3b82f6', '#10b981', '#ef4444'];
+
 interface BrowserModalsProps {
   tabs: BrowserTab[];
   activeTab: BrowserTab | undefined;
@@ -73,6 +81,7 @@ interface BrowserModalsProps {
   bookmarks: BookmarkItem[];
   history: HistoryEntry[];
   isBookmarked: boolean;
+  browserPrefs: BrowserPrefs;
 
   shieldsOpen: boolean;
   onCloseShields: () => void;
@@ -86,8 +95,12 @@ interface BrowserModalsProps {
   onCloseHistory: () => void;
   mediaSheetOpen: boolean;
   onCloseMediaSheet: () => void;
+  addDialOpen: boolean;
+  onCloseAddDial: () => void;
 
   onToggleAdblock: (val: boolean) => void;
+  onUpdatePrefs: (patch: Partial<BrowserPrefs>) => void;
+  onAddSpeedDial: (dial: Omit<SpeedDialItem, 'id' | 'short'>) => void;
   onToggleDesktopMode: () => void;
   onSelectTab: (id: string) => void;
   onOpenNewTab: (url?: string, isPrivate?: boolean) => void;
@@ -113,6 +126,7 @@ export const BrowserModals: React.FC<BrowserModalsProps> = ({
   bookmarks,
   history,
   isBookmarked,
+  browserPrefs,
   shieldsOpen,
   onCloseShields,
   tabsModalOpen,
@@ -125,7 +139,11 @@ export const BrowserModals: React.FC<BrowserModalsProps> = ({
   onCloseHistory,
   mediaSheetOpen,
   onCloseMediaSheet,
+  addDialOpen,
+  onCloseAddDial,
   onToggleAdblock,
+  onUpdatePrefs,
+  onAddSpeedDial,
   onToggleDesktopMode,
   onSelectTab,
   onOpenNewTab,
@@ -143,6 +161,32 @@ export const BrowserModals: React.FC<BrowserModalsProps> = ({
 }) => {
   const [ingestingUrl, setIngestingUrl] = useState<string | null>(null);
   const [ingestedUrls, setIngestedUrls] = useState<Record<string, boolean>>({});
+  const [dialLabel, setDialLabel] = useState('');
+  const [dialUrl, setDialUrl] = useState('');
+  const [dialFolder, setDialFolder] = useState('Videos');
+  const [dialColor, setDialColor] = useState('#a855f7');
+
+  const saveVideoToCloud = async (item: SniffedMediaItem, isManifest: boolean) => {
+    setIngestingUrl(item.url);
+    try {
+      const cleanTitle = (item.title || 'Web Video').trim();
+      const cookieStr = await nativeBrowserBridge.getCookiesForUrl(item.pageUrl || item.url);
+      const mergedHeaders: Record<string, string> = { ...(item.headers || {}) };
+      if (cookieStr) mergedHeaders.Cookie = cookieStr;
+      await api.ingestUrl(item.url, cleanTitle, mergedHeaders, { isHidden: true });
+      setIngestedUrls((p) => ({ ...p, [item.url]: true }));
+      if (isManifest) onCloseMediaSheet();
+      onNotify(
+        isManifest
+          ? 'HLS queued on server behind VPN (Private Vault)'
+          : 'Saved to Server Cloud behind VPN (Private Vault)'
+      );
+    } catch (err: unknown) {
+      onNotify(err instanceof Error ? err.message : 'Cloud save failed');
+    } finally {
+      setIngestingUrl(null);
+    }
+  };
 
   return (
     <>
@@ -189,11 +233,53 @@ export const BrowserModals: React.FC<BrowserModalsProps> = ({
               }}
             >
               <Monitor size={17} color="#e4e4e7" />
-              <Text style={styles.shieldToggleText}>Desktop site mode</Text>
+              <Text style={[styles.shieldToggleText, { flex: 1 }]}>Desktop site mode</Text>
               <Text style={styles.shieldToggleState}>
                 {activeTab?.desktopMode ? 'ON' : 'OFF'}
               </Text>
             </TouchableOpacity>
+
+            <View style={styles.shieldToggleRow}>
+              <Lock size={17} color="#a78bfa" />
+              <View style={{ flex: 1 }}>
+                <Text style={styles.shieldToggleText}>Strict popup lock</Text>
+                <Text style={styles.shieldToggleSub}>Block cross-domain hijack &amp; popunders</Text>
+              </View>
+              <Switch
+                value={browserPrefs.strictPopupLock}
+                onValueChange={(v) => onUpdatePrefs({ strictPopupLock: v })}
+                trackColor={{ false: '#3f3f46', true: '#7c3aed' }}
+                thumbColor="#ffffff"
+              />
+            </View>
+
+            <View style={styles.shieldToggleRow}>
+              <VolumeX size={17} color="#7dd3fc" />
+              <View style={{ flex: 1 }}>
+                <Text style={styles.shieldToggleText}>Auto-mute on load</Text>
+                <Text style={styles.shieldToggleSub}>Start videos muted when opening pages</Text>
+              </View>
+              <Switch
+                value={browserPrefs.autoMute}
+                onValueChange={(v) => onUpdatePrefs({ autoMute: v })}
+                trackColor={{ false: '#3f3f46', true: '#7c3aed' }}
+                thumbColor="#ffffff"
+              />
+            </View>
+
+            <View style={styles.shieldToggleRow}>
+              <Sparkles size={17} color="#34d399" />
+              <View style={{ flex: 1 }}>
+                <Text style={styles.shieldToggleText}>Auto-skip 18+ &amp; cookies</Text>
+                <Text style={styles.shieldToggleSub}>Dismiss age gates and consent walls</Text>
+              </View>
+              <Switch
+                value={browserPrefs.autoSkipGates}
+                onValueChange={(v) => onUpdatePrefs({ autoSkipGates: v })}
+                trackColor={{ false: '#3f3f46', true: '#7c3aed' }}
+                thumbColor="#ffffff"
+              />
+            </View>
           </Pressable>
         </Pressable>
       </Modal>
@@ -549,17 +635,7 @@ export const BrowserModals: React.FC<BrowserModalsProps> = ({
                         onPress={async () => {
                           const cleanTitle = (item.title || 'Web Video').trim();
                           if (isManifest) {
-                            setIngestingUrl(item.url);
-                            try {
-                              await api.ingestUrl(item.url, cleanTitle, item.headers);
-                              setIngestedUrls((p) => ({ ...p, [item.url]: true }));
-                              onCloseMediaSheet();
-                              onNotify('HLS queued in Cloud Queue (Downloads → Cloud Queue)');
-                            } catch (err: unknown) {
-                              onNotify(err instanceof Error ? err.message : 'Cloud save failed');
-                            } finally {
-                              setIngestingUrl(null);
-                            }
+                            await saveVideoToCloud(item, true);
                             return;
                           }
                           onCloseMediaSheet();
@@ -593,19 +669,7 @@ export const BrowserModals: React.FC<BrowserModalsProps> = ({
                       <TouchableOpacity
                         style={styles.mediaSecondaryBtn}
                         disabled={isSaving || isSaved}
-                        onPress={async () => {
-                          setIngestingUrl(item.url);
-                          try {
-                            const cleanTitle = (item.title || 'Web Video').trim();
-                            await api.ingestUrl(item.url, cleanTitle, item.headers);
-                            setIngestedUrls((p) => ({ ...p, [item.url]: true }));
-                            onNotify('Saved to Cloud Library');
-                          } catch (err: unknown) {
-                            onNotify(err instanceof Error ? err.message : 'Save failed');
-                          } finally {
-                            setIngestingUrl(null);
-                          }
-                        }}
+                        onPress={() => saveVideoToCloud(item, false)}
                       >
                         {isSaving ? (
                           <ActivityIndicator size="small" color="#34d399" />
@@ -623,6 +687,98 @@ export const BrowserModals: React.FC<BrowserModalsProps> = ({
                 );
               }}
             />
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      {/* Add Custom Speed Dial Modal */}
+      <Modal
+        visible={addDialOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={onCloseAddDial}
+      >
+        <Pressable style={styles.modalBackdrop} onPress={onCloseAddDial}>
+          <Pressable style={styles.sheetCard} onPress={(e) => e.stopPropagation()}>
+            <View style={styles.sheetHeader}>
+              <Text style={styles.sheetTitle}>Add Speed Dial Site</Text>
+              <TouchableOpacity onPress={onCloseAddDial} style={styles.closeIconBtn}>
+                <X size={18} color="#a1a1aa" />
+              </TouchableOpacity>
+            </View>
+
+            <View style={styles.dialFormField}>
+              <Text style={styles.dialFormLabel}>Site Name</Text>
+              <TextInput
+                value={dialLabel}
+                onChangeText={setDialLabel}
+                placeholder="e.g. XHamster"
+                placeholderTextColor="#71717a"
+                style={styles.dialInput}
+              />
+            </View>
+
+            <View style={styles.dialFormField}>
+              <Text style={styles.dialFormLabel}>Website URL</Text>
+              <TextInput
+                value={dialUrl}
+                onChangeText={setDialUrl}
+                placeholder="https://example.com"
+                placeholderTextColor="#71717a"
+                autoCapitalize="none"
+                autoCorrect={false}
+                keyboardType="url"
+                style={styles.dialInput}
+              />
+            </View>
+
+            <View style={styles.dialFormField}>
+              <Text style={styles.dialFormLabel}>Folder</Text>
+              <TextInput
+                value={dialFolder}
+                onChangeText={setDialFolder}
+                placeholder="Videos or General"
+                placeholderTextColor="#71717a"
+                style={styles.dialInput}
+              />
+            </View>
+
+            <View style={styles.colorRow}>
+              {DIAL_COLORS.map((c) => (
+                <TouchableOpacity
+                  key={c}
+                  onPress={() => setDialColor(c)}
+                  style={[
+                    styles.colorSwatch,
+                    { backgroundColor: c },
+                    dialColor === c && styles.colorSwatchActive,
+                  ]}
+                />
+              ))}
+            </View>
+
+            <TouchableOpacity
+              onPress={() => {
+                const normUrl = normalizeSpeedDialUrl(dialUrl);
+                if (!normUrl || !dialUrl.trim().includes('.')) {
+                  onNotify('Enter a valid website URL');
+                  return;
+                }
+                const label = dialLabel.trim() || getHostLabel(normUrl);
+                onAddSpeedDial({
+                  label,
+                  url: normUrl,
+                  color: dialColor,
+                  folder: dialFolder.trim() || 'Videos',
+                });
+                setDialLabel('');
+                setDialUrl('');
+                onCloseAddDial();
+              }}
+              style={styles.dialSaveBtn}
+            >
+              <Text style={styles.dialSaveBtnText}>Save Speed Dial</Text>
+            </TouchableOpacity>
           </Pressable>
         </Pressable>
       </Modal>
@@ -693,10 +849,62 @@ const styles = StyleSheet.create({
     borderRadius: 12,
   },
   shieldToggleText: {
-    flex: 1,
     color: '#fafafa',
     fontSize: 13.5,
     fontWeight: '600',
+  },
+  shieldToggleSub: {
+    color: '#a1a1aa',
+    fontSize: 11,
+    marginTop: 1,
+  },
+  dialFormField: {
+    gap: 5,
+  },
+  dialFormLabel: {
+    color: '#a1a1aa',
+    fontSize: 11.5,
+    fontWeight: '700',
+  },
+  dialInput: {
+    backgroundColor: '#232332',
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.1)',
+    color: '#fafafa',
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 13.5,
+  },
+  colorRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingVertical: 4,
+  },
+  colorSwatch: {
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    borderWidth: 2,
+    borderColor: 'transparent',
+  },
+  colorSwatchActive: {
+    borderColor: '#ffffff',
+    transform: [{ scale: 1.12 }],
+  },
+  dialSaveBtn: {
+    height: 42,
+    borderRadius: 12,
+    backgroundColor: '#7c3aed',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 4,
+  },
+  dialSaveBtnText: {
+    color: '#ffffff',
+    fontSize: 13.5,
+    fontWeight: '800',
   },
   shieldToggleState: {
     color: '#a1a1aa',

@@ -31,6 +31,7 @@ interface CCBrowserBridgeNative {
   cancelNativeDownload(downloadId: string): Promise<boolean>;
   installDownloadedApk(fileUri: string): Promise<string>;
   getActualSystemBrightness?(): Promise<number>;
+  setKeepScreenOn?(enabled: boolean): void;
 }
 
 const nativeBridge: CCBrowserBridgeNative | undefined =
@@ -126,6 +127,14 @@ export const nativeBrowserBridge = {
       return typeof val === 'number' && Number.isFinite(val) && val >= 0 && val <= 1 ? val : -1;
     } catch {
       return -1;
+    }
+  },
+
+  setKeepScreenOn(enabled: boolean): void {
+    try {
+      nativeBridge?.setKeepScreenOn?.(Boolean(enabled));
+    } catch {
+      // ignore when native module is absent
     }
   },
 

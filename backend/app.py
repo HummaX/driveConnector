@@ -6,6 +6,7 @@ and clean dependency injection.
 
 from contextlib import asynccontextmanager
 import asyncio
+import hmac
 import logging
 from pathlib import Path
 import time
@@ -459,6 +460,26 @@ def create_app(
                     headers={"Cache-Control": "no-cache"},
                 )
             return JSONResponse({"detail": "Admin UI not found"}, status_code=404)
+
+    @app.get("/v/{slug}", include_in_schema=False)
+    async def serve_secret_vault(slug: str):
+        expected = (getattr(app_settings, "SECRET_VAULT_SLUG", "vault-9x7k") or "vault-9x7k").strip()
+        if not hmac.compare_digest(slug.strip(), expected):
+            return JSONResponse({"detail": "Not Found"}, status_code=404)
+        if spa_dir is not None:
+            return FileResponse(
+                spa_dir / "index.html",
+                media_type="text/html",
+                headers={"Cache-Control": "no-store"},
+            )
+        index_path = static_dir / "index.html"
+        if index_path.is_file():
+            return FileResponse(
+                index_path,
+                media_type="text/html",
+                headers={"Cache-Control": "no-store"},
+            )
+        return HTMLResponse("<!doctype html><html><body>Private Vault</body></html>", headers={"Cache-Control": "no-store"})
 
     @app.get("/privacy", response_class=HTMLResponse, include_in_schema=False)
     async def serve_privacy_policy():

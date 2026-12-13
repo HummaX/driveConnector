@@ -639,6 +639,25 @@ class CCBrowserBridgeModule(private val reactContext: ReactApplicationContext) :
             promise.resolve(-1.0)
         }
     }
+
+    @ReactMethod
+    fun setKeepScreenOn(enabled: Boolean) {
+        try {
+            val activity = reactContext.currentActivity ?: return
+            activity.runOnUiThread {
+                try {
+                    val win = activity.window ?: return@runOnUiThread
+                    if (enabled) {
+                        win.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    } else {
+                        win.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    }
+                } catch (_: Throwable) {
+                }
+            }
+        } catch (_: Throwable) {
+        }
+    }
 }
 `;
 }

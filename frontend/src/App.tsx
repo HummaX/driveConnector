@@ -1,12 +1,16 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { InfiniteData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  ArrowLeft,
   ArrowRight,
   Clapperboard,
   Clock,
   Film,
   Heart,
+  Lock,
   Play,
+  RefreshCw,
+  Search,
   SlidersHorizontal,
   Sparkles,
   Tv,
@@ -165,10 +169,11 @@ export const App: React.FC = () => {
   const [catalogMovies, setCatalogMovies] = useState<CatalogItem[]>([]);
   const [externalCatalogTitle, setExternalCatalogTitle] = useState<CatalogItem | null>(null);
 
+  const isVaultRoute = routePath.startsWith('/v/');
   const serverStatusParam = ['REMOTE_ONLY', 'LOCAL_READY', 'DOWNLOADING'].includes(statusFilter)
     ? statusFilter
     : undefined;
-  const mediaQueryKey = ['media', user?.username || '', serverStatusParam || 'all', searchQuery] as const;
+  const mediaQueryKey = ['media', user?.username || '', serverStatusParam || 'all', searchQuery, isVaultRoute ? 'vault' : 'main'] as const;
 
   type MediaPage = Awaited<ReturnType<typeof api.listMedia>>;
 
@@ -188,6 +193,7 @@ export const App: React.FC = () => {
         limit: 200,
         status: serverStatusParam,
         search: searchQuery || undefined,
+        only_hidden: isVaultRoute || undefined,
       }),
     getNextPageParam: (lastPage) =>
       lastPage.page < lastPage.total_pages ? lastPage.page + 1 : undefined,
@@ -415,6 +421,7 @@ export const App: React.FC = () => {
   // SSE Live Transfers (enabled once signed in)
   const { transfers, isLive, clearFinished, refresh: refreshTransfers } = useTransfersSSE({
     enabled: Boolean(user),
+    includeHidden: isVaultRoute,
     onTransferReady: useCallback(
       (title: string) => {
         showToast(`Ready to play: "${title}"`, 'success');
@@ -893,6 +900,217 @@ export const App: React.FC = () => {
         />
         <ToastContainer toasts={toasts} onDismiss={dismissToast} />
       </>
+    );
+  }
+
+  if (isVaultRoute) {
+    return (
+      <div className="min-h-screen bg-[#09090b] text-neutral-100 flex flex-col">
+        <header className="sticky top-0 z-30 border-b border-white/10 bg-[#09090b]/90 backdrop-blur-md">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-9 h-9 rounded-xl bg-violet-500/15 border border-violet-400/30 flex items-center justify-center shrink-0">
+                <Lock className="w-4 h-4 text-violet-300" />
+              </div>
+              <div className="min-w-0">
+                <h1 className="text-base font-extrabold tracking-tight truncate">Private Vault</h1>
+                <p className="text-[11px] text-neutral-400">
+                  {filteredVideos.length} {filteredVideos.length === 1 ? 'item' : 'items'}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  loadLibrary();
+                  refreshTransfers();
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-medium text-neutral-200 transition"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Refresh</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsTransfersOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-medium text-neutral-200 transition"
+              >
+                <span>Transfers</span>
+                {combinedTransferCount > 0 && (
+                  <span className="px-1.5 py-0.5 rounded-full bg-violet-500 text-white text-[10px] font-bold">
+                    {combinedTransferCount}
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => navigateTo('/')}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-semibold text-white transition"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>Back to Library</span>
+              </button>
+            </div>
+          </div>
+        </header>
+
+        <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 space-y-5">
+          <div className="relative max-w-md">
+            <Search className="w-4 h-4 text-neutral-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search private vault..."
+              className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-white/5 border border-white/10 text-sm text-neutral-100 placeholder:text-neutral-500 focus:outline-none focus:border-violet-400/50"
+            />
+          </div>
+
+          {loadingLibrary && filteredVideos.length === 0 ? (
+            <div className="py-16 text-center text-sm text-neutral-400">Loading private vault...</div>
+          ) : filteredVideos.length === 0 ? (
+            <div className="rounded-2xl border border-white/10 bg-white/[0.02] p-10 text-center space-y-2">
+              <p className="text-sm font-semibold text-neutral-200">No private videos saved yet</p>
+              <p className="text-xs text-neutral-400">
+                Videos saved to Cloud from the mobile browser appear here and stay hidden from the main library.
+              </p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
+              {filteredVideos.map((v, idx) => (
+                <MediaCard
+                  key={v.video_id}
+                  video={v}
+                  isAdmin={isAdmin}
+                  viewMode="grid"
+                  bulkMode={false}
+                  selected={false}
+                  index={idx}
+                  onToggleSelect={() => {}}
+                  onPlay={(item) => handlePlay(item)}
+                  onInspect={(item) => setInspectedVideo(item)}
+                  onToggleFlag={handleToggleFlag}
+                  onDownloadDevice={handleDownloadToDevice}
+                  onDownloadLocal={handleDownloadLocal}
+                  onUploadToDrive={handleUploadToDrive}
+                  onDelete={handleDeleteVideo}
+                />
+              ))}
+            </div>
+          )}
+
+          {hasNextPage && (
+            <div className="flex justify-center pt-2">
+              <button
+                type="button"
+                disabled={isFetchingNextPage}
+                onClick={() => fetchNextPage()}
+                className="px-4 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-semibold text-neutral-200 transition disabled:opacity-50"
+              >
+                {isFetchingNextPage ? 'Loading more...' : 'Load More'}
+              </button>
+            </div>
+          )}
+        </main>
+
+        <TransfersDrawer
+          isOpen={isTransfersOpen}
+          onClose={() => setIsTransfersOpen(false)}
+          transfers={transfers}
+          localTransfers={localTransfers}
+          isLive={isLive}
+          onClearFinished={async () => {
+            setLocalTransfers((prev) => prev.filter((t) => t.status === 'DOWNLOADING'));
+            await clearFinished();
+          }}
+          onPause={async (vid) => {
+            await api.pauseTransfer(vid).catch(() => {});
+            refreshTransfers();
+          }}
+          onResume={async (vid) => {
+            await api.resumeTransfer(vid).catch(() => {});
+            refreshTransfers();
+          }}
+          onCancel={async (vid) => {
+            await api.cancelTransfer(vid).catch(() => {});
+            refreshTransfers();
+          }}
+          onPauseMany={async (vids) => {
+            await Promise.all(vids.map((vid) => api.pauseTransfer(vid).catch(() => {})));
+            refreshTransfers();
+          }}
+          onResumeMany={async (vids) => {
+            await Promise.all(vids.map((vid) => api.resumeTransfer(vid).catch(() => {})));
+            refreshTransfers();
+          }}
+          onCancelMany={async (vids) => {
+            await Promise.all(vids.map((vid) => api.cancelTransfer(vid).catch(() => {})));
+            refreshTransfers();
+          }}
+        />
+
+        {activePlayerVideo && (
+          <Suspense fallback={null}>
+            <VideoPlayerModal
+              video={activePlayerVideo}
+              resumeSeconds={activeResumeSeconds}
+              nextEpisode={null}
+              onClose={() => {
+                setActivePlayerVideo(null);
+                loadLibrary();
+              }}
+              onVideoUpdated={(updated) => {
+                queryClient.setQueryData<InfiniteData<MediaPage>>(mediaQueryKey, (prev) =>
+                  prev
+                    ? {
+                        ...prev,
+                        pages: prev.pages.map((pg) => ({
+                          ...pg,
+                          items: pg.items.map((v) => (v.video_id === updated.video_id ? updated : v)),
+                        })),
+                      }
+                    : prev
+                );
+              }}
+              onDownloadDevice={handleDownloadToDevice}
+              onDownloadLocal={handleDownloadLocal}
+              onNotify={showToast}
+            />
+          </Suspense>
+        )}
+
+        <MediaDetailModal
+          video={syncedInspectedVideo}
+          allVideos={allVideos}
+          isAdmin={isAdmin}
+          onClose={() => setInspectedVideo(null)}
+          onPlay={(v, sec) => handlePlay(v, sec)}
+          onSelectVideo={(v) => setInspectedVideo(v)}
+          onVideoUpdated={(updated) => {
+            setInspectedVideo(updated);
+            loadLibrary();
+          }}
+          onNotify={showToast}
+          onToggleFavorite={(id, val) => handleToggleFlag(id, 'is_favorite', val)}
+          onDownloadDevice={handleDownloadToDevice}
+          onDownloadLocal={handleDownloadLocal}
+          onUploadToDrive={handleUploadToDrive}
+          onDelete={handleDeleteVideo}
+        />
+
+        <ConfirmModal
+          isOpen={confirmState.isOpen}
+          title={confirmState.title}
+          message={confirmState.message}
+          confirmLabel={confirmState.confirmLabel}
+          onConfirm={() => resolveConfirm(true)}
+          onCancel={() => resolveConfirm(false)}
+        />
+
+        <ToastContainer toasts={toasts} onDismiss={dismissToast} />
+      </div>
     );
   }
 

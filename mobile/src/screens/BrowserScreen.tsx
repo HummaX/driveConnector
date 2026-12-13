@@ -12,6 +12,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import WebView, { WebViewMessageEvent, WebViewNavigation } from 'react-native-webview';
 import {
   Bookmark,
+  Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -22,6 +23,8 @@ import {
   Globe,
   House,
   Lock,
+  Pencil,
+  Plus,
   RotateCw,
   Search,
   Shield,
@@ -41,6 +44,17 @@ import {
   rankAndDedupeSniffedMedia,
 } from '../services/adblock';
 import { nativeBrowserBridge } from '../services/nativeBrowserBridge';
+import {
+  BrowserPrefs,
+  buildSearchUrl,
+  DEFAULT_BROWSER_PREFS,
+  DEFAULT_SPEED_DIALS,
+  makeShortBadge,
+  SEARCH_ENGINES,
+  SearchEngineId,
+  shouldBlockStrictRedirect,
+  SpeedDialItem,
+} from '../utils/browserConfig';
 import { formatBytes } from '../utils/format';
 import {
   BookmarkItem,
@@ -58,34 +72,11 @@ interface BrowserScreenProps {
   onNotify: (msg: string) => void;
 }
 
-interface SpeedDialItem {
-  label: string;
-  url: string;
-  short: string;
-  color: string;
-}
-
 const BOOKMARKS_KEY = 'cc_browser_bookmarks_v1';
 const HISTORY_KEY = 'cc_browser_history_v1';
 const BLOCKED_TOTAL_KEY = 'cc_browser_blocked_total_v1';
-
-const SPEED_DIALS: SpeedDialItem[] = [
-  { label: 'Google', url: 'https://www.google.com', short: 'G', color: '#3b82f6' },
-  { label: 'YouTube', url: 'https://m.youtube.com', short: 'YT', color: '#ef4444' },
-  { label: 'Pornhub', url: 'https://www.pornhub.com', short: 'PH', color: '#f97316' },
-  { label: 'TrannyVideosX', url: 'https://trannyvideosx.com', short: 'TVX', color: '#ec4899' },
-  { label: 'Trannyteca', url: 'https://www.trannyteca.com', short: 'TT', color: '#a855f7' },
-  { label: 'Vimeo', url: 'https://vimeo.com', short: 'VM', color: '#06b6d4' },
-];
-
-function formatUrlInput(raw: string): string {
-  const trimmed = raw.trim();
-  if (!trimmed) return NEWTAB_URL;
-  if (isNewTabUrl(trimmed)) return NEWTAB_URL;
-  if (/^https?:\/\//i.test(trimmed)) return trimmed;
-  if (trimmed.includes('.') && !trimmed.includes(' ')) return `https://${trimmed}`;
-  return `https://www.google.com/search?q=${encodeURIComponent(trimmed)}`;
-}
+const PREFS_KEY = 'cc_browser_prefs_v1';
+const SPEED_DIALS_KEY = 'cc_browser_speed_dials_v1';
 
 function makeTab(url: string = NEWTAB_URL, isPrivate = false): BrowserTab {
   const id = `tab-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -130,25 +121,39 @@ export function BrowserScreen({ isActive = true, onLaunchPlayer, onStartDownload
   const [menuOpen, setMenuOpen] = useState(false);
   const [bookmarksOpen, setBookmarksOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [addDialOpen, setAddDialOpen] = useState(false);
 
   // Find in page
   const [findOpen, setFindOpen] = useState(false);
   const [findQuery, setFindQuery] = useState('');
 
-  // Persisted Browser data
+  // Persisted Browser data & custom comfort preferences
   const [bookmarks, setBookmarks] = useState<BookmarkItem[]>([]);
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [lifetimeBlocked, setLifetimeBlocked] = useState(0);
+  const [browserPrefs, setBrowserPrefs] = useState<BrowserPrefs>(DEFAULT_BROWSER_PREFS);
+  const [speedDials, setSpeedDials] = useState<SpeedDialItem[]>(DEFAULT_SPEED_DIALS);
+  const [selectedFolder, setSelectedFolder] = useState<string>('All');
+  const [editingDials, setEditingDials] = useState(false);
+  const [quickSearchText, setQuickSearchText] = useState('');
+  const [quickSearchSiteHost, setQuickSearchSiteHost] = useState<string | null>(null);
+  const [blockedRedirect, setBlockedRedirect] = useState<{ url: string; host: string } | null>(null);
   const storageHydratedRef = useRef(false);
 
   const tabsRef = useRef(tabs);
   tabsRef.current = tabs;
   const bookmarksRef = useRef(bookmarks);
   bookmarksRef.current = bookmarks;
+  const browserPrefsRef = useRef(browserPrefs);
+  browserPrefsRef.current = browserPrefs;
   const webViewRefs = useRef<Record<string, WebView | null>>({});
   const omniboxInputRef = useRef<TextInput | null>(null);
   const pageBaseByTabRef = useRef<Record<string, string>>({});
+  const playingByTabRef = useRef<Record<string, boolean>>({});
   const lastNativeBlockedRef = useRef<number>(0);
+  const lastIntentionalNavRef = useRef<number>(0);
+  const allowOnceUrlRef = useRef<string | null>(null);
+  const redirectBannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const activeTabRef = useRef(activeTab);
   activeTabRef.current = activeTab;
   const onStartDownloadRef = useRef(onStartDownload);
@@ -160,14 +165,28 @@ export function BrowserScreen({ isActive = true, onLaunchPlayer, onStartDownload
   useEffect(() => {
     (async () => {
       try {
-        const [bmRaw, hsRaw, blkRaw] = await Promise.all([
+        const [bmRaw, hsRaw, blkRaw, prefsRaw, dialsRaw] = await Promise.all([
           AsyncStorage.getItem(BOOKMARKS_KEY),
           AsyncStorage.getItem(HISTORY_KEY),
           AsyncStorage.getItem(BLOCKED_TOTAL_KEY),
+          AsyncStorage.getItem(PREFS_KEY),
+          AsyncStorage.getItem(SPEED_DIALS_KEY),
         ]);
         if (bmRaw) setBookmarks(JSON.parse(bmRaw));
         if (hsRaw) setHistory(JSON.parse(hsRaw));
         if (blkRaw) setLifetimeBlocked(Number(blkRaw) || 0);
+        if (prefsRaw) {
+          const parsed = JSON.parse(prefsRaw);
+          if (parsed && typeof parsed === 'object') {
+            setBrowserPrefs({ ...DEFAULT_BROWSER_PREFS, ...parsed });
+          }
+        }
+        if (dialsRaw) {
+          const parsed = JSON.parse(dialsRaw);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            setSpeedDials(parsed);
+          }
+        }
       } catch {
         // ignore storage hydration failures
       } finally {
@@ -217,6 +236,27 @@ export function BrowserScreen({ isActive = true, onLaunchPlayer, onStartDownload
   useEffect(() => {
     nativeBrowserBridge.setAdblockEnabled(activeTab?.adblockEnabled ?? true);
   }, [activeTab?.id, activeTab?.adblockEnabled]);
+
+  const syncScreenAwake = useCallback(() => {
+    const cur = activeTabRef.current;
+    const shouldStayAwake = Boolean(
+      isActive && cur && !isNewTabUrl(cur.url) && playingByTabRef.current[cur.id]
+    );
+    nativeBrowserBridge.setKeepScreenOn(shouldStayAwake);
+  }, [isActive]);
+
+  useEffect(() => {
+    syncScreenAwake();
+    return () => {
+      nativeBrowserBridge.setKeepScreenOn(false);
+    };
+  }, [syncScreenAwake, activeTab?.id, activeTab?.url]);
+
+  useEffect(() => {
+    return () => {
+      if (redirectBannerTimerRef.current) clearTimeout(redirectBannerTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     if (!isActive || !activeTab || isNewTabUrl(activeTab.url)) return;
@@ -343,9 +383,19 @@ export function BrowserScreen({ isActive = true, onLaunchPlayer, onStartDownload
     });
   }, []);
 
+  const showBlockedRedirectBanner = useCallback((url: string) => {
+    if (redirectBannerTimerRef.current) clearTimeout(redirectBannerTimerRef.current);
+    setBlockedRedirect({ url, host: getHostLabel(url) || url });
+    redirectBannerTimerRef.current = setTimeout(() => {
+      setBlockedRedirect(null);
+    }, 4200);
+  }, []);
+
   const navigateTab = useCallback(
-    (tabId: string, rawTarget: string) => {
-      const target = formatUrlInput(rawTarget);
+    (tabId: string, rawTarget: string, siteHost?: string) => {
+      lastIntentionalNavRef.current = Date.now();
+      playingByTabRef.current[tabId] = false;
+      const target = buildSearchUrl(rawTarget, browserPrefsRef.current.searchEngine, siteHost);
       if (isNewTabUrl(target)) {
         updateTab(tabId, {
           url: NEWTAB_URL,
@@ -356,6 +406,7 @@ export function BrowserScreen({ isActive = true, onLaunchPlayer, onStartDownload
           canGoBack: false,
         });
         setSniffedByTab((prev) => ({ ...prev, [tabId]: [] }));
+        syncScreenAwake();
         return;
       }
       setSniffedByTab((prev) => ({ ...prev, [tabId]: [] }));
@@ -370,7 +421,7 @@ export function BrowserScreen({ isActive = true, onLaunchPlayer, onStartDownload
         reloadNonce: (currentTab?.reloadNonce || 0) + 1,
       });
     },
-    [activeTab?.isPrivate, updateTab]
+    [activeTab?.isPrivate, syncScreenAwake, updateTab]
   );
 
   const openNewTab = useCallback((url: string = NEWTAB_URL, isPrivate = false) => {
@@ -438,6 +489,7 @@ export function BrowserScreen({ isActive = true, onLaunchPlayer, onStartDownload
     (val: boolean) => {
       if (!activeTab) return;
       const reloadUrl = isNewTabUrl(activeTab.url) ? NEWTAB_URL : activeTab.url;
+      lastIntentionalNavRef.current = Date.now();
       updateTab(activeTab.id, {
         adblockEnabled: val,
         initialUrl: reloadUrl,
@@ -446,6 +498,67 @@ export function BrowserScreen({ isActive = true, onLaunchPlayer, onStartDownload
     },
     [activeTab, updateTab]
   );
+
+  const updatePrefs = useCallback(
+    (patch: Partial<BrowserPrefs>) => {
+      const prev = browserPrefsRef.current;
+      const next: BrowserPrefs = { ...prev, ...patch };
+      setBrowserPrefs(next);
+      AsyncStorage.setItem(PREFS_KEY, JSON.stringify(next)).catch(() => {});
+
+      const scriptChanged =
+        prev.autoMute !== next.autoMute ||
+        prev.autoSkipGates !== next.autoSkipGates ||
+        prev.strictPopupLock !== next.strictPopupLock;
+      if (scriptChanged && activeTab && !isNewTabUrl(activeTab.url)) {
+        lastIntentionalNavRef.current = Date.now();
+        updateTab(activeTab.id, {
+          initialUrl: activeTab.url,
+          reloadNonce: (activeTab.reloadNonce || 0) + 1,
+        });
+      }
+    },
+    [activeTab, updateTab]
+  );
+
+  const addSpeedDial = useCallback(
+    (dial: Omit<SpeedDialItem, 'id' | 'short'>) => {
+      const entry: SpeedDialItem = {
+        ...dial,
+        id: `dial-${Date.now()}`,
+        short: makeShortBadge(dial.label),
+      };
+      setSpeedDials((prev) => {
+        const next = [...prev, entry];
+        AsyncStorage.setItem(SPEED_DIALS_KEY, JSON.stringify(next)).catch(() => {});
+        return next;
+      });
+      onNotify(`Added "${entry.label}"`);
+    },
+    [onNotify]
+  );
+
+  const removeSpeedDial = useCallback((id: string) => {
+    setSpeedDials((prev) => {
+      const next = prev.filter((d) => d.id !== id);
+      AsyncStorage.setItem(SPEED_DIALS_KEY, JSON.stringify(next)).catch(() => {});
+      return next;
+    });
+  }, []);
+
+  const moveSpeedDial = useCallback((id: string, delta: -1 | 1) => {
+    setSpeedDials((prev) => {
+      const idx = prev.findIndex((d) => d.id === id);
+      if (idx < 0) return prev;
+      const targetIdx = idx + delta;
+      if (targetIdx < 0 || targetIdx >= prev.length) return prev;
+      const next = [...prev];
+      const [item] = next.splice(idx, 1);
+      next.splice(targetIdx, 0, item);
+      AsyncStorage.setItem(SPEED_DIALS_KEY, JSON.stringify(next)).catch(() => {});
+      return next;
+    });
+  }, []);
 
   const toggleDesktopMode = useCallback(() => {
     if (!activeTab) return;
@@ -538,6 +651,16 @@ export function BrowserScreen({ isActive = true, onLaunchPlayer, onStartDownload
           incrementBlocked(tabId);
           return;
         }
+        if (msg.type === 'BLOCKED_REDIRECT' && typeof msg.url === 'string') {
+          incrementBlocked(tabId);
+          showBlockedRedirectBanner(msg.url);
+          return;
+        }
+        if (msg.type === 'VIDEO_STATE') {
+          playingByTabRef.current[tabId] = Boolean(msg.playing);
+          syncScreenAwake();
+          return;
+        }
         if (msg.type === 'OPEN_TAB' && typeof msg.url === 'string') {
           openNewTab(msg.url, Boolean(tabs.find((t) => t.id === tabId)?.isPrivate));
           return;
@@ -587,8 +710,21 @@ export function BrowserScreen({ isActive = true, onLaunchPlayer, onStartDownload
         // ignore non-JSON WebView messages
       }
     },
-    [incrementBlocked, openNewTab, tabs]
+    [incrementBlocked, openNewTab, showBlockedRedirectBanner, syncScreenAwake, tabs]
   );
+
+  const folderTabs = useMemo(() => {
+    const names = new Set<string>(['All']);
+    for (const d of speedDials) {
+      if (d.folder?.trim()) names.add(d.folder.trim());
+    }
+    return Array.from(names);
+  }, [speedDials]);
+
+  const visibleSpeedDials = useMemo(() => {
+    if (selectedFolder === 'All') return speedDials;
+    return speedDials.filter((d) => (d.folder || 'General') === selectedFolder);
+  }, [selectedFolder, speedDials]);
 
   const runFind = useCallback(
     (backward: boolean) => {
@@ -788,24 +924,206 @@ export function BrowserScreen({ isActive = true, onLaunchPlayer, onStartDownload
                   </View>
                 </View>
 
-                {/* Speed Dial Top Sites */}
-                <Text style={styles.ntpSectionTitle}>Top Sites</Text>
-                <View style={styles.dialGrid}>
-                  {SPEED_DIALS.map((dial) => (
+                {/* Quick Search Bar + SafeSearch-OFF Engine Selector + Site Search */}
+                <View style={styles.quickSearchCard}>
+                  <View style={styles.quickSearchInputRow}>
+                    <Search size={15} color="#a78bfa" />
+                    <TextInput
+                      value={quickSearchText}
+                      onChangeText={setQuickSearchText}
+                      placeholder={
+                        quickSearchSiteHost
+                          ? `Search inside ${quickSearchSiteHost}...`
+                          : `Search with ${SEARCH_ENGINES[browserPrefs.searchEngine]?.short || 'DDG'} (SafeSearch OFF)`
+                      }
+                      placeholderTextColor="#71717a"
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                      returnKeyType="search"
+                      style={styles.quickSearchInput}
+                      onSubmitEditing={() => {
+                        if (!quickSearchText.trim()) return;
+                        navigateTab(tab.id, quickSearchText, quickSearchSiteHost || undefined);
+                        setQuickSearchText('');
+                      }}
+                    />
+                    {quickSearchText.length > 0 && (
+                      <TouchableOpacity onPress={() => setQuickSearchText('')} hitSlop={8}>
+                        <X size={14} color="#a1a1aa" />
+                      </TouchableOpacity>
+                    )}
+                  </View>
+
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={styles.enginePillRow}
+                  >
+                    {(['ddg', 'yandex', 'bing', 'google'] as SearchEngineId[]).map((engId) => {
+                      const active = browserPrefs.searchEngine === engId;
+                      return (
+                        <TouchableOpacity
+                          key={engId}
+                          onPress={() => updatePrefs({ searchEngine: engId })}
+                          style={[styles.enginePill, active && styles.enginePillActive]}
+                        >
+                          <Text style={[styles.enginePillText, active && styles.enginePillTextActive]}>
+                            {SEARCH_ENGINES[engId].short}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                    <View style={styles.engineDivider} />
                     <TouchableOpacity
-                      key={dial.url}
-                      style={styles.dialTile}
-                      onPress={() => navigateTab(tab.id, dial.url)}
-                      activeOpacity={0.8}
+                      onPress={() => setQuickSearchSiteHost(null)}
+                      style={[styles.enginePill, !quickSearchSiteHost && styles.enginePillSiteActive]}
                     >
-                      <View style={[styles.dialAvatar, { backgroundColor: dial.color }]}>
-                        <Text style={styles.dialAvatarText}>{dial.short}</Text>
-                      </View>
-                      <Text style={styles.dialLabel} numberOfLines={1}>
-                        {dial.label}
+                      <Text
+                        style={[
+                          styles.enginePillText,
+                          !quickSearchSiteHost && styles.enginePillSiteTextActive,
+                        ]}
+                      >
+                        All Web
                       </Text>
                     </TouchableOpacity>
+                    {speedDials.slice(0, 5).map((d) => {
+                      const host = getHostLabel(d.url);
+                      const isSel = quickSearchSiteHost === host;
+                      return (
+                        <TouchableOpacity
+                          key={d.id}
+                          onPress={() => setQuickSearchSiteHost(isSel ? null : host)}
+                          style={[styles.enginePill, isSel && styles.enginePillSiteActive]}
+                        >
+                          <Text
+                            style={[
+                              styles.enginePillText,
+                              isSel && styles.enginePillSiteTextActive,
+                            ]}
+                          >
+                            {d.label}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </ScrollView>
+                </View>
+
+                {/* Speed Dial Top Sites with Folders, Reorder & Add */}
+                <View style={styles.ntpHeaderRow}>
+                  <Text style={styles.ntpSectionTitle}>Top Sites</Text>
+                  <View style={styles.ntpHeaderActions}>
+                    <TouchableOpacity
+                      onPress={() => setEditingDials((v) => !v)}
+                      style={[styles.ntpActionBtn, editingDials && styles.ntpActionBtnActive]}
+                    >
+                      {editingDials ? (
+                        <Check size={12} color="#ffffff" />
+                      ) : (
+                        <Pencil size={12} color="#a1a1aa" />
+                      )}
+                      <Text
+                        style={[
+                          styles.ntpActionText,
+                          editingDials && { color: '#ffffff' },
+                        ]}
+                      >
+                        {editingDials ? 'Done' : 'Edit'}
+                      </Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      onPress={() => setAddDialOpen(true)}
+                      style={styles.ntpActionBtn}
+                    >
+                      <Plus size={12} color="#c4b5fd" />
+                      <Text style={[styles.ntpActionText, { color: '#c4b5fd' }]}>Add</Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.folderPillRow}
+                >
+                  {folderTabs.map((fname) => {
+                    const active = selectedFolder === fname;
+                    return (
+                      <TouchableOpacity
+                        key={fname}
+                        onPress={() => setSelectedFolder(fname)}
+                        style={[styles.folderPill, active && styles.folderPillActive]}
+                      >
+                        <Text style={[styles.folderPillText, active && styles.folderPillTextActive]}>
+                          {fname}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </ScrollView>
+
+                <View style={styles.dialGrid}>
+                  {visibleSpeedDials.map((dial) => (
+                    <View key={dial.id} style={styles.dialTileWrap}>
+                      <TouchableOpacity
+                        style={styles.dialTile}
+                        onPress={() => {
+                          if (!editingDials) navigateTab(tab.id, dial.url);
+                        }}
+                        onLongPress={() => setEditingDials(true)}
+                        activeOpacity={0.8}
+                      >
+                        <View style={[styles.dialAvatar, { backgroundColor: dial.color }]}>
+                          <Text style={styles.dialAvatarText}>{dial.short}</Text>
+                        </View>
+                        <Text style={styles.dialLabel} numberOfLines={1}>
+                          {dial.label}
+                        </Text>
+                      </TouchableOpacity>
+
+                      {editingDials && (
+                        <>
+                          <TouchableOpacity
+                            onPress={() => removeSpeedDial(dial.id)}
+                            style={styles.dialRemoveBtn}
+                            hitSlop={6}
+                          >
+                            <X size={11} color="#ffffff" />
+                          </TouchableOpacity>
+                          <View style={styles.dialOrderBar}>
+                            <TouchableOpacity
+                              onPress={() => moveSpeedDial(dial.id, -1)}
+                              style={styles.dialOrderBtn}
+                              hitSlop={6}
+                            >
+                              <ChevronLeft size={12} color="#e4e4e7" />
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                              onPress={() => moveSpeedDial(dial.id, 1)}
+                              style={styles.dialOrderBtn}
+                              hitSlop={6}
+                            >
+                              <ChevronRight size={12} color="#e4e4e7" />
+                            </TouchableOpacity>
+                          </View>
+                        </>
+                      )}
+                    </View>
                   ))}
+
+                  <TouchableOpacity
+                    style={[styles.dialTileWrap, styles.dialTile, styles.dialAddTile]}
+                    onPress={() => setAddDialOpen(true)}
+                    activeOpacity={0.8}
+                  >
+                    <View style={[styles.dialAvatar, styles.dialAddAvatar]}>
+                      <Plus size={20} color="#c4b5fd" />
+                    </View>
+                    <Text style={[styles.dialLabel, { color: '#c4b5fd' }]} numberOfLines={1}>
+                      Add Site
+                    </Text>
+                  </TouchableOpacity>
                 </View>
 
                 {/* Saved Bookmarks */}
@@ -855,7 +1173,12 @@ export function BrowserScreen({ isActive = true, onLaunchPlayer, onStartDownload
                 mediaPlaybackRequiresUserAction={false}
                 mixedContentMode="compatibility"
                 setSupportMultipleWindows={false}
-                injectedJavaScriptBeforeContentLoaded={buildAdblockAndSnifferScript(tab.adblockEnabled)}
+                injectedJavaScriptBeforeContentLoaded={buildAdblockAndSnifferScript({
+                  adblockEnabled: tab.adblockEnabled,
+                  autoMute: browserPrefs.autoMute,
+                  autoSkipGates: browserPrefs.autoSkipGates,
+                  strictPopupLock: browserPrefs.strictPopupLock,
+                })}
                 injectedJavaScriptBeforeContentLoadedForMainFrameOnly={false}
                 injectedJavaScriptForMainFrameOnly={false}
                 onLoadStart={() => updateTab(tab.id, { loading: true, error: null, progress: 0.15 })}
@@ -896,9 +1219,26 @@ export function BrowserScreen({ isActive = true, onLaunchPlayer, onStartDownload
                 }}
                 onShouldStartLoadWithRequest={(req) => {
                   const u = req.url || '';
+                  if (allowOnceUrlRef.current && allowOnceUrlRef.current === u) {
+                    allowOnceUrlRef.current = null;
+                    return true;
+                  }
                   if (!u || u.startsWith('http://') || u.startsWith('https://')) {
                     if (tab.adblockEnabled && isBlockedRequest(u, getHostLabel(tab.url))) {
                       incrementBlocked(tab.id);
+                      return false;
+                    }
+                    const isIntentional = Date.now() - lastIntentionalNavRef.current < 4000;
+                    const isTopFrame = req.isTopFrame !== false;
+                    if (
+                      isTopFrame &&
+                      shouldBlockStrictRedirect(u, tab.url, {
+                        strictMode: browserPrefsRef.current.strictPopupLock,
+                        isIntentionalNav: isIntentional,
+                      })
+                    ) {
+                      incrementBlocked(tab.id);
+                      showBlockedRedirectBanner(u);
                       return false;
                     }
                     return true;
@@ -947,6 +1287,30 @@ export function BrowserScreen({ isActive = true, onLaunchPlayer, onStartDownload
             </View>
           );
         })}
+
+        {/* Blocked Cross-Domain Redirect Banner */}
+        {blockedRedirect && (
+          <View style={styles.redirectBanner}>
+            <Lock size={14} color="#c4b5fd" />
+            <Text style={styles.redirectBannerText} numberOfLines={1}>
+              Blocked redirect to {blockedRedirect.host}
+            </Text>
+            <TouchableOpacity
+              onPress={() => {
+                const target = blockedRedirect.url;
+                setBlockedRedirect(null);
+                allowOnceUrlRef.current = target;
+                if (activeTab) navigateTab(activeTab.id, target);
+              }}
+              style={styles.redirectOpenBtn}
+            >
+              <Text style={styles.redirectOpenText}>Open</Text>
+            </TouchableOpacity>
+            <TouchableOpacity onPress={() => setBlockedRedirect(null)} hitSlop={8}>
+              <X size={14} color="#a1a1aa" />
+            </TouchableOpacity>
+          </View>
+        )}
 
         {/* Right-Side Circular Floating Download Count Button */}
         {rankedSniffed.length > 0 && (
@@ -1033,6 +1397,7 @@ export function BrowserScreen({ isActive = true, onLaunchPlayer, onStartDownload
         bookmarks={bookmarks}
         history={history}
         isBookmarked={isBookmarked}
+        browserPrefs={browserPrefs}
         shieldsOpen={shieldsOpen}
         onCloseShields={() => setShieldsOpen(false)}
         tabsModalOpen={tabsModalOpen}
@@ -1045,7 +1410,11 @@ export function BrowserScreen({ isActive = true, onLaunchPlayer, onStartDownload
         onCloseHistory={() => setHistoryOpen(false)}
         mediaSheetOpen={mediaSheetOpen}
         onCloseMediaSheet={() => setMediaSheetOpen(false)}
+        addDialOpen={addDialOpen}
+        onCloseAddDial={() => setAddDialOpen(false)}
         onToggleAdblock={toggleAdblock}
+        onUpdatePrefs={updatePrefs}
+        onAddSpeedDial={addSpeedDial}
         onToggleDesktopMode={toggleDesktopMode}
         onSelectTab={setActiveTabId}
         onOpenNewTab={openNewTab}
@@ -1282,8 +1651,12 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     gap: 10,
   },
-  dialTile: {
+  dialTileWrap: {
     width: '31%',
+    position: 'relative',
+  },
+  dialTile: {
+    width: '100%',
     paddingVertical: 13,
     paddingHorizontal: 6,
     borderRadius: 16,
@@ -1292,6 +1665,186 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(255,255,255,0.07)',
     alignItems: 'center',
     gap: 8,
+  },
+  dialAddTile: {
+    borderStyle: 'dashed',
+    borderColor: 'rgba(167,139,250,0.3)',
+    backgroundColor: 'rgba(167,139,250,0.05)',
+  },
+  dialAddAvatar: {
+    backgroundColor: 'rgba(167,139,250,0.14)',
+  },
+  dialRemoveBtn: {
+    position: 'absolute',
+    top: 6,
+    right: 6,
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: '#ef4444',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dialOrderBar: {
+    position: 'absolute',
+    top: 6,
+    left: 6,
+    flexDirection: 'row',
+    gap: 2,
+  },
+  dialOrderBtn: {
+    width: 20,
+    height: 20,
+    borderRadius: 6,
+    backgroundColor: 'rgba(0,0,0,0.65)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  quickSearchCard: {
+    borderRadius: 16,
+    backgroundColor: '#13131d',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.08)',
+    padding: 10,
+    gap: 8,
+  },
+  quickSearchInputRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: '#1c1c28',
+    borderRadius: 11,
+    paddingHorizontal: 10,
+    height: 40,
+  },
+  quickSearchInput: {
+    flex: 1,
+    color: '#fafafa',
+    fontSize: 13,
+    paddingVertical: 0,
+  },
+  enginePillRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  enginePill: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255,255,255,0.05)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.08)',
+  },
+  enginePillActive: {
+    backgroundColor: 'rgba(124,58,237,0.28)',
+    borderColor: 'rgba(167,139,250,0.55)',
+  },
+  enginePillText: {
+    color: '#a1a1aa',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  enginePillTextActive: {
+    color: '#ede9fe',
+  },
+  enginePillSiteActive: {
+    backgroundColor: 'rgba(16,185,129,0.2)',
+    borderColor: 'rgba(52,211,153,0.45)',
+  },
+  enginePillSiteTextActive: {
+    color: '#a7f3d0',
+  },
+  engineDivider: {
+    width: 1,
+    height: 16,
+    backgroundColor: 'rgba(255,255,255,0.12)',
+    marginHorizontal: 2,
+  },
+  ntpHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  ntpHeaderActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  ntpActionBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 8,
+    backgroundColor: 'rgba(255,255,255,0.06)',
+  },
+  ntpActionBtnActive: {
+    backgroundColor: '#7c3aed',
+  },
+  ntpActionText: {
+    color: '#a1a1aa',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  folderPillRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  folderPill: {
+    paddingHorizontal: 11,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: '#13131d',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.08)',
+  },
+  folderPillActive: {
+    backgroundColor: 'rgba(167,139,250,0.22)',
+    borderColor: 'rgba(167,139,250,0.5)',
+  },
+  folderPillText: {
+    color: '#a1a1aa',
+    fontSize: 11.5,
+    fontWeight: '700',
+  },
+  folderPillTextActive: {
+    color: '#f4f4f5',
+  },
+  redirectBanner: {
+    position: 'absolute',
+    left: 12,
+    right: 78,
+    bottom: 20,
+    backgroundColor: '#1b182a',
+    borderColor: 'rgba(167,139,250,0.45)',
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    elevation: 6,
+  },
+  redirectBannerText: {
+    flex: 1,
+    color: '#e4e4e7',
+    fontSize: 11.5,
+    fontWeight: '600',
+  },
+  redirectOpenBtn: {
+    backgroundColor: 'rgba(167,139,250,0.22)',
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 7,
+  },
+  redirectOpenText: {
+    color: '#ddd6fe',
+    fontSize: 11,
+    fontWeight: '800',
   },
   dialAvatar: {
     width: 46,

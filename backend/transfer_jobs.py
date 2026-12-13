@@ -364,6 +364,7 @@ _ALLOWED_INGEST_HEADERS = {
     "referer": "Referer",
     "user-agent": "User-Agent",
     "origin": "Origin",
+    "cookie": "Cookie",
 }
 
 
@@ -378,7 +379,7 @@ def _sanitize_http_headers(raw: Optional[Dict[str, Any]]) -> Dict[str, str]:
         canon = _ALLOWED_INGEST_HEADERS.get(k.strip().lower())
         if not canon:
             continue
-        val = v.replace("\r", "").replace("\n", "").strip()[:512]
+        val = v.replace("\r", "").replace("\n", "").strip()[:2048]
         if val:
             clean[canon] = val
     return clean
@@ -482,6 +483,7 @@ async def run_download_url_job(
             "owner_username": payload.get("owner_username"),
             "title": payload.get("title") or video_id,
             "source": "URL",
+            "is_hidden": bool(payload.get("is_hidden", False)),
             "status": "DOWNLOADING",
             "stage": "Connecting to URL",
         },

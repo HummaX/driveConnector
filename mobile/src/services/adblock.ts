@@ -508,17 +508,34 @@ export function classifySniffedMediaKind(url: string): 'mp4' | 'hls' | 'dash' | 
   return null;
 }
 
+export interface AdblockScriptOptions {
+  adblockEnabled: boolean;
+  autoMute?: boolean;
+  autoSkipGates?: boolean;
+  strictPopupLock?: boolean;
+}
+
 /**
  * Generates pre-content JavaScript injected into the WebView:
  * - Ad Blocker: blocks popup `window.open`, cosmetic ad containers, and known ad/tracker fetches
+ * - Comfort & Privacy: auto-mutes media on load, auto-skips 18+/cookie gates, and locks cross-domain redirects
  * - Video Sniffer: hooks `<video>`, `fetch`, `XHR`, and DOM mutations to capture direct `.mp4`/`.m3u8` URLs
  */
-export function buildAdblockAndSnifferScript(adblockEnabled: boolean): string {
+export function buildAdblockAndSnifferScript(input: boolean | AdblockScriptOptions): string {
+  const opts: AdblockScriptOptions =
+    typeof input === 'boolean' ? { adblockEnabled: input } : input;
+  const adblockEnabled = Boolean(opts.adblockEnabled);
+  const autoMute = opts.autoMute ?? false;
+  const autoSkipGates = opts.autoSkipGates ?? false;
+  const strictPopupLock = opts.strictPopupLock ?? false;
   const adDomainsJson = JSON.stringify(Array.from(AD_TRACKER_DOMAINS));
   return `(function() {
   if (window.__ccInjected) return;
   window.__ccInjected = true;
   var ADBLOCK_ENABLED = ${adblockEnabled ? 'true' : 'false'};
+  var AUTO_MUTE = ${autoMute ? 'true' : 'false'};
+  var AUTO_SKIP_GATES = ${autoSkipGates ? 'true' : 'false'};
+  var STRICT_POPUP_LOCK = ${strictPopupLock ? 'true' : 'false'};
   var AD_HOSTS = new Set(${adDomainsJson});
   var seenMedia = new Set();
 
@@ -689,8 +706,8 @@ export function buildAdblockAndSnifferScript(adblockEnabled: boolean): string {
     } catch (e) {}
   }
 
-  if (ADBLOCK_ENABLED) {
-    // 1. Filter window.open: block popup ads, forward legitimate HTTP(S) tabs via OPEN_TAB
+  if (ADBLOCK_ENABLED || STRICT_POPUP_LOCK) {
+    // 1. Filter window.open: block popup ads and strict cross-domain popunders
     window.open = function(u) {
       try {
         if (!u) {
@@ -698,9 +715,17 @@ export function buildAdblockAndSnifferScript(adblockEnabled: boolean): string {
           return null;
         }
         var abs = new URL(String(u), location.href).href;
-        if (!/^https?:/i.test(abs) || isAdUrl(abs)) {
+        if (!/^https?:/i.test(abs) || (ADBLOCK_ENABLED && isAdUrl(abs))) {
           post({ type: 'BLOCKED', url: abs || String(u) });
           return null;
+        }
+        if (STRICT_POPUP_LOCK) {
+          var curRoot = hostOf(location.href).split('.').slice(-2).join('.');
+          var dstRoot = hostOf(abs).split('.').slice(-2).join('.');
+          if (curRoot && dstRoot && curRoot !== dstRoot) {
+            post({ type: 'BLOCKED_REDIRECT', url: abs });
+            return null;
+          }
         }
         post({ type: 'OPEN_TAB', url: abs });
       } catch (e) {
@@ -708,7 +733,9 @@ export function buildAdblockAndSnifferScript(adblockEnabled: boolean): string {
       }
       return null;
     };
+  }
 
+  if (ADBLOCK_ENABLED) {
     // 2. Cosmetic ad hiding CSS + DOM MutationObserver cleanup
     try {
       var style = document.createElement('style');
@@ -718,6 +745,7 @@ export function buildAdblockAndSnifferScript(adblockEnabled: boolean): string {
         '.adsbytrafficjunky, [class*="trafficjunky"], [id*="trafficjunky"]',
         '.ads-box, .ad-link, .adContainer, .adLinks, .underplayerAd, .abovePlayer',
         '.mgp_adContainer, .mgp_preRoll, .mgp_postRoll, .mgp_pauseRoll, .mhp1138_adContainer',
+        '[class*="smartbanner"], [id*="smartbanner"], [class*="app-install"], [class*="open-in-app"]',
         'iframe[src*="doubleclick"], iframe[src*="googlesyndication"], iframe[src*="exoclick"]',
         'iframe[src*="adtng"], iframe[src*="trafficjunky"], iframe[src*="etahub"], iframe[src*="hubtraffic"]',
         'iframe[src*="exosrv"], iframe[src*="juicyads"], iframe[src*="magsrv"], iframe[src*="realsrv"], iframe[src*="tsyndicate"]',
@@ -856,7 +884,98 @@ export function buildAdblockAndSnifferScript(adblockEnabled: boolean): string {
     return origXhrSend.apply(this, arguments);
   };
 
-  if (ADBLOCK_ENABLED && window !== window.top) {
+  if (AUTO_MUTE) {
+    function muteMediaOnce(el) {
+      try {
+        if (!el || !el.dataset || el.dataset.ccMutedInit === '1') return;
+        el.dataset.ccMutedInit = '1';
+        el.defaultMuted = true;
+        el.muted = true;
+      } catch (e) {}
+    }
+    try {
+      var origMediaPlay = HTMLMediaElement.prototype.play;
+      HTMLMediaElement.prototype.play = function() {
+        muteMediaOnce(this);
+        return origMediaPlay.apply(this, arguments);
+      };
+      var muteObserver = new MutationObserver(function() {
+        var nodes = document.querySelectorAll('video, audio');
+        for (var i = 0; i < nodes.length; i++) muteMediaOnce(nodes[i]);
+      });
+      var mRoot = document.documentElement || document.body;
+      if (mRoot) muteObserver.observe(mRoot, { childList: true, subtree: true });
+      document.addEventListener('DOMContentLoaded', function() {
+        var nodes = document.querySelectorAll('video, audio');
+        for (var i = 0; i < nodes.length; i++) muteMediaOnce(nodes[i]);
+      });
+    } catch (e) {}
+  }
+
+  function reportVideoPlayingState() {
+    try {
+      var vids = document.querySelectorAll('video');
+      var anyPlaying = false;
+      for (var i = 0; i < vids.length; i++) {
+        if (!vids[i].paused && !vids[i].ended && vids[i].readyState >= 2) {
+          anyPlaying = true;
+          break;
+        }
+      }
+      post({ type: 'VIDEO_STATE', playing: anyPlaying });
+    } catch (e) {}
+  }
+  try {
+    document.addEventListener('play', reportVideoPlayingState, true);
+    document.addEventListener('pause', reportVideoPlayingState, true);
+    document.addEventListener('ended', reportVideoPlayingState, true);
+  } catch (e) {}
+
+  if (AUTO_SKIP_GATES) {
+    var SAFE_GATE_RE = /^(?:i\\s*am\\s*(?:18|21)\\+?|yes,?\\s*i\\s*(?:am|agree).*|enter|continue|proceed|accept(?:\\s*all)?(?:\\s*cookies)?|i\\s*agree|agree|allow\\s*all|got\\s*it|ok(?:ay)?|confirm)$/i;
+    var UNSAFE_GATE_RE = /(?:leave|exit|cancel|decline|reject|under\\s*18|logout|sign\\s*out|download|install|register|sign\\s*up|subscribe|buy|upgrade|chat|cam|live)/i;
+    var GATE_BOX_RE = /(?:age|18|21|adult|verify|warning|disclaimer|cookie|consent|gdpr|privacy|modal|popup|overlay|gate|dialog)/i;
+
+    function dismissAgeAndCookieGates() {
+      try {
+        var btns = document.querySelectorAll('button, a[role="button"], input[type="button"], input[type="submit"], [class*="enter" i], [class*="accept" i], [id*="accept" i], [id*="age" i] a, [class*="age" i] button');
+        for (var i = 0; i < btns.length; i++) {
+          var b = btns[i];
+          if (!b || !b.dataset || b.dataset.ccGateClicked === '1') continue;
+          var txt = (b.textContent || b.value || b.getAttribute('aria-label') || '').replace(/\\s+/g, ' ').trim();
+          if (!txt || txt.length > 48) continue;
+          if (UNSAFE_GATE_RE.test(txt)) continue;
+          if (!SAFE_GATE_RE.test(txt)) continue;
+          var box = b.closest ? b.closest('div, section, aside, form, [role="dialog"]') : null;
+          var boxMeta = box ? ((box.id || '') + ' ' + (box.getAttribute('class') || '') + ' ' + (box.getAttribute('role') || '')) : '';
+          var boxText = box ? (box.textContent || '').slice(0, 300) : '';
+          if (GATE_BOX_RE.test(boxMeta) || GATE_BOX_RE.test(boxText)) {
+            b.dataset.ccGateClicked = '1';
+            try { b.click(); } catch (e) {}
+          }
+        }
+      } catch (e) {}
+    }
+
+    try {
+      document.addEventListener('DOMContentLoaded', dismissAgeAndCookieGates);
+      setTimeout(dismissAgeAndCookieGates, 500);
+      setTimeout(dismissAgeAndCookieGates, 1500);
+      var gateQueued = false;
+      var gateObs = new MutationObserver(function() {
+        if (gateQueued) return;
+        gateQueued = true;
+        setTimeout(function() {
+          gateQueued = false;
+          dismissAgeAndCookieGates();
+        }, 400);
+      });
+      var gRoot = document.documentElement || document.body;
+      if (gRoot) gateObs.observe(gRoot, { childList: true, subtree: true });
+    } catch (e) {}
+  }
+
+  if (STRICT_POPUP_LOCK || (ADBLOCK_ENABLED && window !== window.top)) {
     try {
       document.addEventListener('click', function(ev) {
         try {
@@ -864,13 +983,28 @@ export function buildAdblockAndSnifferScript(adblockEnabled: boolean): string {
           if (!a) return;
           var href = a.getAttribute('href') || '';
           var tgt = (a.getAttribute('target') || '').toLowerCase();
-          if (href && (tgt === '_top' || tgt === '_blank' || isAdUrl(href))) {
-            var hHost = hostOf(href);
-            if (hHost && hHost !== location.hostname.replace(/^www\\./, '')) {
-              ev.preventDefault();
-              ev.stopPropagation();
-              post({ type: 'BLOCKED', url: href });
-            }
+          var hHost = hostOf(href);
+          var cHost = hostOf(location.href);
+          var cRoot = cHost.split('.').slice(-2).join('.');
+          var hRoot = hHost.split('.').slice(-2).join('.');
+          var isSearchHost = /^(?:duckduckgo|yandex|bing|google)\\./.test(cRoot);
+          var isCrossHost = Boolean(hRoot && cRoot && hRoot !== cRoot);
+          if (ADBLOCK_ENABLED && href && isAdUrl(href)) {
+            ev.preventDefault();
+            ev.stopPropagation();
+            post({ type: 'BLOCKED', url: href });
+            return;
+          }
+          if (STRICT_POPUP_LOCK && href && isCrossHost && !isSearchHost && (tgt === '_blank' || tgt === '_top' || (a.querySelector && a.querySelector('video')))) {
+            ev.preventDefault();
+            ev.stopPropagation();
+            post({ type: 'BLOCKED_REDIRECT', url: new URL(href, location.href).href });
+            return;
+          }
+          if (ADBLOCK_ENABLED && window !== window.top && href && (tgt === '_top' || tgt === '_blank') && isCrossHost) {
+            ev.preventDefault();
+            ev.stopPropagation();
+            post({ type: 'BLOCKED', url: href });
           }
         } catch (e) {}
       }, true);

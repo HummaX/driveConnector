@@ -138,6 +138,8 @@ class IngestUrlRequest(BaseModel):
     url: str
     title: Optional[str] = None
     headers: Optional[Dict[str, str]] = None
+    is_hidden: bool = False
+    folder_path: Optional[str] = None
 
 
 class WatchProgressRequest(BaseModel):
@@ -591,6 +593,8 @@ async def list_media(
     status: Optional[str] = Query(None),
     search: Optional[str] = Query(None),
     owner: Optional[str] = Query(None),
+    include_hidden: bool = Query(False),
+    only_hidden: bool = Query(False),
     current_user: Dict[str, Any] = Depends(get_current_user),
 ) -> Dict[str, Any]:
     """List cataloged media items for the current user (or all users for admins)."""
@@ -611,6 +615,8 @@ async def list_media(
         search=search,
         owner_username=filter_owner,
         include_unowned=include_unowned,
+        include_hidden=include_hidden,
+        only_hidden=only_hidden,
     )
     total_pages = math.ceil(total / limit) if total > 0 else 1
 
@@ -759,6 +765,9 @@ async def ingest_external_url(
     clean_headers = _sanitize_http_headers(payload.headers)
     video_id = str(uuid.uuid4())
 
+    is_hidden = bool(payload.is_hidden)
+    clean_folder = (payload.folder_path or "").strip()
+
     doc = VideoModel(
         video_id=video_id,
         title=title,
@@ -767,6 +776,8 @@ async def ingest_external_url(
         file_size_bytes=0,
         status="DOWNLOADING",
         owner_username=current_user["username"],
+        is_hidden=is_hidden,
+        folder_path=clean_folder,
     ).model_dump()
     created = await repo.create_video(doc)
 
@@ -775,6 +786,7 @@ async def ingest_external_url(
         "owner_username": current_user["username"],
         "title": title,
         "source": "URL",
+        "is_hidden": is_hidden,
         "status": "DOWNLOADING",
         "stage": "Connecting to URL",
         "downloaded_bytes": 0,
@@ -796,6 +808,7 @@ async def ingest_external_url(
         "title": title,
         "owner_username": current_user["username"],
         "headers": clean_headers,
+        "is_hidden": is_hidden,
     }
     await broker.enqueue_job(
         "download_url",
@@ -809,6 +822,7 @@ async def ingest_external_url(
 @router.get("/transfers/active")
 async def get_active_transfers(
     request: Request,
+    include_hidden: bool = Query(False),
     current_user: Dict[str, Any] = Depends(get_current_user),
 ) -> Dict[str, Any]:
     """Return active and recent media transfers belonging to the current user."""
@@ -823,7 +837,7 @@ async def get_active_transfers(
     app_settings = _get_settings(request)
     is_admin = _is_admin_user(current_user, app_settings)
     broker = _get_broker(request)
-    visible = await broker.list_transfers(current_user["username"], is_admin)
+    visible = await broker.list_transfers(current_user["username"], is_admin, include_hidden=include_hidden)
     return {"transfers": visible}
 
 
@@ -831,6 +845,7 @@ async def get_active_transfers(
 async def stream_transfers(
     request: Request,
     once: bool = Query(False),
+    include_hidden: bool = Query(False),
     current_user: Dict[str, Any] = Depends(get_current_user_flexible),
 ) -> StreamingResponse:
     """Server-Sent Events stream of the current user's live transfer progress."""
@@ -847,7 +862,11 @@ async def stream_transfers(
 
     return StreamingResponse(
         broker.iter_sse_events(
-            current_user["username"], is_admin, extra_refresh_fn=_refresh, once=once
+            current_user["username"],
+            is_admin,
+            extra_refresh_fn=_refresh,
+            once=once,
+            include_hidden=include_hidden,
         ),
         media_type="text/event-stream",
         headers={
@@ -1249,9 +1268,22 @@ async def clear_cloud_local_cache(
     return {"cleared_count": cleared_count, "freed_bytes": freed_bytes}
 
 
+@router.get("/vault-info", include_in_schema=False)
+async def get_secret_vault_info(
+    request: Request,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Return the configured secret web vault route path for authenticated clients."""
+    _ = current_user
+    app_settings = _get_settings(request)
+    slug = (getattr(app_settings, "SECRET_VAULT_SLUG", "vault-9x7k") or "vault-9x7k").strip() or "vault-9x7k"
+    return {"vault_path": f"/v/{slug}"}
+
+
 @router.get("/folders")
 async def list_media_folders(
     request: Request,
+    include_hidden: bool = Query(False),
     current_user: Dict[str, Any] = Depends(get_current_user),
 ) -> Dict[str, Any]:
     """Return folder/collection summaries aggregated from the user's catalog."""
@@ -1263,6 +1295,7 @@ async def list_media_folders(
         limit=5000,
         owner_username=None if is_admin else current_user["username"],
         include_unowned=is_admin,
+        include_hidden=include_hidden,
     )
     folder_map: Dict[str, Dict[str, Any]] = {}
     internal_id_folder_re = re.compile(r"^(?:discover|stremio)-[0-9a-f]{8,}(?:-\d+)?$", re.IGNORECASE)

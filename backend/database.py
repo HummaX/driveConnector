@@ -73,6 +73,7 @@ class VideoModel(BaseModel):
     owner_username: str = ""
     is_favorite: bool = False
     watch_later: bool = False
+    is_hidden: bool = False
     created_at: datetime = Field(default_factory=datetime.utcnow)
     updated_at: datetime = Field(default_factory=datetime.utcnow)
 
@@ -104,6 +105,8 @@ class AbstractMediaRepository(ABC):
         search: Optional[str] = None,
         owner_username: Optional[str] = None,
         include_unowned: bool = False,
+        include_hidden: bool = False,
+        only_hidden: bool = False,
     ) -> Tuple[List[Dict[str, Any]], int]:
         """List videos with pagination and search filter, returning (items, total_count)."""
         ...
@@ -215,6 +218,8 @@ class InMemoryMediaRepository(AbstractMediaRepository):
         search: Optional[str] = None,
         owner_username: Optional[str] = None,
         include_unowned: bool = False,
+        include_hidden: bool = False,
+        only_hidden: bool = False,
     ) -> Tuple[List[Dict[str, Any]], int]:
         async with self._lock:
             items = list(self._videos.values())
@@ -226,6 +231,11 @@ class InMemoryMediaRepository(AbstractMediaRepository):
                     if (v.get("owner_username") or "") == owner_username
                     or (include_unowned and not (v.get("owner_username") or ""))
                 ]
+
+            if only_hidden:
+                items = [v for v in items if bool(v.get("is_hidden"))]
+            elif not include_hidden:
+                items = [v for v in items if not bool(v.get("is_hidden"))]
 
             # Filter by status
             if status:
@@ -446,22 +456,38 @@ class MongoMediaRepository(AbstractMediaRepository):
         search: Optional[str] = None,
         owner_username: Optional[str] = None,
         include_unowned: bool = False,
+        include_hidden: bool = False,
+        only_hidden: bool = False,
     ) -> Tuple[List[Dict[str, Any]], int]:
-        query: Dict[str, Any] = {}
+        clauses: List[Dict[str, Any]] = []
         if owner_username is not None:
             if include_unowned:
-                query["$or"] = [
-                    {"owner_username": owner_username},
-                    {"owner_username": {"$in": ["", None]}},
-                    {"owner_username": {"$exists": False}},
-                ]
+                clauses.append(
+                    {
+                        "$or": [
+                            {"owner_username": owner_username},
+                            {"owner_username": {"$in": ["", None]}},
+                            {"owner_username": {"$exists": False}},
+                        ]
+                    }
+                )
             else:
-                query["owner_username"] = owner_username
+                clauses.append({"owner_username": owner_username})
+        if only_hidden:
+            clauses.append({"is_hidden": True})
+        elif not include_hidden:
+            clauses.append({"is_hidden": {"$ne": True}})
         if status:
-            query["status"] = status
+            clauses.append({"status": status})
         if search:
             safe_search = re.escape(search.strip())
-            query["title"] = {"$regex": safe_search, "$options": "i"}
+            clauses.append({"title": {"$regex": safe_search, "$options": "i"}})
+
+        query: Dict[str, Any] = (
+            clauses[0]
+            if len(clauses) == 1
+            else ({"$and": clauses} if len(clauses) > 1 else {})
+        )
 
         total = await self.videos_col.count_documents(query)
         cursor = self.videos_col.find(query, {"_id": 0}).sort("created_at", -1).skip(skip).limit(limit)
@@ -708,6 +734,8 @@ class SQLiteMediaRepository(AbstractMediaRepository):
         search: Optional[str] = None,
         owner_username: Optional[str] = None,
         include_unowned: bool = False,
+        include_hidden: bool = False,
+        only_hidden: bool = False,
     ) -> Tuple[List[Dict[str, Any]], int]:
         def _op() -> Tuple[List[Dict[str, Any]], int]:
             clauses: List[str] = []
@@ -722,7 +750,7 @@ class SQLiteMediaRepository(AbstractMediaRepository):
 
             where_sql = (" WHERE " + " AND ".join(clauses)) if clauses else ""
             with closing(self._connect()) as conn:
-                if owner_username is None:
+                if owner_username is None and include_hidden and not only_hidden:
                     total_row = conn.execute(
                         f"SELECT COUNT(*) AS cnt FROM videos{where_sql}", params
                     ).fetchone()
@@ -742,8 +770,16 @@ class SQLiteMediaRepository(AbstractMediaRepository):
                 filtered = [
                     v
                     for v in all_items
-                    if (v.get("owner_username") or "") == owner_username
-                    or (include_unowned and not (v.get("owner_username") or ""))
+                    if (
+                        owner_username is None
+                        or (v.get("owner_username") or "") == owner_username
+                        or (include_unowned and not (v.get("owner_username") or ""))
+                    )
+                    and (
+                        bool(v.get("is_hidden"))
+                        if only_hidden
+                        else (True if include_hidden else not bool(v.get("is_hidden")))
+                    )
                 ]
                 return filtered[skip : skip + limit], len(filtered)
 

@@ -233,7 +233,14 @@ export const api = {
   },
 
   // -------------------- Media Library --------------------
-  async listMedia(params: { page?: number; limit?: number; status?: string; search?: string } = {}): Promise<{
+  async listMedia(params: {
+    page?: number;
+    limit?: number;
+    status?: string;
+    search?: string;
+    include_hidden?: boolean;
+    only_hidden?: boolean;
+  } = {}): Promise<{
     items: VideoItem[];
     page: number;
     limit: number;
@@ -245,6 +252,8 @@ export const api = {
     if (params.limit) qs.set('limit', String(params.limit));
     if (params.status) qs.set('status', params.status);
     if (params.search && params.search.trim()) qs.set('search', params.search.trim());
+    if (params.include_hidden) qs.set('include_hidden', '1');
+    if (params.only_hidden) qs.set('only_hidden', '1');
     const query = qs.toString();
     return await request(`/api/media${query ? `?${query}` : ''}`);
   },
@@ -362,8 +371,9 @@ export const api = {
   },
 
   // -------------------- Transfers --------------------
-  async getActiveTransfers(): Promise<TransferItem[]> {
-    const res = await request<{ transfers: TransferItem[] }>('/api/media/transfers/active');
+  async getActiveTransfers(includeHidden = false): Promise<TransferItem[]> {
+    const suffix = includeHidden ? '?include_hidden=1' : '';
+    const res = await request<{ transfers: TransferItem[] }>(`/api/media/transfers/active${suffix}`);
     return res.transfers || [];
   },
 

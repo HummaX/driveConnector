@@ -274,6 +274,7 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
   useEffect(() => {
     if (!isPlayerOpen) return;
     let activeInit = true;
+    nativeBrowserBridge.setKeepScreenOn(true);
     ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.LANDSCAPE).catch(() => {});
     setIsLandscape(true);
     setDimOverlayOpacity(0);
@@ -298,6 +299,7 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
 
     return () => {
       activeInit = false;
+      nativeBrowserBridge.setKeepScreenOn(false);
       ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP).catch(() => {});
       Brightness.restoreSystemBrightnessAsync().catch(() => {});
     };

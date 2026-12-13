@@ -5,6 +5,7 @@ import {
   Modal,
   Pressable,
   ScrollView,
+  Share,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -14,13 +15,17 @@ import {
   ArrowDownToLine,
   ChevronRight,
   CircleUserRound,
+  Eye,
+  EyeOff,
   GitBranch,
   Globe,
   HardDrive,
   KeyRound,
+  Lock,
   LogOut,
   RefreshCw,
   Settings,
+  Share2,
   Smartphone,
   Trash2,
   X,
@@ -65,6 +70,8 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
   const [updateInfo, setUpdateInfo] = useState<AppUpdateStatus | null>(initialUpdateInfo);
   const [storageUsage, setStorageUsage] = useState<AppStorageUsage | null>(null);
   const [clearingCache, setClearingCache] = useState(false);
+  const [vaultPath, setVaultPath] = useState<string | null>(null);
+  const [vaultRevealed, setVaultRevealed] = useState(false);
 
   useEffect(() => {
     if (initialUpdateInfo) setUpdateInfo(initialUpdateInfo);
@@ -114,6 +121,7 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
     if (!visible) {
       setBrowserLoginOpen(false);
       setDevicesOpen(false);
+      setVaultRevealed(false);
       setInfo(null);
       setSecondsLeft(0);
       setErrorMsg(null);
@@ -131,6 +139,11 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
         if (!active) return;
         const commit = res.health?.build?.git_commit;
         setServerCommit(commit ? String(commit).slice(0, 8) : null);
+      })
+      .catch(() => {});
+    api.getVaultInfo()
+      .then((res) => {
+        if (active && res?.vault_path) setVaultPath(res.vault_path);
       })
       .catch(() => {});
     return () => {
@@ -362,6 +375,45 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
                 )}
               </View>
             )}
+
+            {/* Secret Web Vault URL (Hidden on main Server Web UI) */}
+            {vaultPath ? (
+              <View style={styles.buildCard}>
+                <View style={styles.buildRow}>
+                  <View style={styles.buildLabelRow}>
+                    <Lock size={13} color="#c084fc" />
+                    <Text style={styles.storageHeading}>Secret Web Vault</Text>
+                  </View>
+                  <TouchableOpacity
+                    onPress={() => setVaultRevealed((v) => !v)}
+                    hitSlop={8}
+                    style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}
+                  >
+                    {vaultRevealed ? (
+                      <EyeOff size={13} color="#a1a1aa" />
+                    ) : (
+                      <Eye size={13} color="#a1a1aa" />
+                    )}
+                    <Text style={styles.checkAgainText}>{vaultRevealed ? 'Hide' : 'Reveal'}</Text>
+                  </TouchableOpacity>
+                </View>
+                <Text style={styles.buildLabel} numberOfLines={1}>
+                  {vaultRevealed
+                    ? `${getServerUrl().replace(/\/+$/, '')}${vaultPath}`
+                    : '••••••••••••••••••••••••••••••'}
+                </Text>
+                <TouchableOpacity
+                  onPress={() => {
+                    const fullUrl = `${getServerUrl().replace(/\/+$/, '')}${vaultPath}`;
+                    Share.share({ message: fullUrl }).catch(() => {});
+                  }}
+                  style={styles.clearCacheBtn}
+                >
+                  <Share2 size={13} color="#e4e4e7" />
+                  <Text style={styles.clearCacheText}>Copy / Share Secret URL</Text>
+                </TouchableOpacity>
+              </View>
+            ) : null}
 
             {/* Version, Git Build Info & App Update Checker */}
             <View style={styles.buildCard}>

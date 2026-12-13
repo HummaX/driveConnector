@@ -126,6 +126,7 @@ class Settings(BaseSettings):
     HLS_SESSION_IDLE_SECONDS: int = 120
     MAX_HLS_SESSIONS: int = 4
     SPRITES_DIR: str = ""
+    SECRET_VAULT_SLUG: str = "vault-9x7k"
 
     model_config = SettingsConfigDict(
         env_file=(Path(__file__).resolve().parent.parent / ".env", ".env"),
