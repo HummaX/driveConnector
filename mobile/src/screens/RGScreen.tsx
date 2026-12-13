@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -24,18 +24,29 @@ import {
 } from 'lucide-react-native';
 import { PlayerLaunchRequest } from '../types';
 import { api } from '../services/api';
-import { fetchRgFeed, fetchRgTrendingTags, RgSortOrder } from '../services/redgifs';
+import {
+  fetchRgFeed,
+  fetchRgSuggestions,
+  fetchRgTrendingTags,
+  RgSortOrder,
+} from '../services/redgifs';
 import { formatDuration } from '../utils/format';
 import {
   formatCompactCount,
   getRgMediaHeaders,
+  isTransScopedTag,
+  RG_TRANS_PRESETS,
+  RG_TRANS_QUICK_TAGS,
   RgGifItem,
+  RgNicheItem,
+  RgPresetCategory,
   RgTagItem,
 } from '../utils/redgifsParser';
 import { RgFeedModal } from '../components/RgFeedModal';
 import { SkeletonLoader } from '../components/SkeletonLoader';
 
 const RG_FAVORITES_KEY = 'cc_rg_favorites_v1';
+const RG_TRANS_FOCUS_KEY = 'cc_rg_trans_focus_v1';
 
 interface RGScreenProps {
   onLaunchPlayer: (req: PlayerLaunchRequest) => void;
@@ -51,9 +62,13 @@ export const RGScreen: React.FC<RGScreenProps> = ({
   onNotify,
 }) => {
   const [mode, setMode] = useState<RgMode>('trending');
+  const [transFocus, setTransFocus] = useState(true);
+  const [activePresetId, setActivePresetId] = useState<string | null>('all-trans');
   const [searchInput, setSearchInput] = useState('');
   const [activeSearch, setActiveSearch] = useState('');
   const [activeCreator, setActiveCreator] = useState<string | null>(null);
+  const [activeNiche, setActiveNiche] = useState<{ id: string; name: string } | null>(null);
+  const [activeTags, setActiveTags] = useState<string[] | null>(null);
 
   const [items, setItems] = useState<RgGifItem[]>([]);
   const [page, setPage] = useState(1);
@@ -63,11 +78,17 @@ export const RGScreen: React.FC<RGScreenProps> = ({
   const [loadingMore, setLoadingMore] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const [trendingTags, setTrendingTags] = useState<RgTagItem[]>([]);
+  const [trendingTags, setTrendingTags] = useState<RgTagItem[]>(RG_TRANS_QUICK_TAGS);
+  const [suggestions, setSuggestions] = useState<{ tags: string[]; niches: RgNicheItem[] }>({
+    tags: [],
+    niches: [],
+  });
+  const [showSuggestions, setShowSuggestions] = useState(false);
   const [favorites, setFavorites] = useState<RgGifItem[]>([]);
 
   const [feedOpen, setFeedOpen] = useState(false);
   const [feedStartIndex, setFeedStartIndex] = useState(0);
+  const userInteractedRef = useRef(false);
 
   useEffect(() => {
     AsyncStorage.getItem(RG_FAVORITES_KEY)
@@ -77,10 +98,46 @@ export const RGScreen: React.FC<RGScreenProps> = ({
         if (Array.isArray(parsed)) setFavorites(parsed);
       })
       .catch(() => {});
-    fetchRgTrendingTags()
-      .then(setTrendingTags)
+    AsyncStorage.getItem(RG_TRANS_FOCUS_KEY)
+      .then((raw) => {
+        if (userInteractedRef.current) return;
+        if (raw === '0' || raw === 'false') {
+          setTransFocus(false);
+          setActivePresetId('all-rg');
+        }
+      })
       .catch(() => {});
   }, []);
+
+  useEffect(() => {
+    fetchRgTrendingTags(transFocus)
+      .then((tags) => {
+        if (tags.length > 0) setTrendingTags(tags);
+      })
+      .catch(() => {});
+  }, [transFocus]);
+
+  useEffect(() => {
+    const clean = searchInput.trim();
+    if (!showSuggestions || clean.length < 2 || clean.startsWith('@')) {
+      setSuggestions({ tags: [], niches: [] });
+      return;
+    }
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      fetchRgSuggestions(clean)
+        .then((res) => {
+          if (!cancelled) setSuggestions(res);
+        })
+        .catch(() => {
+          if (!cancelled) setSuggestions({ tags: [], niches: [] });
+        });
+    }, 280);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [searchInput, showSuggestions]);
 
   const favoriteIds = useMemo(() => {
     const map: Record<string, boolean> = {};
@@ -99,6 +156,11 @@ export const RGScreen: React.FC<RGScreenProps> = ({
     });
   }, []);
 
+  const selectedPreset = useMemo(
+    () => RG_TRANS_PRESETS.find((p) => p.id === activePresetId) || null,
+    [activePresetId]
+  );
+
   const loadFeed = useCallback(
     async (targetPage: number, opts?: { refresh?: boolean; append?: boolean }) => {
       if (mode === 'saved') {
@@ -115,15 +177,30 @@ export const RGScreen: React.FC<RGScreenProps> = ({
       }
       setErrorMsg(null);
       try {
+        const hasCustomFilter = Boolean(activeCreator || activeNiche || activeTags?.length);
         const res = await fetchRgFeed({
           order: mode,
-          searchText: activeSearch,
+          searchText: !hasCustomFilter && activeSearch ? activeSearch : undefined,
           creator: activeCreator || undefined,
+          nicheId: activeNiche?.id || (!hasCustomFilter ? selectedPreset?.nicheId : undefined),
+          tags: activeTags || (!hasCustomFilter ? selectedPreset?.tags : undefined),
+          transFocus,
+          isGlobal: Boolean(selectedPreset?.isGlobal && !hasCustomFilter && !activeSearch),
           page: targetPage,
           count: 30,
         });
         setPage(res.page);
         setTotalPages(res.pages);
+        if (!opts?.append && res.relatedTags.length > 0) {
+          setTrendingTags((prev) => {
+            const base = transFocus ? RG_TRANS_QUICK_TAGS : prev;
+            const seen = new Set(base.map((t) => t.name.toLowerCase()));
+            const extra = res.relatedTags
+              .filter((name) => !seen.has(name.toLowerCase()))
+              .map((name) => ({ name, count: 0 }));
+            return [...base, ...extra].slice(0, 32);
+          });
+        }
         if (opts?.append) {
           setItems((prev) => {
             const seen = new Set(prev.map((x) => x.id));
@@ -147,7 +224,7 @@ export const RGScreen: React.FC<RGScreenProps> = ({
         setLoadingMore(false);
       }
     },
-    [mode, activeSearch, activeCreator]
+    [mode, activeSearch, activeCreator, activeNiche, activeTags, selectedPreset, transFocus]
   );
 
   useEffect(() => {
@@ -156,13 +233,110 @@ export const RGScreen: React.FC<RGScreenProps> = ({
     } else {
       setLoading(false);
     }
-  }, [mode, activeSearch, activeCreator, loadFeed]);
+  }, [mode, activeSearch, activeCreator, activeNiche, activeTags, activePresetId, transFocus, loadFeed]);
+
+  const handleToggleTransFocus = useCallback(() => {
+    userInteractedRef.current = true;
+    setTransFocus((prev) => {
+      const next = !prev;
+      AsyncStorage.setItem(RG_TRANS_FOCUS_KEY, next ? '1' : '0').catch(() => {});
+      setActivePresetId(next ? 'all-trans' : 'all-rg');
+      setSearchInput('');
+      setActiveSearch('');
+      setActiveCreator(null);
+      setActiveNiche(null);
+      setActiveTags(null);
+      setShowSuggestions(false);
+      if (next) setTrendingTags(RG_TRANS_QUICK_TAGS);
+      return next;
+    });
+  }, []);
+
+  const handleSelectPreset = useCallback((preset: RgPresetCategory) => {
+    userInteractedRef.current = true;
+    setActivePresetId(preset.id);
+    setSearchInput('');
+    setActiveSearch('');
+    setActiveCreator(null);
+    setActiveNiche(null);
+    setActiveTags(null);
+    setShowSuggestions(false);
+    if (mode === 'saved') setMode('trending');
+  }, [mode]);
+
+  const handleSubmitSearch = useCallback(() => {
+    userInteractedRef.current = true;
+    const trimmed = searchInput.trim();
+    setShowSuggestions(false);
+    setActiveCreator(null);
+    setActiveNiche(null);
+    setActiveTags(null);
+    if (!trimmed) {
+      setActiveSearch('');
+      setActivePresetId(transFocus ? 'all-trans' : 'all-rg');
+    } else {
+      setActivePresetId(null);
+      setActiveSearch(trimmed);
+    }
+    if (mode === 'saved') setMode('trending');
+  }, [searchInput, transFocus, mode]);
+
+  const handleSelectTagFilter = useCallback(
+    (rawTag: string, toggleOffIfActive = false) => {
+      userInteractedRef.current = true;
+      const tag = rawTag.trim();
+      if (!tag) return;
+      const currentLast = activeTags?.[activeTags.length - 1]?.toLowerCase();
+      if (toggleOffIfActive && currentLast === tag.toLowerCase()) {
+        setSearchInput('');
+        setActiveSearch('');
+        setActiveTags(null);
+        setActiveNiche(null);
+        setActiveCreator(null);
+        setActivePresetId(transFocus ? 'all-trans' : 'all-rg');
+        setShowSuggestions(false);
+        return;
+      }
+      const nextTags = transFocus && !isTransScopedTag(tag) ? ['Trans', tag] : [tag];
+      setActivePresetId(null);
+      setActiveCreator(null);
+      setActiveNiche(null);
+      setActiveSearch('');
+      setSearchInput(tag);
+      setActiveTags(nextTags);
+      setShowSuggestions(false);
+      if (mode === 'saved') setMode('trending');
+    },
+    [activeTags, transFocus, mode]
+  );
+
+  const handleSelectNicheFilter = useCallback(
+    (niche: RgNicheItem) => {
+      userInteractedRef.current = true;
+      setActivePresetId(null);
+      setActiveCreator(null);
+      setActiveTags(null);
+      setActiveSearch('');
+      setSearchInput(niche.name);
+      setActiveNiche({ id: niche.id, name: niche.name });
+      setShowSuggestions(false);
+      if (mode === 'saved') setMode('trending');
+    },
+    [mode]
+  );
 
   const displayedItems = useMemo(() => {
     if (mode !== 'saved') return items;
     const q = activeSearch.trim().toLowerCase();
+    const requiredTags = activeTags?.map((t) => t.toLowerCase()) || [];
     return favorites.filter((f) => {
       if (activeCreator && f.userName.toLowerCase() !== activeCreator.toLowerCase()) return false;
+      if (
+        requiredTags.length > 0 &&
+        !requiredTags.every((rt) => f.tags.some((ft) => ft.toLowerCase() === rt))
+      ) {
+        return false;
+      }
       if (!q) return true;
       return (
         f.userName.toLowerCase().includes(q) ||
@@ -170,7 +344,7 @@ export const RGScreen: React.FC<RGScreenProps> = ({
         f.description.toLowerCase().includes(q)
       );
     });
-  }, [mode, items, favorites, activeSearch, activeCreator]);
+  }, [mode, items, favorites, activeSearch, activeCreator, activeTags]);
 
   const handleLoadMore = useCallback(() => {
     if (mode === 'saved' || loading || loadingMore || page >= totalPages) return;
@@ -210,18 +384,28 @@ export const RGScreen: React.FC<RGScreenProps> = ({
           </View>
           <Text style={styles.title}>RG</Text>
         </View>
-        {displayedItems.length > 0 && (
+        <View style={styles.headerActions}>
           <TouchableOpacity
-            onPress={() => {
-              setFeedStartIndex(0);
-              setFeedOpen(true);
-            }}
-            style={styles.swipeFeedBtn}
+            onPress={handleToggleTransFocus}
+            style={[styles.focusToggleBtn, transFocus && styles.focusToggleBtnActive]}
           >
-            <Play size={12} color="#09090b" fill="#09090b" />
-            <Text style={styles.swipeFeedText}>Swipe Feed</Text>
+            <Text style={[styles.focusToggleText, transFocus && styles.focusToggleTextActive]}>
+              {transFocus ? 'Trans Focus' : 'All RG'}
+            </Text>
           </TouchableOpacity>
-        )}
+          {displayedItems.length > 0 && (
+            <TouchableOpacity
+              onPress={() => {
+                setFeedStartIndex(0);
+                setFeedOpen(true);
+              }}
+              style={styles.swipeFeedBtn}
+            >
+              <Play size={12} color="#09090b" fill="#09090b" />
+              <Text style={styles.swipeFeedText}>Swipe Feed</Text>
+            </TouchableOpacity>
+          )}
+        </View>
       </View>
 
       {/* Search Bar */}
@@ -230,21 +414,34 @@ export const RGScreen: React.FC<RGScreenProps> = ({
           <Search size={15} color="#71717a" />
           <TextInput
             value={searchInput}
-            onChangeText={setSearchInput}
-            onSubmitEditing={() => {
-              setActiveCreator(null);
-              setActiveSearch(searchInput.trim());
+            onChangeText={(txt) => {
+              setSearchInput(txt);
+              setShowSuggestions(txt.trim().length >= 2);
             }}
+            onFocus={() => {
+              if (searchInput.trim().length >= 2) setShowSuggestions(true);
+            }}
+            onSubmitEditing={handleSubmitSearch}
             returnKeyType="search"
-            placeholder="Search tags, niches, creators..."
+            placeholder={
+              transFocus
+                ? 'Search trans, trans on female, @creator...'
+                : 'Search tags, niches, @creator...'
+            }
             placeholderTextColor="#71717a"
             style={styles.searchInput}
           />
           {searchInput.length > 0 && (
             <TouchableOpacity
               onPress={() => {
+                userInteractedRef.current = true;
                 setSearchInput('');
                 setActiveSearch('');
+                setActiveTags(null);
+                setActiveNiche(null);
+                setActiveCreator(null);
+                setActivePresetId(transFocus ? 'all-trans' : 'all-rg');
+                setShowSuggestions(false);
               }}
               hitSlop={6}
             >
@@ -252,18 +449,57 @@ export const RGScreen: React.FC<RGScreenProps> = ({
             </TouchableOpacity>
           )}
         </View>
-        <TouchableOpacity
-          onPress={() => {
-            setActiveCreator(null);
-            setActiveSearch(searchInput.trim());
-          }}
-          style={styles.goBtn}
-        >
+        <TouchableOpacity onPress={handleSubmitSearch} style={styles.goBtn}>
           <Text style={styles.goBtnText}>Go</Text>
         </TouchableOpacity>
       </View>
 
-      {/* Sort / Mode Chips */}
+      {/* Live Autocomplete Suggestions */}
+      {showSuggestions && (suggestions.tags.length > 0 || suggestions.niches.length > 0) && (
+        <View style={styles.suggestionsCard}>
+          {suggestions.tags.length > 0 && (
+            <View style={styles.suggestionsGroup}>
+              <Text style={styles.suggestionsHeading}>Tags</Text>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.suggestionTagsRow}
+              >
+                {suggestions.tags.map((tag) => (
+                  <TouchableOpacity
+                    key={tag}
+                    onPress={() => handleSelectTagFilter(tag)}
+                    style={styles.suggestionTagPill}
+                  >
+                    <Text style={styles.suggestionTagText}>#{tag}</Text>
+                  </TouchableOpacity>
+                ))}
+              </ScrollView>
+            </View>
+          )}
+          {suggestions.niches.length > 0 && (
+            <View style={styles.suggestionsGroup}>
+              <Text style={styles.suggestionsHeading}>Niches</Text>
+              {suggestions.niches.slice(0, 4).map((niche) => (
+                <TouchableOpacity
+                  key={niche.id}
+                  onPress={() => handleSelectNicheFilter(niche)}
+                  style={styles.suggestionNicheRow}
+                >
+                  <Text numberOfLines={1} style={styles.suggestionNicheName}>
+                    {niche.name}
+                  </Text>
+                  <Text style={styles.suggestionNicheCount}>
+                    {formatCompactCount(niche.gifs)} clips
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+          )}
+        </View>
+      )}
+
+      {/* Sort / Mode + Trans Presets + Quick Tags */}
       <View style={styles.chipSection}>
         <ScrollView
           horizontal
@@ -296,29 +532,42 @@ export const RGScreen: React.FC<RGScreenProps> = ({
           })}
         </ScrollView>
 
-        {/* Trending Tags Strip */}
+        {/* Trans Focus Category Presets Strip */}
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.chipRow}
+        >
+          {RG_TRANS_PRESETS.map((preset) => {
+            const active = activePresetId === preset.id && !activeCreator && !activeNiche;
+            return (
+              <TouchableOpacity
+                key={preset.id}
+                onPress={() => handleSelectPreset(preset)}
+                style={[styles.presetPill, active && styles.presetPillActive]}
+              >
+                <Text style={[styles.presetPillText, active && styles.presetPillTextActive]}>
+                  {preset.label}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </ScrollView>
+
+        {/* Quick & Related Tags Strip */}
         {trendingTags.length > 0 && (
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
             contentContainerStyle={styles.chipRow}
           >
-            {trendingTags.slice(0, 16).map((t) => {
-              const isSelected = activeSearch.toLowerCase() === t.name.toLowerCase();
+            {trendingTags.slice(0, 24).map((t) => {
+              const isSelected =
+                activeTags?.[activeTags.length - 1]?.toLowerCase() === t.name.toLowerCase();
               return (
                 <TouchableOpacity
                   key={t.name}
-                  onPress={() => {
-                    if (isSelected) {
-                      setSearchInput('');
-                      setActiveSearch('');
-                    } else {
-                      setActiveCreator(null);
-                      setSearchInput(t.name);
-                      setActiveSearch(t.name);
-                      if (mode === 'saved') setMode('trending');
-                    }
-                  }}
+                  onPress={() => handleSelectTagFilter(t.name, true)}
                   style={[styles.tagPill, isSelected && styles.tagPillActive]}
                 >
                   <Text style={[styles.tagPillText, isSelected && styles.tagPillTextActive]}>
@@ -330,11 +579,26 @@ export const RGScreen: React.FC<RGScreenProps> = ({
           </ScrollView>
         )}
 
-        {/* Active Creator Filter */}
+        {/* Active Creator / Niche Filter */}
         {activeCreator && (
           <View style={styles.creatorFilterBanner}>
             <Text style={styles.creatorFilterText}>Creator: @{activeCreator}</Text>
             <TouchableOpacity onPress={() => setActiveCreator(null)} hitSlop={8}>
+              <Text style={styles.creatorClearText}>Clear</Text>
+            </TouchableOpacity>
+          </View>
+        )}
+        {!activeCreator && activeNiche && (
+          <View style={styles.creatorFilterBanner}>
+            <Text style={styles.creatorFilterText}>Niche: {activeNiche.name}</Text>
+            <TouchableOpacity
+              onPress={() => {
+                setActiveNiche(null);
+                setSearchInput('');
+                setActivePresetId(transFocus ? 'all-trans' : 'all-rg');
+              }}
+              hitSlop={8}
+            >
               <Text style={styles.creatorClearText}>Clear</Text>
             </TouchableOpacity>
           </View>
@@ -483,14 +747,10 @@ export const RGScreen: React.FC<RGScreenProps> = ({
         onToggleFavorite={toggleFavorite}
         onSelectCreator={(creatorName) => {
           setActiveCreator(creatorName);
+          setActiveNiche(null);
           if (mode === 'saved') setMode('trending');
         }}
-        onSelectTag={(tag) => {
-          setActiveCreator(null);
-          setSearchInput(tag);
-          setActiveSearch(tag);
-          if (mode === 'saved') setMode('trending');
-        }}
+        onSelectTag={(tag) => handleSelectTagFilter(tag)}
         onStartDownload={onStartDownload}
         onSaveToCloud={async (item) => {
           await handleSaveToCloud(item);
@@ -525,6 +785,21 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   title: { color: '#fafafa', fontSize: 19, fontWeight: '800', letterSpacing: -0.3 },
+  headerActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  focusToggleBtn: {
+    paddingHorizontal: 11,
+    paddingVertical: 6.5,
+    borderRadius: 999,
+    backgroundColor: '#14141e',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.12)',
+  },
+  focusToggleBtnActive: {
+    backgroundColor: 'rgba(244,63,94,0.2)',
+    borderColor: 'rgba(251,113,133,0.55)',
+  },
+  focusToggleText: { color: '#a1a1aa', fontSize: 11.5, fontWeight: '700' },
+  focusToggleTextActive: { color: '#fecdd3', fontWeight: '800' },
   swipeFeedBtn: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -563,6 +838,45 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   goBtnText: { color: '#09090b', fontSize: 12, fontWeight: '800' },
+  suggestionsCard: {
+    marginHorizontal: 14,
+    marginBottom: 8,
+    padding: 10,
+    borderRadius: 14,
+    backgroundColor: '#12121d',
+    borderWidth: 1,
+    borderColor: 'rgba(251,113,133,0.28)',
+    gap: 8,
+  },
+  suggestionsGroup: { gap: 5 },
+  suggestionsHeading: {
+    color: '#71717a',
+    fontSize: 10,
+    fontWeight: '800',
+    textTransform: 'uppercase',
+    letterSpacing: 0.6,
+  },
+  suggestionTagsRow: { gap: 6 },
+  suggestionTagPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: 'rgba(244,63,94,0.14)',
+    borderWidth: 1,
+    borderColor: 'rgba(251,113,133,0.35)',
+  },
+  suggestionTagText: { color: '#fecdd3', fontSize: 11, fontWeight: '700' },
+  suggestionNicheRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 5,
+    paddingHorizontal: 8,
+    borderRadius: 8,
+    backgroundColor: 'rgba(255,255,255,0.04)',
+  },
+  suggestionNicheName: { color: '#f4f4f5', fontSize: 12, fontWeight: '700', flex: 1 },
+  suggestionNicheCount: { color: '#a1a1aa', fontSize: 11, fontWeight: '600', marginLeft: 8 },
   chipSection: { gap: 6, paddingBottom: 6 },
   chipRow: { paddingHorizontal: 14, gap: 7 },
   modeChip: {
@@ -579,6 +893,20 @@ const styles = StyleSheet.create({
   },
   modeChipText: { color: '#a1a1aa', fontSize: 12, fontWeight: '700' },
   modeChipTextActive: { color: '#09090b', fontWeight: '800' },
+  presetPill: {
+    paddingHorizontal: 11,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255,255,255,0.05)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.1)',
+  },
+  presetPillActive: {
+    backgroundColor: 'rgba(244,63,94,0.22)',
+    borderColor: '#fb7185',
+  },
+  presetPillText: { color: '#d4d4d8', fontSize: 11.5, fontWeight: '700' },
+  presetPillTextActive: { color: '#fff1f2', fontWeight: '800' },
   tagPill: {
     paddingHorizontal: 10,
     paddingVertical: 4.5,

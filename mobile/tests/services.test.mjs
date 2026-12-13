@@ -22,8 +22,13 @@ import {
 import {
   formatCompactCount,
   getRgMediaHeaders,
+  isTransScopedTag,
   parseRgGifList,
+  parseRgNiches,
+  parseRgTagSuggestions,
   parseRgTrendingTags,
+  resolveRgSearchInput,
+  RG_TRANS_PRESETS,
 } from '../src/utils/redgifsParser.ts';
 
 test('isDomainBlocked catches exact tracker domains and subdomains', () => {
@@ -356,4 +361,60 @@ test('redgifsParser normalizes feed gifs, trending tags, headers, and compact co
   const hdrs = getRgMediaHeaders();
   assert.equal(hdrs.Referer, 'https://www.redgifs.com/');
   assert.equal(hdrs.Origin, 'https://www.redgifs.com');
+});
+
+test('RG_TRANS_PRESETS, resolveRgSearchInput, parseRgNiches, and parseRgTagSuggestions focus on Trans discovery', () => {
+  const presetById = new Map(RG_TRANS_PRESETS.map((p) => [p.id, p]));
+  assert.deepEqual(presetById.get('all-trans')?.tags, ['Trans']);
+  assert.equal(presetById.get('trans-on-female')?.nicheId, 'transbian');
+  assert.deepEqual(presetById.get('trans-on-male')?.tags, ['Trans', 'Male']);
+  assert.equal(presetById.get('trans-tops-him')?.nicheId, 'shemale-fucks-him');
+  assert.deepEqual(presetById.get('trans-on-trans')?.tags, ['Trans', 'Trans Woman']);
+  assert.equal(presetById.get('all-rg')?.isGlobal, true);
+
+  assert.deepEqual(resolveRgSearchInput('trans on female', true), { nicheId: 'transbian' });
+  assert.deepEqual(resolveRgSearchInput('Trans on Male', true), { tags: ['Trans', 'Male'] });
+  assert.deepEqual(resolveRgSearchInput('trans on trans', true), {
+    tags: ['Trans', 'Trans Woman'],
+  });
+  assert.deepEqual(resolveRgSearchInput('@dreamyworld', true), { creator: 'dreamyworld' });
+  assert.deepEqual(resolveRgSearchInput('Anal, Blowjob', true), {
+    tags: ['Trans', 'Anal', 'Blowjob'],
+  });
+  assert.deepEqual(resolveRgSearchInput('Femboy, Anal', true), {
+    tags: ['Femboy', 'Anal'],
+  });
+  assert.deepEqual(resolveRgSearchInput('ariel demure', true), {
+    tags: ['Trans'],
+    query: 'ariel demure',
+  });
+  assert.deepEqual(resolveRgSearchInput('ariel demure', false), {
+    query: 'ariel demure',
+  });
+  assert.deepEqual(resolveRgSearchInput('', true), { tags: ['Trans'] });
+  assert.deepEqual(resolveRgSearchInput('', false), {});
+
+  assert.equal(isTransScopedTag('Trans Woman'), true);
+  assert.equal(isTransScopedTag('Femboy'), true);
+  assert.equal(isTransScopedTag('Anal'), false);
+
+  const gifFeed = parseRgGifList({
+    tags: ['Trans', 'Trans Woman', 'trans', { name: 'Blowjob' }],
+    gifs: [],
+  });
+  assert.deepEqual(gifFeed.relatedTags, ['Trans', 'Trans Woman', 'Blowjob']);
+
+  const niches = parseRgNiches({
+    niches: [
+      { id: 'transbian', name: 'Transbian', gifs: 5737, subscribers: 12000, thumbnail: 'https://t/1.jpg' },
+      { id: 'transbian', name: 'Dup' },
+      { id: '', name: 'Invalid' },
+    ],
+  });
+  assert.equal(niches.length, 1);
+  assert.equal(niches[0].id, 'transbian');
+  assert.equal(niches[0].gifs, 5737);
+
+  const suggested = parseRgTagSuggestions(['Trans', 'Trans Woman', 'trans', { name: 'Femboy' }]);
+  assert.deepEqual(suggested, ['Trans', 'Trans Woman', 'Femboy']);
 });

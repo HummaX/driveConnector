@@ -1,8 +1,13 @@
 import {
   parseRgGifList,
+  parseRgNiches,
+  parseRgTagSuggestions,
   parseRgTrendingTags,
+  resolveRgSearchInput,
   RG_MOBILE_UA,
+  RG_TRANS_QUICK_TAGS,
   RgGifItem,
+  RgNicheItem,
   RgTagItem,
 } from '../utils/redgifsParser';
 
@@ -83,16 +88,39 @@ export async function fetchRgFeed(
   params: {
     order?: RgSortOrder;
     searchText?: string;
+    tags?: string[];
+    nicheId?: string;
     creator?: string;
+    transFocus?: boolean;
+    isGlobal?: boolean;
     page?: number;
     count?: number;
   } = {}
-): Promise<{ items: RgGifItem[]; page: number; pages: number; total: number }> {
+): Promise<{
+  items: RgGifItem[];
+  page: number;
+  pages: number;
+  total: number;
+  relatedTags: string[];
+}> {
   const page = Math.max(1, Math.floor(params.page || 1));
   const count = Math.min(80, Math.max(10, Math.floor(params.count || 30)));
   const order: RgSortOrder = params.order || 'trending';
-  const cleanCreator = (params.creator || '').trim();
+  const transFocus = params.transFocus ?? true;
   const cleanSearch = (params.searchText || '').trim();
+
+  let cleanCreator = (params.creator || '').trim();
+  let cleanNicheId = (params.nicheId || '').trim();
+  let effectiveTags = (params.tags || []).map((t) => t.trim()).filter(Boolean);
+  let effectiveQuery = '';
+
+  if (cleanSearch && !cleanCreator && !cleanNicheId && effectiveTags.length === 0) {
+    const resolved = resolveRgSearchInput(cleanSearch, transFocus);
+    cleanCreator = (resolved.creator || '').trim();
+    cleanNicheId = (resolved.nicheId || '').trim();
+    effectiveTags = (resolved.tags || []).map((t) => t.trim()).filter(Boolean);
+    effectiveQuery = (resolved.query || '').trim();
+  }
 
   if (cleanCreator) {
     const creatorOrder = order === 'trending' ? 'new' : order;
@@ -107,19 +135,68 @@ export async function fetchRgFeed(
     return parseRgGifList(raw);
   }
 
+  if (cleanNicheId) {
+    const nicheOrder =
+      order === 'trending' ? 'best' : order === 'top28' ? 'top' : 'latest';
+    const qs = new URLSearchParams({
+      order: nicheOrder,
+      count: String(count),
+      page: String(page),
+    });
+    const raw = await rgRequestJson(
+      `/niches/${encodeURIComponent(cleanNicheId)}/gifs?${qs.toString()}`
+    );
+    return parseRgGifList(raw);
+  }
+
+  if (
+    transFocus &&
+    !params.isGlobal &&
+    effectiveTags.length === 0 &&
+    !effectiveQuery
+  ) {
+    effectiveTags = ['Trans'];
+  }
+
   const qs = new URLSearchParams({
     order,
     count: String(count),
     page: String(page),
   });
-  if (cleanSearch) {
-    qs.set('search_text', cleanSearch);
+  if (effectiveTags.length > 0) {
+    qs.set('tags', effectiveTags.join(','));
+  }
+  if (effectiveQuery) {
+    qs.set('query', effectiveQuery);
   }
   const raw = await rgRequestJson(`/gifs/search?${qs.toString()}`);
   return parseRgGifList(raw);
 }
 
-export async function fetchRgTrendingTags(): Promise<RgTagItem[]> {
+export async function fetchRgSuggestions(
+  query: string
+): Promise<{ tags: string[]; niches: RgNicheItem[] }> {
+  const clean = (query || '').trim();
+  if (clean.length < 2) {
+    return { tags: [], niches: [] };
+  }
+  const qEnc = encodeURIComponent(clean);
+  const [tagsRes, nichesRes] = await Promise.allSettled([
+    rgRequestJson(`/tags/suggest?query=${qEnc}`),
+    rgRequestJson(`/niches/search?query=${qEnc}&count=8`),
+  ]);
+
+  const tags =
+    tagsRes.status === 'fulfilled' ? parseRgTagSuggestions(tagsRes.value) : [];
+  const niches =
+    nichesRes.status === 'fulfilled' ? parseRgNiches(nichesRes.value) : [];
+  return { tags, niches };
+}
+
+export async function fetchRgTrendingTags(transFocus = true): Promise<RgTagItem[]> {
+  if (transFocus) {
+    return RG_TRANS_QUICK_TAGS;
+  }
   if (cachedTags && Date.now() < cachedTags.expiresAt) {
     return cachedTags.items;
   }
