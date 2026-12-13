@@ -37,6 +37,8 @@ interface AccountSettingsModalProps {
   visible: boolean;
   user: UserSession | null;
   initialUpdateInfo?: AppUpdateStatus | null;
+  showRgTab?: boolean;
+  onToggleRgTab?: (next: boolean) => void;
   onUpdateFound?: (status: AppUpdateStatus) => void;
   onTriggerUpdate?: () => void;
   onClose: () => void;
@@ -47,6 +49,8 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
   visible,
   user,
   initialUpdateInfo = null,
+  showRgTab = true,
+  onToggleRgTab,
   onUpdateFound,
   onTriggerUpdate,
   onClose,
@@ -259,6 +263,22 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
                 thumbColor={autoplayNext ? '#09090b' : '#a1a1aa'}
               />
             </View>
+
+            {/* Show RG Tab Stealth Toggle */}
+            {onToggleRgTab ? (
+              <View style={styles.settingItem}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.settingTitle}>Show RG Tab</Text>
+                  <Text style={styles.settingSub}>Display the RG feed tab in the bottom dock</Text>
+                </View>
+                <Switch
+                  value={showRgTab}
+                  onValueChange={onToggleRgTab}
+                  trackColor={{ false: '#27272a', true: '#fb7185' }}
+                  thumbColor={showRgTab ? '#09090b' : '#a1a1aa'}
+                />
+              </View>
+            ) : null}
 
             {/* Active Devices & Per-Device Sign Out */}
             <TouchableOpacity

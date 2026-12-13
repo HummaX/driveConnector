@@ -19,6 +19,12 @@ import {
   formatDriveFetchTelemetry,
   parseNativeWebViewDownloadPayload,
 } from '../src/utils/format.ts';
+import {
+  formatCompactCount,
+  getRgMediaHeaders,
+  parseRgGifList,
+  parseRgTrendingTags,
+} from '../src/utils/redgifsParser.ts';
 
 test('isDomainBlocked catches exact tracker domains and subdomains', () => {
   assert.equal(AD_TRACKER_DOMAINS.has('doubleclick.net'), true);
@@ -301,4 +307,53 @@ test('withNativeAdblock plugin patches RNCWebViewManagerImpl download intercept'
   assert.match(pluginSrc, /CLOUDCINEMA_NATIVE_DOWNLOAD_INTERCEPT/);
   assert.match(pluginSrc, /CCWebViewDownload/);
   assert.match(pluginSrc, /patchRncWebViewManager/);
+});
+
+test('redgifsParser normalizes feed gifs, trending tags, headers, and compact counts', () => {
+  const res = parseRgGifList({
+    page: 2,
+    pages: 10,
+    total: 300,
+    gifs: [
+      {
+        id: 'samplegif1',
+        userName: 'creator_one',
+        duration: 18.4,
+        hasAudio: true,
+        width: 1080,
+        height: 1920,
+        views: 12450,
+        likes: 342,
+        tags: ['Dance', 'Fitness'],
+        urls: {
+          hd: 'https://media.redgifs.com/SampleGif1.mp4',
+          sd: 'https://media.redgifs.com/SampleGif1-mobile.mp4',
+          poster: 'https://thumbs4.redgifs.com/SampleGif1-poster.jpg',
+        },
+      },
+      { id: 'samplegif1', urls: { hd: 'https://media.redgifs.com/Dup.mp4' } },
+      { id: 'nourls', urls: {} },
+    ],
+  });
+
+  assert.equal(res.page, 2);
+  assert.equal(res.pages, 10);
+  assert.equal(res.items.length, 1);
+  assert.equal(res.items[0].hdUrl, 'https://media.redgifs.com/SampleGif1.mp4');
+  assert.equal(res.items[0].hasAudio, true);
+  assert.deepEqual(res.items[0].tags, ['Dance', 'Fitness']);
+
+  const tags = parseRgTrendingTags({
+    tags: [{ name: 'Dance', count: 500 }, { name: 'dance', count: 100 }, { name: 'Yoga', count: 300 }],
+  });
+  assert.equal(tags.length, 2);
+  assert.equal(tags[0].name, 'Dance');
+
+  assert.equal(formatCompactCount(950), '950');
+  assert.equal(formatCompactCount(12400), '12.4K');
+  assert.equal(formatCompactCount(2300000), '2.3M');
+
+  const hdrs = getRgMediaHeaders();
+  assert.equal(hdrs.Referer, 'https://www.redgifs.com/');
+  assert.equal(hdrs.Origin, 'https://www.redgifs.com');
 });

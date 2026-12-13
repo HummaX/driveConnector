@@ -228,7 +228,7 @@ export interface SeasonPackResult {
   failed_count: number;
 }
 
-export type AppTab = 'cinema' | 'discover' | 'browser' | 'downloads';
+export type AppTab = 'cinema' | 'discover' | 'rg' | 'browser' | 'downloads';
 
 export interface UserSession {
   username: string;

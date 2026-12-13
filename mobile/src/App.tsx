@@ -3,7 +3,7 @@ import { StatusBar } from 'expo-status-bar';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
-import { ArrowDownToLine, Compass, Globe, House, Play, X } from 'lucide-react-native';
+import { ArrowDownToLine, Compass, Flame, Globe, House, Play, X } from 'lucide-react-native';
 import { AppTab, PlayerLaunchRequest, UserSession, VideoItem } from './types';
 import { api, setApiUnauthorizedHandler } from './services/api';
 import { loadAuthSession } from './services/authStorage';
@@ -24,10 +24,12 @@ import { CinemaVideoPlayer } from './components/CinemaVideoPlayer';
 import { UpdatePromptModal } from './components/UpdatePromptModal';
 import { CinemaScreen } from './screens/CinemaScreen';
 import { DiscoverScreen } from './screens/DiscoverScreen';
+import { RGScreen } from './screens/RGScreen';
 import { BrowserScreen } from './screens/BrowserScreen';
 import { DownloadsScreen } from './screens/DownloadsScreen';
 
 const DISMISSED_UPDATE_KEY = 'cc_dismissed_update_commit_v1';
+const SHOW_RG_TAB_KEY = 'cc_show_rg_tab_v1';
 
 export default function App() {
   const [booted, setBooted] = useState(false);
@@ -44,6 +46,7 @@ export default function App() {
   const [activeCloudPacksCount, setActiveCloudPacksCount] = useState(0);
   const [appUpdate, setAppUpdate] = useState<AppUpdateStatus | null>(null);
   const [updateModalOpen, setUpdateModalOpen] = useState(false);
+  const [showRgTab, setShowRgTab] = useState(true);
 
   const { items: localDownloads, startDownload } = useDownloads();
   const activeDownloadsCount = localDownloads.filter((d) => d.status === 'downloading').length;
@@ -120,7 +123,13 @@ export default function App() {
     (async () => {
       await downloadManager.init();
       await loadServerUrl();
-      const savedAuth = await loadAuthSession();
+      const [savedAuth, rgTabRaw] = await Promise.all([
+        loadAuthSession(),
+        AsyncStorage.getItem(SHOW_RG_TAB_KEY).catch(() => null),
+      ]);
+      if (rgTabRaw === '0') {
+        setShowRgTab(false);
+      }
       if (savedAuth.token && savedAuth.user) {
         setUser(savedAuth.user);
       }
@@ -266,6 +275,14 @@ export default function App() {
     notify('Signed out');
   }, [notify]);
 
+  const handleToggleRgTab = useCallback((next: boolean) => {
+    setShowRgTab(next);
+    AsyncStorage.setItem(SHOW_RG_TAB_KEY, next ? '1' : '0').catch(() => {});
+    if (!next) {
+      setActiveTab((cur) => (cur === 'rg' ? 'cinema' : cur));
+    }
+  }, []);
+
   const handleStartPhoneDownload = useCallback(
     async (url: string, title: string, headers?: Record<string, string>) => {
       await startDownload(url, title, headers);
@@ -313,6 +330,13 @@ export default function App() {
                   onNotify={notify}
                 />
               )}
+              {activeTab === 'rg' && showRgTab && (
+                <RGScreen
+                  onLaunchPlayer={setPlayerRequest}
+                  onStartDownload={handleStartPhoneDownload}
+                  onNotify={notify}
+                />
+              )}
               <View style={activeTab === 'browser' ? { flex: 1 } : { display: 'none' }}>
                 <BrowserScreen
                   isActive={activeTab === 'browser'}
@@ -341,6 +365,14 @@ export default function App() {
                   </View>
                   <Text style={[styles.tabLabel, activeTab === 'discover' && styles.tabLabelDiscover]}>Discover</Text>
                 </TouchableOpacity>
+                {showRgTab && (
+                  <TouchableOpacity onPress={() => setActiveTab('rg')} style={styles.tabBtn} activeOpacity={0.75}>
+                    <View style={[styles.tabIconWrap, activeTab === 'rg' && styles.tabWrapRg]}>
+                      <Flame size={19} color={activeTab === 'rg' ? '#fb7185' : '#71717a'} />
+                    </View>
+                    <Text style={[styles.tabLabel, activeTab === 'rg' && styles.tabLabelRg]}>RG</Text>
+                  </TouchableOpacity>
+                )}
                 <TouchableOpacity onPress={() => setActiveTab('browser')} style={styles.tabBtn} activeOpacity={0.75}>
                   <View style={[styles.tabIconWrap, activeTab === 'browser' && styles.tabWrapBrowser]}>
                     <Globe size={19} color={activeTab === 'browser' ? '#7dd3fc' : '#71717a'} />
@@ -408,6 +440,8 @@ export default function App() {
           visible={accountOpen}
           user={user}
           initialUpdateInfo={appUpdate}
+          showRgTab={showRgTab}
+          onToggleRgTab={handleToggleRgTab}
           onUpdateFound={setAppUpdate}
           onTriggerUpdate={() => {
             setAccountOpen(false);
@@ -461,7 +495,7 @@ const styles = StyleSheet.create({
   },
   tabBtn: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 3, paddingVertical: 2 },
   tabIconWrap: {
-    paddingHorizontal: 16,
+    paddingHorizontal: 13,
     paddingVertical: 6,
     borderRadius: 14,
     borderWidth: 1,
@@ -469,11 +503,13 @@ const styles = StyleSheet.create({
   },
   tabWrapHome: { backgroundColor: 'rgba(167,139,250,0.16)', borderColor: 'rgba(167,139,250,0.34)' },
   tabWrapDiscover: { backgroundColor: 'rgba(251,146,60,0.16)', borderColor: 'rgba(251,146,60,0.34)' },
+  tabWrapRg: { backgroundColor: 'rgba(244,63,94,0.16)', borderColor: 'rgba(251,113,133,0.36)' },
   tabWrapBrowser: { backgroundColor: 'rgba(56,189,248,0.16)', borderColor: 'rgba(56,189,248,0.34)' },
   tabWrapDownloads: { backgroundColor: 'rgba(52,211,153,0.16)', borderColor: 'rgba(52,211,153,0.34)' },
   tabLabel: { fontSize: 10.5, color: '#71717a', fontWeight: '600', letterSpacing: 0.2 },
   tabLabelHome: { color: '#e9d5ff', fontWeight: '700' },
   tabLabelDiscover: { color: '#fed7aa', fontWeight: '700' },
+  tabLabelRg: { color: '#fecdd3', fontWeight: '700' },
   tabLabelBrowser: { color: '#bae6fd', fontWeight: '700' },
   tabLabelDownloads: { color: '#a7f3d0', fontWeight: '700' },
   badge: {

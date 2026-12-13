@@ -1,0 +1,136 @@
+import {
+  parseRgGifList,
+  parseRgTrendingTags,
+  RG_MOBILE_UA,
+  RgGifItem,
+  RgTagItem,
+} from '../utils/redgifsParser';
+
+const RG_API_BASE = 'https://api.redgifs.com/v2';
+const TOKEN_TTL_MS = 18 * 60 * 60 * 1000;
+const TAGS_TTL_MS = 10 * 60 * 1000;
+
+export type RgSortOrder = 'trending' | 'top28' | 'latest';
+
+let cachedAuth: { token: string; expiresAt: number } | null = null;
+let inflightTokenPromise: Promise<string> | null = null;
+let cachedTags: { items: RgTagItem[]; expiresAt: number } | null = null;
+
+function buildApiHeaders(token?: string): Record<string, string> {
+  return {
+    Accept: 'application/json',
+    'User-Agent': RG_MOBILE_UA,
+    Referer: 'https://www.redgifs.com/',
+    Origin: 'https://www.redgifs.com',
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+  };
+}
+
+async function getTemporaryToken(forceRefresh = false): Promise<string> {
+  if (!forceRefresh && cachedAuth && Date.now() < cachedAuth.expiresAt) {
+    return cachedAuth.token;
+  }
+  if (!forceRefresh && inflightTokenPromise) {
+    return inflightTokenPromise;
+  }
+
+  const run = async () => {
+    const resp = await fetch(`${RG_API_BASE}/auth/temporary`, {
+      method: 'GET',
+      headers: buildApiHeaders(),
+    });
+    if (!resp.ok) {
+      throw new Error(`RedGIFs auth failed (HTTP ${resp.status})`);
+    }
+    const data = (await resp.json()) as { token?: string };
+    const token = typeof data?.token === 'string' ? data.token.trim() : '';
+    if (!token) {
+      throw new Error('RedGIFs auth returned empty token');
+    }
+    cachedAuth = { token, expiresAt: Date.now() + TOKEN_TTL_MS };
+    return token;
+  };
+
+  inflightTokenPromise = run().finally(() => {
+    inflightTokenPromise = null;
+  });
+  return inflightTokenPromise;
+}
+
+async function rgRequestJson(pathWithQuery: string): Promise<unknown> {
+  let token = await getTemporaryToken(false);
+  let resp = await fetch(`${RG_API_BASE}${pathWithQuery}`, {
+    method: 'GET',
+    headers: buildApiHeaders(token),
+  });
+
+  if (resp.status === 401 || resp.status === 403) {
+    cachedAuth = null;
+    token = await getTemporaryToken(true);
+    resp = await fetch(`${RG_API_BASE}${pathWithQuery}`, {
+      method: 'GET',
+      headers: buildApiHeaders(token),
+    });
+  }
+
+  if (!resp.ok) {
+    throw new Error(`RedGIFs HTTP ${resp.status}`);
+  }
+  return resp.json();
+}
+
+export async function fetchRgFeed(
+  params: {
+    order?: RgSortOrder;
+    searchText?: string;
+    creator?: string;
+    page?: number;
+    count?: number;
+  } = {}
+): Promise<{ items: RgGifItem[]; page: number; pages: number; total: number }> {
+  const page = Math.max(1, Math.floor(params.page || 1));
+  const count = Math.min(80, Math.max(10, Math.floor(params.count || 30)));
+  const order: RgSortOrder = params.order || 'trending';
+  const cleanCreator = (params.creator || '').trim();
+  const cleanSearch = (params.searchText || '').trim();
+
+  if (cleanCreator) {
+    const creatorOrder = order === 'trending' ? 'new' : order;
+    const qs = new URLSearchParams({
+      order: creatorOrder,
+      count: String(count),
+      page: String(page),
+    });
+    const raw = await rgRequestJson(
+      `/users/${encodeURIComponent(cleanCreator.toLowerCase())}/search?${qs.toString()}`
+    );
+    return parseRgGifList(raw);
+  }
+
+  const qs = new URLSearchParams({
+    order,
+    count: String(count),
+    page: String(page),
+  });
+  if (cleanSearch) {
+    qs.set('search_text', cleanSearch);
+  }
+  const raw = await rgRequestJson(`/gifs/search?${qs.toString()}`);
+  return parseRgGifList(raw);
+}
+
+export async function fetchRgTrendingTags(): Promise<RgTagItem[]> {
+  if (cachedTags && Date.now() < cachedTags.expiresAt) {
+    return cachedTags.items;
+  }
+  try {
+    const raw = await rgRequestJson('/tags/trending');
+    const items = parseRgTrendingTags(raw);
+    if (items.length > 0) {
+      cachedTags = { items, expiresAt: Date.now() + TAGS_TTL_MS };
+    }
+    return items;
+  } catch {
+    return cachedTags?.items || [];
+  }
+}

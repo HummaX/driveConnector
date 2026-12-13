@@ -1,0 +1,713 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  ActivityIndicator,
+  FlatList,
+  Image,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
+} from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import {
+  Eye,
+  Flame,
+  Heart,
+  Play,
+  RefreshCw,
+  Search,
+  Volume2,
+  X,
+} from 'lucide-react-native';
+import { PlayerLaunchRequest } from '../types';
+import { api } from '../services/api';
+import { fetchRgFeed, fetchRgTrendingTags, RgSortOrder } from '../services/redgifs';
+import { formatDuration } from '../utils/format';
+import {
+  formatCompactCount,
+  getRgMediaHeaders,
+  RgGifItem,
+  RgTagItem,
+} from '../utils/redgifsParser';
+import { RgFeedModal } from '../components/RgFeedModal';
+import { SkeletonLoader } from '../components/SkeletonLoader';
+
+const RG_FAVORITES_KEY = 'cc_rg_favorites_v1';
+
+interface RGScreenProps {
+  onLaunchPlayer: (req: PlayerLaunchRequest) => void;
+  onStartDownload: (url: string, title: string, headers?: Record<string, string>) => void;
+  onNotify: (msg: string) => void;
+}
+
+type RgMode = RgSortOrder | 'saved';
+
+export const RGScreen: React.FC<RGScreenProps> = ({
+  onLaunchPlayer,
+  onStartDownload,
+  onNotify,
+}) => {
+  const [mode, setMode] = useState<RgMode>('trending');
+  const [searchInput, setSearchInput] = useState('');
+  const [activeSearch, setActiveSearch] = useState('');
+  const [activeCreator, setActiveCreator] = useState<string | null>(null);
+
+  const [items, setItems] = useState<RgGifItem[]>([]);
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const [trendingTags, setTrendingTags] = useState<RgTagItem[]>([]);
+  const [favorites, setFavorites] = useState<RgGifItem[]>([]);
+
+  const [feedOpen, setFeedOpen] = useState(false);
+  const [feedStartIndex, setFeedStartIndex] = useState(0);
+
+  useEffect(() => {
+    AsyncStorage.getItem(RG_FAVORITES_KEY)
+      .then((raw) => {
+        if (!raw) return;
+        const parsed = JSON.parse(raw) as RgGifItem[];
+        if (Array.isArray(parsed)) setFavorites(parsed);
+      })
+      .catch(() => {});
+    fetchRgTrendingTags()
+      .then(setTrendingTags)
+      .catch(() => {});
+  }, []);
+
+  const favoriteIds = useMemo(() => {
+    const map: Record<string, boolean> = {};
+    favorites.forEach((f) => {
+      map[f.id] = true;
+    });
+    return map;
+  }, [favorites]);
+
+  const toggleFavorite = useCallback((item: RgGifItem) => {
+    setFavorites((prev) => {
+      const exists = prev.some((x) => x.id === item.id);
+      const next = exists ? prev.filter((x) => x.id !== item.id) : [item, ...prev];
+      AsyncStorage.setItem(RG_FAVORITES_KEY, JSON.stringify(next)).catch(() => {});
+      return next;
+    });
+  }, []);
+
+  const loadFeed = useCallback(
+    async (targetPage: number, opts?: { refresh?: boolean; append?: boolean }) => {
+      if (mode === 'saved') {
+        setLoading(false);
+        setRefreshing(false);
+        return;
+      }
+      if (opts?.refresh) {
+        setRefreshing(true);
+      } else if (opts?.append) {
+        setLoadingMore(true);
+      } else {
+        setLoading(true);
+      }
+      setErrorMsg(null);
+      try {
+        const res = await fetchRgFeed({
+          order: mode,
+          searchText: activeSearch,
+          creator: activeCreator || undefined,
+          page: targetPage,
+          count: 30,
+        });
+        setPage(res.page);
+        setTotalPages(res.pages);
+        if (opts?.append) {
+          setItems((prev) => {
+            const seen = new Set(prev.map((x) => x.id));
+            const merged = [...prev];
+            res.items.forEach((it) => {
+              if (!seen.has(it.id)) {
+                seen.add(it.id);
+                merged.push(it);
+              }
+            });
+            return merged;
+          });
+        } else {
+          setItems(res.items);
+        }
+      } catch (err: unknown) {
+        setErrorMsg(err instanceof Error ? err.message : 'Unable to reach RedGIFs from device');
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
+        setLoadingMore(false);
+      }
+    },
+    [mode, activeSearch, activeCreator]
+  );
+
+  useEffect(() => {
+    if (mode !== 'saved') {
+      loadFeed(1);
+    } else {
+      setLoading(false);
+    }
+  }, [mode, activeSearch, activeCreator, loadFeed]);
+
+  const displayedItems = useMemo(() => {
+    if (mode !== 'saved') return items;
+    const q = activeSearch.trim().toLowerCase();
+    return favorites.filter((f) => {
+      if (activeCreator && f.userName.toLowerCase() !== activeCreator.toLowerCase()) return false;
+      if (!q) return true;
+      return (
+        f.userName.toLowerCase().includes(q) ||
+        f.tags.some((t) => t.toLowerCase().includes(q)) ||
+        f.description.toLowerCase().includes(q)
+      );
+    });
+  }, [mode, items, favorites, activeSearch, activeCreator]);
+
+  const handleLoadMore = useCallback(() => {
+    if (mode === 'saved' || loading || loadingMore || page >= totalPages) return;
+    loadFeed(page + 1, { append: true });
+  }, [mode, loading, loadingMore, page, totalPages, loadFeed]);
+
+  const handleSaveToCloud = useCallback(async (item: RgGifItem) => {
+    const mediaUrl = item.hdUrl || item.sdUrl;
+    const tagPart = item.tags.slice(0, 3).join(' ');
+    const title = `RG @${item.userName}${tagPart ? ` · ${tagPart}` : ''} (${item.id}).mp4`;
+    await api.ingestUrl(mediaUrl, title, getRgMediaHeaders());
+  }, []);
+
+  const handleOpenFullPlayer = useCallback(
+    (item: RgGifItem, quality: 'hd' | 'sd') => {
+      setFeedOpen(false);
+      const url = quality === 'hd' ? item.hdUrl || item.sdUrl : item.sdUrl || item.hdUrl;
+      onLaunchPlayer({
+        uri: url,
+        title: `@${item.userName} · ${item.tags.slice(0, 2).join(', ') || item.id}`,
+        subtitle: `${quality.toUpperCase()} · ${formatDuration(item.duration) || 'GIF'}`,
+        posterUrl: item.posterUrl || item.thumbnailUrl || null,
+        downloadUrl: url,
+        headers: getRgMediaHeaders(),
+      });
+    },
+    [onLaunchPlayer]
+  );
+
+  return (
+    <View style={styles.root}>
+      {/* Header */}
+      <View style={styles.header}>
+        <View style={styles.brandRow}>
+          <View style={styles.logoPill}>
+            <Flame size={17} color="#fb7185" />
+          </View>
+          <Text style={styles.title}>RG</Text>
+        </View>
+        {displayedItems.length > 0 && (
+          <TouchableOpacity
+            onPress={() => {
+              setFeedStartIndex(0);
+              setFeedOpen(true);
+            }}
+            style={styles.swipeFeedBtn}
+          >
+            <Play size={12} color="#09090b" fill="#09090b" />
+            <Text style={styles.swipeFeedText}>Swipe Feed</Text>
+          </TouchableOpacity>
+        )}
+      </View>
+
+      {/* Search Bar */}
+      <View style={styles.searchRow}>
+        <View style={styles.searchBox}>
+          <Search size={15} color="#71717a" />
+          <TextInput
+            value={searchInput}
+            onChangeText={setSearchInput}
+            onSubmitEditing={() => {
+              setActiveCreator(null);
+              setActiveSearch(searchInput.trim());
+            }}
+            returnKeyType="search"
+            placeholder="Search tags, niches, creators..."
+            placeholderTextColor="#71717a"
+            style={styles.searchInput}
+          />
+          {searchInput.length > 0 && (
+            <TouchableOpacity
+              onPress={() => {
+                setSearchInput('');
+                setActiveSearch('');
+              }}
+              hitSlop={6}
+            >
+              <X size={15} color="#a1a1aa" />
+            </TouchableOpacity>
+          )}
+        </View>
+        <TouchableOpacity
+          onPress={() => {
+            setActiveCreator(null);
+            setActiveSearch(searchInput.trim());
+          }}
+          style={styles.goBtn}
+        >
+          <Text style={styles.goBtnText}>Go</Text>
+        </TouchableOpacity>
+      </View>
+
+      {/* Sort / Mode Chips */}
+      <View style={styles.chipSection}>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.chipRow}
+        >
+          {(
+            [
+              { id: 'trending', label: 'Trending' },
+              { id: 'top28', label: 'Top' },
+              { id: 'latest', label: 'Latest' },
+              {
+                id: 'saved',
+                label: favorites.length > 0 ? `Saved (${favorites.length})` : 'Saved',
+              },
+            ] as const
+          ).map(({ id, label }) => {
+            const active = mode === id;
+            return (
+              <TouchableOpacity
+                key={id}
+                onPress={() => setMode(id)}
+                style={[styles.modeChip, active && styles.modeChipActive]}
+              >
+                <Text style={[styles.modeChipText, active && styles.modeChipTextActive]}>
+                  {label}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </ScrollView>
+
+        {/* Trending Tags Strip */}
+        {trendingTags.length > 0 && (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.chipRow}
+          >
+            {trendingTags.slice(0, 16).map((t) => {
+              const isSelected = activeSearch.toLowerCase() === t.name.toLowerCase();
+              return (
+                <TouchableOpacity
+                  key={t.name}
+                  onPress={() => {
+                    if (isSelected) {
+                      setSearchInput('');
+                      setActiveSearch('');
+                    } else {
+                      setActiveCreator(null);
+                      setSearchInput(t.name);
+                      setActiveSearch(t.name);
+                      if (mode === 'saved') setMode('trending');
+                    }
+                  }}
+                  style={[styles.tagPill, isSelected && styles.tagPillActive]}
+                >
+                  <Text style={[styles.tagPillText, isSelected && styles.tagPillTextActive]}>
+                    #{t.name}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </ScrollView>
+        )}
+
+        {/* Active Creator Filter */}
+        {activeCreator && (
+          <View style={styles.creatorFilterBanner}>
+            <Text style={styles.creatorFilterText}>Creator: @{activeCreator}</Text>
+            <TouchableOpacity onPress={() => setActiveCreator(null)} hitSlop={8}>
+              <Text style={styles.creatorClearText}>Clear</Text>
+            </TouchableOpacity>
+          </View>
+        )}
+      </View>
+
+      {/* Main Content */}
+      {loading && displayedItems.length === 0 ? (
+        <SkeletonLoader variant="grid" />
+      ) : errorMsg && displayedItems.length === 0 ? (
+        <View style={styles.emptyCard}>
+          <Text style={styles.emptyTitle}>Couldn&apos;t load RG feed</Text>
+          <Text style={styles.emptySub}>{errorMsg}</Text>
+          <TouchableOpacity onPress={() => loadFeed(1)} style={styles.retryBtn}>
+            <RefreshCw size={14} color="#09090b" />
+            <Text style={styles.retryText}>Retry</Text>
+          </TouchableOpacity>
+        </View>
+      ) : (
+        <FlatList
+          data={displayedItems}
+          keyExtractor={(item) => item.id}
+          numColumns={2}
+          columnWrapperStyle={styles.gridRow}
+          contentContainerStyle={styles.gridContent}
+          onEndReached={handleLoadMore}
+          onEndReachedThreshold={0.45}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={() => loadFeed(1, { refresh: true })}
+              tintColor="#fb7185"
+            />
+          }
+          ListEmptyComponent={
+            <View style={styles.emptyCard}>
+              <Text style={styles.emptyTitle}>
+                {mode === 'saved' ? 'No saved GIFs yet' : 'No matching GIFs found'}
+              </Text>
+              <Text style={styles.emptySub}>
+                {mode === 'saved'
+                  ? 'Tap the heart on any clip to save it here for quick replay.'
+                  : 'Try another tag or clear your current search filter.'}
+              </Text>
+            </View>
+          }
+          ListFooterComponent={
+            loadingMore ? (
+              <View style={{ paddingVertical: 16 }}>
+                <ActivityIndicator size="small" color="#fb7185" />
+              </View>
+            ) : null
+          }
+          renderItem={({ item, index }) => {
+            const fav = Boolean(favoriteIds[item.id]);
+            const poster = item.posterUrl || item.thumbnailUrl;
+            return (
+              <TouchableOpacity
+                activeOpacity={0.86}
+                onPress={() => {
+                  setFeedStartIndex(index);
+                  setFeedOpen(true);
+                }}
+                style={styles.card}
+              >
+                <View style={styles.posterBox}>
+                  {poster ? (
+                    <Image
+                      source={{ uri: poster, headers: getRgMediaHeaders() }}
+                      style={styles.posterImg}
+                      resizeMode="cover"
+                    />
+                  ) : (
+                    <View style={styles.posterFallback}>
+                      <Flame size={24} color="#52525b" />
+                    </View>
+                  )}
+
+                  <View style={styles.topLeftBadges}>
+                    {item.hdUrl ? (
+                      <View style={styles.hdBadge}>
+                        <Text style={styles.hdBadgeText}>HD</Text>
+                      </View>
+                    ) : null}
+                    {item.hasAudio ? (
+                      <View style={styles.audioBadge}>
+                        <Volume2 size={10} color="#fafafa" />
+                      </View>
+                    ) : null}
+                  </View>
+
+                  <TouchableOpacity
+                    onPress={() => toggleFavorite(item)}
+                    hitSlop={8}
+                    style={[styles.favCornerBtn, fav && styles.favCornerBtnActive]}
+                  >
+                    <Heart
+                      size={13}
+                      color={fav ? '#fb7185' : '#ffffff'}
+                      fill={fav ? '#fb7185' : 'none'}
+                    />
+                  </TouchableOpacity>
+
+                  <View style={styles.bottomBadges}>
+                    <View style={styles.viewsBadge}>
+                      <Eye size={10} color="#e4e4e7" />
+                      <Text style={styles.bottomBadgeText}>{formatCompactCount(item.views)}</Text>
+                    </View>
+                    <View style={styles.durBadge}>
+                      <Text style={styles.bottomBadgeText}>
+                        {formatDuration(item.duration) || '0:05'}
+                      </Text>
+                    </View>
+                  </View>
+                </View>
+
+                <View style={styles.cardFooter}>
+                  <TouchableOpacity
+                    onPress={() => {
+                      setActiveCreator(item.userName);
+                      if (mode === 'saved') setMode('trending');
+                    }}
+                  >
+                    <Text numberOfLines={1} style={styles.cardCreator}>
+                      @{item.userName}
+                    </Text>
+                  </TouchableOpacity>
+                  {item.tags[0] ? (
+                    <Text numberOfLines={1} style={styles.cardTag}>
+                      #{item.tags[0]}
+                    </Text>
+                  ) : null}
+                </View>
+              </TouchableOpacity>
+            );
+          }}
+        />
+      )}
+
+      <RgFeedModal
+        visible={feedOpen}
+        items={displayedItems}
+        initialIndex={feedStartIndex}
+        favoriteIds={favoriteIds}
+        onClose={() => setFeedOpen(false)}
+        onToggleFavorite={toggleFavorite}
+        onSelectCreator={(creatorName) => {
+          setActiveCreator(creatorName);
+          if (mode === 'saved') setMode('trending');
+        }}
+        onSelectTag={(tag) => {
+          setActiveCreator(null);
+          setSearchInput(tag);
+          setActiveSearch(tag);
+          if (mode === 'saved') setMode('trending');
+        }}
+        onStartDownload={onStartDownload}
+        onSaveToCloud={async (item) => {
+          await handleSaveToCloud(item);
+          onNotify('Saved to Cloud Library');
+        }}
+        onOpenFullPlayer={handleOpenFullPlayer}
+        onEndReached={handleLoadMore}
+      />
+    </View>
+  );
+};
+
+const styles = StyleSheet.create({
+  root: { flex: 1, backgroundColor: '#09090d' },
+  header: {
+    paddingHorizontal: 14,
+    paddingTop: 12,
+    paddingBottom: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  brandRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  logoPill: {
+    width: 32,
+    height: 32,
+    borderRadius: 10,
+    backgroundColor: 'rgba(244,63,94,0.16)',
+    borderWidth: 1,
+    borderColor: 'rgba(251,113,133,0.35)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  title: { color: '#fafafa', fontSize: 19, fontWeight: '800', letterSpacing: -0.3 },
+  swipeFeedBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 999,
+    backgroundColor: '#fb7185',
+  },
+  swipeFeedText: { color: '#09090b', fontSize: 12, fontWeight: '800' },
+  searchRow: {
+    flexDirection: 'row',
+    gap: 8,
+    paddingHorizontal: 14,
+    paddingBottom: 8,
+  },
+  searchBox: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    height: 42,
+    borderRadius: 14,
+    backgroundColor: '#14141e',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.09)',
+    paddingHorizontal: 12,
+  },
+  searchInput: { flex: 1, color: '#fafafa', fontSize: 13 },
+  goBtn: {
+    height: 42,
+    paddingHorizontal: 16,
+    borderRadius: 14,
+    backgroundColor: '#fafafa',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  goBtnText: { color: '#09090b', fontSize: 12, fontWeight: '800' },
+  chipSection: { gap: 6, paddingBottom: 6 },
+  chipRow: { paddingHorizontal: 14, gap: 7 },
+  modeChip: {
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: '#14141e',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.09)',
+  },
+  modeChipActive: {
+    backgroundColor: '#fb7185',
+    borderColor: '#fb7185',
+  },
+  modeChipText: { color: '#a1a1aa', fontSize: 12, fontWeight: '700' },
+  modeChipTextActive: { color: '#09090b', fontWeight: '800' },
+  tagPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 4.5,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255,255,255,0.04)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.08)',
+  },
+  tagPillActive: {
+    backgroundColor: 'rgba(244,63,94,0.2)',
+    borderColor: 'rgba(251,113,133,0.45)',
+  },
+  tagPillText: { color: '#a1a1aa', fontSize: 11, fontWeight: '600' },
+  tagPillTextActive: { color: '#fecdd3', fontWeight: '700' },
+  creatorFilterBanner: {
+    marginHorizontal: 14,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 12,
+    backgroundColor: 'rgba(244,63,94,0.14)',
+    borderWidth: 1,
+    borderColor: 'rgba(251,113,133,0.35)',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  creatorFilterText: { color: '#fecdd3', fontSize: 12, fontWeight: '700' },
+  creatorClearText: { color: '#fb7185', fontSize: 12, fontWeight: '800' },
+  gridContent: { padding: 14, gap: 12, paddingBottom: 28 },
+  gridRow: { gap: 12 },
+  card: { flex: 1, maxWidth: '48.5%', gap: 5 },
+  posterBox: {
+    aspectRatio: 3 / 4,
+    borderRadius: 15,
+    backgroundColor: '#14141d',
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.09)',
+    position: 'relative',
+  },
+  posterImg: { width: '100%', height: '100%' },
+  posterFallback: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  topLeftBadges: {
+    position: 'absolute',
+    top: 7,
+    left: 7,
+    flexDirection: 'row',
+    gap: 4,
+  },
+  hdBadge: {
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 6,
+    backgroundColor: 'rgba(244,63,94,0.88)',
+  },
+  hdBadgeText: { color: '#ffffff', fontSize: 9, fontWeight: '900' },
+  audioBadge: {
+    width: 20,
+    height: 18,
+    borderRadius: 6,
+    backgroundColor: 'rgba(0,0,0,0.68)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  favCornerBtn: {
+    position: 'absolute',
+    top: 7,
+    right: 7,
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    backgroundColor: 'rgba(0,0,0,0.62)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  favCornerBtnActive: {
+    backgroundColor: 'rgba(244,63,94,0.28)',
+    borderWidth: 1,
+    borderColor: 'rgba(251,113,133,0.6)',
+  },
+  bottomBadges: {
+    position: 'absolute',
+    left: 7,
+    right: 7,
+    bottom: 7,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  viewsBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 6,
+    backgroundColor: 'rgba(0,0,0,0.68)',
+  },
+  durBadge: {
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 6,
+    backgroundColor: 'rgba(0,0,0,0.72)',
+  },
+  bottomBadgeText: { color: '#fafafa', fontSize: 10, fontWeight: '700' },
+  cardFooter: { paddingHorizontal: 2, gap: 1 },
+  cardCreator: { color: '#e4e4e7', fontSize: 12, fontWeight: '700' },
+  cardTag: { color: '#71717a', fontSize: 10.5 },
+  emptyCard: {
+    margin: 16,
+    padding: 24,
+    borderRadius: 18,
+    backgroundColor: '#12121a',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.1)',
+    alignItems: 'center',
+    gap: 10,
+  },
+  emptyTitle: { color: '#fafafa', fontSize: 15, fontWeight: '700' },
+  emptySub: { color: '#a1a1aa', fontSize: 12, textAlign: 'center', lineHeight: 18 },
+  retryBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 16,
+    height: 38,
+    borderRadius: 11,
+    backgroundColor: '#fafafa',
+    marginTop: 4,
+  },
+  retryText: { color: '#09090b', fontSize: 12, fontWeight: '800' },
+});

@@ -1,0 +1,758 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  FlatList,
+  Image,
+  Modal,
+  NativeScrollEvent,
+  NativeSyntheticEvent,
+  Pressable,
+  StatusBar,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  useWindowDimensions,
+  View,
+  ViewToken,
+} from 'react-native';
+import { VideoSource, VideoView, useVideoPlayer } from 'expo-video';
+import {
+  ArrowLeft,
+  Check,
+  Cloud,
+  Download,
+  Heart,
+  Maximize2,
+  Play,
+  Volume2,
+  VolumeX,
+} from 'lucide-react-native';
+import { formatDuration } from '../utils/format';
+import {
+  formatCompactCount,
+  getRgMediaHeaders,
+  RgGifItem,
+} from '../utils/redgifsParser';
+import { PlayerSeekBar } from './PlayerSeekBar';
+
+interface RgFeedModalProps {
+  visible: boolean;
+  items: RgGifItem[];
+  initialIndex: number;
+  favoriteIds: Record<string, boolean>;
+  onClose: () => void;
+  onToggleFavorite: (item: RgGifItem) => void;
+  onSelectCreator: (username: string) => void;
+  onSelectTag: (tag: string) => void;
+  onStartDownload: (url: string, title: string, headers?: Record<string, string>) => void;
+  onSaveToCloud: (item: RgGifItem) => Promise<void>;
+  onOpenFullPlayer: (item: RgGifItem, quality: 'hd' | 'sd') => void;
+  onEndReached?: () => void;
+}
+
+interface ActiveVideoProps {
+  streamUrl: string;
+  posterUrl: string;
+  isActive: boolean;
+  muted: boolean;
+  fallbackDuration: number;
+  onToggleMute: () => void;
+}
+
+const RgActiveVideo: React.FC<ActiveVideoProps> = ({
+  streamUrl,
+  posterUrl,
+  isActive,
+  muted,
+  fallbackDuration,
+  onToggleMute,
+}) => {
+  const [userPaused, setUserPaused] = useState(false);
+  const [isBuffering, setIsBuffering] = useState(true);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [bufferedTime, setBufferedTime] = useState(0);
+  const [duration, setDuration] = useState(fallbackDuration);
+
+  const videoSource: VideoSource = useMemo(() => {
+    if (!streamUrl) return null;
+    return {
+      uri: streamUrl,
+      headers: getRgMediaHeaders(),
+    };
+  }, [streamUrl]);
+
+  const player = useVideoPlayer(videoSource, (p) => {
+    p.loop = true;
+    p.muted = muted;
+    p.timeUpdateEventInterval = 0.15;
+    try {
+      p.bufferOptions = {
+        preferredForwardBufferDuration: 15,
+        minBufferForPlayback: 0.5,
+        maxBufferBytes: 24 * 1024 * 1024,
+        prioritizeTimeOverSizeThreshold: false,
+      };
+    } catch {
+      // ignore on platforms without bufferOptions
+    }
+    if (isActive) {
+      p.play();
+    }
+  });
+
+  useEffect(() => {
+    try {
+      player.muted = muted;
+    } catch {
+      // ignore if unmounted
+    }
+  }, [player, muted]);
+
+  useEffect(() => {
+    if (!isActive) {
+      setUserPaused(false);
+    }
+    try {
+      if (isActive && !userPaused) {
+        player.play();
+      } else {
+        player.pause();
+      }
+    } catch {
+      // ignore if unmounted
+    }
+  }, [player, isActive, userPaused]);
+
+  useEffect(() => {
+    const s1 = player.addListener('statusChange', (ev) => {
+      if (ev.status === 'loading') {
+        setIsBuffering(true);
+      } else if (ev.status === 'readyToPlay') {
+        setIsBuffering(false);
+        if (player.duration > 0) setDuration(player.duration);
+      } else if (ev.status === 'error') {
+        setIsBuffering(false);
+      }
+    });
+    const s2 = player.addListener('playingChange', (ev) => {
+      if (ev.isPlaying) setIsBuffering(false);
+    });
+    const s3 = player.addListener('timeUpdate', (ev) => {
+      setCurrentTime(Math.max(0, Number(ev.currentTime || 0)));
+      setBufferedTime(Math.max(0, Number(ev.bufferedPosition || 0)));
+      if (player.duration > 0) setDuration(player.duration);
+    });
+    return () => {
+      s1.remove();
+      s2.remove();
+      s3.remove();
+    };
+  }, [player]);
+
+  const effectiveDuration = Math.max(duration, fallbackDuration, 0.1);
+
+  return (
+    <View style={StyleSheet.absoluteFill}>
+      {posterUrl ? (
+        <Image source={{ uri: posterUrl, headers: getRgMediaHeaders() }} style={StyleSheet.absoluteFill} resizeMode="contain" />
+      ) : null}
+
+      <VideoView
+        player={player}
+        style={StyleSheet.absoluteFill}
+        contentFit="contain"
+        nativeControls={false}
+      />
+
+      <Pressable
+        style={StyleSheet.absoluteFill}
+        onPress={() => setUserPaused((p) => !p)}
+      />
+
+      {isActive && isBuffering && !userPaused ? (
+        <View style={styles.centerSpinner} pointerEvents="none">
+          <ActivityIndicator size="large" color="#fb7185" />
+        </View>
+      ) : null}
+
+      {isActive && userPaused ? (
+        <Pressable
+          onPress={() => setUserPaused(false)}
+          style={styles.centerSpinner}
+        >
+          <View style={styles.pausedCircle}>
+            <Play size={28} color="#ffffff" fill="#ffffff" />
+          </View>
+        </Pressable>
+      ) : null}
+
+      {/* Bottom Interactive GIF Progress Bar */}
+      <View style={styles.progressDock}>
+        <PlayerSeekBar
+          currentTime={currentTime}
+          bufferedTime={bufferedTime}
+          duration={effectiveDuration}
+          onScrubEnd={(targetSeconds) => {
+            try {
+              player.currentTime = targetSeconds;
+              setCurrentTime(targetSeconds);
+            } catch {
+              // ignore seek race
+            }
+          }}
+        />
+        <View style={styles.progressMetaRow}>
+          <Text style={styles.progressTimeText}>
+            {formatDuration(currentTime) || '0:00'} / {formatDuration(effectiveDuration) || '0:00'}
+          </Text>
+          <TouchableOpacity onPress={onToggleMute} style={styles.muteStatusChip} hitSlop={8}>
+            {muted ? (
+              <VolumeX size={11} color="#fda4af" />
+            ) : (
+              <Volume2 size={11} color="#e4e4e7" />
+            )}
+            <Text style={styles.muteStatusText}>{muted ? 'Muted · Tap to unmute' : 'Sound on'}</Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+    </View>
+  );
+};
+
+interface SlideProps {
+  item: RgGifItem;
+  index: number;
+  totalCount: number;
+  slideHeight: number;
+  isActive: boolean;
+  isNearActive: boolean;
+  muted: boolean;
+  quality: 'hd' | 'sd';
+  isFavorited: boolean;
+  savingCloud: boolean;
+  savedCloud: boolean;
+  onToggleMute: () => void;
+  onToggleQuality: () => void;
+  onClose: () => void;
+  onToggleFavorite: () => void;
+  onSelectCreator: () => void;
+  onSelectTag: (tag: string) => void;
+  onDownload: () => void;
+  onSaveCloud: () => void;
+  onOpenFull: () => void;
+}
+
+const RgSlide: React.FC<SlideProps> = React.memo(
+  ({
+    item,
+    index,
+    totalCount,
+    slideHeight,
+    isActive,
+    isNearActive,
+    muted,
+    quality,
+    isFavorited,
+    savingCloud,
+    savedCloud,
+    onToggleMute,
+    onToggleQuality,
+    onClose,
+    onToggleFavorite,
+    onSelectCreator,
+    onSelectTag,
+    onDownload,
+    onSaveCloud,
+    onOpenFull,
+  }) => {
+    const streamUrl = quality === 'hd' ? item.hdUrl || item.sdUrl : item.sdUrl || item.hdUrl;
+    const poster = item.posterUrl || item.thumbnailUrl;
+
+    return (
+      <View style={[styles.slide, { height: slideHeight }]}>
+        {isNearActive ? (
+          <RgActiveVideo
+            streamUrl={streamUrl}
+            posterUrl={poster}
+            isActive={isActive}
+            muted={muted}
+            fallbackDuration={item.duration}
+            onToggleMute={onToggleMute}
+          />
+        ) : poster ? (
+          <Image source={{ uri: poster, headers: getRgMediaHeaders() }} style={StyleSheet.absoluteFill} resizeMode="contain" />
+        ) : null}
+
+        {/* Top Bar */}
+        <View style={styles.topOverlay}>
+          <TouchableOpacity onPress={onClose} style={styles.topIconBtn} accessibilityLabel="Close feed">
+            <ArrowLeft size={20} color="#ffffff" />
+          </TouchableOpacity>
+          <View style={styles.topRightPills}>
+            <TouchableOpacity onPress={onToggleQuality} style={styles.qualityPill}>
+              <Text style={styles.qualityPillText}>{quality.toUpperCase()}</Text>
+            </TouchableOpacity>
+            <View style={styles.countPill}>
+              <Text style={styles.countPillText}>
+                {index + 1} / {totalCount}
+              </Text>
+            </View>
+          </View>
+        </View>
+
+        {/* Right Action Rail */}
+        <View style={styles.rightRail}>
+          <TouchableOpacity onPress={onToggleFavorite} style={styles.railBtn}>
+            <View style={[styles.railCircle, isFavorited && styles.railCircleFav]}>
+              <Heart
+                size={21}
+                color={isFavorited ? '#fb7185' : '#ffffff'}
+                fill={isFavorited ? '#fb7185' : 'none'}
+              />
+            </View>
+            <Text style={styles.railLabel}>{formatCompactCount(item.likes + (isFavorited ? 1 : 0))}</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity onPress={onToggleMute} style={styles.railBtn}>
+            <View style={[styles.railCircle, !muted && styles.railCircleActive]}>
+              {muted ? (
+                <VolumeX size={20} color="#fda4af" />
+              ) : (
+                <Volume2 size={20} color="#ffffff" />
+              )}
+            </View>
+            <Text style={styles.railLabel}>
+              {!item.hasAudio ? 'Silent' : muted ? 'Muted' : 'Sound'}
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity onPress={onDownload} style={styles.railBtn}>
+            <View style={styles.railCircle}>
+              <Download size={20} color="#ffffff" />
+            </View>
+            <Text style={styles.railLabel}>Save</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity onPress={onSaveCloud} disabled={savingCloud} style={styles.railBtn}>
+            <View style={[styles.railCircle, savedCloud && styles.railCircleCloud]}>
+              {savingCloud ? (
+                <ActivityIndicator size="small" color="#34d399" />
+              ) : savedCloud ? (
+                <Check size={20} color="#34d399" />
+              ) : (
+                <Cloud size={20} color="#ffffff" />
+              )}
+            </View>
+            <Text style={styles.railLabel}>{savedCloud ? 'In Cloud' : 'Cloud'}</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity onPress={onOpenFull} style={styles.railBtn}>
+            <View style={styles.railCircle}>
+              <Maximize2 size={18} color="#ffffff" />
+            </View>
+            <Text style={styles.railLabel}>Player</Text>
+          </TouchableOpacity>
+        </View>
+
+        {/* Bottom Info Overlay above Progress Bar */}
+        <View style={styles.bottomInfo} pointerEvents="box-none">
+          <View style={styles.creatorRow}>
+            <TouchableOpacity onPress={onSelectCreator} style={styles.creatorPill}>
+              <Text style={styles.creatorText}>@{item.userName}</Text>
+            </TouchableOpacity>
+            <Text style={styles.viewsText}>{formatCompactCount(item.views)} views</Text>
+          </View>
+          {item.tags.length > 0 && (
+            <View style={styles.tagsRow}>
+              {item.tags.slice(0, 4).map((tag) => (
+                <TouchableOpacity key={tag} onPress={() => onSelectTag(tag)} style={styles.tagChip}>
+                  <Text style={styles.tagText}>#{tag}</Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+          )}
+        </View>
+      </View>
+    );
+  }
+);
+
+export const RgFeedModal: React.FC<RgFeedModalProps> = ({
+  visible,
+  items,
+  initialIndex,
+  favoriteIds,
+  onClose,
+  onToggleFavorite,
+  onSelectCreator,
+  onSelectTag,
+  onStartDownload,
+  onSaveToCloud,
+  onOpenFullPlayer,
+  onEndReached,
+}) => {
+  const { height: winHeight } = useWindowDimensions();
+  const slideHeight = Math.max(480, winHeight);
+  const safeInitialIndex =
+    items.length > 0 ? Math.max(0, Math.min(items.length - 1, initialIndex)) : 0;
+
+  const [activeIndex, setActiveIndex] = useState(safeInitialIndex);
+  const [muted, setMuted] = useState(true); // Always start muted on open
+  const [quality, setQuality] = useState<'hd' | 'sd'>('hd');
+  const [savingId, setSavingId] = useState<string | null>(null);
+  const [savedIds, setSavedIds] = useState<Record<string, boolean>>({});
+  const [inlineNotice, setInlineNotice] = useState<string | null>(null);
+
+  const flatListRef = useRef<FlatList<RgGifItem>>(null);
+  const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const viewabilityConfig = useRef({ itemVisiblePercentThreshold: 60 }).current;
+
+  const flashNotice = useCallback((msg: string) => {
+    setInlineNotice(msg);
+    if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
+    noticeTimerRef.current = setTimeout(() => setInlineNotice(null), 1800);
+  }, []);
+
+  useEffect(() => {
+    if (visible) {
+      setMuted(true);
+      setActiveIndex(safeInitialIndex);
+      setInlineNotice(null);
+    }
+    return () => {
+      if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
+    };
+  }, [visible, safeInitialIndex]);
+
+  const onViewableItemsChanged = useRef(
+    ({ viewableItems }: { viewableItems: Array<ViewToken> }) => {
+      const firstVisible = viewableItems.find((v) => v.isViewable && typeof v.index === 'number');
+      if (firstVisible && typeof firstVisible.index === 'number') {
+        setActiveIndex(firstVisible.index);
+      }
+    }
+  ).current;
+
+  const handleMomentumScrollEnd = useCallback(
+    (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+      const y = e.nativeEvent.contentOffset.y;
+      const idx = Math.round(y / slideHeight);
+      if (idx >= 0 && idx < items.length) {
+        setActiveIndex(idx);
+        if (idx >= items.length - 4) {
+          onEndReached?.();
+        }
+      }
+    },
+    [slideHeight, items.length, onEndReached]
+  );
+
+  if (!visible || items.length === 0) return null;
+
+  return (
+    <Modal
+      visible={visible}
+      animationType="fade"
+      presentationStyle="fullScreen"
+      statusBarTranslucent
+      onRequestClose={onClose}
+    >
+      <StatusBar hidden />
+      <View style={styles.modalRoot}>
+        <FlatList
+          ref={flatListRef}
+          key={`rg-feed-${safeInitialIndex}`}
+          data={items}
+          keyExtractor={(item) => item.id}
+          pagingEnabled
+          decelerationRate="fast"
+          showsVerticalScrollIndicator={false}
+          initialScrollIndex={safeInitialIndex}
+          windowSize={3}
+          maxToRenderPerBatch={2}
+          initialNumToRender={2}
+          getItemLayout={(_data, idx) => ({
+            length: slideHeight,
+            offset: slideHeight * idx,
+            index: idx,
+          })}
+          onScrollToIndexFailed={({ index }) => {
+            setTimeout(() => {
+              flatListRef.current?.scrollToOffset({ offset: index * slideHeight, animated: false });
+            }, 60);
+          }}
+          onViewableItemsChanged={onViewableItemsChanged}
+          viewabilityConfig={viewabilityConfig}
+          onMomentumScrollEnd={handleMomentumScrollEnd}
+          renderItem={({ item, index }) => (
+            <RgSlide
+              item={item}
+              index={index}
+              totalCount={items.length}
+              slideHeight={slideHeight}
+              isActive={index === activeIndex}
+              isNearActive={Math.abs(index - activeIndex) <= 1}
+              muted={muted}
+              quality={quality}
+              isFavorited={Boolean(favoriteIds[item.id])}
+              savingCloud={savingId === item.id}
+              savedCloud={Boolean(savedIds[item.id])}
+              onToggleMute={() => setMuted((m) => !m)}
+              onToggleQuality={() => {
+                setQuality((q) => {
+                  const next = q === 'hd' ? 'sd' : 'hd';
+                  flashNotice(`Quality: ${next.toUpperCase()}`);
+                  return next;
+                });
+              }}
+              onClose={onClose}
+              onToggleFavorite={() => onToggleFavorite(item)}
+              onSelectCreator={() => {
+                onClose();
+                onSelectCreator(item.userName);
+              }}
+              onSelectTag={(tag) => {
+                onClose();
+                onSelectTag(tag);
+              }}
+              onDownload={() => {
+                const dlUrl = quality === 'hd' ? item.hdUrl || item.sdUrl : item.sdUrl || item.hdUrl;
+                const cleanTitle = `${item.userName}_${item.id}.mp4`;
+                onStartDownload(dlUrl, cleanTitle, getRgMediaHeaders());
+                flashNotice('Added to Downloads');
+              }}
+              onSaveCloud={async () => {
+                setSavingId(item.id);
+                try {
+                  await onSaveToCloud(item);
+                  setSavedIds((prev) => ({ ...prev, [item.id]: true }));
+                  flashNotice('Saved to Cloud Library');
+                } catch {
+                  flashNotice('Cloud save failed');
+                } finally {
+                  setSavingId(null);
+                }
+              }}
+              onOpenFull={() => onOpenFullPlayer(item, quality)}
+            />
+          )}
+        />
+
+        {inlineNotice && (
+          <View style={styles.inlineToast} pointerEvents="none">
+            <Text style={styles.inlineToastText}>{inlineNotice}</Text>
+          </View>
+        )}
+      </View>
+    </Modal>
+  );
+};
+
+const styles = StyleSheet.create({
+  modalRoot: {
+    flex: 1,
+    backgroundColor: '#000000',
+  },
+  slide: {
+    width: '100%',
+    backgroundColor: '#05050a',
+    position: 'relative',
+    justifyContent: 'center',
+  },
+  centerSpinner: {
+    ...StyleSheet.absoluteFillObject,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pausedCircle: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    backgroundColor: 'rgba(0,0,0,0.62)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.28)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingLeft: 3,
+  },
+  topOverlay: {
+    position: 'absolute',
+    top: 38,
+    left: 14,
+    right: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  topIconBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: 'rgba(0,0,0,0.55)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.16)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  topRightPills: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  qualityPill: {
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: 'rgba(244,63,94,0.25)',
+    borderWidth: 1,
+    borderColor: 'rgba(251,113,133,0.5)',
+  },
+  qualityPillText: { color: '#fecdd3', fontSize: 11, fontWeight: '800' },
+  countPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: 'rgba(0,0,0,0.55)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.16)',
+  },
+  countPillText: { color: '#e4e4e7', fontSize: 11, fontWeight: '700' },
+  rightRail: {
+    position: 'absolute',
+    right: 12,
+    bottom: 92,
+    alignItems: 'center',
+    gap: 14,
+  },
+  railBtn: {
+    alignItems: 'center',
+    gap: 3,
+  },
+  railCircle: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: 'rgba(12,12,18,0.68)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.18)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  railCircleFav: {
+    backgroundColor: 'rgba(244,63,94,0.22)',
+    borderColor: 'rgba(251,113,133,0.5)',
+  },
+  railCircleActive: {
+    backgroundColor: 'rgba(167,139,250,0.22)',
+    borderColor: 'rgba(167,139,250,0.5)',
+  },
+  railCircleCloud: {
+    backgroundColor: 'rgba(52,211,153,0.2)',
+    borderColor: 'rgba(52,211,153,0.5)',
+  },
+  railLabel: {
+    color: '#e4e4e7',
+    fontSize: 10.5,
+    fontWeight: '700',
+    textShadowColor: 'rgba(0,0,0,0.8)',
+    textShadowRadius: 4,
+  },
+  bottomInfo: {
+    position: 'absolute',
+    left: 14,
+    right: 74,
+    bottom: 84,
+    gap: 8,
+  },
+  creatorRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  creatorPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: 'rgba(0,0,0,0.62)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.18)',
+  },
+  creatorText: {
+    color: '#ffffff',
+    fontSize: 12.5,
+    fontWeight: '800',
+  },
+  viewsText: {
+    color: '#d4d4d8',
+    fontSize: 11.5,
+    fontWeight: '600',
+  },
+  tagsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  tagChip: {
+    paddingHorizontal: 8,
+    paddingVertical: 3.5,
+    borderRadius: 999,
+    backgroundColor: 'rgba(0,0,0,0.55)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.14)',
+  },
+  tagText: {
+    color: '#e4e4e7',
+    fontSize: 10.5,
+    fontWeight: '600',
+  },
+  progressDock: {
+    position: 'absolute',
+    left: 14,
+    right: 14,
+    bottom: 22,
+    gap: 2,
+  },
+  progressMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: -4,
+  },
+  progressTimeText: {
+    color: '#d4d4d8',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  muteStatusChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+    backgroundColor: 'rgba(0,0,0,0.58)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.12)',
+  },
+  muteStatusText: {
+    color: '#e4e4e7',
+    fontSize: 10,
+    fontWeight: '600',
+  },
+  inlineToast: {
+    position: 'absolute',
+    top: 90,
+    alignSelf: 'center',
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 999,
+    backgroundColor: 'rgba(17,17,24,0.92)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.2)',
+  },
+  inlineToastText: {
+    color: '#fafafa',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+});
