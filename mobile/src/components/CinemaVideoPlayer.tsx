@@ -23,6 +23,7 @@ import {
   CircleHelp,
   Cloud,
   Download,
+  EllipsisVertical,
   Languages,
   Lock,
   Maximize2,
@@ -157,6 +158,7 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
   const [loadingSubtitle, setLoadingSubtitle] = useState(false);
   const [audioMenuOpen, setAudioMenuOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [nextDismissed, setNextDismissed] = useState(false);
   const [nextCountdown, setNextCountdown] = useState(5);
 
@@ -216,6 +218,7 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
       setKnownDurationSec(0);
       pendingSeekRef.current = null;
       setHelpOpen(false);
+    setMoreMenuOpen(false);
       return;
     }
 
@@ -262,6 +265,7 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
     setSubtitleCues([]);
     setLoadingSubtitle(false);
     setHelpOpen(false);
+    setMoreMenuOpen(false);
     setNextDismissed(false);
     setNextCountdown(5);
     playStartRef.current = Date.now();
@@ -744,10 +748,10 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
   const wakeHud = useCallback(() => {
     setHudVisible(true);
     if (hudTimerRef.current) clearTimeout(hudTimerRef.current);
-    if (!audioMenuOpen && !helpOpen && !isScrubbingRef.current) {
+    if (!audioMenuOpen && !helpOpen && !moreMenuOpen && !isScrubbingRef.current) {
       hudTimerRef.current = setTimeout(() => setHudVisible(false), 3800);
     }
-  }, [audioMenuOpen, helpOpen]);
+  }, [audioMenuOpen, helpOpen, moreMenuOpen]);
 
   useEffect(() => {
     Animated.timing(hudOpacity, {
@@ -1401,44 +1405,20 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
             </View>
 
             <View style={styles.topActions}>
-              {request.downloadUrl && onStartDownload && (
-                <TouchableOpacity
-                  onPress={() => {
-                    onStartDownload(request.downloadUrl!, request.title, request.headers);
-                    flashBanner('audio', 'Added to Downloads');
-                    clearBannerSoon(1300);
-                  }}
-                  style={styles.iconPill}
-                  accessibilityLabel="Download offline"
-                >
-                  <Download size={18} color="#fafafa" />
-                </TouchableOpacity>
-              )}
-              <TouchableOpacity
-                onPress={() => {
-                  setAspectIdx((i) => (i + 1) % ASPECT_OPTIONS.length);
-                  wakeHud();
-                }}
-                style={styles.chipBtn}
-              >
-                <Maximize2 size={14} color="#fafafa" />
-                <Text style={styles.chipText}>{aspect.label}</Text>
+              <TouchableOpacity onPress={() => setLocked(true)} style={styles.iconPill} accessibilityLabel="Lock screen">
+                <Lock size={17} color="#fafafa" />
               </TouchableOpacity>
               <TouchableOpacity
                 onPress={() => {
                   setAudioMenuOpen(false);
-                  setHelpOpen(true);
+                  setHelpOpen(false);
+                  setMoreMenuOpen(true);
+                  setHudVisible(true);
                 }}
                 style={styles.iconPill}
-                accessibilityLabel="Controls help"
+                accessibilityLabel="More player options"
               >
-                <CircleHelp size={18} color="#fafafa" />
-              </TouchableOpacity>
-              <TouchableOpacity onPress={toggleOrientation} style={styles.iconPill} accessibilityLabel="Rotate screen">
-                <RotateCw size={17} color="#fafafa" />
-              </TouchableOpacity>
-              <TouchableOpacity onPress={() => setLocked(true)} style={styles.iconPill} accessibilityLabel="Lock screen">
-                <Lock size={17} color="#fafafa" />
+                <EllipsisVertical size={18} color="#fafafa" />
               </TouchableOpacity>
             </View>
           </View>
@@ -1490,6 +1470,7 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
                   <TouchableOpacity
                     onPress={() => {
                       setHelpOpen(false);
+    setMoreMenuOpen(false);
                       setAudioMenuOpen(true);
                       setHudVisible(true);
                     }}
@@ -1544,6 +1525,102 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
           </View>
         ) : null}
 
+        {/* Minimal Player More Options Sheet */}
+        {moreMenuOpen && (
+          <View style={styles.overlayBackdrop}>
+            <View style={styles.overlayCard}>
+              <View style={styles.overlayHeader}>
+                <View style={styles.overlayTitleRow}>
+                  <EllipsisVertical size={16} color="#fafafa" />
+                  <Text style={styles.overlayTitle}>Player Options</Text>
+                </View>
+                <TouchableOpacity
+                  onPress={() => {
+                    setMoreMenuOpen(false);
+                    wakeHud();
+                  }}
+                  style={styles.overlayClose}
+                >
+                  <X size={18} color="#a1a1aa" />
+                </TouchableOpacity>
+              </View>
+
+              <View style={{ gap: 10 }}>
+                <Text style={styles.sectionHeading}>ASPECT RATIO</Text>
+                <View style={{ flexDirection: 'row', gap: 8 }}>
+                  {ASPECT_OPTIONS.map((opt, idx) => {
+                    const active = aspectIdx === idx;
+                    return (
+                      <TouchableOpacity
+                        key={opt.key}
+                        onPress={() => setAspectIdx(idx)}
+                        style={[
+                          styles.qualityRow,
+                          { flex: 1, justifyContent: 'center', paddingVertical: 10 },
+                          active && styles.qualityRowActive,
+                        ]}
+                      >
+                        <Maximize2 size={13} color={active ? '#c4b5fd' : '#a1a1aa'} />
+                        <Text style={[styles.qualityLabel, active && styles.qualityLabelActive]}>
+                          {opt.label}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+
+                <TouchableOpacity
+                  onPress={() => {
+                    toggleOrientation();
+                    setMoreMenuOpen(false);
+                  }}
+                  style={styles.qualityRow}
+                >
+                  <RotateCw size={16} color="#fafafa" />
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.qualityLabel}>Rotate Screen</Text>
+                    <Text style={styles.qualityDesc}>
+                      Current: {isLandscape ? 'Landscape' : 'Portrait'}
+                    </Text>
+                  </View>
+                </TouchableOpacity>
+
+                {request.downloadUrl && onStartDownload && (
+                  <TouchableOpacity
+                    onPress={() => {
+                      onStartDownload(request.downloadUrl!, request.title, request.headers);
+                      setMoreMenuOpen(false);
+                      flashBanner('audio', 'Added to Downloads');
+                      clearBannerSoon(1300);
+                    }}
+                    style={styles.qualityRow}
+                  >
+                    <Download size={16} color="#34d399" />
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.qualityLabel}>Download Offline</Text>
+                      <Text style={styles.qualityDesc}>Save privately inside app Downloads</Text>
+                    </View>
+                  </TouchableOpacity>
+                )}
+
+                <TouchableOpacity
+                  onPress={() => {
+                    setMoreMenuOpen(false);
+                    setHelpOpen(true);
+                  }}
+                  style={styles.qualityRow}
+                >
+                  <CircleHelp size={16} color="#fafafa" />
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.qualityLabel}>Controls &amp; Gestures Guide</Text>
+                    <Text style={styles.qualityDesc}>Brightness, volume, seek, and 2x hold gestures</Text>
+                  </View>
+                </TouchableOpacity>
+              </View>
+            </View>
+          </View>
+        )}
+
         {/* Quick Controls Guide Overlay */}
         {helpOpen && (
           <View style={styles.overlayBackdrop}>
@@ -1556,6 +1633,7 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
                 <TouchableOpacity
                   onPress={() => {
                     setHelpOpen(false);
+    setMoreMenuOpen(false);
                     wakeHud();
                   }}
                   style={styles.overlayClose}

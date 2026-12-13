@@ -27,7 +27,6 @@ import {
   Download,
   Ellipsis,
   EyeOff,
-  Flame,
   Globe,
   History,
   House,
@@ -636,17 +635,17 @@ export function BrowserScreen({ isActive = true, onLaunchPlayer, onStartDownload
           ) : null}
         </View>
 
-        {/* Brave Lion Shield Button */}
+        {/* Ad Shield Button */}
         <TouchableOpacity
           onPress={() => setShieldsOpen(true)}
           style={[
             styles.shieldsBtn,
             activeTab?.adblockEnabled ? styles.shieldsBtnOn : styles.shieldsBtnOff,
           ]}
-          accessibilityLabel="Brave Shields"
+          accessibilityLabel="Ad Shield"
         >
           {activeTab?.adblockEnabled ? (
-            <Shield size={18} color="#FB542B" fill="rgba(251,84,43,0.22)" />
+            <Shield size={18} color="#a78bfa" fill="rgba(167,139,250,0.22)" />
           ) : (
             <ShieldOff size={18} color="#71717a" />
           )}
@@ -660,7 +659,7 @@ export function BrowserScreen({ isActive = true, onLaunchPlayer, onStartDownload
         </TouchableOpacity>
       </View>
 
-      {/* Thin Brave Orange Load Progress */}
+      {/* Thin Violet Load Progress */}
       {activeTab?.loading && !isNtp && (
         <View style={styles.progressTrack}>
           <View
@@ -713,18 +712,18 @@ export function BrowserScreen({ isActive = true, onLaunchPlayer, onStartDownload
                 contentContainerStyle={styles.ntpContent}
                 showsVerticalScrollIndicator={false}
               >
-                {/* Brave Privacy Stats Strip */}
+                {/* Privacy & Ad Shield Stats Strip */}
                 <View style={[styles.braveStatsCard, tab.isPrivate && styles.braveStatsCardPrivate]}>
                   <View style={styles.braveBrandHeader}>
                     <View style={[styles.braveLionDot, tab.isPrivate && styles.braveLionDotPrivate]}>
                       {tab.isPrivate ? (
                         <EyeOff size={15} color="#c084fc" />
                       ) : (
-                        <Flame size={15} color="#FB542B" />
+                        <ShieldCheck size={15} color="#a78bfa" />
                       )}
                     </View>
                     <Text style={styles.braveWordmark}>
-                      {tab.isPrivate ? 'Private Browsing' : 'Brave Shields'}
+                      {tab.isPrivate ? 'Private Browsing' : 'Ad Shield'}
                     </Text>
                     <View style={styles.braveFilterPill}>
                       <Text style={styles.braveFilterPillText}>45K+ Filters</Text>
@@ -732,14 +731,14 @@ export function BrowserScreen({ isActive = true, onLaunchPlayer, onStartDownload
                   </View>
                   <View style={styles.braveStatGrid}>
                     <View style={styles.braveStatCell}>
-                      <Text style={[styles.braveStatValue, { color: '#FB542B' }]}>
+                      <Text style={[styles.braveStatValue, { color: '#a78bfa' }]}>
                         {lifetimeBlocked}
                       </Text>
                       <Text style={styles.braveStatLabel}>Trackers &amp; ads blocked</Text>
                     </View>
                     <View style={styles.braveStatDivider} />
                     <View style={styles.braveStatCell}>
-                      <Text style={[styles.braveStatValue, { color: '#a855f7' }]}>
+                      <Text style={[styles.braveStatValue, { color: '#34d399' }]}>
                         {formatBytes(estimatedDataSavedBytes)}
                       </Text>
                       <Text style={styles.braveStatLabel}>Est. data saved</Text>
@@ -780,7 +779,7 @@ export function BrowserScreen({ isActive = true, onLaunchPlayer, onStartDownload
                           activeOpacity={0.8}
                         >
                           <View style={[styles.dialAvatar, { backgroundColor: '#27273a' }]}>
-                            <Bookmark size={18} color="#fb923c" />
+                            <Bookmark size={18} color="#a78bfa" />
                           </View>
                           <Text style={styles.dialLabel} numberOfLines={1}>
                             {bm.title}
@@ -983,7 +982,7 @@ export function BrowserScreen({ isActive = true, onLaunchPlayer, onStartDownload
         </TouchableOpacity>
       </View>
 
-      {/* Brave Shields Panel Modal */}
+      {/* Ad Shield Panel Modal */}
       <Modal
         visible={shieldsOpen}
         transparent
@@ -995,12 +994,12 @@ export function BrowserScreen({ isActive = true, onLaunchPlayer, onStartDownload
             <View style={styles.sheetHeader}>
               <View style={styles.shieldsTitleRow}>
                 {activeTab?.adblockEnabled ? (
-                  <ShieldCheck size={20} color="#FB542B" />
+                  <ShieldCheck size={20} color="#34d399" />
                 ) : (
                   <ShieldOff size={20} color="#71717a" />
                 )}
                 <Text style={styles.sheetTitle}>
-                  Brave Shields {activeTab?.adblockEnabled ? 'UP' : 'DOWN'}
+                  Ad Shield {activeTab?.adblockEnabled ? 'UP' : 'DOWN'}
                 </Text>
               </View>
               <Switch
@@ -1012,7 +1011,7 @@ export function BrowserScreen({ isActive = true, onLaunchPlayer, onStartDownload
                     reloadNonce: (activeTab.reloadNonce || 0) + 1,
                   });
                 }}
-                trackColor={{ false: '#3f3f46', true: '#FB542B' }}
+                trackColor={{ false: '#3f3f46', true: '#7c3aed' }}
                 thumbColor="#ffffff"
               />
             </View>
@@ -1067,7 +1066,7 @@ export function BrowserScreen({ isActive = true, onLaunchPlayer, onStartDownload
               </TouchableOpacity>
               <TouchableOpacity
                 onPress={() => openNewTab(BRAVE_NEWTAB_URL, false)}
-                style={[styles.tabCreatePill, { backgroundColor: '#FB542B', borderColor: '#FB542B' }]}
+                style={[styles.tabCreatePill, { backgroundColor: '#7c3aed', borderColor: '#8b5cf6' }]}
               >
                 <Plus size={14} color="#ffffff" />
                 <Text style={{ color: '#ffffff', fontSize: 12, fontWeight: '700' }}>New Tab</Text>
@@ -1102,7 +1101,7 @@ export function BrowserScreen({ isActive = true, onLaunchPlayer, onStartDownload
                     {item.isPrivate ? (
                       <EyeOff size={14} color="#c084fc" />
                     ) : (
-                      <Globe size={14} color="#fb923c" />
+                      <Globe size={14} color="#a78bfa" />
                     )}
                     <Text style={styles.tabCardTitle} numberOfLines={1}>
                       {item.title || 'New Tab'}
@@ -1161,7 +1160,7 @@ export function BrowserScreen({ isActive = true, onLaunchPlayer, onStartDownload
                 toggleBookmark();
               }}
             >
-              <Bookmark size={18} color={isBookmarked ? '#FB542B' : '#e4e4e7'} />
+              <Bookmark size={18} color={isBookmarked ? '#a78bfa' : '#e4e4e7'} />
               <Text style={styles.menuRowText}>
                 {isBookmarked ? 'Remove bookmark' : 'Add bookmark'}
               </Text>
@@ -1265,7 +1264,7 @@ export function BrowserScreen({ isActive = true, onLaunchPlayer, onStartDownload
                   if (activeTab) navigateTab(activeTab.id, item.url);
                 }}
               >
-                <Bookmark size={16} color="#fb923c" />
+                <Bookmark size={16} color="#a78bfa" />
                 <View style={{ flex: 1 }}>
                   <Text style={styles.listRowTitle} numberOfLines={1}>
                     {item.title}
@@ -1549,8 +1548,8 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   shieldsBtnOn: {
-    backgroundColor: 'rgba(251,84,43,0.14)',
-    borderColor: 'rgba(251,84,43,0.3)',
+    backgroundColor: 'rgba(167,139,250,0.14)',
+    borderColor: 'rgba(167,139,250,0.32)',
   },
   shieldsBtnOff: {
     backgroundColor: '#151520',
@@ -1563,7 +1562,7 @@ const styles = StyleSheet.create({
     minWidth: 16,
     height: 15,
     borderRadius: 8,
-    backgroundColor: '#FB542B',
+    backgroundColor: '#7c3aed',
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 3,
@@ -1579,7 +1578,7 @@ const styles = StyleSheet.create({
   },
   progressFill: {
     height: '100%',
-    backgroundColor: '#FB542B',
+    backgroundColor: '#a78bfa',
   },
   findBar: {
     flexDirection: 'row',
@@ -1629,7 +1628,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#13131d',
     padding: 16,
     borderWidth: 1,
-    borderColor: 'rgba(251,84,43,0.22)',
+    borderColor: 'rgba(167,139,250,0.24)',
     gap: 14,
   },
   braveStatsCardPrivate: {
@@ -1645,7 +1644,7 @@ const styles = StyleSheet.create({
     width: 28,
     height: 28,
     borderRadius: 10,
-    backgroundColor: 'rgba(251,84,43,0.14)',
+    backgroundColor: 'rgba(167,139,250,0.16)',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1772,7 +1771,7 @@ const styles = StyleSheet.create({
     width: 54,
     height: 54,
     borderRadius: 27,
-    backgroundColor: '#FB542B',
+    backgroundColor: '#7c3aed',
     alignItems: 'center',
     justifyContent: 'center',
     elevation: 6,
@@ -1878,7 +1877,7 @@ const styles = StyleSheet.create({
     gap: 14,
   },
   shieldsMetricNum: {
-    color: '#FB542B',
+    color: '#a78bfa',
     fontSize: 28,
     fontWeight: '900',
   },
@@ -1950,7 +1949,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   tabCardActive: {
-    borderColor: '#FB542B',
+    borderColor: '#a78bfa',
   },
   tabCardPrivate: {
     backgroundColor: '#221833',
@@ -2063,13 +2062,13 @@ const styles = StyleSheet.create({
     fontWeight: '900',
   },
   qualityTag: {
-    backgroundColor: 'rgba(251,84,43,0.2)',
+    backgroundColor: 'rgba(167,139,250,0.18)',
     paddingHorizontal: 6,
     paddingVertical: 2,
     borderRadius: 5,
   },
   qualityTagText: {
-    color: '#fb923c',
+    color: '#c4b5fd',
     fontSize: 10,
     fontWeight: '800',
   },

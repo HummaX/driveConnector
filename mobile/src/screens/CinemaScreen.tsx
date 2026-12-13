@@ -76,7 +76,6 @@ const SeriesCardItem = React.memo(
     onPress: (sg: SeriesGroup) => void;
   }) => {
     const posterUri = resolveAbsoluteUrl(serverBase, sg.posterUrl);
-    const seriesNetwork = sg.network || inferNetworkFromTitle(sg.episodes[0]?.title || sg.name);
     return (
       <TouchableOpacity onPress={() => onPress(sg)} style={styles.shelfCard}>
         <View style={styles.posterBox}>
@@ -90,11 +89,6 @@ const SeriesCardItem = React.memo(
           <View style={[styles.typeBadge, styles.typeBadgeSeries]}>
             <Text style={styles.typeBadgeText}>Series · {sg.totalCount}</Text>
           </View>
-          {seriesNetwork ? (
-            <View style={{ position: 'absolute', bottom: 7, left: 7 }}>
-              <PlatformBadge network={seriesNetwork} compact />
-            </View>
-          ) : null}
         </View>
         <Text numberOfLines={1} style={styles.cardTitle}>
           {sg.name}
@@ -125,7 +119,6 @@ const VideoCardItem = React.memo(
     const dur = Number(item.duration_seconds || 0);
     const pct = dur > 0 ? Math.min(100, Math.round((pos / dur) * 100)) : 0;
     const isSeries = Boolean(item.media_type === 'series' || item.series_name);
-    const itemNetwork = item.network || inferNetworkFromTitle(item.title);
     return (
       <TouchableOpacity
         onPress={() => onPress(item)}
@@ -139,19 +132,16 @@ const VideoCardItem = React.memo(
               <Film size={isGrid ? 28 : 24} color="#52525b" />
             </View>
           )}
-          <View style={[styles.typeBadge, isSeries ? styles.typeBadgeSeries : styles.typeBadgeMovie]}>
-            <Text style={styles.typeBadgeText}>{isSeries ? 'Series' : 'Movie'}</Text>
-          </View>
-          {(item.status === 'REMOTE_ONLY' || item.drive_file_id) && (
+          {isSeries && (
+            <View style={[styles.typeBadge, styles.typeBadgeSeries]}>
+              <Text style={styles.typeBadgeText}>Series</Text>
+            </View>
+          )}
+          {item.status === 'REMOTE_ONLY' && (
             <View style={styles.cloudBadge}>
               <Cloud size={11} color="#fafafa" />
             </View>
           )}
-          {itemNetwork ? (
-            <View style={{ position: 'absolute', bottom: pct > 0 ? 10 : 7, left: 7 }}>
-              <PlatformBadge network={itemNetwork} compact />
-            </View>
-          ) : null}
           {pct > 0 && (
             <View style={styles.progressTrack}>
               <View style={[styles.progressFill, { width: `${pct}%` }]} />
