@@ -174,9 +174,39 @@ class DriveStreamCacheTests(unittest.TestCase):
                 self.assertEqual(body["total_bytes"], len(payload))
                 self.assertGreater(body["cached_bytes"], 0)
 
-    def test_gdrive_download_concurrency_default_is_eight(self):
+    def test_gdrive_download_safe_multisocket_defaults(self):
         sig = inspect.signature(GoogleDriveProvider.download_file)
-        self.assertEqual(sig.parameters["max_concurrency"].default, 8)
+        self.assertEqual(sig.parameters["max_concurrency"].default, 6)
+        self.assertEqual(sig.parameters["part_size"].default, 32 * 1024 * 1024)
+
+        prov = GoogleDriveProvider(oauth_token='{"token":"tok","refresh_token":"rt"}')
+
+        async def _inspect():
+            try:
+                std_c = await prov._get_client()
+                bulk_c = await prov._get_bulk_client()
+                return (
+                    getattr(std_c, "trust_env", getattr(std_c, "_trust_env", None)),
+                    getattr(bulk_c, "trust_env", getattr(bulk_c, "_trust_env", None)),
+                    bool(getattr(getattr(bulk_c, "_transport", None), "_pool", None) and getattr(bulk_c._transport._pool, "_http2", False)),
+                )
+            finally:
+                await prov.close()
+
+        std_trust, bulk_trust, bulk_http2 = asyncio.run(_inspect())
+        self.assertFalse(std_trust)
+        self.assertFalse(bulk_trust)
+        self.assertFalse(bulk_http2)
+
+    def test_docker_compose_routes_outbound_through_gluetun_and_exempts_google(self):
+        compose_path = Path(__file__).resolve().parents[1] / "docker-compose.yml"
+        compose_text = compose_path.read_text(encoding="utf-8")
+        self.assertIn("HTTPPROXY=on", compose_text)
+        self.assertIn("HTTPPROXY_LISTENING_ADDRESS=:8888", compose_text)
+        self.assertIn("11470,8000,8080,8888", compose_text)
+        self.assertIn("HTTP_PROXY=${VPN_HTTP_PROXY:-}", compose_text)
+        self.assertIn("googleapis.com", compose_text)
+        self.assertNotIn(":8888:8888", compose_text)
 
     def test_download_first_then_stream_and_already_ready_fastpath(self):
         payload = b"FULL_SERVER_DOWNLOAD_STREAM_" * 400

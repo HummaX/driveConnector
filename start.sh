@@ -85,7 +85,7 @@ default_non_secrets = {
     "WORKER_MEM_LIMIT": worker_mem_limit,
     "HLS_RAM_SIZE": hls_ram_size,
     "MONGO_CACHE_GB": mongo_cache_gb,
-    "FIREWALL_INPUT_PORTS": "11470,8000,8080",
+    "FIREWALL_INPUT_PORTS": "11470,8000,8080,8888",
     "FIREWALL_OUTBOUND_SUBNETS": "172.16.0.0/12,192.168.0.0/16,10.0.0.0/8",
     "QBITTORRENT_URL": "http://gluetun:8080",
     "QBITTORRENT_DOWNLOAD_DIR": "/downloads",
@@ -106,6 +106,9 @@ example_lines = example_path.read_text(encoding="utf-8").splitlines() if example
 example_vals = parse_kv(example_lines)
 existing_lines = env_path.read_text(encoding="utf-8").splitlines()
 existing_vals = parse_kv(existing_lines)
+wg_conf_path = pathlib.Path.cwd() / "gluetun" / "wireguard" / "wg0.conf"
+has_vpn_configured = (wg_conf_path.is_file() and wg_conf_path.stat().st_size > 0) or bool(existing_vals.get("WIREGUARD_PRIVATE_KEY"))
+default_non_secrets["VPN_HTTP_PROXY"] = "http://gluetun:8888" if has_vpn_configured else ""
 env_domain = (os.environ.get("DOMAIN") or os.environ.get("SITE_DOMAIN") or "").strip()
 if env_domain.startswith("http://"):
     env_domain = env_domain[7:]
@@ -124,8 +127,10 @@ for raw in existing_lines:
         seen.add(k)
         if k == "STREMIO_SERVER_URL" and v in {"http://127.0.0.1:11470", "http://localhost:11470"}:
             v = "http://gluetun:11470"
-        elif k == "FIREWALL_INPUT_PORTS" and v == "11470,8000":
-            v = "11470,8000,8080"
+        elif k == "FIREWALL_INPUT_PORTS" and v in {"11470,8000", "11470,8000,8080"}:
+            v = "11470,8000,8080,8888"
+        elif k == "VPN_HTTP_PROXY" and not v and has_vpn_configured:
+            v = "http://gluetun:8888"
         elif k == "FIREWALL_OUTBOUND_SUBNETS" and v == "172.16.0.0/12":
             v = "172.16.0.0/12,192.168.0.0/16,10.0.0.0/8"
         elif k == "DOMAIN" and env_domain:
@@ -268,6 +273,11 @@ $SUDO chown -R 10001:10001 "${REPO_ROOT}/gluetun" "${REPO_ROOT}/qbittorrent" "${
 echo "[4/5] Building and starting containers..."
 export APP_GIT_COMMIT="${APP_GIT_COMMIT:-$(git rev-parse --short HEAD 2>/dev/null || echo 'main')}"
 export APP_LAST_UPDATED="${APP_LAST_UPDATED:-$(git log -1 --format=%cI 2>/dev/null || date -u +%Y-%m-%dT%H:%M:%SZ)}"
+# Start Gluetun BEFORE backend/workers when WireGuard config is present so the internal HTTP proxy (gluetun:8888) is ready
+if [ -s "${REPO_ROOT}/gluetun/wireguard/wg0.conf" ] || grep -qE '^WIREGUARD_PRIVATE_KEY=.+' "${REPO_ROOT}/.env" 2>/dev/null; then
+  $SUDO -E docker compose up -d gluetun || true
+  sleep 2
+fi
 if [ -n "${DOMAIN}" ] && [ "${DOMAIN}" != ":80" ]; then
   echo "  Enabling automatic HTTPS via Caddy for: ${DOMAIN}"
   $SUDO mkdir -p "${STORAGE_DIR}/caddy/data" "${STORAGE_DIR}/caddy/config"
@@ -279,10 +289,7 @@ else
 fi
 # Remove legacy standalone stremio container unless optional profile is explicitly active
 $SUDO docker compose rm -sf stremio >/dev/null 2>&1 || true
-# Start Gluetun + qBittorrent only when a WireGuard config is present so fresh VMs never fail on missing VPN keys
 if [ -s "${REPO_ROOT}/gluetun/wireguard/wg0.conf" ] || grep -qE '^WIREGUARD_PRIVATE_KEY=.+' "${REPO_ROOT}/.env" 2>/dev/null; then
-  $SUDO -E docker compose up -d gluetun || true
-  sleep 2
   # Ensure qbittorrent re-attaches to gluetun's network namespace whenever gluetun is updated
   $SUDO docker compose up -d --force-recreate qbittorrent >/dev/null 2>&1 || true
 else

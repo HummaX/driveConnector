@@ -5,6 +5,7 @@ from datetime import datetime
 import json
 import logging
 import mimetypes
+import os
 from pathlib import Path
 import random
 import re
@@ -102,6 +103,8 @@ class GoogleDriveProvider:
         self.oauth_token = oauth_token
         self._drive_service = drive_service
         self._http_client = httpx_client
+        self._bulk_http_client: Optional[httpx.AsyncClient] = None
+        self._injected_http_client = httpx_client is not None
         self._access_token: Optional[str] = None
         self._token_expiry: float = 0.0
         self._creds_obj: Optional[Any] = None
@@ -110,6 +113,7 @@ class GoogleDriveProvider:
         if self._http_client is None or self._http_client.is_closed:
             self._http_client = httpx.AsyncClient(
                 http2=_HTTP2_AVAILABLE,
+                trust_env=False,
                 timeout=httpx.Timeout(30.0, read=300.0, write=300.0),
                 follow_redirects=True,
                 limits=httpx.Limits(
@@ -120,9 +124,29 @@ class GoogleDriveProvider:
             )
         return self._http_client
 
+    async def _get_bulk_client(self) -> httpx.AsyncClient:
+        """Multi-socket HTTP/1.1 client bypassing VPN proxies for full-speed Drive pulls."""
+        if self._injected_http_client and self._http_client is not None and not self._http_client.is_closed:
+            return self._http_client
+        if self._bulk_http_client is None or self._bulk_http_client.is_closed:
+            self._bulk_http_client = httpx.AsyncClient(
+                http2=False,
+                trust_env=False,
+                timeout=httpx.Timeout(30.0, read=300.0, write=300.0),
+                follow_redirects=True,
+                limits=httpx.Limits(
+                    max_connections=32,
+                    max_keepalive_connections=16,
+                    keepalive_expiry=60.0,
+                ),
+            )
+        return self._bulk_http_client
+
     async def close(self) -> None:
         if self._http_client is not None and not self._http_client.is_closed:
             await self._http_client.aclose()
+        if self._bulk_http_client is not None and not self._bulk_http_client.is_closed:
+            await self._bulk_http_client.aclose()
 
     def _build_credentials(self) -> Optional[Any]:
         if self._creds_obj is not None:
@@ -263,7 +287,13 @@ class GoogleDriveProvider:
         )
 
     async def read_range(
-        self, file_id: str, start: int, end: int
+        self,
+        file_id: str,
+        start: int,
+        end: int,
+        *,
+        bulk: bool = False,
+        chunk_size: int = 128 * 1024,
     ) -> AsyncIterator[bytes]:
         """Pipes byte range directly from Drive media endpoint using Range header."""
         if self._drive_service is not None and hasattr(self._drive_service, "get_media"):
@@ -272,13 +302,14 @@ class GoogleDriveProvider:
                 return req.execute()
             data = await asyncio.to_thread(_sync_media)
             sliced = data[start : end + 1]
-            chunk_size = 64 * 1024
-            for i in range(0, len(sliced), chunk_size):
-                yield sliced[i : i + chunk_size]
+            c_sz = 64 * 1024
+            for i in range(0, len(sliced), c_sz):
+                yield sliced[i : i + c_sz]
             return
 
-        client = await self._get_client()
+        client = await (self._get_bulk_client() if bulk else self._get_client())
         url = f"{self.DRIVE_API_BASE}/files/{file_id}"
+        eff_chunk = max(16 * 1024, int(chunk_size))
 
         for attempt in range(2):
             await self._ensure_access_token()
@@ -296,8 +327,9 @@ class GoogleDriveProvider:
                         self._access_token = None
                         continue
                     if resp.status_code not in (200, 206):
+                        await resp.aread()
                         resp.raise_for_status()
-                    async for chunk in resp.aiter_bytes(chunk_size=128 * 1024):
+                    async for chunk in resp.aiter_bytes(chunk_size=eff_chunk):
                         sent_any = True
                         yield chunk
                     return
@@ -313,11 +345,11 @@ class GoogleDriveProvider:
         dest_path: Path,
         progress_cb: Optional[Callable[[int, int], None]] = None,
         *,
-        max_concurrency: int = 8,
-        part_size: int = 16 * 1024 * 1024,
-        max_retries: int = 3,
+        max_concurrency: int = 6,
+        part_size: int = 32 * 1024 * 1024,
+        max_retries: int = 5,
     ) -> int:
-        """Download a Google Drive file using multi-stream parallel HTTP Range workers."""
+        """Download a Google Drive file via multi-socket HTTP/1.1 parallel Range workers."""
         dest_path = Path(dest_path).resolve()
         dest_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -329,13 +361,20 @@ class GoogleDriveProvider:
                 progress_cb(0, 0)
             return 0
 
+        use_bulk_kwargs = getattr(self.read_range, "__func__", None) is GoogleDriveProvider.read_range
+
+        def _iter_range(s: int, e: int) -> AsyncIterator[bytes]:
+            if use_bulk_kwargs:
+                return self.read_range(file_id, s, e, bulk=True, chunk_size=512 * 1024)
+            return self.read_range(file_id, s, e)
+
         eff_part = max(65536, int(part_size))
         eff_conc = max(1, int(max_concurrency))
         if total_size <= eff_part or eff_conc <= 1 or self._drive_service is not None:
             bytes_downloaded = 0
             fh = await asyncio.to_thread(open, dest_path, "wb")
             try:
-                async for chunk in self.read_range(file_id, 0, total_size - 1):
+                async for chunk in _iter_range(0, total_size - 1):
                     await asyncio.to_thread(fh.write, chunk)
                     bytes_downloaded += len(chunk)
                     if progress_cb:
@@ -350,14 +389,28 @@ class GoogleDriveProvider:
             return fobj
 
         fh = await asyncio.to_thread(_preallocate_file)
+        fd = fh.fileno()
+        can_pwrite = hasattr(os, "pwrite")
         write_lock = asyncio.Lock()
         sem = asyncio.Semaphore(eff_conc)
         bytes_downloaded = 0
+        flush_threshold = 4 * 1024 * 1024
         ranges: List[Tuple[int, int]] = [
             (s, min(total_size - 1, s + eff_part - 1)) for s in range(0, total_size, eff_part)
         ]
 
         async def _write_at(pos: int, data: bytes) -> None:
+            if can_pwrite:
+                def _do_pwrite() -> None:
+                    view = memoryview(data)
+                    written = 0
+                    while written < len(view):
+                        n = os.pwrite(fd, view[written:], pos + written)  # type: ignore[attr-defined]
+                        if n <= 0:
+                            raise OSError("pwrite wrote 0 bytes")
+                        written += n
+                await asyncio.to_thread(_do_pwrite)
+                return
             async with write_lock:
                 def _do_write() -> None:
                     fh.seek(pos)
@@ -372,9 +425,9 @@ class GoogleDriveProvider:
                     cur_offset = start
                     try:
                         buf = bytearray()
-                        async for piece in self.read_range(file_id, start, end):
+                        async for piece in _iter_range(start, end):
                             buf.extend(piece)
-                            if len(buf) >= 2 * 1024 * 1024:
+                            if len(buf) >= flush_threshold:
                                 block = bytes(buf)
                                 buf.clear()
                                 await _write_at(cur_offset, block)
@@ -398,9 +451,20 @@ class GoogleDriveProvider:
                         written_so_far = cur_offset - start
                         if written_so_far > 0:
                             bytes_downloaded = max(0, bytes_downloaded - written_so_far)
+                        retry_after: Optional[str] = None
+                        if isinstance(exc, httpx.HTTPStatusError):
+                            sc = exc.response.status_code
+                            body_txt = ""
+                            try:
+                                body_txt = exc.response.text or ""
+                            except Exception:
+                                pass
+                            retry_after = exc.response.headers.get("Retry-After")
+                            if sc == 404 or not _is_retryable_drive_error(sc, body_txt):
+                                raise RuntimeError(f"Drive download failed ({sc}): {_extract_drive_error_message(body_txt)}") from exc
                         if attempt >= max_retries:
                             raise RuntimeError(f"Parallel Drive download failed ({start}-{end}): {exc}") from exc
-                        await asyncio.sleep(_compute_backoff_delay(attempt, 1.0))
+                        await asyncio.sleep(_compute_backoff_delay(attempt, 1.5, retry_after))
 
         try:
             await asyncio.gather(*(_download_part(s, e) for s, e in ranges))
