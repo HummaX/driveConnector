@@ -104,6 +104,7 @@ const RgActiveVideo: React.FC<ActiveVideoProps> = ({
 
   const videoSource: VideoSource = useMemo(() => {
     if (!activeUrl) return null;
+    if (activeUrl.startsWith('file://')) return activeUrl;
     return {
       uri: activeUrl,
       headers: getRgMediaHeaders(),
@@ -254,7 +255,11 @@ const RgActiveVideo: React.FC<ActiveVideoProps> = ({
       {(!hasStarted || Boolean(playbackError)) && posterUrl ? (
         <View style={StyleSheet.absoluteFill} pointerEvents="none">
           <Image
-            source={{ uri: posterUrl, headers: getRgMediaHeaders() }}
+            source={
+              posterUrl.startsWith('file://')
+                ? { uri: posterUrl }
+                : { uri: posterUrl, headers: getRgMediaHeaders() }
+            }
             style={StyleSheet.absoluteFill}
             resizeMode="contain"
           />

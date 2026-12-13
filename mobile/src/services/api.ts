@@ -175,6 +175,58 @@ export const api = {
     return request<{ vault_path: string }>('/api/media/vault-info');
   },
 
+  async getPrivacyPrefs(): Promise<{
+    lock_enabled: boolean;
+    pin_hash: string;
+    biometric_enabled: boolean;
+    recents_blackout: boolean;
+    panic_enabled: boolean;
+  }> {
+    return request('/api/media/privacy-prefs');
+  },
+
+  async savePrivacyPrefs(prefs: {
+    lock_enabled: boolean;
+    pin_hash: string;
+    biometric_enabled: boolean;
+    recents_blackout: boolean;
+    panic_enabled: boolean;
+  }): Promise<void> {
+    await request('/api/media/privacy-prefs', {
+      method: 'PUT',
+      body: JSON.stringify(prefs),
+    });
+  },
+
+  async getRgFavorites(): Promise<{ items: unknown[] }> {
+    return request('/api/media/rg-favorites');
+  },
+
+  async saveRgFavorites(items: unknown[]): Promise<void> {
+    await request('/api/media/rg-favorites', {
+      method: 'PUT',
+      body: JSON.stringify({ items }),
+    });
+  },
+
+  async getTravelPackManifest(limit = 40): Promise<{
+    items: Array<{
+      id: string;
+      source: 'rg' | 'vault';
+      title: string;
+      url: string;
+      fallback_url?: string;
+      poster_url?: string;
+      duration?: number;
+      user_name?: string;
+      tags?: string[];
+      needs_auth?: boolean;
+    }>;
+    count: number;
+  }> {
+    return request(`/api/media/travel-pack-manifest?limit=${Math.max(1, Math.min(80, limit))}`);
+  },
+
   async startLocalHls(
     videoId: string,
     opts: { startSeconds?: number; quality?: string; audioTrack?: number } = {}

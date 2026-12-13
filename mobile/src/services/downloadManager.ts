@@ -33,6 +33,11 @@ class DownloadManager {
         if (!info.exists) {
           await FileSystem.makeDirectoryAsync(DOWNLOAD_DIR, { intermediates: true });
         }
+        const nomediaUri = `${DOWNLOAD_DIR}.nomedia`;
+        const nm = await FileSystem.getInfoAsync(nomediaUri).catch(() => ({ exists: false }));
+        if (!nm.exists) {
+          await FileSystem.writeAsStringAsync(nomediaUri, '').catch(() => {});
+        }
       }
       const raw = await AsyncStorage.getItem(DOWNLOADS_STORAGE_KEY);
       if (raw) {

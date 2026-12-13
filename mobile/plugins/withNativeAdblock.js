@@ -658,6 +658,102 @@ class CCBrowserBridgeModule(private val reactContext: ReactApplicationContext) :
         } catch (_: Throwable) {
         }
     }
+
+    @ReactMethod
+    fun setSecureWindow(enabled: Boolean) {
+        try {
+            val activity = reactContext.currentActivity ?: return
+            activity.runOnUiThread {
+                try {
+                    val win = activity.window ?: return@runOnUiThread
+                    if (enabled) {
+                        win.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+                    } else {
+                        win.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+                    }
+                } catch (_: Throwable) {
+                }
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
+    @ReactMethod
+    fun canUseBiometrics(promise: Promise) {
+        try {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+                promise.resolve(false)
+                return
+            }
+            val pm = reactContext.packageManager
+            val hasBioHw = pm.hasSystemFeature(android.content.pm.PackageManager.FEATURE_FINGERPRINT) ||
+                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                    (pm.hasSystemFeature("android.hardware.biometrics.face") ||
+                        pm.hasSystemFeature("android.hardware.biometrics.iris")))
+            val km = reactContext.getSystemService(android.content.Context.KEYGUARD_SERVICE) as? android.app.KeyguardManager
+            val isSecure = km?.isDeviceSecure == true
+            promise.resolve(hasBioHw || isSecure)
+        } catch (_: Throwable) {
+            promise.resolve(false)
+        }
+    }
+
+    @ReactMethod
+    fun authenticateBiometric(title: String, subtitle: String, promise: Promise) {
+        try {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+                promise.resolve(false)
+                return
+            }
+            val activity = reactContext.currentActivity
+            if (activity == null) {
+                promise.resolve(false)
+                return
+            }
+            val settled = java.util.concurrent.atomic.AtomicBoolean(false)
+            fun resolveOnce(ok: Boolean) {
+                if (settled.compareAndSet(false, true)) {
+                    promise.resolve(ok)
+                }
+            }
+            activity.runOnUiThread {
+                try {
+                    val builder = android.hardware.biometrics.BiometricPrompt.Builder(activity)
+                        .setTitle(if (title.isNotBlank()) title else "Unlock Cloud Cinema")
+                        .setSubtitle(if (subtitle.isNotBlank()) subtitle else "Confirm your identity")
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        builder.setAllowedAuthenticators(
+                            android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_WEAK or
+                                android.hardware.biometrics.BiometricManager.Authenticators.DEVICE_CREDENTIAL
+                        )
+                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        @Suppress("DEPRECATION")
+                        builder.setDeviceCredentialAllowed(true)
+                    } else {
+                        builder.setNegativeButton("Use PIN", activity.mainExecutor) { _, _ -> resolveOnce(false) }
+                    }
+                    val callback = object : android.hardware.biometrics.BiometricPrompt.AuthenticationCallback() {
+                        override fun onAuthenticationSucceeded(result: android.hardware.biometrics.BiometricPrompt.AuthenticationResult?) {
+                            resolveOnce(true)
+                        }
+
+                        override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) {
+                            resolveOnce(false)
+                        }
+                    }
+                    builder.build().authenticate(
+                        android.os.CancellationSignal(),
+                        activity.mainExecutor,
+                        callback
+                    )
+                } catch (_: Throwable) {
+                    resolveOnce(false)
+                }
+            }
+        } catch (_: Throwable) {
+            promise.resolve(false)
+        }
+    }
 }
 `;
 }

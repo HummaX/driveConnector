@@ -13,12 +13,16 @@ import {
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
+  Download,
   Eye,
+  EyeOff,
   Flame,
   Heart,
+  Lock,
   Play,
   RefreshCw,
   Search,
+  Trash2,
   Volume2,
   X,
 } from 'lucide-react-native';
@@ -30,7 +34,9 @@ import {
   fetchRgTrendingTags,
   RgSortOrder,
 } from '../services/redgifs';
-import { formatDuration } from '../utils/format';
+import { travelPackManager, useTravelPack } from '../services/travelPack';
+import { formatBytes, formatDuration } from '../utils/format';
+import { travelPackEntryToRgItem } from '../utils/travelPackUtils';
 import {
   formatCompactCount,
   getRgMediaHeaders,
@@ -49,6 +55,9 @@ const RG_FAVORITES_KEY = 'cc_rg_favorites_v1';
 const RG_TRANS_FOCUS_KEY = 'cc_rg_trans_focus_v1';
 
 interface RGScreenProps {
+  panicNonce?: number;
+  panicEnabled?: boolean;
+  onPanic?: () => void;
   onLaunchPlayer: (req: PlayerLaunchRequest) => void;
   onStartDownload: (url: string, title: string, headers?: Record<string, string>) => void;
   onNotify: (msg: string) => void;
@@ -148,6 +157,9 @@ const RgGridCard = React.memo(
 );
 
 export const RGScreen: React.FC<RGScreenProps> = ({
+  panicNonce = 0,
+  panicEnabled = false,
+  onPanic,
   onLaunchPlayer,
   onStartDownload,
   onNotify,
@@ -178,9 +190,18 @@ export const RGScreen: React.FC<RGScreenProps> = ({
   const [favorites, setFavorites] = useState<RgGifItem[]>([]);
 
   const [feedOpen, setFeedOpen] = useState(false);
+  const [offlineMode, setOfflineMode] = useState(false);
   const [feedStartIndex, setFeedStartIndex] = useState(0);
+  const travelPack = useTravelPack();
   const userInteractedRef = useRef(false);
   const feedSeqRef = useRef(0);
+
+  useEffect(() => {
+    if (panicNonce > 0) {
+      setFeedOpen(false);
+      setOfflineMode(false);
+    }
+  }, [panicNonce]);
 
   useEffect(() => {
     AsyncStorage.getItem(RG_FAVORITES_KEY)
@@ -188,6 +209,15 @@ export const RGScreen: React.FC<RGScreenProps> = ({
         if (!raw) return;
         const parsed = JSON.parse(raw) as RgGifItem[];
         if (Array.isArray(parsed)) setFavorites(parsed);
+      })
+      .catch(() => {});
+    api.getRgFavorites()
+      .then((res) => {
+        const serverFavs = Array.isArray(res?.items) ? (res.items as RgGifItem[]) : [];
+        if (serverFavs.length > 0) {
+          setFavorites(serverFavs);
+          AsyncStorage.setItem(RG_FAVORITES_KEY, JSON.stringify(serverFavs)).catch(() => {});
+        }
       })
       .catch(() => {});
     AsyncStorage.getItem(RG_TRANS_FOCUS_KEY)
@@ -244,6 +274,7 @@ export const RGScreen: React.FC<RGScreenProps> = ({
       const exists = prev.some((x) => x.id === item.id);
       const next = exists ? prev.filter((x) => x.id !== item.id) : [item, ...prev];
       AsyncStorage.setItem(RG_FAVORITES_KEY, JSON.stringify(next)).catch(() => {});
+      api.saveRgFavorites(next).catch(() => {});
       return next;
     });
   }, []);
@@ -441,7 +472,13 @@ export const RGScreen: React.FC<RGScreenProps> = ({
     });
   }, [mode, items, favorites, activeSearch, activeCreator, activeTags]);
 
+  const offlineItems = useMemo(
+    () => travelPack.entries.map(travelPackEntryToRgItem),
+    [travelPack.entries]
+  );
+
   const handleOpenFeedIndex = useCallback((idx: number) => {
+    setOfflineMode(false);
     setFeedStartIndex(idx);
     setFeedOpen(true);
   }, []);
@@ -464,7 +501,7 @@ export const RGScreen: React.FC<RGScreenProps> = ({
     const mediaUrl = item.hdUrl || item.sdUrl;
     const tagPart = item.tags.slice(0, 3).join(' ');
     const title = `RG @${item.userName}${tagPart ? ` · ${tagPart}` : ''} (${item.id}).mp4`;
-    await api.ingestUrl(mediaUrl, title, getRgMediaHeaders());
+    await api.ingestUrl(mediaUrl, title, getRgMediaHeaders(), { isHidden: true });
   }, []);
 
   const handleOpenFullPlayer = useCallback(
@@ -494,6 +531,16 @@ export const RGScreen: React.FC<RGScreenProps> = ({
           <Text style={styles.title}>RG</Text>
         </View>
         <View style={styles.headerActions}>
+          {panicEnabled && onPanic ? (
+            <TouchableOpacity
+              onPress={onPanic}
+              style={styles.panicPillBtn}
+              accessibilityLabel="Quick Panic"
+              hitSlop={6}
+            >
+              <EyeOff size={14} color="#fda4af" />
+            </TouchableOpacity>
+          ) : null}
           <TouchableOpacity
             onPress={handleToggleTransFocus}
             style={[styles.focusToggleBtn, transFocus && styles.focusToggleBtnActive]}
@@ -505,6 +552,7 @@ export const RGScreen: React.FC<RGScreenProps> = ({
           {displayedItems.length > 0 && (
             <TouchableOpacity
               onPress={() => {
+                setOfflineMode(false);
                 setFeedStartIndex(0);
                 setFeedOpen(true);
               }}
@@ -688,6 +736,96 @@ export const RGScreen: React.FC<RGScreenProps> = ({
           </ScrollView>
         )}
 
+        {/* Offline Travel Pack Strip (Hidden .nomedia Vault) */}
+        <View style={styles.travelStrip}>
+          {travelPack.status === 'caching' ? (
+            <>
+              <View style={styles.travelTopRow}>
+                <View style={styles.travelTitleRow}>
+                  <Lock size={12} color="#34d399" />
+                  <Text style={styles.travelTitle}>
+                    Caching {travelPack.completed} / {travelPack.total} clips ({formatBytes(travelPack.totalBytes)})
+                  </Text>
+                </View>
+                <TouchableOpacity onPress={() => travelPackManager.cancelBuild()} hitSlop={6}>
+                  <Text style={styles.travelCancelText}>Cancel</Text>
+                </TouchableOpacity>
+              </View>
+              <View style={styles.travelBarTrack}>
+                <View
+                  style={[
+                    styles.travelBarFill,
+                    {
+                      width: `${Math.min(
+                        100,
+                        Math.round(((travelPack.completed || 0) / Math.max(1, travelPack.total)) * 100)
+                      )}%`,
+                    },
+                  ]}
+                />
+              </View>
+            </>
+          ) : travelPack.entries.length > 0 ? (
+            <View style={styles.travelTopRow}>
+              <View style={[styles.travelTitleRow, { flex: 1 }]}>
+                <Lock size={12} color="#34d399" />
+                <Text numberOfLines={1} style={styles.travelTitle}>
+                  Offline Vault · {travelPack.entries.length} clips ({formatBytes(travelPack.totalBytes)})
+                </Text>
+              </View>
+              <View style={styles.travelActions}>
+                <TouchableOpacity
+                  onPress={() => {
+                    setOfflineMode(true);
+                    setFeedStartIndex(0);
+                    setFeedOpen(true);
+                  }}
+                  style={styles.travelWatchBtn}
+                >
+                  <Play size={11} color="#052e16" fill="#052e16" />
+                  <Text style={styles.travelWatchText}>Watch Offline</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  onPress={() => {
+                    travelPackManager.buildPack(40, items.length > 0 ? items : favorites).then((res) => {
+                      if (res.length > 0) onNotify(`Cached ${res.length} clips in Hidden Vault`);
+                    });
+                  }}
+                  style={styles.travelIconBtn}
+                  accessibilityLabel="Refresh Travel Pack"
+                >
+                  <RefreshCw size={12} color="#e4e4e7" />
+                </TouchableOpacity>
+                <TouchableOpacity
+                  onPress={() => {
+                    travelPackManager.clearPack().then(() => onNotify('Cleared Offline Travel Pack'));
+                  }}
+                  style={styles.travelIconBtn}
+                  accessibilityLabel="Clear Travel Pack"
+                >
+                  <Trash2 size={12} color="#fca5a5" />
+                </TouchableOpacity>
+              </View>
+            </View>
+          ) : (
+            <TouchableOpacity
+              onPress={() => {
+                travelPackManager.buildPack(40, items.length > 0 ? items : favorites).then((res) => {
+                  if (res.length > 0) {
+                    onNotify(`Cached ${res.length} clips into hidden offline vault`);
+                  }
+                });
+              }}
+              style={styles.travelEmptyBtn}
+            >
+              <Download size={13} color="#a7f3d0" />
+              <Text style={styles.travelEmptyText}>
+                Cache 40 Top/Liked Clips (Hidden Offline Vault)
+              </Text>
+            </TouchableOpacity>
+          )}
+        </View>
+
         {/* Active Creator / Niche Filter */}
         {activeCreator && (
           <View style={styles.creatorFilterBanner}>
@@ -780,24 +918,31 @@ export const RGScreen: React.FC<RGScreenProps> = ({
 
       <RgFeedModal
         visible={feedOpen}
-        items={displayedItems}
+        items={offlineMode ? offlineItems : displayedItems}
         initialIndex={feedStartIndex}
         favoriteIds={favoriteIds}
-        onClose={() => setFeedOpen(false)}
+        onClose={() => {
+          setFeedOpen(false);
+          setOfflineMode(false);
+        }}
         onToggleFavorite={toggleFavorite}
         onSelectCreator={(creatorName) => {
+          setOfflineMode(false);
           setActiveCreator(creatorName);
           setActiveNiche(null);
           if (mode === 'saved') setMode('trending');
         }}
-        onSelectTag={(tag) => handleSelectTagFilter(tag)}
+        onSelectTag={(tag) => {
+          setOfflineMode(false);
+          handleSelectTagFilter(tag);
+        }}
         onStartDownload={onStartDownload}
         onSaveToCloud={async (item) => {
           await handleSaveToCloud(item);
-          onNotify('Saved to Cloud Library');
+          onNotify('Saved to Private Vault behind VPN');
         }}
         onOpenFullPlayer={handleOpenFullPlayer}
-        onEndReached={handleLoadMore}
+        onEndReached={offlineMode ? undefined : handleLoadMore}
       />
     </View>
   );
@@ -850,6 +995,78 @@ const styles = StyleSheet.create({
     backgroundColor: '#fb7185',
   },
   swipeFeedText: { color: '#09090b', fontSize: 12, fontWeight: '800' },
+  panicPillBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: 'rgba(244,63,94,0.14)',
+    borderWidth: 1,
+    borderColor: 'rgba(251,113,133,0.35)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  travelStrip: {
+    marginHorizontal: 14,
+    marginTop: 2,
+    backgroundColor: '#12141f',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(52,211,153,0.22)',
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    gap: 6,
+  },
+  travelTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  travelTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  travelTitle: { color: '#d4d4d8', fontSize: 11.5, fontWeight: '700' },
+  travelCancelText: { color: '#fca5a5', fontSize: 11.5, fontWeight: '800' },
+  travelBarTrack: {
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: 'rgba(255,255,255,0.08)',
+    overflow: 'hidden',
+  },
+  travelBarFill: {
+    height: '100%',
+    backgroundColor: '#34d399',
+  },
+  travelActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  travelWatchBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#34d399',
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 8,
+  },
+  travelWatchText: { color: '#052e16', fontSize: 11, fontWeight: '800' },
+  travelIconBtn: {
+    padding: 5,
+    borderRadius: 7,
+    backgroundColor: 'rgba(255,255,255,0.06)',
+  },
+  travelEmptyBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    paddingVertical: 2,
+  },
+  travelEmptyText: { color: '#a7f3d0', fontSize: 12, fontWeight: '700' },
   searchRow: {
     flexDirection: 'row',
     gap: 8,

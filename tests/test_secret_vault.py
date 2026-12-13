@@ -152,3 +152,60 @@ class SecretVaultTests(unittest.TestCase):
         self.assertEqual(clean.get("Cookie"), "cf_clearance=xyz; session=123")
         self.assertEqual(clean.get("Referer"), "https://site.example/watch")
         self.assertNotIn("x-evil", clean)
+
+    def test_privacy_prefs_rg_favorites_and_travel_pack_manifest(self):
+        # Default privacy prefs
+        pref_get = self.client.get("/api/media/privacy-prefs")
+        self.assertEqual(pref_get.status_code, 200)
+        self.assertEqual(pref_get.json()["lock_enabled"], False)
+
+        # Save privacy prefs
+        pref_put = self.client.put(
+            "/api/media/privacy-prefs",
+            json={
+                "lock_enabled": True,
+                "pin_hash": "v1$salt1234$deadbeef",
+                "biometric_enabled": True,
+                "recents_blackout": True,
+                "panic_enabled": True,
+            },
+        )
+        self.assertEqual(pref_put.status_code, 200)
+        pref_get2 = self.client.get("/api/media/privacy-prefs")
+        self.assertEqual(pref_get2.json()["lock_enabled"], True)
+        self.assertEqual(pref_get2.json()["recents_blackout"], True)
+
+        # Save RG favorites (with duplicate ID stripped cleanly)
+        fav_put = self.client.put(
+            "/api/media/rg-favorites",
+            json={
+                "items": [
+                    {
+                        "id": "rg-fav-1",
+                        "hdUrl": "https://media.redgifs.com/Fav1.mp4",
+                        "sdUrl": "https://media.redgifs.com/Fav1-mobile.mp4",
+                        "userName": "alice",
+                        "tags": ["trans"],
+                        "duration": 12.5,
+                    },
+                    {
+                        "id": "rg-fav-1",
+                        "hdUrl": "https://media.redgifs.com/Fav1.mp4",
+                        "sdUrl": "https://media.redgifs.com/Fav1-mobile.mp4",
+                    },
+                ]
+            },
+        )
+        self.assertEqual(fav_put.status_code, 200)
+        self.assertEqual(fav_put.json()["count"], 1)
+
+        # Travel pack manifest prioritizes saved RG favs + hidden ready vault clips
+        manifest = self.client.get("/api/media/travel-pack-manifest?limit=40")
+        self.assertEqual(manifest.status_code, 200)
+        entries = manifest.json()["items"]
+        self.assertEqual(len(entries), 2)
+        self.assertEqual(entries[0]["id"], "rg-fav-1")
+        self.assertEqual(entries[0]["source"], "rg")
+        self.assertEqual(entries[1]["id"], "sec-vid-1")
+        self.assertEqual(entries[1]["source"], "vault")
+        self.assertEqual(entries[1]["needs_auth"], True)

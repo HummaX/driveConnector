@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { StatusBar } from 'expo-status-bar';
-import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { AppState, AppStateStatus, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { ArrowDownToLine, Compass, Flame, Globe, House, Play, X } from 'lucide-react-native';
@@ -19,6 +19,13 @@ import {
 import { formatBytes, formatDisplayTitle, resolveAbsoluteUrl } from './utils/format';
 import { findNextEpisode } from './utils/libraryGrouping';
 import { compileTransferPacks } from './utils/transferGrouping';
+import { nativeBrowserBridge } from './services/nativeBrowserBridge';
+import {
+  DEFAULT_PRIVACY_LOCK_PREFS,
+  PrivacyLockPrefs,
+  shouldRelockOnResume,
+} from './utils/securityLock';
+import { AppLockOverlay } from './components/AppLockOverlay';
 import { LoginScreen } from './components/LoginScreen';
 import { AppSplashIntro } from './components/AppSplashIntro';
 import { AccountSettingsModal } from './components/AccountSettingsModal';
@@ -31,6 +38,7 @@ import { BrowserScreen } from './screens/BrowserScreen';
 import { DownloadsScreen } from './screens/DownloadsScreen';
 
 const DISMISSED_UPDATE_KEY = 'cc_dismissed_update_commit_v1';
+const PRIVACY_PREFS_KEY = 'cc_privacy_lock_v1';
 
 const DownloadsTabBadge = React.memo(({ enabled }: { enabled: boolean }) => {
   const { items: localDownloads } = useDownloads();
@@ -70,6 +78,14 @@ export default function App() {
   const notifiedPacksRef = useRef<Set<string>>(new Set());
   const [appUpdate, setAppUpdate] = useState<AppUpdateStatus | null>(null);
   const [updateModalOpen, setUpdateModalOpen] = useState(false);
+  const [privacyPrefs, setPrivacyPrefs] = useState<PrivacyLockPrefs>(DEFAULT_PRIVACY_LOCK_PREFS);
+  const [isLocked, setIsLocked] = useState(false);
+  const [pinSetupOpen, setPinSetupOpen] = useState(false);
+  const [panicNonce, setPanicNonce] = useState(0);
+  const backgroundedAtRef = useRef<number | null>(null);
+  const lastHomeTapRef = useRef<number>(0);
+  const privacyPrefsRef = useRef(privacyPrefs);
+  privacyPrefsRef.current = privacyPrefs;
 
   const notify = useCallback((msg: string) => {
     setToast(msg);
@@ -145,6 +161,20 @@ export default function App() {
     (async () => {
       await downloadManager.init();
       await loadServerUrl();
+      const rawPriv = await AsyncStorage.getItem(PRIVACY_PREFS_KEY).catch(() => null);
+      if (rawPriv) {
+        try {
+          const parsed = JSON.parse(rawPriv) as Partial<PrivacyLockPrefs>;
+          const merged: PrivacyLockPrefs = { ...DEFAULT_PRIVACY_LOCK_PREFS, ...parsed };
+          setPrivacyPrefs(merged);
+          nativeBrowserBridge.setSecureWindow(Boolean(merged.recentsBlackout));
+          if (merged.lockEnabled && merged.pinHash) {
+            setIsLocked(true);
+          }
+        } catch {
+          // ignore corrupted privacy prefs
+        }
+      }
       const savedAuth = await loadAuthSession();
       if (savedAuth.token && savedAuth.user) {
         setUser(savedAuth.user);
@@ -154,6 +184,22 @@ export default function App() {
         try {
           const freshUser = await api.getMe();
           setUser(freshUser);
+          const remotePriv = await api.getPrivacyPrefs().catch(() => null);
+          if (remotePriv) {
+            const nextPriv: PrivacyLockPrefs = {
+              lockEnabled: Boolean(remotePriv.lock_enabled),
+              pinHash: String(remotePriv.pin_hash || ''),
+              biometricEnabled: Boolean(remotePriv.biometric_enabled),
+              recentsBlackout: Boolean(remotePriv.recents_blackout),
+              panicEnabled: remotePriv.panic_enabled !== false,
+            };
+            setPrivacyPrefs(nextPriv);
+            nativeBrowserBridge.setSecureWindow(nextPriv.recentsBlackout);
+            AsyncStorage.setItem(PRIVACY_PREFS_KEY, JSON.stringify(nextPriv)).catch(() => {});
+            if (nextPriv.lockEnabled && nextPriv.pinHash && !rawPriv) {
+              setIsLocked(true);
+            }
+          }
         } catch {
           // Leave cached session intact if temporarily offline; 401 handler clears invalid sessions
         }
@@ -275,6 +321,56 @@ export default function App() {
     };
   }, [booted, user]);
 
+  useEffect(() => {
+    nativeBrowserBridge.setSecureWindow(Boolean(privacyPrefs.recentsBlackout));
+  }, [privacyPrefs.recentsBlackout]);
+
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (nextState: AppStateStatus) => {
+      if (nextState === 'background' || nextState === 'inactive') {
+        backgroundedAtRef.current = Date.now();
+      } else if (nextState === 'active') {
+        const cur = privacyPrefsRef.current;
+        if (
+          cur.lockEnabled &&
+          cur.pinHash &&
+          shouldRelockOnResume(backgroundedAtRef.current, Date.now(), 3000)
+        ) {
+          setIsLocked(true);
+        }
+        backgroundedAtRef.current = null;
+      }
+    });
+    return () => sub.remove();
+  }, []);
+
+  const updatePrivacyPrefs = useCallback(
+    (patch: Partial<PrivacyLockPrefs>) => {
+      const next: PrivacyLockPrefs = { ...privacyPrefsRef.current, ...patch };
+      setPrivacyPrefs(next);
+      nativeBrowserBridge.setSecureWindow(Boolean(next.recentsBlackout));
+      AsyncStorage.setItem(PRIVACY_PREFS_KEY, JSON.stringify(next)).catch(() => {});
+      if (user) {
+        api.savePrivacyPrefs({
+          lock_enabled: next.lockEnabled,
+          pin_hash: next.pinHash,
+          biometric_enabled: next.biometricEnabled,
+          recents_blackout: next.recentsBlackout,
+          panic_enabled: next.panicEnabled,
+        }).catch(() => {});
+      }
+    },
+    [user]
+  );
+
+  const triggerPanic = useCallback(() => {
+    setPanicNonce((n) => n + 1);
+    setPlayerRequest(null);
+    setAccountOpen(false);
+    setActiveTab('cinema');
+    nativeBrowserBridge.setKeepScreenOn(false);
+  }, []);
+
   const handleDismissUpdateModal = useCallback(() => {
     setUpdateModalOpen(false);
     const key = appUpdate?.checkedCommit || appUpdate?.latestLabel;
@@ -348,6 +444,9 @@ export default function App() {
               )}
               {activeTab === 'rg' && (
                 <RGScreen
+                  panicNonce={panicNonce}
+                  panicEnabled={privacyPrefs.panicEnabled}
+                  onPanic={triggerPanic}
                   onLaunchPlayer={setPlayerRequest}
                   onStartDownload={handleStartPhoneDownload}
                   onNotify={notify}
@@ -356,6 +455,9 @@ export default function App() {
               <View style={activeTab === 'browser' ? { flex: 1 } : { display: 'none' }}>
                 <BrowserScreen
                   isActive={activeTab === 'browser'}
+                  panicNonce={panicNonce}
+                  panicEnabled={privacyPrefs.panicEnabled}
+                  onPanic={triggerPanic}
                   onLaunchPlayer={setPlayerRequest}
                   onStartDownload={handleStartPhoneDownload}
                   onNotify={notify}
@@ -369,7 +471,20 @@ export default function App() {
             {/* Upgraded Floating 4-Tab Bottom Dock */}
             <View style={styles.tabBarOuter}>
               <View style={styles.tabBar}>
-                <TouchableOpacity onPress={() => setActiveTab('cinema')} style={styles.tabBtn} activeOpacity={0.75}>
+                <TouchableOpacity
+                  onPress={() => {
+                    const now = Date.now();
+                    if (privacyPrefs.panicEnabled && now - lastHomeTapRef.current <= 400) {
+                      lastHomeTapRef.current = 0;
+                      triggerPanic();
+                      return;
+                    }
+                    lastHomeTapRef.current = now;
+                    setActiveTab('cinema');
+                  }}
+                  style={styles.tabBtn}
+                  activeOpacity={0.75}
+                >
                   <View style={[styles.tabIconWrap, activeTab === 'cinema' && styles.tabWrapHome]}>
                     <House size={19} color={activeTab === 'cinema' ? '#c4b5fd' : '#71717a'} />
                   </View>
@@ -450,6 +565,9 @@ export default function App() {
           visible={accountOpen}
           user={user}
           initialUpdateInfo={appUpdate}
+          privacyPrefs={privacyPrefs}
+          onUpdatePrivacyPrefs={updatePrivacyPrefs}
+          onOpenPinSetup={() => setPinSetupOpen(true)}
           onUpdateFound={setAppUpdate}
           onTriggerUpdate={() => {
             setAccountOpen(false);
@@ -472,6 +590,21 @@ export default function App() {
           request={playerRequest}
           onClose={() => setPlayerRequest(null)}
           onStartDownload={handleStartPhoneDownload}
+        />
+
+        {/* App PIN / Biometric Lock Overlay */}
+        <AppLockOverlay
+          visible={booted && (isLocked || pinSetupOpen)}
+          mode={pinSetupOpen ? 'setup' : 'unlock'}
+          expectedPinHash={privacyPrefs.pinHash}
+          biometricEnabled={privacyPrefs.biometricEnabled}
+          onUnlocked={() => setIsLocked(false)}
+          onPinCreated={(pinHash) => {
+            setPinSetupOpen(false);
+            updatePrivacyPrefs({ lockEnabled: true, pinHash });
+            notify('App Lock PIN saved');
+          }}
+          onCancelSetup={() => setPinSetupOpen(false)}
         />
 
         {/* Startup Splash Reveal */}

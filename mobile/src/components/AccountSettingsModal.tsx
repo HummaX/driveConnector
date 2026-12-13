@@ -7,6 +7,7 @@ import {
   ScrollView,
   Share,
   StyleSheet,
+  Switch,
   Text,
   TouchableOpacity,
   View,
@@ -17,6 +18,7 @@ import {
   CircleUserRound,
   Eye,
   EyeOff,
+  Fingerprint,
   GitBranch,
   Globe,
   HardDrive,
@@ -26,6 +28,7 @@ import {
   RefreshCw,
   Settings,
   Share2,
+  ShieldCheck,
   Smartphone,
   Trash2,
   X,
@@ -34,14 +37,19 @@ import { APP_BUILD_DATE, APP_GIT_COMMIT, APP_VERSION } from '../buildInfo';
 import { DeviceSessionItem, UserSession, WebLoginCodeInfo } from '../types';
 import { api } from '../services/api';
 import { AppStorageUsage, clearAppCache, getAppStorageUsage } from '../services/appStorage';
+import { nativeBrowserBridge } from '../services/nativeBrowserBridge';
 import { checkServerHealth, getServerUrl } from '../services/serverConfig';
 import { AppUpdateStatus, checkForAppUpdate } from '../services/updateChecker';
+import { PrivacyLockPrefs } from '../utils/securityLock';
 import { formatBytes } from '../utils/format';
 
 interface AccountSettingsModalProps {
   visible: boolean;
   user: UserSession | null;
   initialUpdateInfo?: AppUpdateStatus | null;
+  privacyPrefs: PrivacyLockPrefs;
+  onUpdatePrivacyPrefs: (patch: Partial<PrivacyLockPrefs>) => void;
+  onOpenPinSetup: () => void;
   onUpdateFound?: (status: AppUpdateStatus) => void;
   onTriggerUpdate?: () => void;
   onClose: () => void;
@@ -52,6 +60,9 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
   visible,
   user,
   initialUpdateInfo = null,
+  privacyPrefs,
+  onUpdatePrivacyPrefs,
+  onOpenPinSetup,
   onUpdateFound,
   onTriggerUpdate,
   onClose,
@@ -72,6 +83,7 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
   const [clearingCache, setClearingCache] = useState(false);
   const [vaultPath, setVaultPath] = useState<string | null>(null);
   const [vaultRevealed, setVaultRevealed] = useState(false);
+  const [bioAvailable, setBioAvailable] = useState(false);
 
   useEffect(() => {
     if (initialUpdateInfo) setUpdateInfo(initialUpdateInfo);
@@ -144,6 +156,11 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
     api.getVaultInfo()
       .then((res) => {
         if (active && res?.vault_path) setVaultPath(res.vault_path);
+      })
+      .catch(() => {});
+    nativeBrowserBridge.canUseBiometrics()
+      .then((ok) => {
+        if (active) setBioAvailable(ok);
       })
       .catch(() => {});
     return () => {
@@ -278,6 +295,15 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
                       {storageUsage.downloadsCount === 1 ? 'file' : 'files'})
                     </Text>
                   </View>
+                  {storageUsage.travelPackBytes > 0 && (
+                    <View style={styles.buildRow}>
+                      <Text style={styles.buildLabel}>Hidden Travel Pack</Text>
+                      <Text style={styles.buildVal}>
+                        {formatBytes(storageUsage.travelPackBytes)} ({storageUsage.travelPackCount}{' '}
+                        {storageUsage.travelPackCount === 1 ? 'clip' : 'clips'})
+                      </Text>
+                    </View>
+                  )}
                   <View style={styles.buildRow}>
                     <Text style={styles.buildLabel}>App Cache</Text>
                     <Text style={styles.buildVal}>{formatBytes(storageUsage.cacheBytes)}</Text>
@@ -375,6 +401,97 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
                 )}
               </View>
             )}
+
+            {/* Privacy & Discretion (Synced to Server Account) */}
+            <View style={styles.buildCard}>
+              <View style={[styles.buildRow, { marginBottom: 4 }]}>
+                <View style={styles.buildLabelRow}>
+                  <ShieldCheck size={13} color="#34d399" />
+                  <Text style={styles.storageHeading}>Privacy &amp; Discretion</Text>
+                </View>
+              </View>
+
+              <View style={styles.privacySwitchRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.privacySwitchTitle}>Recents Blackout</Text>
+                  <Text style={styles.privacySwitchSub}>
+                    Hide app screen in Android Recents &amp; block screenshots
+                  </Text>
+                </View>
+                <Switch
+                  value={privacyPrefs.recentsBlackout}
+                  onValueChange={(v) => onUpdatePrivacyPrefs({ recentsBlackout: v })}
+                  trackColor={{ false: '#3f3f46', true: '#7c3aed' }}
+                  thumbColor="#ffffff"
+                />
+              </View>
+
+              <View style={styles.privacySwitchRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.privacySwitchTitle}>App Lock (PIN / Biometric)</Text>
+                  <Text style={styles.privacySwitchSub}>
+                    Require unlock on app open or after 3s in background
+                  </Text>
+                </View>
+                <Switch
+                  value={privacyPrefs.lockEnabled}
+                  onValueChange={(v) => {
+                    if (v && !privacyPrefs.pinHash) {
+                      onClose();
+                      onOpenPinSetup();
+                    } else {
+                      onUpdatePrivacyPrefs({ lockEnabled: v });
+                    }
+                  }}
+                  trackColor={{ false: '#3f3f46', true: '#7c3aed' }}
+                  thumbColor="#ffffff"
+                />
+              </View>
+
+              {privacyPrefs.lockEnabled && (
+                <>
+                  {bioAvailable && (
+                    <View style={styles.privacySwitchRow}>
+                      <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                        <Fingerprint size={14} color="#c4b5fd" />
+                        <Text style={styles.privacySwitchTitle}>Biometric Unlock</Text>
+                      </View>
+                      <Switch
+                        value={privacyPrefs.biometricEnabled}
+                        onValueChange={(v) => onUpdatePrivacyPrefs({ biometricEnabled: v })}
+                        trackColor={{ false: '#3f3f46', true: '#7c3aed' }}
+                        thumbColor="#ffffff"
+                      />
+                    </View>
+                  )}
+                  <TouchableOpacity
+                    onPress={() => {
+                      onClose();
+                      onOpenPinSetup();
+                    }}
+                    style={styles.clearCacheBtn}
+                  >
+                    <Lock size={12} color="#e4e4e7" />
+                    <Text style={styles.clearCacheText}>Change 4-Digit PIN</Text>
+                  </TouchableOpacity>
+                </>
+              )}
+
+              <View style={styles.privacySwitchRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.privacySwitchTitle}>Quick Panic Button &amp; Gesture</Text>
+                  <Text style={styles.privacySwitchSub}>
+                    Double-tap Home tab or tap Panic icon to mute &amp; jump to Home
+                  </Text>
+                </View>
+                <Switch
+                  value={privacyPrefs.panicEnabled}
+                  onValueChange={(v) => onUpdatePrivacyPrefs({ panicEnabled: v })}
+                  trackColor={{ false: '#3f3f46', true: '#7c3aed' }}
+                  thumbColor="#ffffff"
+                />
+              </View>
+            </View>
 
             {/* Secret Web Vault URL (Hidden on main Server Web UI) */}
             {vaultPath ? (
@@ -667,4 +784,13 @@ const styles = StyleSheet.create({
   },
   updateAvailText: { color: '#09090b', fontSize: 12, fontWeight: '800', flexShrink: 1 },
   checkAgainText: { color: '#fafafa', fontSize: 11, fontWeight: '700' },
+  privacySwitchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    paddingVertical: 4,
+  },
+  privacySwitchTitle: { color: '#e4e4e7', fontSize: 12.5, fontWeight: '700' },
+  privacySwitchSub: { color: '#71717a', fontSize: 10.5, marginTop: 1 },
 });

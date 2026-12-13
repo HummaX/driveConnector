@@ -21,6 +21,17 @@ import {
   shouldBlockStrictRedirect,
 } from '../src/utils/browserConfig.ts';
 import {
+  hashPin,
+  isValidPin,
+  sha256Hex,
+  shouldRelockOnResume,
+  verifyPin,
+} from '../src/utils/securityLock.ts';
+import {
+  selectTravelPackCandidates,
+  travelPackEntryToRgItem,
+} from '../src/utils/travelPackUtils.ts';
+import {
   formatDriveFetchTelemetry,
   formatUptime,
   hasCatalogTrailer,
@@ -628,4 +639,86 @@ test('browser comfort: search engines, strict redirect lock, auto-mute/gate scri
   const here = path.dirname(fileURLToPath(import.meta.url));
   const pluginSrc = fs.readFileSync(path.join(here, '..', 'plugins', 'withNativeAdblock.js'), 'utf8');
   assert.match(pluginSrc, /fun setKeepScreenOn/);
+});
+
+test('securityLock hashes/verifies PINs cleanly and checks Android BiometricPrompt/FLAG_SECURE', () => {
+  assert.equal(sha256Hex('abc'), 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
+  assert.equal(isValidPin('1234'), true);
+  assert.equal(isValidPin('123456'), true);
+  assert.equal(isValidPin('12'), false);
+  assert.equal(isValidPin('abcd'), false);
+
+  const hashed = hashPin('4920', 'testsalt');
+  assert.equal(verifyPin('4920', hashed), true);
+  assert.equal(verifyPin('0000', hashed), false);
+  assert.equal(verifyPin('4920', 'bad-hash'), false);
+
+  assert.equal(shouldRelockOnResume(null, 10000), false);
+  assert.equal(shouldRelockOnResume(9000, 10500, 3000), false);
+  assert.equal(shouldRelockOnResume(5000, 10000, 3000), true);
+
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const pluginSrc = fs.readFileSync(path.join(here, '..', 'plugins', 'withNativeAdblock.js'), 'utf8');
+  assert.match(pluginSrc, /fun setSecureWindow/);
+  assert.match(pluginSrc, /fun canUseBiometrics/);
+  assert.match(pluginSrc, /fun authenticateBiometric/);
+});
+
+test('travelPackUtils deduplicates server vault + RG candidates and maps offline clips cleanly', () => {
+  const serverItems = [
+    { id: 'fav1', source: 'rg', title: 'Fav 1', url: 'https://cdn/fav1.mp4', user_name: 'alice', tags: ['trans'] },
+    { id: 'v1', source: 'vault', title: 'Vault Clip', url: '/api/media/v1/stream?download=1', needs_auth: true },
+  ];
+  const feedItems = [
+    {
+      id: 'fav1',
+      hdUrl: 'https://cdn/fav1.mp4',
+      sdUrl: 'https://cdn/fav1-sd.mp4',
+      posterUrl: '',
+      thumbnailUrl: '',
+      duration: 10,
+      views: 100,
+      likes: 10,
+      hasAudio: true,
+      userName: 'alice',
+      tags: ['trans'],
+      niches: [],
+      createdAt: 1,
+    },
+    {
+      id: 'rg2',
+      hdUrl: 'https://cdn/rg2.mp4',
+      sdUrl: 'https://cdn/rg2-sd.mp4',
+      posterUrl: '',
+      thumbnailUrl: '',
+      duration: 15,
+      views: 200,
+      likes: 20,
+      hasAudio: false,
+      userName: 'bob',
+      tags: ['solo'],
+      niches: [],
+      createdAt: 2,
+    },
+  ];
+
+  const picked = selectTravelPackCandidates(serverItems, feedItems, 40);
+  assert.equal(picked.length, 3);
+  assert.deepEqual(picked.map((x) => x.id), ['fav1', 'v1', 'rg2']);
+
+  const mapped = travelPackEntryToRgItem({
+    id: 'rg2',
+    source: 'rg',
+    title: 'Clip',
+    userName: 'bob',
+    tags: ['solo'],
+    duration: 15,
+    localUri: 'file:///data/user/0/com.cloudcinema.app/files/vault_pack/rg_rg2.mp4',
+    localPosterUri: 'file:///data/user/0/com.cloudcinema.app/files/vault_pack/rg_rg2.jpg',
+    sizeBytes: 1200000,
+    cachedAt: 123456,
+  });
+  assert.equal(mapped.hdUrl, 'file:///data/user/0/com.cloudcinema.app/files/vault_pack/rg_rg2.mp4');
+  assert.equal(mapped.sdUrl, mapped.hdUrl);
+  assert.equal(mapped.userName, 'bob');
 });

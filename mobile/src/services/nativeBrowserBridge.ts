@@ -32,6 +32,9 @@ interface CCBrowserBridgeNative {
   installDownloadedApk(fileUri: string): Promise<string>;
   getActualSystemBrightness?(): Promise<number>;
   setKeepScreenOn?(enabled: boolean): void;
+  setSecureWindow?(enabled: boolean): void;
+  canUseBiometrics?(): Promise<boolean>;
+  authenticateBiometric?(title: string, subtitle: string): Promise<boolean>;
 }
 
 const nativeBridge: CCBrowserBridgeNative | undefined =
@@ -135,6 +138,35 @@ export const nativeBrowserBridge = {
       nativeBridge?.setKeepScreenOn?.(Boolean(enabled));
     } catch {
       // ignore when native module is absent
+    }
+  },
+
+  setSecureWindow(enabled: boolean): void {
+    try {
+      nativeBridge?.setSecureWindow?.(Boolean(enabled));
+    } catch {
+      // ignore when native module is absent
+    }
+  },
+
+  async canUseBiometrics(): Promise<boolean> {
+    if (!nativeBridge?.canUseBiometrics) return false;
+    try {
+      return Boolean(await nativeBridge.canUseBiometrics());
+    } catch {
+      return false;
+    }
+  },
+
+  async authenticateBiometric(
+    title = 'Unlock Cloud Cinema',
+    subtitle = 'Verify your identity'
+  ): Promise<boolean> {
+    if (!nativeBridge?.authenticateBiometric) return false;
+    try {
+      return Boolean(await nativeBridge.authenticateBiometric(title, subtitle));
+    } catch {
+      return false;
     }
   },
 

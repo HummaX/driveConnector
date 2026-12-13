@@ -3,6 +3,8 @@ import * as FileSystem from 'expo-file-system';
 export interface AppStorageUsage {
   downloadsBytes: number;
   downloadsCount: number;
+  travelPackBytes: number;
+  travelPackCount: number;
   cacheBytes: number;
   otherDocsBytes: number;
   totalBytes: number;
@@ -39,7 +41,7 @@ async function measureDirectory(
         const sub = await measureDirectory(entryUri, maxDepth - 1);
         bytes += sub.bytes;
         fileCount += sub.fileCount;
-      } else {
+      } else if (name !== '.nomedia') {
         bytes += typeof info.size === 'number' && info.size > 0 ? info.size : 0;
         fileCount += 1;
       }
@@ -53,9 +55,11 @@ async function measureDirectory(
 export async function getAppStorageUsage(): Promise<AppStorageUsage> {
   const docsBase = FileSystem.documentDirectory ? ensureTrailingSlash(FileSystem.documentDirectory) : '';
   const downloadsUri = docsBase ? `${docsBase}downloads/` : '';
+  const travelPackUri = docsBase ? `${docsBase}vault_pack/` : '';
 
-  const [downloadsStats, cacheStats, deviceFreeBytes] = await Promise.all([
+  const [downloadsStats, travelPackStats, cacheStats, deviceFreeBytes] = await Promise.all([
     measureDirectory(downloadsUri),
+    measureDirectory(travelPackUri),
     measureDirectory(FileSystem.cacheDirectory),
     FileSystem.getFreeDiskStorageAsync().catch(() => null),
   ]);
@@ -65,7 +69,7 @@ export async function getAppStorageUsage(): Promise<AppStorageUsage> {
     try {
       const topEntries = await FileSystem.readDirectoryAsync(docsBase);
       for (const name of topEntries) {
-        if (name === 'downloads') continue;
+        if (name === 'downloads' || name === 'vault_pack') continue;
         const entryUri = `${docsBase}${name}`;
         try {
           const info = await FileSystem.getInfoAsync(entryUri);
@@ -88,9 +92,11 @@ export async function getAppStorageUsage(): Promise<AppStorageUsage> {
   return {
     downloadsBytes: downloadsStats.bytes,
     downloadsCount: downloadsStats.fileCount,
+    travelPackBytes: travelPackStats.bytes,
+    travelPackCount: travelPackStats.fileCount,
     cacheBytes: cacheStats.bytes,
     otherDocsBytes,
-    totalBytes: downloadsStats.bytes + otherDocsBytes + cacheStats.bytes,
+    totalBytes: downloadsStats.bytes + travelPackStats.bytes + otherDocsBytes + cacheStats.bytes,
     deviceFreeBytes: typeof deviceFreeBytes === 'number' && deviceFreeBytes >= 0 ? deviceFreeBytes : null,
   };
 }

@@ -67,6 +67,9 @@ import {
 
 interface BrowserScreenProps {
   isActive?: boolean;
+  panicNonce?: number;
+  panicEnabled?: boolean;
+  onPanic?: () => void;
   onLaunchPlayer: (req: PlayerLaunchRequest) => void;
   onStartDownload: (url: string, title: string, headers?: Record<string, string>) => void;
   onNotify: (msg: string) => void;
@@ -98,7 +101,15 @@ function makeTab(url: string = NEWTAB_URL, isPrivate = false): BrowserTab {
   };
 }
 
-export function BrowserScreen({ isActive = true, onLaunchPlayer, onStartDownload, onNotify }: BrowserScreenProps) {
+export function BrowserScreen({
+  isActive = true,
+  panicNonce = 0,
+  panicEnabled = false,
+  onPanic,
+  onLaunchPlayer,
+  onStartDownload,
+  onNotify,
+}: BrowserScreenProps) {
   const [tabs, setTabs] = useState<BrowserTab[]>(() => [makeTab(NEWTAB_URL, false)]);
   const [activeTabId, setActiveTabId] = useState<string>(() => '');
   const resolvedActiveId = useMemo(
@@ -257,6 +268,40 @@ export function BrowserScreen({ isActive = true, onLaunchPlayer, onStartDownload
       if (redirectBannerTimerRef.current) clearTimeout(redirectBannerTimerRef.current);
     };
   }, []);
+
+  useEffect(() => {
+    if (panicNonce <= 0) return;
+    Object.values(webViewRefs.current).forEach((wv) => {
+      try {
+        wv?.injectJavaScript(
+          'try{document.querySelectorAll("video,audio").forEach(function(e){e.muted=true;e.pause();});}catch(e){};true;'
+        );
+      } catch {
+        // ignore unmounted WebView
+      }
+    });
+    playingByTabRef.current = {};
+    nativeBrowserBridge.setKeepScreenOn(false);
+    setMediaSheetOpen(false);
+    setShieldsOpen(false);
+    setTabsModalOpen(false);
+    setMenuOpen(false);
+    setBookmarksOpen(false);
+    setHistoryOpen(false);
+    setAddDialOpen(false);
+    setFindOpen(false);
+    const cur = activeTabRef.current;
+    if (cur && !isNewTabUrl(cur.url)) {
+      updateTab(cur.id, {
+        url: NEWTAB_URL,
+        initialUrl: NEWTAB_URL,
+        title: cur.isPrivate ? 'Private Tab' : 'New Tab',
+        loading: false,
+        error: null,
+        canGoBack: false,
+      });
+    }
+  }, [panicNonce, updateTab]);
 
   useEffect(() => {
     if (!isActive || !activeTab || isNewTabUrl(activeTab.url)) return;
@@ -812,6 +857,17 @@ export function BrowserScreen({ isActive = true, onLaunchPlayer, onStartDownload
             </TouchableOpacity>
           ) : null}
         </View>
+
+        {/* Discreet Quick Panic Button on live pages */}
+        {panicEnabled && onPanic && !isNtp && (
+          <TouchableOpacity
+            onPress={onPanic}
+            style={[styles.shieldsBtn, styles.shieldsBtnOff]}
+            accessibilityLabel="Quick Panic"
+          >
+            <EyeOff size={17} color="#fda4af" />
+          </TouchableOpacity>
+        )}
 
         {/* Ad Shield Button */}
         <TouchableOpacity

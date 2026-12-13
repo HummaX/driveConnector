@@ -26,7 +26,8 @@
         "WRITE_EXTERNAL_STORAGE",
         "READ_EXTERNAL_STORAGE",
         "POST_NOTIFICATIONS",
-        "REQUEST_INSTALL_PACKAGES"
+        "REQUEST_INSTALL_PACKAGES",
+        "USE_BIOMETRIC"
       ]
     },
     "plugins": [
