@@ -24,6 +24,7 @@ import {
   House,
   Lock,
   Pencil,
+  Play,
   Plus,
   RotateCw,
   Search,
@@ -67,6 +68,7 @@ import {
 
 interface BrowserScreenProps {
   isActive?: boolean;
+  externalNavRequest?: { url: string; nonce: number } | null;
   panicNonce?: number;
   panicEnabled?: boolean;
   onPanic?: () => void;
@@ -103,6 +105,7 @@ function makeTab(url: string = NEWTAB_URL, isPrivate = false): BrowserTab {
 
 export function BrowserScreen({
   isActive = true,
+  externalNavRequest = null,
   panicNonce = 0,
   panicEnabled = false,
   onPanic,
@@ -303,6 +306,19 @@ export function BrowserScreen({
     }
   }, [panicNonce, updateTab]);
 
+  const navigateTabRef = useRef<(tabId: string, rawTarget: string, siteHost?: string) => void>(null as never);
+  const lastExtNavNonceRef = useRef(0);
+  useEffect(() => {
+    if (!externalNavRequest || !externalNavRequest.url || externalNavRequest.nonce === lastExtNavNonceRef.current) {
+      return;
+    }
+    lastExtNavNonceRef.current = externalNavRequest.nonce;
+    const targetTabId = activeTabRef.current?.id || tabsRef.current[0]?.id;
+    if (targetTabId) {
+      navigateTabRef.current(targetTabId, externalNavRequest.url);
+    }
+  }, [externalNavRequest]);
+
   useEffect(() => {
     if (!isActive || !activeTab || isNewTabUrl(activeTab.url)) return;
     syncNativeBlockedDelta(activeTab.id);
@@ -468,6 +484,8 @@ export function BrowserScreen({
     },
     [activeTab?.isPrivate, syncScreenAwake, updateTab]
   );
+
+  navigateTabRef.current = navigateTab;
 
   const openNewTab = useCallback((url: string = NEWTAB_URL, isPrivate = false) => {
     const nt = makeTab(url, isPrivate);
@@ -1368,6 +1386,34 @@ export function BrowserScreen({
           </View>
         )}
 
+        {/* Floating Quick Launch into App Native Player */}
+        {rankedSniffed.length > 0 && (
+          <TouchableOpacity
+            style={styles.watchAppPill}
+            activeOpacity={0.85}
+            onPress={async () => {
+              const top = rankedSniffed[0];
+              if (!top) return;
+              const cookieStr = await nativeBrowserBridge.getCookiesForUrl(top.pageUrl || top.url);
+              const headers: Record<string, string> = { ...(top.headers || {}) };
+              if (cookieStr) headers.Cookie = cookieStr;
+              onLaunchPlayer({
+                uri: top.url,
+                title: top.title || 'Web Video',
+                subtitle: top.qualityLabel || top.kind.toUpperCase(),
+                downloadUrl: top.url,
+                headers,
+              });
+            }}
+            accessibilityLabel="Watch detected video in native App Player"
+          >
+            <Play size={13} color="#09090b" fill="#09090b" />
+            <Text style={styles.watchAppPillText}>
+              {rankedSniffed[0]?.qualityLabel ? `Watch ${rankedSniffed[0].qualityLabel}` : 'App Player'}
+            </Text>
+          </TouchableOpacity>
+        )}
+
         {/* Right-Side Circular Floating Download Count Button */}
         {rankedSniffed.length > 0 && (
           <TouchableOpacity
@@ -1986,6 +2032,28 @@ const styles = StyleSheet.create({
     color: '#052e16',
     fontSize: 11,
     fontWeight: '900',
+  },
+  watchAppPill: {
+    position: 'absolute',
+    right: 80,
+    bottom: 26,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: '#fafafa',
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 999,
+    elevation: 6,
+    shadowColor: '#000',
+    shadowOpacity: 0.35,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 3 },
+  },
+  watchAppPillText: {
+    color: '#09090b',
+    fontSize: 12,
+    fontWeight: '800',
   },
   bottomBar: {
     height: 44,

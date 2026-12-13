@@ -43,10 +43,12 @@ try:
         validate_subtitle_url,
     )
     from backend.metadata import (
+        compute_file_fingerprint,
         extract_audio_tracks,
         extract_single_audio_track,
         extract_subtitle_tracks,
         extract_tracks_single_pass,
+        extract_visual_fingerprint,
         format_resolution_tag,
         generate_poster,
         generate_vtt_sprites,
@@ -55,6 +57,7 @@ try:
         resolve_metadata_asset,
         validate_storage_path,
         validate_video_id,
+        visual_fingerprints_match,
     )
     from backend.providers.gdrive import GoogleDriveProvider
     from backend.providers.local import LocalFileSystemProvider
@@ -96,10 +99,12 @@ except ImportError:
         validate_subtitle_url,
     )
     from metadata import (
+        compute_file_fingerprint,
         extract_audio_tracks,
         extract_single_audio_track,
         extract_subtitle_tracks,
         extract_tracks_single_pass,
+        extract_visual_fingerprint,
         format_resolution_tag,
         generate_poster,
         generate_vtt_sprites,
@@ -108,6 +113,7 @@ except ImportError:
         resolve_metadata_asset,
         validate_storage_path,
         validate_video_id,
+        visual_fingerprints_match,
     )
     from providers.gdrive import GoogleDriveProvider
     from providers.local import LocalFileSystemProvider
@@ -451,6 +457,13 @@ async def _extract_and_save_metadata(
             ok, _, _ = await generate_vtt_sprites(file_path, meta_dir, video_id, duration)
             if ok:
                 updates["vtt_url"] = f"/api/media/{video_id}/thumbnails.vtt"
+
+        content_fp = await asyncio.to_thread(compute_file_fingerprint, file_path)
+        if content_fp:
+            updates["content_hash"] = content_fp
+        visual_fp = await extract_visual_fingerprint(file_path, duration)
+        if visual_fp:
+            updates["visual_dhash"] = visual_fp
 
         await repo.update_video(video_id, updates)
         if "unittest" not in sys.modules:
@@ -1480,6 +1493,221 @@ async def get_travel_pack_manifest(
             break
 
     return {"items": manifest, "count": len(manifest), "max_items": limit}
+
+
+class FollowedCreatorsPayload(BaseModel):
+    creators: List[Dict[str, Any]] = Field(default_factory=list)
+
+
+_ALLOWED_REDDIT_SUBS = {
+    "tgirls": "Tgirls",
+    "transporn": "transporn",
+    "transonfemale": "TransOnFemale",
+    "transonmale": "TransOnMale",
+    "shemales": "shemales",
+    "traps": "traps",
+}
+_RG_ID_EXTRACT_RE = re.compile(
+    r"redgifs\.com/(?:watch|ifr)/([a-z0-9]+)|thumbs\d*\.redgifs\.com/([A-Za-z0-9_-]+?)(?:-\w+)?\.(?:mp4|jpg|webp)",
+    re.IGNORECASE,
+)
+
+
+@router.get("/followed-creators", include_in_schema=False)
+async def get_followed_creators(
+    request: Request,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+) -> Dict[str, Any]:
+    repo = getattr(request.app.state, "repository", None) or get_repository()
+    stored = await repo.get_setting(f"user_followed_creators_{current_user['username']}")
+    raw = stored.get("creators") if isinstance(stored, dict) else []
+    clean: List[Dict[str, Any]] = []
+    if isinstance(raw, list):
+        for entry in raw:
+            if not isinstance(entry, dict):
+                continue
+            handle = str(entry.get("handle") or "").strip().lstrip("@")
+            src = str(entry.get("source") or "rg").strip().lower()
+            if handle:
+                clean.append({
+                    "handle": handle[:80],
+                    "source": src[:20],
+                    "added_at": int(entry.get("added_at") or 0),
+                })
+    return {"creators": clean}
+
+
+@router.put("/followed-creators", include_in_schema=False)
+async def save_followed_creators(
+    payload: FollowedCreatorsPayload,
+    request: Request,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+) -> Dict[str, Any]:
+    repo = getattr(request.app.state, "repository", None) or get_repository()
+    seen: Set[str] = set()
+    cleaned: List[Dict[str, Any]] = []
+    for entry in (payload.creators or [])[:100]:
+        if not isinstance(entry, dict):
+            continue
+        handle = str(entry.get("handle") or "").strip().lstrip("@")
+        src = str(entry.get("source") or "rg").strip().lower() or "rg"
+        key = f"{src}:{handle.lower()}"
+        if not handle or key in seen:
+            continue
+        seen.add(key)
+        cleaned.append({
+            "handle": handle[:80],
+            "source": src[:20],
+            "added_at": int(entry.get("added_at") or int(time.time() * 1000)),
+        })
+    await repo.save_setting(
+        f"user_followed_creators_{current_user['username']}",
+        {"creators": cleaned},
+    )
+    return {"creators": cleaned, "count": len(cleaned)}
+
+
+@router.get("/adult-feeds/eporner", include_in_schema=False)
+async def fetch_eporner_trans_feed(
+    query: str = Query("trans"),
+    page: int = Query(1, ge=1, le=50),
+    per_page: int = Query(24, ge=6, le=40),
+    order: str = Query("top-weekly"),
+    current_user: Dict[str, Any] = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Fetch trans-focused HD/4K videos via Eporner's official v2 JSON API (through server/VPN)."""
+    _ = current_user
+    clean_q = (query or "trans").strip()[:120] or "trans"
+    if "trans" not in clean_q.lower() and "shemale" not in clean_q.lower() and "ts" not in clean_q.lower().split():
+        clean_q = f"trans {clean_q}"
+    safe_order = order if order in {"top-weekly", "top-monthly", "latest", "longest", "most-popular"} else "top-weekly"
+
+    async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
+        resp = await client.get(
+            "https://www.eporner.com/api/v2/video/search/",
+            params={
+                "query": clean_q,
+                "per_page": per_page,
+                "page": page,
+                "thumbsize": "big",
+                "order": safe_order,
+                "gay": 1,
+                "lq": 0,
+                "format": "json",
+            },
+            headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0.0.0 Safari/537.36"},
+        )
+        if resp.status_code != 200:
+            raise HTTPException(status_code=502, detail=f"Eporner upstream HTTP {resp.status_code}")
+        data = resp.json()
+
+    videos = data.get("videos") if isinstance(data, dict) else []
+    items: List[Dict[str, Any]] = []
+    for v in videos or []:
+        if not isinstance(v, dict) or not v.get("id") or not v.get("url"):
+            continue
+        def_thumb = (v.get("default_thumb") or {}).get("src") if isinstance(v.get("default_thumb"), dict) else ""
+        kw = str(v.get("keywords") or "")
+        tags = [t.strip() for t in kw.split(",") if t.strip()][:6]
+        items.append({
+            "id": str(v.get("id")),
+            "title": str(v.get("title") or "Eporner Video"),
+            "duration_sec": int(v.get("length_sec") or 0),
+            "views": int(v.get("views") or 0),
+            "rate": str(v.get("rate") or ""),
+            "poster": str(def_thumb or ""),
+            "embed_url": str(v.get("embed") or ""),
+            "url": str(v.get("url")),
+            "tags": tags,
+        })
+    return {
+        "items": items,
+        "page": page,
+        "total_pages": int(data.get("total_pages") or 1) if isinstance(data, dict) else 1,
+    }
+
+
+@router.get("/adult-feeds/reddit", include_in_schema=False)
+async def fetch_reddit_trans_feed(
+    sub: str = Query("Tgirls"),
+    sort: str = Query("hot"),
+    limit: int = Query(30, ge=5, le=60),
+    current_user: Dict[str, Any] = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Fetch & deduplicate trans clips from curated Reddit communities via server/VPN."""
+    _ = current_user
+    clean_sub = _ALLOWED_REDDIT_SUBS.get((sub or "Tgirls").strip().lower())
+    if not clean_sub:
+        raise HTTPException(status_code=400, detail="Unsupported subreddit selection.")
+    safe_sort = sort if sort in {"hot", "top", "new"} else "hot"
+    params: Dict[str, Any] = {"limit": limit, "raw_json": 1}
+    if safe_sort == "top":
+        params["t"] = "week"
+
+    async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
+        resp = await client.get(
+            f"https://www.reddit.com/r/{clean_sub}/{safe_sort}.json",
+            params=params,
+            headers={
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36",
+                "Accept": "application/json",
+            },
+        )
+        if resp.status_code != 200:
+            raise HTTPException(status_code=502, detail=f"Reddit upstream HTTP {resp.status_code}")
+        data = resp.json()
+
+    children = ((data.get("data") or {}).get("children") or []) if isinstance(data, dict) else []
+    seen_canon: Set[str] = set()
+    items: List[Dict[str, Any]] = []
+    for child in children:
+        post = child.get("data") if isinstance(child, dict) else None
+        if not isinstance(post, dict) or post.get("stickied"):
+            continue
+        post_url = str(post.get("url_overridden_by_dest") or post.get("url") or "").strip()
+        rg_match = _RG_ID_EXTRACT_RE.search(post_url)
+        rg_id = (rg_match.group(1) or rg_match.group(2) or "").lower() if rg_match else ""
+
+        reddit_video = ((post.get("secure_media") or {}).get("reddit_video") or {})
+        fallback_mp4 = str(reddit_video.get("fallback_url") or "").strip() if isinstance(reddit_video, dict) else ""
+        direct_mp4 = post_url if re.search(r"\.(?:mp4|webm|m4v)(?:[?#]|$)", post_url, re.I) else ""
+        media_url = fallback_mp4 or direct_mp4
+
+        if not rg_id and not media_url:
+            continue
+
+        canon_key = f"rg:{rg_id}" if rg_id else re.sub(r"[?#].*$", "", media_url)
+        if canon_key in seen_canon:
+            continue
+        seen_canon.add(canon_key)
+
+        poster = ""
+        preview = post.get("preview")
+        if isinstance(preview, dict):
+            imgs = preview.get("images")
+            if isinstance(imgs, list) and imgs and isinstance(imgs[0], dict):
+                poster = str((imgs[0].get("source") or {}).get("url") or "")
+        if not poster:
+            thumb = str(post.get("thumbnail") or "")
+            if thumb.startswith("http"):
+                poster = thumb
+
+        items.append({
+            "id": str(post.get("id") or canon_key),
+            "canonical_key": canon_key,
+            "source": "reddit",
+            "title": str(post.get("title") or clean_sub),
+            "author": str(post.get("author") or "reddit"),
+            "subreddit": clean_sub,
+            "score": int(post.get("score") or 0),
+            "url": f"https://www.reddit.com{post.get('permalink', '')}",
+            "media_url": media_url,
+            "poster_url": poster,
+            "rg_id": rg_id,
+            "is_video": True,
+        })
+
+    return {"items": items, "subreddit": clean_sub, "count": len(items)}
 
 
 @router.get("/folders")
@@ -2813,9 +3041,10 @@ async def get_video_stream_status(
 @router.post("/deduplicate")
 async def deduplicate_library(
     request: Request,
+    include_hidden: bool = Query(True),
     current_user: Dict[str, Any] = Depends(get_current_user),
 ) -> Dict[str, Any]:
-    """Remove duplicate movie/episode entries while keeping the best copy per title."""
+    """Remove duplicate titles, identical file fingerprints, and perceptual dHash copies."""
     try:
         from backend.routes.discover import _canonical_media_key
     except ImportError:
@@ -2823,38 +3052,94 @@ async def deduplicate_library(
 
     app_settings = _get_settings(request)
     repo = getattr(request.app.state, "repository", None) or get_repository()
-    all_items, _ = await repo.list_videos(skip=0, limit=5000)
     is_admin = current_user.get("role") == "admin" or getattr(app_settings, "DISABLE_AUTH", False)
     cur_user = str(current_user.get("username") or "").strip()
+    all_items, _ = await repo.list_videos(
+        skip=0,
+        limit=5000,
+        owner_username=None if is_admin else cur_user,
+        include_unowned=is_admin,
+        include_hidden=include_hidden,
+    )
 
-    groups: Dict[tuple[str, str], List[Dict[str, Any]]] = {}
+    scoped: List[Dict[str, Any]] = []
     for item in all_items:
         owner = str(item.get("owner_username") or "").strip()
         if not is_admin and owner and cur_user and owner != cur_user:
             continue
+        scoped.append(item)
+
+    n = len(scoped)
+    parent = list(range(n))
+
+    def _find(x: int) -> int:
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    def _union(a: int, b: int) -> None:
+        ra, rb = _find(a), _find(b)
+        if ra != rb:
+            parent[rb] = ra
+
+    generic_titles = {"", "web video", "external video", "untitled", "untitled video", "video"}
+    by_canon: Dict[tuple[str, str], int] = {}
+    by_hash: Dict[tuple[str, str], int] = {}
+    dhash_by_owner: Dict[str, List[tuple[int, List[str], float]]] = {}
+
+    for idx, item in enumerate(scoped):
+        owner = str(item.get("owner_username") or "").strip()
         imdb_key, title_key = _canonical_media_key(
             item.get("title"),
             imdb_id=item.get("imdb_id"),
             season=item.get("season_number"),
             episode=item.get("episode_number"),
         )
-        canon = imdb_key or title_key
-        if not canon:
-            continue
-        groups.setdefault((owner, canon), []).append(item)
+        raw_clean = str(item.get("title") or "").strip().lower()
+        canon = imdb_key or ("" if raw_clean in generic_titles else title_key)
+        if canon:
+            k = (owner, canon)
+            if k in by_canon:
+                _union(by_canon[k], idx)
+            else:
+                by_canon[k] = idx
+
+        c_hash = str(item.get("content_hash") or "").strip()
+        if c_hash:
+            hk = (owner, c_hash)
+            if hk in by_hash:
+                _union(by_hash[hk], idx)
+            else:
+                by_hash[hk] = idx
+
+        v_fp = item.get("visual_dhash")
+        if isinstance(v_fp, list) and len(v_fp) >= 2:
+            dur = float(item.get("duration_seconds") or 0.0)
+            prev_list = dhash_by_owner.setdefault(owner, [])
+            for prev_idx, prev_fp, prev_dur in prev_list:
+                if visual_fingerprints_match(v_fp, dur, prev_fp, prev_dur):
+                    _union(prev_idx, idx)
+                    break
+            prev_list.append((idx, v_fp, dur))
+
+    clusters: Dict[int, List[Dict[str, Any]]] = {}
+    for idx, item in enumerate(scoped):
+        clusters.setdefault(_find(idx), []).append(item)
 
     removed_ids: List[str] = []
     kept_count = 0
-    for group in groups.values():
+    for group in clusters.values():
         if len(group) <= 1:
             kept_count += len(group)
             continue
         group.sort(
             key=lambda it: (
                 1 if str(it.get("status") or "").upper() in {"LOCAL_READY", "READY"} else 0,
+                int(it.get("width") or 0) * int(it.get("height") or 0),
+                int(it.get("file_size_bytes") or 0),
                 1 if it.get("poster_url") else 0,
                 float(it.get("last_position_seconds") or 0),
-                int(it.get("file_size_bytes") or 0),
             ),
             reverse=True,
         )

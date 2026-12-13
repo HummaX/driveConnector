@@ -6,7 +6,9 @@ import {
   Clapperboard,
   Clock,
   Film,
+  Grid2x2,
   Heart,
+  LayoutGrid,
   Lock,
   Play,
   RefreshCw,
@@ -42,6 +44,7 @@ import { CommandPalette, ConfirmModal, PlaylistModal, ToastContainer } from './c
 import { SeriesDetailModal } from './components/SeriesDetailModal';
 import { ActiveDevicesModal } from './components/ActiveDevicesModal';
 import { MobileAppBanner } from './components/MobileAppBanner';
+import { VaultReelsView, VaultSplitWallView, VaultViewMode } from './components/VaultViews';
 import {
   SeriesGroup,
   buildSmartShelves,
@@ -161,6 +164,8 @@ export const App: React.FC = () => {
   const [inspectedVideo, setInspectedVideo] = useState<VideoItem | null>(null);
   const [inspectedSeries, setInspectedSeries] = useState<SeriesGroup | null>(null);
   const [devicesModalOpen, setDevicesModalOpen] = useState(false);
+  const [vaultViewMode, setVaultViewMode] = useState<VaultViewMode>('grid');
+  const [dedupingVault, setDedupingVault] = useState(false);
   const prewarmedRef = useRef<string | null>(null);
 
   // Playlists, Continue Watching, Spotlight
@@ -957,15 +962,84 @@ export const App: React.FC = () => {
         </header>
 
         <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 space-y-5">
-          <div className="relative max-w-md">
-            <Search className="w-4 h-4 text-neutral-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search private vault..."
-              className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-white/5 border border-white/10 text-sm text-neutral-100 placeholder:text-neutral-500 focus:outline-none focus:border-violet-400/50"
-            />
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="relative flex-1 min-w-[220px] max-w-md">
+              <Search className="w-4 h-4 text-neutral-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search private vault..."
+                className="w-full pl-10 pr-4 py-2 rounded-xl bg-white/5 border border-white/10 text-sm text-neutral-100 placeholder:text-neutral-500 focus:outline-none focus:border-violet-400/50"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex rounded-xl bg-white/5 border border-white/10 p-1 gap-1">
+                <button
+                  type="button"
+                  onClick={() => setVaultViewMode('grid')}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold transition ${
+                    vaultViewMode === 'grid'
+                      ? 'bg-violet-500/30 text-white'
+                      : 'text-neutral-400 hover:text-white'
+                  }`}
+                >
+                  <LayoutGrid className="w-3.5 h-3.5" />
+                  <span>Grid</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setVaultViewMode('reels')}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold transition ${
+                    vaultViewMode === 'reels'
+                      ? 'bg-violet-500/30 text-white'
+                      : 'text-neutral-400 hover:text-white'
+                  }`}
+                >
+                  <Film className="w-3.5 h-3.5" />
+                  <span>Reels</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setVaultViewMode('wall')}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold transition ${
+                    vaultViewMode === 'wall'
+                      ? 'bg-violet-500/30 text-white'
+                      : 'text-neutral-400 hover:text-white'
+                  }`}
+                >
+                  <Grid2x2 className="w-3.5 h-3.5" />
+                  <span>2×2 Wall</span>
+                </button>
+              </div>
+
+              <button
+                type="button"
+                disabled={dedupingVault}
+                onClick={async () => {
+                  setDedupingVault(true);
+                  try {
+                    const res = await api.deduplicateMedia(true);
+                    showToast(
+                      res.removed_count > 0
+                        ? `Removed ${res.removed_count} duplicate ${res.removed_count === 1 ? 'copy' : 'copies'}`
+                        : 'No duplicates found',
+                      res.removed_count > 0 ? 'success' : 'info'
+                    );
+                    if (res.removed_count > 0) loadLibrary();
+                  } catch (err: unknown) {
+                    showToast(err instanceof Error ? err.message : 'Deduplication failed', 'error');
+                  } finally {
+                    setDedupingVault(false);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-semibold text-neutral-200 transition disabled:opacity-50"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-violet-300" />
+                <span>{dedupingVault ? 'Deduplicating...' : 'Dedupe'}</span>
+              </button>
+            </div>
           </div>
 
           {loadingLibrary && filteredVideos.length === 0 ? (
@@ -977,6 +1051,18 @@ export const App: React.FC = () => {
                 Videos saved to Cloud from the mobile browser appear here and stay hidden from the main library.
               </p>
             </div>
+          ) : vaultViewMode === 'reels' ? (
+            <VaultReelsView
+              videos={filteredVideos}
+              onPlay={(item) => handlePlay(item)}
+              onDownloadDevice={handleDownloadToDevice}
+              onDelete={handleDeleteVideo}
+            />
+          ) : vaultViewMode === 'wall' ? (
+            <VaultSplitWallView
+              videos={filteredVideos}
+              onPlay={(item) => handlePlay(item)}
+            />
           ) : (
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
               {filteredVideos.map((v, idx) => (

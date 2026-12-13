@@ -227,6 +227,87 @@ export const api = {
     return request(`/api/media/travel-pack-manifest?limit=${Math.max(1, Math.min(80, limit))}`);
   },
 
+  async getFollowedCreators(): Promise<{
+    creators: Array<{ handle: string; source: string; added_at?: number }>;
+  }> {
+    return request('/api/media/followed-creators');
+  },
+
+  async saveFollowedCreators(
+    creators: Array<{ handle: string; source: string; added_at?: number }>
+  ): Promise<void> {
+    await request('/api/media/followed-creators', {
+      method: 'PUT',
+      body: JSON.stringify({ creators }),
+    });
+  },
+
+  async fetchEpornerFeed(params: {
+    query?: string;
+    page?: number;
+    per_page?: number;
+    order?: string;
+  } = {}): Promise<{
+    items: Array<{
+      id: string;
+      title: string;
+      duration_sec: number;
+      views: number;
+      rate: string;
+      poster: string;
+      embed_url: string;
+      url: string;
+      tags: string[];
+    }>;
+    page: number;
+    total_pages: number;
+  }> {
+    const qs = new URLSearchParams();
+    if (params.query) qs.set('query', params.query);
+    if (params.page) qs.set('page', String(params.page));
+    if (params.per_page) qs.set('per_page', String(params.per_page));
+    if (params.order) qs.set('order', params.order);
+    const q = qs.toString();
+    return request(`/api/media/adult-feeds/eporner${q ? `?${q}` : ''}`);
+  },
+
+  async fetchRedditTransFeed(params: {
+    sub?: string;
+    sort?: string;
+    limit?: number;
+  } = {}): Promise<{
+    items: Array<{
+      id: string;
+      canonical_key: string;
+      source: string;
+      title: string;
+      author: string;
+      subreddit: string;
+      score: number;
+      url: string;
+      media_url: string;
+      poster_url: string;
+      rg_id: string;
+      is_video: boolean;
+    }>;
+    subreddit: string;
+    count: number;
+  }> {
+    const qs = new URLSearchParams();
+    if (params.sub) qs.set('sub', params.sub);
+    if (params.sort) qs.set('sort', params.sort);
+    if (params.limit) qs.set('limit', String(params.limit));
+    const q = qs.toString();
+    return request(`/api/media/adult-feeds/reddit${q ? `?${q}` : ''}`);
+  },
+
+  async deduplicateMedia(
+    includeHidden = true
+  ): Promise<{ removed_count: number; kept_count: number }> {
+    const q = includeHidden ? '?include_hidden=1' : '?include_hidden=0';
+    return request(`/api/media/deduplicate${q}`, { method: 'POST' });
+  },
+
   async startLocalHls(
     videoId: string,
     opts: { startSeconds?: number; quality?: string; audioTrack?: number } = {}

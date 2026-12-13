@@ -74,6 +74,8 @@ class VideoModel(BaseModel):
     is_favorite: bool = False
     watch_later: bool = False
     is_hidden: bool = False
+    content_hash: Optional[str] = None
+    visual_dhash: List[str] = Field(default_factory=list)
     created_at: datetime = Field(default_factory=datetime.utcnow)
     updated_at: datetime = Field(default_factory=datetime.utcnow)
 

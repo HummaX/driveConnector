@@ -52,10 +52,63 @@ export const DEFAULT_SPEED_DIALS: SpeedDialItem[] = [
   { id: 'dial-ph', label: 'Pornhub', url: 'https://www.pornhub.com', short: 'PH', color: '#f97316', folder: 'Videos' },
   { id: 'dial-tvx', label: 'TrannyVideosX', url: 'https://trannyvideosx.com', short: 'TVX', color: '#ec4899', folder: 'Videos' },
   { id: 'dial-tt', label: 'Trannyteca', url: 'https://www.trannyteca.com', short: 'TT', color: '#a855f7', folder: 'Videos' },
+  { id: 'dial-sb', label: 'SpankBang', url: 'https://spankbang.com/s/trans/', short: 'SB', color: '#f59e0b', folder: 'Videos' },
+  { id: 'dial-ep', label: 'Eporner', url: 'https://www.eporner.com/cat/trans/', short: 'EP', color: '#ef4444', folder: 'Videos' },
+  { id: 'dial-sz', label: 'ShemaleZ', url: 'https://www.shemalez.com', short: 'SZ', color: '#d946ef', folder: 'Videos' },
+  { id: 'dial-tgt', label: 'TgirlTube', url: 'https://www.tgirltube.com', short: 'TGT', color: '#8b5cf6', folder: 'Videos' },
+  { id: 'dial-er', label: 'Erome', url: 'https://www.erome.com/search?q=trans', short: 'ER', color: '#6366f1', folder: 'Videos' },
   { id: 'dial-rg', label: 'RedGIFs', url: 'https://www.redgifs.com', short: 'RG', color: '#fb7185', folder: 'Videos' },
-  { id: 'dial-yt', label: 'YouTube', url: 'https://m.youtube.com', short: 'YT', color: '#ef4444', folder: 'General' },
+  { id: 'dial-yt', label: 'YouTube', url: 'https://m.youtube.com', short: 'YT', color: '#dc2626', folder: 'General' },
   { id: 'dial-gg', label: 'Google', url: 'https://www.google.com', short: 'G', color: '#3b82f6', folder: 'General' },
 ];
+
+export interface FullSceneTarget {
+  id: string;
+  label: string;
+  url: string;
+  color: string;
+}
+
+export function buildFindFullSceneTargets(
+  creator: string,
+  tags: string[] = []
+): FullSceneTarget[] {
+  const cleanCreator = String(creator || '').trim().replace(/^@/, '');
+  const tagHint = (tags || [])
+    .map((t) => String(t || '').trim())
+    .filter((t) => t && !/^(?:gif|redgifs|mp4)$/i.test(t))
+    .slice(0, 2)
+    .join(' ');
+  const q = [cleanCreator, tagHint].filter(Boolean).join(' ').trim() || 'trans';
+  const enc = encodeURIComponent(q);
+  const slug = encodeURIComponent(q.replace(/\s+/g, '-').toLowerCase());
+  return [
+    {
+      id: 'trannyteca',
+      label: 'Trannyteca',
+      url: `https://www.trannyteca.com/?s=${enc}`,
+      color: '#a855f7',
+    },
+    {
+      id: 'spankbang',
+      label: 'SpankBang',
+      url: `https://spankbang.com/s/${slug}/`,
+      color: '#f59e0b',
+    },
+    {
+      id: 'eporner',
+      label: 'Eporner',
+      url: `https://www.eporner.com/search/${slug}/`,
+      color: '#ef4444',
+    },
+    {
+      id: 'yandex',
+      label: 'Yandex (All)',
+      url: `https://yandex.com/search/?family=no&text=${encodeURIComponent(`${q} full video`)}`,
+      color: '#38bdf8',
+    },
+  ];
+}
 
 export interface BrowserPrefs {
   autoMute: boolean;

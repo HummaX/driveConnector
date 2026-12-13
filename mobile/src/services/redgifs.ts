@@ -211,3 +211,16 @@ export async function fetchRgTrendingTags(transFocus = true): Promise<RgTagItem[
     return cachedTags?.items || [];
   }
 }
+
+export async function fetchRgGifById(gifId: string): Promise<RgGifItem | null> {
+  const clean = (gifId || '').trim();
+  if (!clean) return null;
+  try {
+    const raw = (await rgRequestJson(`/gifs/${encodeURIComponent(clean)}`)) as { gif?: unknown };
+    if (!raw || !raw.gif) return null;
+    const parsed = parseRgGifList({ gifs: [raw.gif] });
+    return parsed.items[0] || null;
+  } catch {
+    return null;
+  }
+}

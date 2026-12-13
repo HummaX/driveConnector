@@ -18,6 +18,7 @@ import * as ScreenOrientation from 'expo-screen-orientation';
 import {
   ArrowLeft,
   Captions,
+  ChevronDown,
   Cloud,
   EllipsisVertical,
   Languages,
@@ -64,6 +65,7 @@ import {
 interface CinemaVideoPlayerProps {
   request: PlayerLaunchRequest | null;
   onClose: () => void;
+  onMinimize?: (currentPositionSec: number) => void;
   onStartDownload?: (url: string, title: string, headers?: Record<string, string>) => void;
 }
 
@@ -100,7 +102,7 @@ function buildHlsPlaylistUrl(playlistPath: string, tag?: string): string {
   return `${base}${cleanPath}${tag ? `${sep}t=${tag}` : ''}`;
 }
 
-export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, onClose, onStartDownload }) => {
+export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, onClose, onMinimize, onStartDownload }) => {
   const videoViewRef = useRef<VideoView>(null);
   const [resolvedUri, setResolvedUri] = useState<string>('');
   const [hlsSessionId, setHlsSessionId] = useState<string | null>(null);
@@ -1397,6 +1399,15 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
             <TouchableOpacity onPress={onClose} style={styles.iconPill} accessibilityLabel="Close player">
               <ArrowLeft size={20} color="#fafafa" />
             </TouchableOpacity>
+            {onMinimize ? (
+              <TouchableOpacity
+                onPress={() => onMinimize(Math.floor(displayTimeRef.current || 0))}
+                style={styles.iconPill}
+                accessibilityLabel="Minimize player"
+              >
+                <ChevronDown size={20} color="#fafafa" />
+              </TouchableOpacity>
+            ) : null}
 
             <View style={styles.titleWrap}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>

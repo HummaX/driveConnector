@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { StatusBar } from 'expo-status-bar';
-import { AppState, AppStateStatus, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { AppState, AppStateStatus, Image, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { ArrowDownToLine, Compass, Flame, Globe, House, Play, X } from 'lucide-react-native';
@@ -70,6 +70,8 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<AppTab>('cinema');
   const [accountOpen, setAccountOpen] = useState(false);
   const [playerRequest, setPlayerRequest] = useState<PlayerLaunchRequest | null>(null);
+  const [minimizedPlayer, setMinimizedPlayer] = useState<PlayerLaunchRequest | null>(null);
+  const [externalBrowserNav, setExternalBrowserNav] = useState<{ url: string; nonce: number } | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [readyBanner, setReadyBanner] = useState<{ videoId: string; title: string } | null>(null);
   const activeTransfersMapRef = useRef<
@@ -102,6 +104,11 @@ export default function App() {
     return () => setApiUnauthorizedHandler(null);
   }, []);
 
+  const launchPlayerClean = useCallback((req: PlayerLaunchRequest | null) => {
+    if (req) setMinimizedPlayer(null);
+    setPlayerRequest(req);
+  }, []);
+
   const launchVideoById = useCallback(async (videoId: string, fallbackTitle?: string) => {
     try {
       const serverBase = getServerUrl();
@@ -115,7 +122,7 @@ export default function App() {
         const isCloudStream =
           resolved.status === 'REMOTE_ONLY' ||
           (resolved.source === 'GDRIVE' && resolved.status !== 'LOCAL_READY');
-        setPlayerRequest({
+        launchPlayerClean({
           uri: api.getStreamUrl(resolved.video_id),
           title: formatDisplayTitle(resolved.title),
           subtitle: `${resolved.resolution_tag || 'HD'} · ${formatBytes(resolved.file_size_bytes)}`,
@@ -132,21 +139,21 @@ export default function App() {
         });
         return;
       }
-      setPlayerRequest({
+      launchPlayerClean({
         uri: api.getStreamUrl(videoId),
         title: formatDisplayTitle(fallbackTitle || 'Video'),
         videoId,
         downloadUrl: api.getDeviceDownloadUrl(videoId),
       });
     } catch {
-      setPlayerRequest({
+      launchPlayerClean({
         uri: api.getStreamUrl(videoId),
         title: formatDisplayTitle(fallbackTitle || 'Video'),
         videoId,
         downloadUrl: api.getDeviceDownloadUrl(videoId),
       });
     }
-  }, []);
+  }, [launchPlayerClean]);
 
   useEffect(() => {
     initNotifications();
@@ -366,6 +373,7 @@ export default function App() {
   const triggerPanic = useCallback(() => {
     setPanicNonce((n) => n + 1);
     setPlayerRequest(null);
+    setMinimizedPlayer(null);
     setAccountOpen(false);
     setActiveTab('cinema');
     nativeBrowserBridge.setKeepScreenOn(false);
@@ -427,7 +435,7 @@ export default function App() {
                   hasAppUpdate={Boolean(appUpdate?.updateAvailable)}
                   onOpenAccount={() => setAccountOpen(true)}
                   onOpenDiscover={() => setActiveTab('discover')}
-                  onLaunchPlayer={setPlayerRequest}
+                  onLaunchPlayer={launchPlayerClean}
                   onStartDownload={handleStartPhoneDownload}
                   onNotify={notify}
                 />
@@ -447,7 +455,11 @@ export default function App() {
                   panicNonce={panicNonce}
                   panicEnabled={privacyPrefs.panicEnabled}
                   onPanic={triggerPanic}
-                  onLaunchPlayer={setPlayerRequest}
+                  onOpenBrowserUrl={(url) => {
+                    setExternalBrowserNav({ url, nonce: Date.now() });
+                    setActiveTab('browser');
+                  }}
+                  onLaunchPlayer={launchPlayerClean}
                   onStartDownload={handleStartPhoneDownload}
                   onNotify={notify}
                 />
@@ -455,18 +467,64 @@ export default function App() {
               <View style={activeTab === 'browser' ? { flex: 1 } : { display: 'none' }}>
                 <BrowserScreen
                   isActive={activeTab === 'browser'}
+                  externalNavRequest={externalBrowserNav}
                   panicNonce={panicNonce}
                   panicEnabled={privacyPrefs.panicEnabled}
                   onPanic={triggerPanic}
-                  onLaunchPlayer={setPlayerRequest}
+                  onLaunchPlayer={launchPlayerClean}
                   onStartDownload={handleStartPhoneDownload}
                   onNotify={notify}
                 />
               </View>
               {activeTab === 'downloads' && (
-                <DownloadsScreen onLaunchPlayer={setPlayerRequest} onNotify={notify} />
+                <DownloadsScreen onLaunchPlayer={launchPlayerClean} onNotify={notify} />
               )}
             </View>
+
+            {/* Collapsible Mini-Player Bar */}
+            {minimizedPlayer && !playerRequest && (
+              <View style={styles.miniPlayerBar}>
+                <TouchableOpacity
+                  onPress={() => {
+                    setPlayerRequest(minimizedPlayer);
+                    setMinimizedPlayer(null);
+                  }}
+                  style={styles.miniPlayerHit}
+                  activeOpacity={0.85}
+                >
+                  {minimizedPlayer.posterUrl ? (
+                    <Image
+                      source={{ uri: minimizedPlayer.posterUrl }}
+                      style={styles.miniPoster}
+                      resizeMode="cover"
+                    />
+                  ) : (
+                    <View style={styles.miniPosterFallback}>
+                      <Play size={14} color="#c4b5fd" fill="#c4b5fd" />
+                    </View>
+                  )}
+                  <View style={{ flex: 1 }}>
+                    <Text numberOfLines={1} style={styles.miniTitle}>
+                      {minimizedPlayer.title}
+                    </Text>
+                    <Text numberOfLines={1} style={styles.miniSub}>
+                      {minimizedPlayer.subtitle || 'Tap to resume playback'}
+                    </Text>
+                  </View>
+                  <View style={styles.miniResumeBtn}>
+                    <Play size={12} color="#09090b" fill="#09090b" />
+                  </View>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  onPress={() => setMinimizedPlayer(null)}
+                  hitSlop={8}
+                  style={styles.readyDismissBtn}
+                  accessibilityLabel="Dismiss mini player"
+                >
+                  <X size={15} color="#a1a1aa" />
+                </TouchableOpacity>
+              </View>
+            )}
 
             {/* Upgraded Floating 4-Tab Bottom Dock */}
             <View style={styles.tabBarOuter}>
@@ -589,6 +647,15 @@ export default function App() {
         <CinemaVideoPlayer
           request={playerRequest}
           onClose={() => setPlayerRequest(null)}
+          onMinimize={(curPos) => {
+            if (playerRequest) {
+              setMinimizedPlayer({
+                ...playerRequest,
+                resumeSeconds: curPos > 5 ? curPos : playerRequest.resumeSeconds,
+              });
+            }
+            setPlayerRequest(null);
+          }}
           onStartDownload={handleStartPhoneDownload}
         />
 
@@ -723,4 +790,48 @@ const styles = StyleSheet.create({
     borderRadius: 9,
   },
   readyWatchText: { color: '#09090b', fontSize: 11, fontWeight: '800' },
+  miniPlayerBar: {
+    marginHorizontal: 12,
+    marginBottom: 4,
+    backgroundColor: '#161622',
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: 'rgba(167,139,250,0.34)',
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  miniPlayerHit: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  miniPoster: {
+    width: 36,
+    height: 36,
+    borderRadius: 8,
+    backgroundColor: '#09090d',
+  },
+  miniPosterFallback: {
+    width: 36,
+    height: 36,
+    borderRadius: 8,
+    backgroundColor: 'rgba(167,139,250,0.16)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  miniTitle: { color: '#fafafa', fontSize: 12.5, fontWeight: '700' },
+  miniSub: { color: '#a1a1aa', fontSize: 10.5 },
+  miniResumeBtn: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: '#c4b5fd',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingLeft: 1,
+  },
 });

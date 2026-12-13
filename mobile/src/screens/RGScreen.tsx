@@ -22,6 +22,7 @@ import {
   Play,
   RefreshCw,
   Search,
+  Shuffle,
   Trash2,
   Volume2,
   X,
@@ -30,6 +31,7 @@ import { PlayerLaunchRequest } from '../types';
 import { api } from '../services/api';
 import {
   fetchRgFeed,
+  fetchRgGifById,
   fetchRgSuggestions,
   fetchRgTrendingTags,
   RgSortOrder,
@@ -53,17 +55,42 @@ import { SkeletonLoader } from '../components/SkeletonLoader';
 
 const RG_FAVORITES_KEY = 'cc_rg_favorites_v1';
 const RG_TRANS_FOCUS_KEY = 'cc_rg_trans_focus_v1';
+const RG_FOLLOWED_KEY = 'cc_rg_followed_v1';
+const REDDIT_SUBS = ['Tgirls', 'TransOnFemale', 'TransOnMale', 'transporn', 'shemales'] as const;
 
 interface RGScreenProps {
   panicNonce?: number;
   panicEnabled?: boolean;
   onPanic?: () => void;
+  onOpenBrowserUrl?: (url: string) => void;
   onLaunchPlayer: (req: PlayerLaunchRequest) => void;
   onStartDownload: (url: string, title: string, headers?: Record<string, string>) => void;
   onNotify: (msg: string) => void;
 }
 
-type RgMode = RgSortOrder | 'saved';
+type RgMode = RgSortOrder | 'following' | 'reddit' | 'eporner' | 'saved';
+
+type RedditFeedItem = {
+  id: string;
+  title: string;
+  author: string;
+  subreddit: string;
+  score: number;
+  url: string;
+  media_url: string;
+  poster_url: string;
+  rg_id: string;
+};
+
+type EpornerFeedItem = {
+  id: string;
+  title: string;
+  duration_sec: number;
+  views: number;
+  rate: string;
+  poster: string;
+  url: string;
+};
 
 const RgGridCard = React.memo(
   ({
@@ -160,6 +187,7 @@ export const RGScreen: React.FC<RGScreenProps> = ({
   panicNonce = 0,
   panicEnabled = false,
   onPanic,
+  onOpenBrowserUrl,
   onLaunchPlayer,
   onStartDownload,
   onNotify,
@@ -188,9 +216,15 @@ export const RGScreen: React.FC<RGScreenProps> = ({
   });
   const [showSuggestions, setShowSuggestions] = useState(false);
   const [favorites, setFavorites] = useState<RgGifItem[]>([]);
+  const [followedHandles, setFollowedHandles] = useState<Array<{ handle: string; source: string }>>([]);
+  const [redditSub, setRedditSub] = useState<string>('Tgirls');
+  const [redditItems, setRedditItems] = useState<RedditFeedItem[]>([]);
+  const [epornerItems, setEpornerItems] = useState<EpornerFeedItem[]>([]);
 
   const [feedOpen, setFeedOpen] = useState(false);
   const [offlineMode, setOfflineMode] = useState(false);
+  const [loungeStart, setLoungeStart] = useState(false);
+  const [overrideFeedItems, setOverrideFeedItems] = useState<RgGifItem[] | null>(null);
   const [feedStartIndex, setFeedStartIndex] = useState(0);
   const travelPack = useTravelPack();
   const userInteractedRef = useRef(false);
@@ -200,6 +234,7 @@ export const RGScreen: React.FC<RGScreenProps> = ({
     if (panicNonce > 0) {
       setFeedOpen(false);
       setOfflineMode(false);
+      setOverrideFeedItems(null);
     }
   }, [panicNonce]);
 
@@ -217,6 +252,21 @@ export const RGScreen: React.FC<RGScreenProps> = ({
         if (serverFavs.length > 0) {
           setFavorites(serverFavs);
           AsyncStorage.setItem(RG_FAVORITES_KEY, JSON.stringify(serverFavs)).catch(() => {});
+        }
+      })
+      .catch(() => {});
+    AsyncStorage.getItem(RG_FOLLOWED_KEY)
+      .then((raw) => {
+        if (!raw) return;
+        const parsed = JSON.parse(raw) as Array<{ handle: string; source: string }>;
+        if (Array.isArray(parsed)) setFollowedHandles(parsed);
+      })
+      .catch(() => {});
+    api.getFollowedCreators()
+      .then((res) => {
+        if (Array.isArray(res?.creators) && res.creators.length > 0) {
+          setFollowedHandles(res.creators);
+          AsyncStorage.setItem(RG_FOLLOWED_KEY, JSON.stringify(res.creators)).catch(() => {});
         }
       })
       .catch(() => {});
@@ -279,6 +329,28 @@ export const RGScreen: React.FC<RGScreenProps> = ({
     });
   }, []);
 
+  const followedMap = useMemo(() => {
+    const map: Record<string, boolean> = {};
+    followedHandles.forEach((c) => {
+      if (c.handle) map[c.handle.toLowerCase()] = true;
+    });
+    return map;
+  }, [followedHandles]);
+
+  const toggleFollowCreator = useCallback((rawHandle: string) => {
+    const clean = String(rawHandle || '').trim().replace(/^@/, '');
+    if (!clean) return;
+    setFollowedHandles((prev) => {
+      const exists = prev.some((c) => c.handle.toLowerCase() === clean.toLowerCase());
+      const next = exists
+        ? prev.filter((c) => c.handle.toLowerCase() !== clean.toLowerCase())
+        : [{ handle: clean, source: 'rg' }, ...prev].slice(0, 100);
+      AsyncStorage.setItem(RG_FOLLOWED_KEY, JSON.stringify(next)).catch(() => {});
+      api.saveFollowedCreators(next).catch(() => {});
+      return next;
+    });
+  }, []);
+
   const selectedPreset = useMemo(
     () => RG_TRANS_PRESETS.find((p) => p.id === activePresetId) || null,
     [activePresetId]
@@ -301,6 +373,61 @@ export const RGScreen: React.FC<RGScreenProps> = ({
       }
       setErrorMsg(null);
       try {
+        if (mode === 'reddit') {
+          const rRes = await api.fetchRedditTransFeed({ sub: redditSub, sort: 'hot', limit: 36 });
+          if (seq !== feedSeqRef.current) return;
+          setRedditItems(rRes.items || []);
+          setPage(1);
+          setTotalPages(1);
+          return;
+        }
+        if (mode === 'eporner') {
+          const eRes = await api.fetchEpornerFeed({
+            query: activeSearch || 'trans',
+            page: targetPage,
+            per_page: 24,
+            order: 'top-weekly',
+          });
+          if (seq !== feedSeqRef.current) return;
+          setPage(eRes.page || targetPage);
+          setTotalPages(eRes.total_pages || 1);
+          setEpornerItems((prev) =>
+            opts?.append ? [...prev, ...(eRes.items || [])] : (eRes.items || [])
+          );
+          return;
+        }
+        if (mode === 'following') {
+          const targets = followedHandles.slice(0, 5);
+          if (targets.length === 0) {
+            if (seq === feedSeqRef.current) {
+              setItems([]);
+              setPage(1);
+              setTotalPages(1);
+            }
+            return;
+          }
+          const settled = await Promise.allSettled(
+            targets.map((c) => fetchRgFeed({ creator: c.handle, page: 1, count: 10, transFocus: false }))
+          );
+          if (seq !== feedSeqRef.current) return;
+          const seen = new Set<string>();
+          const merged: RgGifItem[] = [];
+          for (const s of settled) {
+            if (s.status !== 'fulfilled') continue;
+            for (const it of s.value.items || []) {
+              if (!seen.has(it.id)) {
+                seen.add(it.id);
+                merged.push(it);
+              }
+            }
+          }
+          merged.sort((a, b) => (b.createDate || 0) - (a.createDate || 0));
+          setItems(merged);
+          setPage(1);
+          setTotalPages(1);
+          return;
+        }
+
         const hasCustomFilter = Boolean(activeCreator || activeNiche || activeTags?.length);
         const res = await fetchRgFeed({
           order: mode,
@@ -343,7 +470,7 @@ export const RGScreen: React.FC<RGScreenProps> = ({
         }
       } catch (err: unknown) {
         if (seq !== feedSeqRef.current) return;
-        setErrorMsg(err instanceof Error ? err.message : 'Unable to reach RedGIFs from device');
+        setErrorMsg(err instanceof Error ? err.message : 'Unable to reach feed');
       } finally {
         if (seq === feedSeqRef.current) {
           setLoading(false);
@@ -352,7 +479,7 @@ export const RGScreen: React.FC<RGScreenProps> = ({
         }
       }
     },
-    [mode, activeSearch, activeCreator, activeNiche, activeTags, selectedPreset, transFocus]
+    [mode, redditSub, followedHandles, activeSearch, activeCreator, activeNiche, activeTags, selectedPreset, transFocus]
   );
 
   useEffect(() => {
@@ -361,7 +488,7 @@ export const RGScreen: React.FC<RGScreenProps> = ({
     } else {
       setLoading(false);
     }
-  }, [mode, activeSearch, activeCreator, activeNiche, activeTags, activePresetId, transFocus, loadFeed]);
+  }, [mode, redditSub, activeSearch, activeCreator, activeNiche, activeTags, activePresetId, transFocus, loadFeed]);
 
   const handleToggleTransFocus = useCallback(() => {
     userInteractedRef.current = true;
@@ -479,9 +606,57 @@ export const RGScreen: React.FC<RGScreenProps> = ({
 
   const handleOpenFeedIndex = useCallback((idx: number) => {
     setOfflineMode(false);
+    setLoungeStart(false);
+    setOverrideFeedItems(null);
     setFeedStartIndex(idx);
     setFeedOpen(true);
   }, []);
+
+  const handleOpenRedditItem = useCallback(
+    async (post: RedditFeedItem) => {
+      if (post.rg_id) {
+        const fetched = await fetchRgGifById(post.rg_id);
+        if (fetched) {
+          setOfflineMode(false);
+          setLoungeStart(false);
+          setOverrideFeedItems([fetched]);
+          setFeedStartIndex(0);
+          setFeedOpen(true);
+          return;
+        }
+      }
+      if (post.media_url) {
+        const mapped: RgGifItem = {
+          id: post.id,
+          userName: post.author || 'reddit',
+          description: post.title || '',
+          duration: 15,
+          hasAudio: true,
+          width: 720,
+          height: 1280,
+          views: post.score || 0,
+          likes: post.score || 0,
+          tags: [post.subreddit],
+          hdUrl: post.media_url,
+          sdUrl: post.media_url,
+          posterUrl: post.poster_url || '',
+          thumbnailUrl: post.poster_url || '',
+          webUrl: post.url,
+          createDate: Date.now(),
+        };
+        setOfflineMode(false);
+        setLoungeStart(false);
+        setOverrideFeedItems([mapped]);
+        setFeedStartIndex(0);
+        setFeedOpen(true);
+        return;
+      }
+      if (onOpenBrowserUrl && post.url) {
+        onOpenBrowserUrl(post.url);
+      }
+    },
+    [onOpenBrowserUrl]
+  );
 
   const handleCardCreator = useCallback(
     (creatorName: string) => {
@@ -493,7 +668,7 @@ export const RGScreen: React.FC<RGScreenProps> = ({
   );
 
   const handleLoadMore = useCallback(() => {
-    if (mode === 'saved' || loading || loadingMore || page >= totalPages) return;
+    if (mode === 'saved' || mode === 'reddit' || mode === 'following' || loading || loadingMore || page >= totalPages) return;
     loadFeed(page + 1, { append: true });
   }, [mode, loading, loadingMore, page, totalPages, loadFeed]);
 
@@ -549,18 +724,35 @@ export const RGScreen: React.FC<RGScreenProps> = ({
               {transFocus ? 'Trans Focus' : 'All RG'}
             </Text>
           </TouchableOpacity>
-          {displayedItems.length > 0 && (
-            <TouchableOpacity
-              onPress={() => {
-                setOfflineMode(false);
-                setFeedStartIndex(0);
-                setFeedOpen(true);
-              }}
-              style={styles.swipeFeedBtn}
-            >
-              <Play size={12} color="#09090b" fill="#09090b" />
-              <Text style={styles.swipeFeedText}>Swipe Feed</Text>
-            </TouchableOpacity>
+          {displayedItems.length > 0 && mode !== 'reddit' && mode !== 'eporner' && (
+            <>
+              <TouchableOpacity
+                onPress={() => {
+                  setOfflineMode(false);
+                  setOverrideFeedItems(null);
+                  setLoungeStart(true);
+                  setFeedStartIndex(0);
+                  setFeedOpen(true);
+                }}
+                style={styles.focusToggleBtn}
+                accessibilityLabel="Auto-Shuffle Lounge"
+              >
+                <Shuffle size={12} color="#c4b5fd" />
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => {
+                  setOfflineMode(false);
+                  setOverrideFeedItems(null);
+                  setLoungeStart(false);
+                  setFeedStartIndex(0);
+                  setFeedOpen(true);
+                }}
+                style={styles.swipeFeedBtn}
+              >
+                <Play size={12} color="#09090b" fill="#09090b" />
+                <Text style={styles.swipeFeedText}>Swipe Feed</Text>
+              </TouchableOpacity>
+            </>
           )}
         </View>
       </View>
@@ -669,6 +861,12 @@ export const RGScreen: React.FC<RGScreenProps> = ({
               { id: 'top28', label: 'Top' },
               { id: 'latest', label: 'Latest' },
               {
+                id: 'following',
+                label: followedHandles.length > 0 ? `Following (${followedHandles.length})` : 'Following',
+              },
+              { id: 'reddit', label: 'Reddit' },
+              { id: 'eporner', label: 'Eporner HD' },
+              {
                 id: 'saved',
                 label: favorites.length > 0 ? `Saved (${favorites.length})` : 'Saved',
               },
@@ -689,52 +887,95 @@ export const RGScreen: React.FC<RGScreenProps> = ({
           })}
         </ScrollView>
 
-        {/* Trans Focus Category Presets Strip */}
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.chipRow}
-        >
-          {RG_TRANS_PRESETS.map((preset) => {
-            const active = activePresetId === preset.id && !activeCreator && !activeNiche;
-            return (
-              <TouchableOpacity
-                key={preset.id}
-                onPress={() => handleSelectPreset(preset)}
-                style={[styles.presetPill, active && styles.presetPillActive]}
-              >
-                <Text style={[styles.presetPillText, active && styles.presetPillTextActive]}>
-                  {preset.label}
-                </Text>
-              </TouchableOpacity>
-            );
-          })}
-        </ScrollView>
-
-        {/* Quick & Related Tags Strip */}
-        {trendingTags.length > 0 && (
+        {/* Context-Specific Strip: Subreddits (Reddit) / Creators (Following) / Presets + Tags (RG) */}
+        {mode === 'reddit' ? (
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
             contentContainerStyle={styles.chipRow}
           >
-            {trendingTags.slice(0, 24).map((t) => {
-              const isSelected =
-                activeTags?.[activeTags.length - 1]?.toLowerCase() === t.name.toLowerCase();
+            {REDDIT_SUBS.map((sub) => {
+              const active = redditSub === sub;
               return (
                 <TouchableOpacity
-                  key={t.name}
-                  onPress={() => handleSelectTagFilter(t.name, true)}
-                  style={[styles.tagPill, isSelected && styles.tagPillActive]}
+                  key={sub}
+                  onPress={() => setRedditSub(sub)}
+                  style={[styles.presetPill, active && styles.presetPillActive]}
                 >
-                  <Text style={[styles.tagPillText, isSelected && styles.tagPillTextActive]}>
-                    #{t.name}
+                  <Text style={[styles.presetPillText, active && styles.presetPillTextActive]}>
+                    r/{sub}
                   </Text>
                 </TouchableOpacity>
               );
             })}
           </ScrollView>
-        )}
+        ) : mode === 'following' ? (
+          followedHandles.length > 0 ? (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.chipRow}
+            >
+              {followedHandles.map((c) => (
+                <TouchableOpacity
+                  key={c.handle}
+                  onPress={() => handleCardCreator(c.handle)}
+                  onLongPress={() => toggleFollowCreator(c.handle)}
+                  style={styles.presetPill}
+                >
+                  <Text style={styles.presetPillText}>@{c.handle}</Text>
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
+          ) : null
+        ) : mode !== 'eporner' ? (
+          <>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.chipRow}
+            >
+              {RG_TRANS_PRESETS.map((preset) => {
+                const active = activePresetId === preset.id && !activeCreator && !activeNiche;
+                return (
+                  <TouchableOpacity
+                    key={preset.id}
+                    onPress={() => handleSelectPreset(preset)}
+                    style={[styles.presetPill, active && styles.presetPillActive]}
+                  >
+                    <Text style={[styles.presetPillText, active && styles.presetPillTextActive]}>
+                      {preset.label}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+
+            {trendingTags.length > 0 && (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.chipRow}
+              >
+                {trendingTags.slice(0, 24).map((t) => {
+                  const isSelected =
+                    activeTags?.[activeTags.length - 1]?.toLowerCase() === t.name.toLowerCase();
+                  return (
+                    <TouchableOpacity
+                      key={t.name}
+                      onPress={() => handleSelectTagFilter(t.name, true)}
+                      style={[styles.tagPill, isSelected && styles.tagPillActive]}
+                    >
+                      <Text style={[styles.tagPillText, isSelected && styles.tagPillTextActive]}>
+                        #{t.name}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
+            )}
+          </>
+        ) : null}
 
         {/* Offline Travel Pack Strip (Hidden .nomedia Vault) */}
         <View style={styles.travelStrip}>
@@ -853,17 +1094,126 @@ export const RGScreen: React.FC<RGScreenProps> = ({
       </View>
 
       {/* Main Content */}
-      {loading && displayedItems.length === 0 ? (
+      {loading &&
+      ((mode === 'reddit' && redditItems.length === 0) ||
+        (mode === 'eporner' && epornerItems.length === 0) ||
+        (mode !== 'reddit' && mode !== 'eporner' && displayedItems.length === 0)) ? (
         <SkeletonLoader variant="grid" />
-      ) : errorMsg && displayedItems.length === 0 ? (
+      ) : errorMsg &&
+        ((mode === 'reddit' && redditItems.length === 0) ||
+          (mode === 'eporner' && epornerItems.length === 0) ||
+          (mode !== 'reddit' && mode !== 'eporner' && displayedItems.length === 0)) ? (
         <View style={styles.emptyCard}>
-          <Text style={styles.emptyTitle}>Couldn&apos;t load RG feed</Text>
+          <Text style={styles.emptyTitle}>Couldn&apos;t load feed</Text>
           <Text style={styles.emptySub}>{errorMsg}</Text>
           <TouchableOpacity onPress={() => loadFeed(1)} style={styles.retryBtn}>
             <RefreshCw size={14} color="#09090b" />
             <Text style={styles.retryText}>Retry</Text>
           </TouchableOpacity>
         </View>
+      ) : mode === 'reddit' ? (
+        <FlatList
+          data={redditItems}
+          keyExtractor={(item) => item.id}
+          numColumns={2}
+          columnWrapperStyle={styles.gridRow}
+          contentContainerStyle={styles.gridContent}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={() => loadFeed(1, { refresh: true })}
+              tintColor="#fb7185"
+            />
+          }
+          renderItem={({ item }) => (
+            <TouchableOpacity
+              activeOpacity={0.86}
+              onPress={() => handleOpenRedditItem(item)}
+              style={styles.card}
+            >
+              <View style={styles.posterBox}>
+                {item.poster_url ? (
+                  <Image
+                    source={{ uri: item.poster_url }}
+                    style={styles.posterImg}
+                    resizeMode="cover"
+                  />
+                ) : (
+                  <View style={styles.posterFallback}>
+                    <Flame size={24} color="#52525b" />
+                  </View>
+                )}
+                <View style={styles.bottomBadges}>
+                  <View style={styles.viewsBadge}>
+                    <Text style={styles.bottomBadgeText}>↑ {formatCompactCount(item.score)}</Text>
+                  </View>
+                  <View style={styles.durBadge}>
+                    <Text style={styles.bottomBadgeText}>{item.rg_id ? 'RG' : 'MP4'}</Text>
+                  </View>
+                </View>
+              </View>
+              <View style={styles.cardFooter}>
+                <Text numberOfLines={1} style={styles.cardCreator}>
+                  {item.title}
+                </Text>
+              </View>
+            </TouchableOpacity>
+          )}
+        />
+      ) : mode === 'eporner' ? (
+        <FlatList
+          data={epornerItems}
+          keyExtractor={(item) => item.id}
+          numColumns={2}
+          columnWrapperStyle={styles.gridRow}
+          contentContainerStyle={styles.gridContent}
+          onEndReached={handleLoadMore}
+          onEndReachedThreshold={0.45}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={() => loadFeed(1, { refresh: true })}
+              tintColor="#fb7185"
+            />
+          }
+          renderItem={({ item }) => (
+            <TouchableOpacity
+              activeOpacity={0.86}
+              onPress={() => onOpenBrowserUrl?.(item.url)}
+              style={styles.card}
+            >
+              <View style={styles.posterBox}>
+                {item.poster ? (
+                  <Image
+                    source={{ uri: item.poster }}
+                    style={styles.posterImg}
+                    resizeMode="cover"
+                  />
+                ) : (
+                  <View style={styles.posterFallback}>
+                    <Play size={24} color="#52525b" />
+                  </View>
+                )}
+                <View style={styles.bottomBadges}>
+                  <View style={styles.viewsBadge}>
+                    <Eye size={10} color="#e4e4e7" />
+                    <Text style={styles.bottomBadgeText}>{formatCompactCount(item.views)}</Text>
+                  </View>
+                  <View style={styles.durBadge}>
+                    <Text style={styles.bottomBadgeText}>
+                      {formatDuration(item.duration_sec) || 'HD'}
+                    </Text>
+                  </View>
+                </View>
+              </View>
+              <View style={styles.cardFooter}>
+                <Text numberOfLines={1} style={styles.cardCreator}>
+                  {item.title}
+                </Text>
+              </View>
+            </TouchableOpacity>
+          )}
+        />
       ) : (
         <FlatList
           data={displayedItems}
@@ -887,11 +1237,17 @@ export const RGScreen: React.FC<RGScreenProps> = ({
           ListEmptyComponent={
             <View style={styles.emptyCard}>
               <Text style={styles.emptyTitle}>
-                {mode === 'saved' ? 'No saved GIFs yet' : 'No matching GIFs found'}
+                {mode === 'saved'
+                  ? 'No saved GIFs yet'
+                  : mode === 'following'
+                  ? 'No followed creators yet'
+                  : 'No matching GIFs found'}
               </Text>
               <Text style={styles.emptySub}>
                 {mode === 'saved'
                   ? 'Tap the heart on any clip to save it here for quick replay.'
+                  : mode === 'following'
+                  ? 'Open any clip and tap Follow beside @creator to build your feed.'
                   : 'Try another tag or clear your current search filter.'}
               </Text>
             </View>
@@ -918,22 +1274,33 @@ export const RGScreen: React.FC<RGScreenProps> = ({
 
       <RgFeedModal
         visible={feedOpen}
-        items={offlineMode ? offlineItems : displayedItems}
+        items={overrideFeedItems || (offlineMode ? offlineItems : displayedItems)}
         initialIndex={feedStartIndex}
         favoriteIds={favoriteIds}
+        followedCreators={followedMap}
+        initialLoungeMode={loungeStart}
         onClose={() => {
           setFeedOpen(false);
           setOfflineMode(false);
+          setLoungeStart(false);
+          setOverrideFeedItems(null);
         }}
         onToggleFavorite={toggleFavorite}
+        onToggleFollowCreator={toggleFollowCreator}
+        onFindFullScene={(url, label) => {
+          onNotify(`Searching ${label}`);
+          onOpenBrowserUrl?.(url);
+        }}
         onSelectCreator={(creatorName) => {
           setOfflineMode(false);
+          setOverrideFeedItems(null);
           setActiveCreator(creatorName);
           setActiveNiche(null);
-          if (mode === 'saved') setMode('trending');
+          if (mode === 'saved' || mode === 'reddit' || mode === 'eporner') setMode('trending');
         }}
         onSelectTag={(tag) => {
           setOfflineMode(false);
+          setOverrideFeedItems(null);
           handleSelectTagFilter(tag);
         }}
         onStartDownload={onStartDownload}
@@ -942,7 +1309,7 @@ export const RGScreen: React.FC<RGScreenProps> = ({
           onNotify('Saved to Private Vault behind VPN');
         }}
         onOpenFullPlayer={handleOpenFullPlayer}
-        onEndReached={offlineMode ? undefined : handleLoadMore}
+        onEndReached={offlineMode || overrideFeedItems ? undefined : handleLoadMore}
       />
     </View>
   );

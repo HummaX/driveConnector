@@ -781,6 +781,13 @@ export const api = {
     return await request('/api/media/deduplicate', { method: 'POST' });
   },
 
+  async deduplicateMedia(
+    includeHidden = true
+  ): Promise<{ removed_count: number; kept_count: number }> {
+    const q = includeHidden ? '?include_hidden=1' : '?include_hidden=0';
+    return await request(`/api/media/deduplicate${q}`, { method: 'POST' });
+  },
+
   async getVpnStatus(force = false): Promise<VpnStatus> {
     return await request<VpnStatus>(`/api/vpn/status${force ? '?force=true' : ''}`);
   },

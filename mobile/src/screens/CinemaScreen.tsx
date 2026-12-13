@@ -14,6 +14,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import * as Haptics from 'expo-haptics';
 import {
   Check,
   CircleUserRound,
@@ -109,11 +110,13 @@ const VideoCardItem = React.memo(
     serverBase,
     isGrid,
     onPress,
+    onLongPress,
   }: {
     item: VideoItem;
     serverBase: string;
     isGrid: boolean;
     onPress: (item: VideoItem) => void;
+    onLongPress?: (item: VideoItem) => void;
   }) => {
     const posterUri = resolveAbsoluteUrl(serverBase, item.poster_url);
     const pos = Number(item.last_position_seconds || 0);
@@ -123,6 +126,8 @@ const VideoCardItem = React.memo(
     return (
       <TouchableOpacity
         onPress={() => onPress(item)}
+        onLongPress={() => onLongPress?.(item)}
+        delayLongPress={320}
         style={isGrid ? styles.card : styles.shelfCard}
       >
         <View style={styles.posterBox}>
@@ -190,6 +195,8 @@ const CinemaScreenInner: React.FC<CinemaScreenProps> = ({
   const [storageBreakdown, setStorageBreakdown] = useState<StorageBreakdownInfo | null>(null);
   const [statusModalOpen, setStatusModalOpen] = useState(false);
   const [statusRefreshing, setStatusRefreshing] = useState(false);
+  const [quickPreviewVideo, setQuickPreviewVideo] = useState<VideoItem | null>(null);
+  const searchInputRef = useRef<TextInput | null>(null);
   const prewarmedRef = useRef<string | null>(null);
   const loadSeqRef = useRef(0);
   const prevSearchRef = useRef(search);
@@ -309,6 +316,11 @@ const CinemaScreenInner: React.FC<CinemaScreenProps> = ({
       videos[0]
     );
   }, [videos]);
+
+  const openQuickPreview = useCallback((video: VideoItem) => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    setQuickPreviewVideo(video);
+  }, []);
 
   const openVideoInPlayer = useCallback(
     (v: VideoItem, resumeSec?: number) => {
@@ -435,6 +447,7 @@ const CinemaScreenInner: React.FC<CinemaScreenProps> = ({
         <View style={styles.searchBox}>
           <Search size={15} color="#71717a" />
           <TextInput
+            ref={searchInputRef}
             value={search}
             onChangeText={setSearch}
             placeholder="Search your movies & shows..."
@@ -522,8 +535,14 @@ const CinemaScreenInner: React.FC<CinemaScreenProps> = ({
                 style={styles.heroCard}
               >
                 {heroPoster ? (
-                  <Image source={{ uri: heroPoster }} style={styles.heroBgImg} resizeMode="cover" />
+                  <Image
+                    source={{ uri: heroPoster }}
+                    blurRadius={24}
+                    style={styles.heroBgImg}
+                    resizeMode="cover"
+                  />
                 ) : null}
+                <View style={styles.heroAmbientGlow} />
                 <View style={styles.heroScrim} />
                 <View style={styles.heroBody}>
                   <View style={styles.heroInfo}>
@@ -605,6 +624,7 @@ const CinemaScreenInner: React.FC<CinemaScreenProps> = ({
                           serverBase={serverBase}
                           isGrid={false}
                           onPress={openDetail}
+                          onLongPress={openQuickPreview}
                         />
                       )
                     }
@@ -730,10 +750,92 @@ const CinemaScreenInner: React.FC<CinemaScreenProps> = ({
               serverBase={serverBase}
               isGrid
               onPress={openDetail}
+              onLongPress={openQuickPreview}
             />
           )}
         />
       )}
+
+      {/* Thumb-Friendly Bottom Search Trigger */}
+      <TouchableOpacity
+        onPress={() => searchInputRef.current?.focus()}
+        style={styles.thumbSearchBtn}
+        activeOpacity={0.85}
+        accessibilityLabel="Focus library search"
+      >
+        <Search size={16} color="#c4b5fd" />
+      </TouchableOpacity>
+
+      {/* Long-Press Quick Preview Modal */}
+      <Modal
+        visible={Boolean(quickPreviewVideo)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setQuickPreviewVideo(null)}
+      >
+        {quickPreviewVideo && (
+          <Pressable style={styles.quickBackdrop} onPress={() => setQuickPreviewVideo(null)}>
+            <Pressable style={styles.quickCard} onPress={(e) => e.stopPropagation()}>
+              {quickPreviewVideo.poster_url ? (
+                <Image
+                  source={{ uri: resolveAbsoluteUrl(serverBase, quickPreviewVideo.poster_url) || undefined }}
+                  style={styles.quickPoster}
+                  resizeMode="cover"
+                />
+              ) : (
+                <View style={[styles.quickPoster, styles.posterFallback]}>
+                  <Film size={28} color="#52525b" />
+                </View>
+              )}
+              <View style={styles.quickBody}>
+                <Text numberOfLines={2} style={styles.quickTitle}>
+                  {formatDisplayTitle(quickPreviewVideo.title)}
+                </Text>
+                <Text style={styles.cardMeta}>
+                  {[
+                    quickPreviewVideo.resolution_tag || 'HD',
+                    formatBytes(quickPreviewVideo.file_size_bytes),
+                    quickPreviewVideo.release_year ? String(quickPreviewVideo.release_year) : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </Text>
+                {quickPreviewVideo.overview ? (
+                  <Text numberOfLines={3} style={styles.overview}>
+                    {quickPreviewVideo.overview}
+                  </Text>
+                ) : null}
+                <View style={styles.quickActions}>
+                  {isPlayableVideo(quickPreviewVideo) && (
+                    <TouchableOpacity
+                      onPress={() => {
+                        const target = quickPreviewVideo;
+                        setQuickPreviewVideo(null);
+                        openVideoInPlayer(target);
+                      }}
+                      style={[styles.primaryBtn, { flex: 1 }]}
+                    >
+                      <Play size={14} color="#09090b" fill="#09090b" />
+                      <Text style={styles.primaryBtnText}>Play Now</Text>
+                    </TouchableOpacity>
+                  )}
+                  <TouchableOpacity
+                    onPress={() => {
+                      const target = quickPreviewVideo;
+                      setQuickPreviewVideo(null);
+                      openDetail(target);
+                    }}
+                    style={styles.secondaryBtn}
+                  >
+                    <Info size={14} color="#fafafa" />
+                    <Text style={styles.secondaryBtnText}>Details</Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+            </Pressable>
+          </Pressable>
+        )}
+      </Modal>
 
       {/* Video Detail Modal */}
       <Modal
@@ -1309,7 +1411,66 @@ const styles = StyleSheet.create({
   },
   heroBgImg: {
     ...StyleSheet.absoluteFillObject,
-    opacity: 0.32,
+    opacity: 0.42,
+  },
+  heroAmbientGlow: {
+    position: 'absolute',
+    top: -40,
+    left: -30,
+    width: 180,
+    height: 180,
+    borderRadius: 90,
+    backgroundColor: 'rgba(139,92,246,0.22)',
+  },
+  thumbSearchBtn: {
+    position: 'absolute',
+    right: 16,
+    bottom: 16,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: '#171726',
+    borderWidth: 1,
+    borderColor: 'rgba(167,139,250,0.42)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    elevation: 5,
+    shadowColor: '#000',
+    shadowOpacity: 0.35,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 3 },
+  },
+  quickBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.82)',
+    justifyContent: 'center',
+    padding: 24,
+  },
+  quickCard: {
+    backgroundColor: '#13131d',
+    borderRadius: 22,
+    borderWidth: 1,
+    borderColor: 'rgba(167,139,250,0.32)',
+    overflow: 'hidden',
+  },
+  quickPoster: {
+    width: '100%',
+    height: 220,
+    backgroundColor: '#09090d',
+  },
+  quickBody: {
+    padding: 16,
+    gap: 8,
+  },
+  quickTitle: {
+    color: '#fafafa',
+    fontSize: 16.5,
+    fontWeight: '800',
+  },
+  quickActions: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 6,
   },
   heroScrim: {
     ...StyleSheet.absoluteFillObject,

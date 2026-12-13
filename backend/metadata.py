@@ -1,6 +1,7 @@
 """FFmpeg and FFprobe media metadata extraction, sprite sheet, and preview generator."""
 
 import asyncio
+import hashlib
 import json
 import logging
 import os
@@ -710,3 +711,124 @@ async def extract_subtitle_tracks(
         return []
     _, sub_items = await extract_tracks_single_pass(video_path, output_dir, [], subtitle_tracks, video_id)
     return sub_items
+
+
+def compute_file_fingerprint(file_path: Path) -> str:
+    """Fast content fingerprint hashing file size + head/middle/tail 64 KB slices."""
+    try:
+        st_size = file_path.stat().st_size
+        if st_size <= 0:
+            return ""
+        slice_sz = 65536
+        h = hashlib.sha256()
+        h.update(str(st_size).encode("ascii"))
+        with open(file_path, "rb") as fp:
+            h.update(fp.read(slice_sz))
+            if st_size > slice_sz * 2:
+                fp.seek(max(0, (st_size // 2) - (slice_sz // 2)))
+                h.update(fp.read(slice_sz))
+            if st_size > slice_sz:
+                fp.seek(max(0, st_size - slice_sz))
+                h.update(fp.read(slice_sz))
+        return h.hexdigest()[:32]
+    except OSError:
+        return ""
+
+
+def compute_dhash_from_gray9x8(pixels: bytes) -> str:
+    """Compute a 64-bit difference hash (16-hex string) from raw 9x8 grayscale bytes."""
+    if not pixels or len(pixels) < 72:
+        return ""
+    bits = 0
+    bit_idx = 0
+    for row in range(8):
+        off = row * 9
+        for col in range(8):
+            if pixels[off + col] > pixels[off + col + 1]:
+                bits |= 1 << (63 - bit_idx)
+            bit_idx += 1
+    return f"{bits:016x}"
+
+
+def dhash_hamming_distance(h1: str, h2: str) -> int:
+    """Return Hamming distance between two 16-hex dHash strings."""
+    try:
+        if len(h1) != 16 or len(h2) != 16:
+            return 64
+        return (int(h1, 16) ^ int(h2, 16)).bit_count()
+    except ValueError:
+        return 64
+
+
+def visual_fingerprints_match(
+    fp1: List[str],
+    dur1: float,
+    fp2: List[str],
+    dur2: float,
+    max_dist: int = 8,
+) -> bool:
+    """Check whether two videos share duration and at least 2 matching dHash frames."""
+    if not fp1 or not fp2 or len(fp1) < 2 or len(fp2) < 2:
+        return False
+    d1 = float(dur1 or 0.0)
+    d2 = float(dur2 or 0.0)
+    if d1 > 0 and d2 > 0:
+        tol = max(4.0, 0.05 * max(d1, d2))
+        if abs(d1 - d2) > tol:
+            return False
+    matches = 0
+    for a, b in zip(fp1, fp2):
+        if dhash_hamming_distance(a, b) <= max_dist:
+            matches += 1
+    needed = 2 if min(len(fp1), len(fp2)) >= 2 else 1
+    return matches >= needed
+
+
+async def extract_visual_fingerprint(video_path: Path, duration: float) -> List[str]:
+    """Sample 3 grayscale 9x8 frames via FFmpeg and compute compact dHash fingerprints."""
+    ffmpeg_bin = shutil.which("ffmpeg")
+    if not ffmpeg_bin or not video_path.is_file():
+        return []
+    dur = float(duration or 0.0)
+    timestamps = (
+        [max(0.5, dur * 0.2), max(1.0, dur * 0.5), max(1.5, dur * 0.8)]
+        if dur >= 4.0
+        else [max(0.0, dur * 0.3)]
+    )
+    _, subproc_kwargs = _ffmpeg_resource_args()
+    hashes: List[str] = []
+    for ts in timestamps:
+        cmd = [
+            ffmpeg_bin,
+            "-y",
+            "-loglevel",
+            "error",
+            "-ss",
+            f"{ts:.2f}",
+            "-i",
+            str(video_path),
+            "-frames:v",
+            "1",
+            "-vf",
+            "scale=9:8,format=gray",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "gray",
+            "pipe:1",
+        ]
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                *cmd,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.DEVNULL,
+                **subproc_kwargs,
+            )
+            raw, _ = await asyncio.wait_for(proc.communicate(), timeout=15.0)
+            if proc.returncode == 0 and raw and len(raw) >= 72:
+                h = compute_dhash_from_gray9x8(raw[:72])
+                if h:
+                    hashes.append(h)
+        except Exception:
+            continue
+    return hashes

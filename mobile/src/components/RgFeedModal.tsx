@@ -22,14 +22,21 @@ import {
   Check,
   Cloud,
   Download,
+  ExternalLink,
   Heart,
   Maximize2,
   Play,
   RotateCw,
+  Search,
+  Shuffle,
+  UserCheck,
+  UserPlus,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react-native';
 import { formatDuration } from '../utils/format';
+import { buildFindFullSceneTargets } from '../utils/browserConfig';
 import {
   formatCompactCount,
   getRgMediaHeaders,
@@ -42,8 +49,12 @@ interface RgFeedModalProps {
   items: RgGifItem[];
   initialIndex: number;
   favoriteIds: Record<string, boolean>;
+  followedCreators?: Record<string, boolean>;
+  initialLoungeMode?: boolean;
   onClose: () => void;
   onToggleFavorite: (item: RgGifItem) => void;
+  onToggleFollowCreator?: (username: string) => void;
+  onFindFullScene?: (url: string, label: string) => void;
   onSelectCreator: (username: string) => void;
   onSelectTag: (tag: string) => void;
   onStartDownload: (url: string, title: string, headers?: Record<string, string>) => void;
@@ -341,12 +352,17 @@ interface SlideProps {
   muted: boolean;
   quality: 'hd' | 'sd';
   isFavorited: boolean;
+  isFollowed: boolean;
+  loungeMode: boolean;
   savingCloud: boolean;
   savedCloud: boolean;
   onToggleMute: () => void;
   onToggleQuality: () => void;
+  onToggleLounge: () => void;
   onClose: () => void;
   onToggleFavorite: () => void;
+  onToggleFollow: () => void;
+  onOpenFindFull: () => void;
   onSelectCreator: () => void;
   onSelectTag: (tag: string) => void;
   onDownload: () => void;
@@ -366,12 +382,17 @@ const RgSlide: React.FC<SlideProps> = React.memo(
     muted,
     quality,
     isFavorited,
+    isFollowed,
+    loungeMode,
     savingCloud,
     savedCloud,
     onToggleMute,
     onToggleQuality,
+    onToggleLounge,
     onClose,
     onToggleFavorite,
+    onToggleFollow,
+    onOpenFindFull,
     onSelectCreator,
     onSelectTag,
     onDownload,
@@ -406,6 +427,15 @@ const RgSlide: React.FC<SlideProps> = React.memo(
             <ArrowLeft size={20} color="#ffffff" />
           </TouchableOpacity>
           <View style={styles.topRightPills}>
+            <TouchableOpacity
+              onPress={onToggleLounge}
+              style={[styles.qualityPill, loungeMode && styles.loungePillActive]}
+            >
+              <Shuffle size={11} color={loungeMode ? '#e9d5ff' : '#d4d4d8'} />
+              <Text style={[styles.qualityPillText, loungeMode && { color: '#e9d5ff' }]}>
+                {loungeMode ? 'Lounge' : 'Auto'}
+              </Text>
+            </TouchableOpacity>
             <TouchableOpacity onPress={onToggleQuality} style={styles.qualityPill}>
               <Text style={styles.qualityPillText}>{quality.toUpperCase()}</Text>
             </TouchableOpacity>
@@ -467,6 +497,13 @@ const RgSlide: React.FC<SlideProps> = React.memo(
             <Text style={styles.railLabel}>{savedCloud ? 'In Cloud' : 'Cloud'}</Text>
           </TouchableOpacity>
 
+          <TouchableOpacity onPress={onOpenFindFull} style={styles.railBtn}>
+            <View style={styles.railCircle}>
+              <Search size={18} color="#7dd3fc" />
+            </View>
+            <Text style={styles.railLabel}>Full Vid</Text>
+          </TouchableOpacity>
+
           <TouchableOpacity onPress={onOpenFull} style={styles.railBtn}>
             <View style={styles.railCircle}>
               <Maximize2 size={18} color="#ffffff" />
@@ -481,6 +518,21 @@ const RgSlide: React.FC<SlideProps> = React.memo(
             <TouchableOpacity onPress={onSelectCreator} style={styles.creatorPill}>
               <Text style={styles.creatorText}>@{item.userName}</Text>
             </TouchableOpacity>
+            {item.userName && item.userName !== 'vault' && item.userName !== 'reddit' && (
+              <TouchableOpacity
+                onPress={onToggleFollow}
+                style={[styles.followBtn, isFollowed && styles.followBtnActive]}
+              >
+                {isFollowed ? (
+                  <UserCheck size={11} color="#052e16" />
+                ) : (
+                  <UserPlus size={11} color="#f4f4f5" />
+                )}
+                <Text style={[styles.followBtnText, isFollowed && { color: '#052e16' }]}>
+                  {isFollowed ? 'Following' : 'Follow'}
+                </Text>
+              </TouchableOpacity>
+            )}
             <Text style={styles.viewsText}>{formatCompactCount(item.views)} views</Text>
           </View>
           {item.tags.length > 0 && (
@@ -503,8 +555,12 @@ export const RgFeedModal: React.FC<RgFeedModalProps> = ({
   items,
   initialIndex,
   favoriteIds,
+  followedCreators = {},
+  initialLoungeMode = false,
   onClose,
   onToggleFavorite,
+  onToggleFollowCreator,
+  onFindFullScene,
   onSelectCreator,
   onSelectTag,
   onStartDownload,
@@ -524,6 +580,8 @@ export const RgFeedModal: React.FC<RgFeedModalProps> = ({
   const [activeIndex, setActiveIndex] = useState(safeInitialIndex);
   const [muted, setMuted] = useState(true); // Always start muted on open
   const [quality, setQuality] = useState<'hd' | 'sd'>('sd');
+  const [loungeMode, setLoungeMode] = useState(initialLoungeMode);
+  const [findFullItem, setFindFullItem] = useState<RgGifItem | null>(null);
   const [savingId, setSavingId] = useState<string | null>(null);
   const [savedIds, setSavedIds] = useState<Record<string, boolean>>({});
   const [inlineNotice, setInlineNotice] = useState<string | null>(null);
@@ -564,12 +622,30 @@ export const RgFeedModal: React.FC<RgFeedModalProps> = ({
     if (justOpened) {
       setMuted(true);
       setActiveIndex(safeInitialIndex);
+      setLoungeMode(Boolean(initialLoungeMode));
+      setFindFullItem(null);
       setInlineNotice(null);
     }
     return () => {
       if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
     };
-  }, [visible, safeInitialIndex]);
+  }, [visible, safeInitialIndex, initialLoungeMode]);
+
+  // Auto-Shuffle Lounge timer: advances smoothly every 12s when Lounge mode is active
+  useEffect(() => {
+    if (!visible || !loungeMode || findFullItem || items.length <= 1 || slideHeight <= 0) return;
+    const timer = setInterval(() => {
+      setActiveIndex((cur) => {
+        const nextIdx = items.length > 2
+          ? Math.floor(Math.random() * items.length)
+          : (cur + 1) % items.length;
+        const resolved = nextIdx === cur ? (cur + 1) % items.length : nextIdx;
+        flatListRef.current?.scrollToOffset({ offset: resolved * slideHeight, animated: true });
+        return resolved;
+      });
+    }, 12_000);
+    return () => clearInterval(timer);
+  }, [visible, loungeMode, findFullItem, items.length, slideHeight]);
 
   // Keep activeIndex in bounds if Saved items shrink, and prefetch upcoming posters
   useEffect(() => {
@@ -664,6 +740,8 @@ export const RgFeedModal: React.FC<RgFeedModalProps> = ({
               muted={muted}
               quality={quality}
               isFavorited={Boolean(favoriteIds[item.id])}
+              isFollowed={Boolean(followedCreators[(item.userName || '').toLowerCase()])}
+              loungeMode={loungeMode}
               savingCloud={savingId === item.id}
               savedCloud={Boolean(savedIds[item.id])}
               onToggleMute={() => setMuted((m) => !m)}
@@ -672,8 +750,19 @@ export const RgFeedModal: React.FC<RgFeedModalProps> = ({
                 setQuality(next);
                 flashNotice(`Quality: ${next.toUpperCase()}`);
               }}
+              onToggleLounge={() => {
+                const next = !loungeMode;
+                setLoungeMode(next);
+                flashNotice(next ? 'Auto-Shuffle Lounge ON (12s)' : 'Lounge OFF');
+              }}
               onClose={onClose}
               onToggleFavorite={() => onToggleFavorite(item)}
+              onToggleFollow={() => {
+                onToggleFollowCreator?.(item.userName);
+                const nowFollowed = !followedCreators[(item.userName || '').toLowerCase()];
+                flashNotice(nowFollowed ? `Following @${item.userName}` : `Unfollowed @${item.userName}`);
+              }}
+              onOpenFindFull={() => setFindFullItem(item)}
               onSelectCreator={() => {
                 onClose();
                 onSelectCreator(item.userName);
@@ -709,6 +798,41 @@ export const RgFeedModal: React.FC<RgFeedModalProps> = ({
           <View style={[styles.inlineToast, { top: topInset + 52 }]} pointerEvents="none">
             <Text style={styles.inlineToastText}>{inlineNotice}</Text>
           </View>
+        )}
+
+        {/* Find Full Scene Target Picker */}
+        {findFullItem && (
+          <Pressable style={styles.findSheetBackdrop} onPress={() => setFindFullItem(null)}>
+            <Pressable style={styles.findSheetCard} onPress={(e) => e.stopPropagation()}>
+              <View style={styles.findSheetHeader}>
+                <View>
+                  <Text style={styles.findSheetTitle}>Find Full Scene</Text>
+                  <Text style={styles.findSheetSub} numberOfLines={1}>
+                    @{findFullItem.userName} {findFullItem.tags.slice(0, 2).map((t) => `#${t}`).join(' ')}
+                  </Text>
+                </View>
+                <TouchableOpacity onPress={() => setFindFullItem(null)} hitSlop={8}>
+                  <X size={18} color="#a1a1aa" />
+                </TouchableOpacity>
+              </View>
+              <View style={styles.findTargetsGrid}>
+                {buildFindFullSceneTargets(findFullItem.userName, findFullItem.tags).map((tgt) => (
+                  <TouchableOpacity
+                    key={tgt.id}
+                    onPress={() => {
+                      setFindFullItem(null);
+                      onClose();
+                      onFindFullScene?.(tgt.url, tgt.label);
+                    }}
+                    style={[styles.findTargetBtn, { borderColor: `${tgt.color}55` }]}
+                  >
+                    <ExternalLink size={14} color={tgt.color} />
+                    <Text style={styles.findTargetText}>{tgt.label}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            </Pressable>
+          </Pressable>
         )}
       </View>
     </Modal>
@@ -940,4 +1064,71 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
   },
+  loungePillActive: {
+    backgroundColor: 'rgba(139,92,246,0.35)',
+    borderColor: 'rgba(196,181,253,0.6)',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  followBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 4.5,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255,255,255,0.16)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.22)',
+  },
+  followBtnActive: {
+    backgroundColor: '#34d399',
+    borderColor: '#6ee7b7',
+  },
+  followBtnText: {
+    color: '#f4f4f5',
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  findSheetBackdrop: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'rgba(0,0,0,0.72)',
+    justifyContent: 'flex-end',
+    zIndex: 40,
+  },
+  findSheetCard: {
+    backgroundColor: '#161622',
+    borderTopLeftRadius: 22,
+    borderTopRightRadius: 22,
+    borderTopWidth: 1,
+    borderColor: 'rgba(255,255,255,0.12)',
+    padding: 18,
+    gap: 14,
+  },
+  findSheetHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  findSheetTitle: { color: '#fafafa', fontSize: 16, fontWeight: '800' },
+  findSheetSub: { color: '#a1a1aa', fontSize: 12, marginTop: 2 },
+  findTargetsGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+  },
+  findTargetBtn: {
+    width: '48%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    backgroundColor: '#1e1e2e',
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingVertical: 12,
+  },
+  findTargetText: { color: '#f4f4f5', fontSize: 13, fontWeight: '700' },
 });

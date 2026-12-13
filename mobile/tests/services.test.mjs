@@ -17,6 +17,8 @@ import {
 } from '../src/services/adblock.ts';
 import { parseReleaseUpdateStatus } from '../src/utils/updateParser.ts';
 import {
+  DEFAULT_SPEED_DIALS,
+  buildFindFullSceneTargets,
   buildSearchUrl,
   shouldBlockStrictRedirect,
 } from '../src/utils/browserConfig.ts';
@@ -721,4 +723,23 @@ test('travelPackUtils deduplicates server vault + RG candidates and maps offline
   assert.equal(mapped.hdUrl, 'file:///data/user/0/com.cloudcinema.app/files/vault_pack/rg_rg2.mp4');
   assert.equal(mapped.sdUrl, mapped.hdUrl);
   assert.equal(mapped.userName, 'bob');
+});
+
+test('DEFAULT_SPEED_DIALS and buildFindFullSceneTargets include trans portals and valid HTTPS search targets', () => {
+  const labels = DEFAULT_SPEED_DIALS.map((d) => d.label);
+  for (const expected of ['SpankBang', 'Eporner', 'ShemaleZ', 'TgirlTube', 'Erome']) {
+    assert.equal(labels.includes(expected), true, `Missing speed dial: ${expected}`);
+  }
+  const targets = buildFindFullSceneTargets('@AliceTS', ['trans', 'solo', 'gif']);
+  assert.equal(targets.length >= 4, true);
+  assert.deepEqual(targets.map((t) => t.id), ['trannyteca', 'spankbang', 'eporner', 'yandex']);
+  for (const t of targets) {
+    assert.equal(t.url.startsWith('https://'), true, `Non-HTTPS URL: ${t.url}`);
+    assert.equal(
+      t.url.toLowerCase().includes('alicets'),
+      true,
+      `Creator query missing in ${t.id}: ${t.url}`
+    );
+    assert.equal(t.url.toLowerCase().includes('gif'), false, 'Noise tag "gif" should be filtered');
+  }
 });

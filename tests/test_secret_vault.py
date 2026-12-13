@@ -5,6 +5,11 @@ import unittest
 from unittest.mock import AsyncMock, patch
 
 from backend.auth import hash_password, rate_limiter
+from backend.metadata import (
+    compute_dhash_from_gray9x8,
+    dhash_hamming_distance,
+    visual_fingerprints_match,
+)
 from backend.transfer_jobs import _sanitize_http_headers
 from tests.fixtures import get_test_client
 
@@ -209,3 +214,197 @@ class SecretVaultTests(unittest.TestCase):
         self.assertEqual(entries[1]["id"], "sec-vid-1")
         self.assertEqual(entries[1]["source"], "vault")
         self.assertEqual(entries[1]["needs_auth"], True)
+
+    def test_visual_dhash_helpers_and_perceptual_deduplicate_vault(self):
+        # Monotonically decreasing 9x8 horizontal gradient gives all-1 bits -> 0xffffffffffffffff
+        decreasing_rows = bytes([90 - c * 10 for _ in range(8) for c in range(9)])
+        h_dec = compute_dhash_from_gray9x8(decreasing_rows)
+        self.assertEqual(len(h_dec), 16)
+        self.assertEqual(h_dec, "ffffffffffffffff")
+
+        increasing_rows = bytes([10 + c * 10 for _ in range(8) for c in range(9)])
+        h_inc = compute_dhash_from_gray9x8(increasing_rows)
+        self.assertEqual(h_inc, "0000000000000000")
+        self.assertEqual(dhash_hamming_distance(h_dec, h_dec), 0)
+        self.assertEqual(dhash_hamming_distance(h_dec, h_inc), 64)
+
+        fp_a = ["a0b1c2d3e4f50617", "1122334455667788", "fedcba9876543210"]
+        fp_near = ["a0b1c2d3e4f50616", "1122334455667788", "fedcba9876543210"]
+        fp_far = ["0000000000000000", "ffffffffffffffff", "0000000000000000"]
+        self.assertTrue(visual_fingerprints_match(fp_a, 120.0, fp_near, 121.0))
+        self.assertFalse(visual_fingerprints_match(fp_a, 120.0, fp_far, 120.0))
+        self.assertFalse(visual_fingerprints_match(fp_a, 120.0, fp_near, 300.0))
+
+        # Insert two visually identical hidden clips under distinct titles; 1080p larger copy must win
+        asyncio.run(
+            self.repo.create_video(
+                {
+                    "video_id": "dup-720p",
+                    "title": "Upload Mirror Alpha",
+                    "file_size_bytes": 15_000_000,
+                    "width": 1280,
+                    "height": 720,
+                    "duration_seconds": 120.0,
+                    "visual_dhash": fp_a,
+                    "status": "LOCAL_READY",
+                    "folder_path": "PrivateVault",
+                    "owner_username": "admin",
+                    "is_hidden": True,
+                }
+            )
+        )
+        asyncio.run(
+            self.repo.create_video(
+                {
+                    "video_id": "dup-1080p",
+                    "title": "Reencoded Scene Beta",
+                    "file_size_bytes": 45_000_000,
+                    "width": 1920,
+                    "height": 1080,
+                    "duration_seconds": 121.0,
+                    "visual_dhash": fp_near,
+                    "status": "LOCAL_READY",
+                    "folder_path": "PrivateVault",
+                    "owner_username": "admin",
+                    "is_hidden": True,
+                }
+            )
+        )
+
+        res = self.client.post("/api/media/deduplicate?include_hidden=1")
+        self.assertEqual(res.status_code, 200)
+        body = res.json()
+        self.assertEqual(body["removed_count"], 1)
+        self.assertEqual(body["removed_ids"], ["dup-720p"])
+        self.assertEqual(self.client.get("/api/media/dup-720p").status_code, 404)
+        self.assertEqual(self.client.get("/api/media/dup-1080p").status_code, 200)
+
+    def test_followed_creators_and_proxied_trans_adult_feeds(self):
+        # Empty followed creators initially
+        empty_res = self.client.get("/api/media/followed-creators")
+        self.assertEqual(empty_res.status_code, 200)
+        self.assertEqual(empty_res.json()["creators"], [])
+
+        # Save strips leading @ and deduplicates case-insensitively by (source, handle)
+        put_res = self.client.put(
+            "/api/media/followed-creators",
+            json={
+                "creators": [
+                    {"handle": "@AliceTS", "source": "rg", "added_at": 1000},
+                    {"handle": "alicets", "source": "RG", "added_at": 2000},
+                    {"handle": "LunaCreator", "source": "rg", "added_at": 3000},
+                ]
+            },
+        )
+        self.assertEqual(put_res.status_code, 200)
+        self.assertEqual(put_res.json()["count"], 2)
+        get_res = self.client.get("/api/media/followed-creators")
+        self.assertEqual(
+            [c["handle"] for c in get_res.json()["creators"]],
+            ["AliceTS", "LunaCreator"],
+        )
+
+        # Invalid subreddit rejected with 400
+        bad_sub = self.client.get("/api/media/adult-feeds/reddit?sub=invalidsub")
+        self.assertEqual(bad_sub.status_code, 400)
+
+        class _FakeResp:
+            def __init__(self, status_code, payload):
+                self.status_code = status_code
+                self._payload = payload
+
+            def json(self):
+                return self._payload
+
+        class _FakeAsyncClient:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, exc_type, exc, tb):
+                return False
+
+            async def get(self, url, params=None, headers=None):
+                if "eporner.com" in url:
+                    return _FakeResp(
+                        200,
+                        {
+                            "total_pages": 5,
+                            "videos": [
+                                {
+                                    "id": "ep-1",
+                                    "title": "Trans HD Feature",
+                                    "length_sec": 620,
+                                    "views": 12000,
+                                    "rate": "4.8",
+                                    "default_thumb": {"src": "https://cdn.eporner.com/thumb1.jpg"},
+                                    "embed": "https://www.eporner.com/embed/ep-1/",
+                                    "url": "https://www.eporner.com/hd-porn/ep-1/",
+                                    "keywords": "trans, hd, solo",
+                                }
+                            ],
+                        },
+                    )
+                return _FakeResp(
+                    200,
+                    {
+                        "data": {
+                            "children": [
+                                {
+                                    "data": {
+                                        "id": "r1",
+                                        "title": "RedGIFs post 1",
+                                        "author": "alice",
+                                        "score": 150,
+                                        "permalink": "/r/Tgirls/comments/r1/",
+                                        "url_overridden_by_dest": "https://www.redgifs.com/watch/TestClip123",
+                                        "preview": {"images": [{"source": {"url": "https://img/p1.jpg"}}]},
+                                    }
+                                },
+                                {
+                                    "data": {
+                                        "id": "r2",
+                                        "title": "Duplicate RedGIFs thumb post",
+                                        "author": "reposter",
+                                        "score": 25,
+                                        "permalink": "/r/Tgirls/comments/r2/",
+                                        "url_overridden_by_dest": "https://thumbs2.redgifs.com/TestClip123-mobile.mp4",
+                                    }
+                                },
+                                {
+                                    "data": {
+                                        "id": "r3",
+                                        "title": "Native Reddit Video",
+                                        "author": "bob",
+                                        "score": 80,
+                                        "permalink": "/r/Tgirls/comments/r3/",
+                                        "url_overridden_by_dest": "https://v.redd.it/abc/DASH_720.mp4",
+                                        "secure_media": {
+                                            "reddit_video": {"fallback_url": "https://v.redd.it/abc/DASH_720.mp4?source=fallback"}
+                                        },
+                                    }
+                                },
+                            ]
+                        }
+                    },
+                )
+
+        with patch("backend.routes.media.httpx.AsyncClient", _FakeAsyncClient):
+            ep_res = self.client.get("/api/media/adult-feeds/eporner?query=solo&page=1")
+            self.assertEqual(ep_res.status_code, 200)
+            ep_json = ep_res.json()
+            self.assertEqual(ep_json["total_pages"], 5)
+            self.assertEqual(len(ep_json["items"]), 1)
+            self.assertEqual(ep_json["items"][0]["id"], "ep-1")
+            self.assertEqual(ep_json["items"][0]["duration_sec"], 620)
+            self.assertEqual(ep_json["items"][0]["tags"], ["trans", "hd", "solo"])
+
+            rd_res = self.client.get("/api/media/adult-feeds/reddit?sub=tgirls&sort=hot")
+            self.assertEqual(rd_res.status_code, 200)
+            rd_json = rd_res.json()
+            self.assertEqual(rd_json["subreddit"], "Tgirls")
+            self.assertEqual(rd_json["count"], 2)
+            self.assertEqual(rd_json["items"][0]["canonical_key"], "rg:testclip123")
+            self.assertEqual(rd_json["items"][1]["id"], "r3")
