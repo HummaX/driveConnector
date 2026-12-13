@@ -323,6 +323,128 @@ class DriveDisconnectPurgeTests(unittest.TestCase):
         self.assertNotIn("alice-connected", remaining)
         self.assertIn("disk-protected", remaining)
 
+    def test_purge_removes_non_remote_statuses_without_disk_file(self):
+        self._create_video(
+            video_id="pri-failed",
+            title="Failed Drive Pull",
+            source="GDRIVE",
+            drive_file_id="gd-failed",
+            drive_account_id="primary",
+            owner_username="admin",
+            status="FAILED",
+        )
+        self._create_video(
+            video_id="pri-downloading",
+            title="Stuck Drive Download",
+            source="GDRIVE",
+            drive_file_id="gd-dl",
+            drive_account_id="primary",
+            owner_username="admin",
+            status="DOWNLOADING",
+        )
+        self._create_video(
+            video_id="pri-missing-disk",
+            title="Missing Cached File",
+            source="GDRIVE",
+            drive_file_id="gd-missing",
+            drive_account_id="primary",
+            owner_username="admin",
+            status="LOCAL_READY",
+            local_path="/nonexistent/path/missing.mp4",
+        )
+        self._create_video(
+            video_id="pri-valid-disk",
+            title="Cached Valid File",
+            source="GDRIVE",
+            drive_file_id="gd-valid",
+            drive_account_id="primary",
+            owner_username="admin",
+            status="LOCAL_READY",
+            local_path=self.local_file_path,
+        )
+
+        resp = self.client.post(
+            "/api/sync/purge-disconnected",
+            json={"include_all_cloud": False},
+            headers=self.admin_hdrs,
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json()["removed_count"], 3)
+
+        remaining = self._remaining_ids()
+        self.assertNotIn("pri-failed", remaining)
+        self.assertNotIn("pri-downloading", remaining)
+        self.assertNotIn("pri-missing-disk", remaining)
+        self.assertIn("pri-valid-disk", remaining)
+
+    def test_admin_disconnect_clears_legacy_unscoped_drive_config(self):
+        legacy_oauth = json.dumps({"token": "legacy-tok", "refresh_token": "legacy-ref"})
+        asyncio.run(self.repo.save_setting("drive_config", {"auth_type": "oauth", "oauth_token": legacy_oauth}))
+        self._seed_primary("admin", "admin@example.com")
+
+        resp = self.client.post(
+            "/api/sync/config",
+            json={"clear_credentials": True},
+            headers=self.admin_hdrs,
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertFalse(resp.json()["configured"])
+
+        unscoped = asyncio.run(self.repo.get_setting("drive_config")) or {}
+        self.assertEqual(unscoped.get("oauth_token", ""), "")
+        self.assertEqual(unscoped.get("auth_type"), "none")
+
+    def test_continue_watching_prunes_deleted_drive_videos(self):
+        self._create_video(
+            video_id="keep-local",
+            title="Local Film",
+            source="LOCAL",
+            owner_username="admin",
+            status="LOCAL_READY",
+            local_path=self.local_file_path,
+        )
+        self._create_video(
+            video_id="gone-drive",
+            title="Removed Drive Clip",
+            source="GDRIVE",
+            drive_file_id="gd-gone",
+            drive_account_id="primary",
+            owner_username="admin",
+            status="REMOTE_ONLY",
+        )
+
+        client_id = "test_client_1234"
+        for vid, title in (("keep-local", "Local Film"), ("gone-drive", "Removed Drive Clip")):
+            save_resp = self.client.post(
+                "/api/client/continue-watching",
+                json={
+                    "client_id": client_id,
+                    "item_id": vid,
+                    "title": title,
+                    "position_seconds": 120,
+                    "duration_seconds": 600,
+                    "source_type": "library",
+                },
+                headers=self.admin_hdrs,
+            )
+            self.assertEqual(save_resp.status_code, 200)
+
+        # Disconnect primary drive -> removes gone-drive from repo
+        disc = self.client.post(
+            "/api/sync/config",
+            json={"clear_credentials": True},
+            headers=self.admin_hdrs,
+        )
+        self.assertEqual(disc.status_code, 200)
+
+        cw_resp = self.client.get(
+            f"/api/client/continue-watching?client_id={client_id}",
+            headers=self.admin_hdrs,
+        )
+        self.assertEqual(cw_resp.status_code, 200)
+        cw_ids = [item["item_id"] for item in cw_resp.json()["items"]]
+        self.assertEqual(cw_ids, ["keep-local"])
+
 
 if __name__ == "__main__":
     unittest.main()

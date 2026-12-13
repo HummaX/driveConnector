@@ -161,11 +161,11 @@ async def _purge_disconnected_drive_videos(
     target_account_id: Optional[str] = None,
     target_email: Optional[str] = None,
 ) -> Tuple[int, int]:
-    """Remove stale REMOTE_ONLY Drive catalog records while preserving local files."""
+    """Remove stale disconnected Drive catalog records while preserving local files."""
     items, _ = await repo.list_videos(
         skip=0,
         limit=50000,
-        status="REMOTE_ONLY",
+        status=None,
         owner_username=None if is_admin else username,
         include_unowned=is_admin,
     )
@@ -175,11 +175,11 @@ async def _purge_disconnected_drive_videos(
     clean_target_email = (target_email or "").strip().lower()
     removed_count = 0
     remaining_cloud_count = 0
+    removed_ids: Set[str] = set()
 
     for item in items:
-        if not item.get("drive_file_id"):
-            continue
-        if item.get("status") != "REMOTE_ONLY":
+        is_drive_item = bool(item.get("drive_file_id")) or str(item.get("source") or "").upper() == "GDRIVE"
+        if not is_drive_item:
             continue
         if _has_existing_local_file(item):
             continue
@@ -223,8 +223,19 @@ async def _purge_disconnected_drive_videos(
             vid = item.get("video_id")
             if vid and await repo.delete_video(vid):
                 removed_count += 1
+                removed_ids.add(str(vid))
         else:
             remaining_cloud_count += 1
+
+    if removed_ids:
+        try:
+            try:
+                from backend.routes.client_sessions import remove_videos_from_all_continue_watching
+            except ImportError:
+                from routes.client_sessions import remove_videos_from_all_continue_watching  # type: ignore
+            await remove_videos_from_all_continue_watching(repo, removed_ids)
+        except Exception as exc:
+            logger.debug("Continue Watching cleanup after Drive purge skipped: %s", exc)
 
     return removed_count, remaining_cloud_count
 

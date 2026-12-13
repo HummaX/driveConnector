@@ -49,7 +49,11 @@ from backend.routes.health import router as health_router
 from backend.routes.media import recover_interrupted_jobs, router as media_router
 from backend.routes.playlists import router as playlists_router
 from backend.routes.discover import recover_torrent_transfers_on_startup, router as discover_router
-from backend.routes.sync import oauth_callback_router as sync_oauth_callback_router, router as sync_router
+from backend.routes.sync import (
+    _purge_disconnected_drive_videos,
+    oauth_callback_router as sync_oauth_callback_router,
+    router as sync_router,
+)
 from backend.sprite_worker import AnimatedSpriteQueue
 
 logger = logging.getLogger("driveconnector")
@@ -136,6 +140,18 @@ def create_app(
                     logger.info("Startup recovery summary: %s", recovery)
             except Exception as e:
                 logger.warning(f"Startup recovery notice: {e}")
+
+            try:
+                removed_cloud, _ = await _purge_disconnected_drive_videos(
+                    app.state.repository,
+                    getattr(app_settings, "ADMIN_USERNAME", "admin"),
+                    is_admin=True,
+                    include_all_cloud=False,
+                )
+                if removed_cloud:
+                    logger.info("Startup cleanup removed %d disconnected Google Drive videos", removed_cloud)
+            except Exception as e:
+                logger.warning(f"Startup disconnected Drive cleanup notice: {e}")
 
             try:
                 recovered_torrents = await recover_torrent_transfers_on_startup(app)

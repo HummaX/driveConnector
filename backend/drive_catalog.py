@@ -337,6 +337,15 @@ async def save_drive_config(new_data: Dict[str, Any], username: Optional[str] = 
         updated["status"] = "not_configured"
         updated["last_tested_at"] = None
         updated["last_error"] = None
+        if not username or username == settings.ADMIN_USERNAME:
+            _ACTIVE_DRIVE_CONFIG.clear()
+            _ACTIVE_DRIVE_CONFIG.update(_blank_drive_config())
+            await save_drive_config_to_db(_ACTIVE_DRIVE_CONFIG)
+            if settings.GOOGLE_TOKEN_FILE and os.path.exists(settings.GOOGLE_TOKEN_FILE):
+                try:
+                    os.remove(settings.GOOGLE_TOKEN_FILE)
+                except OSError:
+                    pass
     else:
         # Auth type
         if "auth_type" in new_data and new_data["auth_type"]:

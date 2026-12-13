@@ -3,7 +3,7 @@
 import asyncio
 from datetime import datetime, timezone
 import re
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Set
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -160,6 +160,31 @@ def _active_continue_items(profile: Dict[str, Any]) -> List[Dict[str, Any]]:
     ]
     active.sort(key=lambda item: str(item.get("updated_at") or ""), reverse=True)
     return active[:_MAX_CONTINUE_ITEMS]
+
+
+async def remove_videos_from_all_continue_watching(repo: Any, video_ids: Set[str]) -> int:
+    """Strip deleted video IDs from every client profile's Continue Watching list."""
+    if not video_ids or repo is None:
+        return 0
+    removed_entries = 0
+    async with _SESSION_LOCK:
+        idx_doc = await repo.get_setting(_INDEX_KEY) or {}
+        client_ids = list(idx_doc.get("client_ids") or [])
+        for cid in client_ids:
+            profile = await repo.get_setting(f"{_PROFILE_PREFIX}{cid}")
+            if not isinstance(profile, dict):
+                continue
+            raw = list(profile.get("continue_watching") or [])
+            if not raw:
+                continue
+            kept = [entry for entry in raw if str(entry.get("item_id") or "") not in video_ids]
+            diff = len(raw) - len(kept)
+            if diff > 0:
+                updated = dict(profile)
+                updated["continue_watching"] = kept
+                await repo.save_setting(f"{_PROFILE_PREFIX}{cid}", updated)
+                removed_entries += diff
+    return removed_entries
 
 
 async def _load_or_create_profile(
