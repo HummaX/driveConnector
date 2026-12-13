@@ -8,12 +8,21 @@ import {
   resolveInitialBrightness,
 } from '../src/utils/playerGestures.ts';
 
-test('resolveInitialBrightness handles Android system auto-brightness (-1) cleanly', () => {
+test('resolveInitialBrightness handles Android system auto-brightness (-1) and OEM >255 scales cleanly', () => {
   assert.equal(resolveInitialBrightness(0.8, 0.4), 0.8);
   assert.equal(resolveInitialBrightness(-1, 0.35), 0.35);
-  assert.equal(resolveInitialBrightness(-1, -1, 0.6), 0.6);
+  assert.equal(resolveInitialBrightness(-1, -1, 0.35), 0.35);
   assert.equal(resolveInitialBrightness(0, 0.5), 0.02);
-  assert.equal(resolveInitialBrightness(1.4, 0.5), 0.5);
+
+  // OEM 10-bit (1023) and 11-bit (2047) scales divided by 255 in expo-brightness
+  const tenBit = resolveInitialBrightness(512 / 255, 0.5);
+  assert.ok(Math.abs(tenBit - 512 / 1023) < 0.001, `Expected ~0.500, got ${tenBit}`);
+  const elevenBit = resolveInitialBrightness(1024 / 255, 0.5);
+  assert.ok(Math.abs(elevenBit - 1024 / 2047) < 0.001, `Expected ~0.500, got ${elevenBit}`);
+
+  // Values outside possible brightness readings (> 256) fall back to secondary/default
+  assert.equal(resolveInitialBrightness(500, 0.45), 0.45);
+  assert.equal(resolveInitialBrightness(500, -1, 0.35), 0.35);
 });
 
 test('computeVerticalLevel smoothly increases/decreases brightness and volume across full range', () => {

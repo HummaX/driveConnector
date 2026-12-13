@@ -265,3 +265,12 @@ export function looksLikeHtmlOrPlaylistPayload(sampleText: string): boolean {
     s.startsWith('#extm3u')
   );
 }
+
+export function hasCatalogTrailer(
+  video?: { imdb_id?: string | null; tmdb_id?: string | null } | null
+): boolean {
+  if (!video) return false;
+  const imdb = typeof video.imdb_id === 'string' ? video.imdb_id.trim() : '';
+  const tmdb = video.tmdb_id != null ? String(video.tmdb_id).trim() : '';
+  return Boolean(imdb || tmdb);
+}

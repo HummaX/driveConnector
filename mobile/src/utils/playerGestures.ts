@@ -7,23 +7,28 @@ export function clamp(val: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, val));
 }
 
+export function normalizeBrightnessReading(val: number | null | undefined): number | null {
+  if (typeof val !== 'number' || !Number.isFinite(val) || val < 0) return null;
+  if (val <= 1) return clamp(val, 0.02, 1);
+  // Some Android OEMs use 10-bit/11-bit/12-bit/16-bit SCREEN_BRIGHTNESS scales while expo-brightness divides by 255
+  if (val <= 256) {
+    const raw = val * 255;
+    const scale = raw <= 1023 ? 1023 : raw <= 2047 ? 2047 : raw <= 4095 ? 4095 : 65535;
+    return clamp(raw / scale, 0.02, 1);
+  }
+  return null;
+}
+
 export function resolveInitialBrightness(
-  appBrightness: number | null | undefined,
-  systemBrightness: number | null | undefined,
-  fallback = 0.6
+  primary: number | null | undefined,
+  secondary: number | null | undefined,
+  fallback = 0.35
 ): number {
-  if (typeof appBrightness === 'number' && Number.isFinite(appBrightness) && appBrightness >= 0 && appBrightness <= 1) {
-    return clamp(appBrightness, 0.02, 1);
-  }
-  if (
-    typeof systemBrightness === 'number' &&
-    Number.isFinite(systemBrightness) &&
-    systemBrightness >= 0 &&
-    systemBrightness <= 1
-  ) {
-    return clamp(systemBrightness, 0.02, 1);
-  }
-  return clamp(fallback, 0.02, 1);
+  return (
+    normalizeBrightnessReading(primary) ??
+    normalizeBrightnessReading(secondary) ??
+    clamp(fallback, 0.02, 1)
+  );
 }
 
 export function computeVerticalLevel(

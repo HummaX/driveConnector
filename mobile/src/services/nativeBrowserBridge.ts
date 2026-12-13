@@ -30,6 +30,7 @@ interface CCBrowserBridgeNative {
   queryNativeDownloads(idsJson: string): Promise<string>;
   cancelNativeDownload(downloadId: string): Promise<boolean>;
   installDownloadedApk(fileUri: string): Promise<string>;
+  getActualSystemBrightness?(): Promise<number>;
 }
 
 const nativeBridge: CCBrowserBridgeNative | undefined =
@@ -116,6 +117,16 @@ export const nativeBrowserBridge = {
     if (!nativeBridge?.installDownloadedApk || !fileUri) return 'unavailable';
     const res = await nativeBridge.installDownloadedApk(fileUri);
     return res === 'permission_required' ? 'permission_required' : 'launched';
+  },
+
+  async getActualSystemBrightness(): Promise<number> {
+    if (!nativeBridge?.getActualSystemBrightness) return -1;
+    try {
+      const val = await nativeBridge.getActualSystemBrightness();
+      return typeof val === 'number' && Number.isFinite(val) && val >= 0 && val <= 1 ? val : -1;
+    } catch {
+      return -1;
+    }
   },
 
   addWebViewDownloadListener(cb: (ev: NativeWebViewDownloadEvent) => void): () => void {

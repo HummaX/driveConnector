@@ -35,6 +35,7 @@ import { AudioTrack, PlayerLaunchRequest, SubtitleTrack } from '../types';
 import { api } from '../services/api';
 import { getAuthToken } from '../services/authStorage';
 import { getServerUrl } from '../services/serverConfig';
+import { nativeBrowserBridge } from '../services/nativeBrowserBridge';
 import { transferStream } from '../services/transferStream';
 import { parseSpriteVtt, SpriteCue } from '../utils/spriteParser';
 import {
@@ -137,7 +138,7 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
   const [isLandscape, setIsLandscape] = useState(true);
   const [dimOverlayOpacity, setDimOverlayOpacity] = useState(0);
 
-  const brightnessRef = useRef(0.6);
+  const brightnessRef = useRef(0.35);
   const volumeRef = useRef(1.0);
   const brightnessFallbackActiveRef = useRef(false);
   const lastBrightnessWriteRef = useRef(0);
@@ -267,9 +268,11 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
     startupReportedRef.current = false;
   }, [request]);
 
-  // Lock landscape on open; initialize brightness & clean up on close
+  const isPlayerOpen = Boolean(request);
+
+  // Lock landscape and read real current system brightness on player open; restore on close
   useEffect(() => {
-    if (!request) return;
+    if (!isPlayerOpen) return;
     let activeInit = true;
     ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.LANDSCAPE).catch(() => {});
     setIsLandscape(true);
@@ -278,12 +281,18 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
 
     (async () => {
       try {
-        const appB = await Brightness.getBrightnessAsync().catch(() => -1);
-        const sysB = appB < 0 ? await Brightness.getSystemBrightnessAsync().catch(() => -1) : -1;
+        const nativeB = await nativeBrowserBridge.getActualSystemBrightness().catch(() => -1);
         if (!activeInit) return;
-        brightnessRef.current = resolveInitialBrightness(appB, sysB, 0.6);
+        if (nativeB >= 0) {
+          brightnessRef.current = resolveInitialBrightness(nativeB, -1, 0.35);
+          return;
+        }
+        const sysB = await Brightness.getSystemBrightnessAsync().catch(() => -1);
+        const appB = sysB < 0 ? await Brightness.getBrightnessAsync().catch(() => -1) : -1;
+        if (!activeInit) return;
+        brightnessRef.current = resolveInitialBrightness(sysB, appB, 0.35);
       } catch {
-        // keep default 0.6
+        // keep default 0.35
       }
     })();
 
@@ -291,6 +300,13 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
       activeInit = false;
       ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP).catch(() => {});
       Brightness.restoreSystemBrightnessAsync().catch(() => {});
+    };
+  }, [isPlayerOpen]);
+
+  // Clean up HLS sessions & active player timers when request changes or player closes
+  useEffect(() => {
+    if (!request) return;
+    return () => {
       const activeSid = hlsSessionIdRef.current;
       if (activeSid) {
         hlsSessionIdRef.current = null;

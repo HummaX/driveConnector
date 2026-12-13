@@ -19,6 +19,7 @@ import { parseReleaseUpdateStatus } from '../src/utils/updateParser.ts';
 import {
   formatDriveFetchTelemetry,
   formatUptime,
+  hasCatalogTrailer,
   looksLikeHtmlOrPlaylistPayload,
   parseMagnetLink,
   parseNativeWebViewDownloadPayload,
@@ -550,4 +551,12 @@ test('embed HTML wrappers are rejected while real CDN streams, /get_video, and n
   assert.match(pluginSrc, /inspectMediaRequest/);
   assert.match(pluginSrc, /setMediaListener/);
   assert.match(pluginSrc, /CCWebViewMedia/);
+});
+
+test('hasCatalogTrailer only shows trailers for items with IMDB or TMDB metadata', () => {
+  assert.equal(hasCatalogTrailer(null), false);
+  assert.equal(hasCatalogTrailer({ imdb_id: null, tmdb_id: null }), false);
+  assert.equal(hasCatalogTrailer({ imdb_id: '   ', tmdb_id: '' }), false);
+  assert.equal(hasCatalogTrailer({ imdb_id: 'tt1375666', tmdb_id: null }), true);
+  assert.equal(hasCatalogTrailer({ imdb_id: null, tmdb_id: '27205' }), true);
 });

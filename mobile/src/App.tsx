@@ -20,6 +20,7 @@ import { formatBytes, formatDisplayTitle, resolveAbsoluteUrl } from './utils/for
 import { findNextEpisode } from './utils/libraryGrouping';
 import { compileTransferPacks } from './utils/transferGrouping';
 import { LoginScreen } from './components/LoginScreen';
+import { AppSplashIntro } from './components/AppSplashIntro';
 import { AccountSettingsModal } from './components/AccountSettingsModal';
 import { CinemaVideoPlayer } from './components/CinemaVideoPlayer';
 import { UpdatePromptModal } from './components/UpdatePromptModal';
@@ -56,6 +57,7 @@ const DownloadsTabBadge = React.memo(({ enabled }: { enabled: boolean }) => {
 
 export default function App() {
   const [booted, setBooted] = useState(false);
+  const [introDone, setIntroDone] = useState(false);
   const [user, setUser] = useState<UserSession | null>(null);
   const [activeTab, setActiveTab] = useState<AppTab>('cinema');
   const [accountOpen, setAccountOpen] = useState(false);
@@ -308,15 +310,13 @@ export default function App() {
     [notify]
   );
 
-  if (!booted) {
-    return <View style={styles.root} />;
-  }
-
   return (
     <SafeAreaProvider>
       <StatusBar style="light" />
       <SafeAreaView style={styles.root} edges={['top', 'bottom']}>
-        {!user ? (
+        {!booted ? (
+          <View style={styles.content} />
+        ) : !user ? (
           <LoginScreen
             onSuccess={(signedIn) => {
               setUser(signedIn);
@@ -473,6 +473,9 @@ export default function App() {
           onClose={() => setPlayerRequest(null)}
           onStartDownload={handleStartPhoneDownload}
         />
+
+        {/* Startup Splash Reveal */}
+        {!introDone && <AppSplashIntro ready={booted} onFinish={() => setIntroDone(true)} />}
       </SafeAreaView>
     </SafeAreaProvider>
   );

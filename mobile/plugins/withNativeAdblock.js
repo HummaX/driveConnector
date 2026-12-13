@@ -597,6 +597,48 @@ class CCBrowserBridgeModule(private val reactContext: ReactApplicationContext) :
             promise.reject("INSTALL_ERR", t.message ?: "Failed to start APK installer", t)
         }
     }
+
+    @ReactMethod
+    fun getActualSystemBrightness(promise: Promise) {
+        try {
+            val cr = reactContext.contentResolver
+            try {
+                val f = Settings.System.getFloat(cr, "screen_brightness_float")
+                if (!f.isNaN() && !f.isInfinite() && f in 0.0f..1.0f) {
+                    val clamped = kotlin.math.max(0.02, kotlin.math.min(1.0, f.toDouble()))
+                    promise.resolve(clamped)
+                    return
+                }
+            } catch (_: Throwable) {
+                // Fall back to integer SCREEN_BRIGHTNESS below
+            }
+
+            val raw = Settings.System.getInt(cr, Settings.System.SCREEN_BRIGHTNESS)
+            var maxVal = 255
+            try {
+                val res = android.content.res.Resources.getSystem()
+                val resId = res.getIdentifier("config_screenBrightnessSettingMaximum", "integer", "android")
+                if (resId != 0) {
+                    val v = res.getInteger(resId)
+                    if (v > 0) maxVal = v
+                }
+            } catch (_: Throwable) {
+                // Keep 255 default
+            }
+            if (raw > maxVal) {
+                maxVal = when {
+                    raw <= 1023 -> 1023
+                    raw <= 2047 -> 2047
+                    raw <= 4095 -> 4095
+                    else -> raw
+                }
+            }
+            val norm = kotlin.math.max(0.02, kotlin.math.min(1.0, raw.toDouble() / maxVal.toDouble()))
+            promise.resolve(norm)
+        } catch (_: Throwable) {
+            promise.resolve(-1.0)
+        }
+    }
 }
 `;
 }

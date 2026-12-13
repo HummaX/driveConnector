@@ -38,6 +38,7 @@ import { getServerUrl } from '../services/serverConfig';
 import {
   formatBytes,
   formatDisplayTitle,
+  hasCatalogTrailer,
   resolveAbsoluteUrl,
 } from '../utils/format';
 import {
@@ -871,6 +872,7 @@ const CinemaScreenInner: React.FC<CinemaScreenProps> = ({
                   <Text style={styles.smallBtnText}>{selectedVideo.is_favorite ? 'Favorited' : 'Favorite'}</Text>
                 </TouchableOpacity>
 
+                {hasCatalogTrailer(selectedVideo) && (
                   <TouchableOpacity
                     onPress={() =>
                       Linking.openURL(
@@ -884,6 +886,7 @@ const CinemaScreenInner: React.FC<CinemaScreenProps> = ({
                     <ExternalLink size={13} color="#fafafa" />
                     <Text style={styles.smallBtnText}>Watch Trailer</Text>
                   </TouchableOpacity>
+                )}
 
                   <TouchableOpacity
                     onPress={() => {

@@ -93,6 +93,9 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({
     dur,
     formatBytes(video.file_size_bytes),
   ].filter(Boolean);
+  const showTrailer = Boolean(
+    (video.imdb_id || '').trim() || (video.tmdb_id != null && String(video.tmdb_id).trim())
+  );
   const trailerUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(
     `${displayTitle} ${video.release_year || ''} official trailer`.trim()
   )}`;
@@ -223,15 +226,17 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({
               </>
             )}
 
-            <a
-              href={trailerUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 min-h-[42px] px-4 py-2 rounded-xl bg-white/5 hover:bg-white/10 text-neutral-200 border border-white/10 text-xs font-medium transition"
-            >
-              <ExternalLink className="w-3.5 h-3.5" />
-              <span>Watch Trailer</span>
-            </a>
+            {showTrailer && (
+              <a
+                href={trailerUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 min-h-[42px] px-4 py-2 rounded-xl bg-white/5 hover:bg-white/10 text-neutral-200 border border-white/10 text-xs font-medium transition"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                <span>Watch Trailer</span>
+              </a>
+            )}
           </div>
 
           <div className="pt-3 border-t border-white/10 flex flex-wrap items-center justify-between gap-2">
