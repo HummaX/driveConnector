@@ -15,11 +15,11 @@ export interface SeriesGroup {
   overview?: string | null;
 }
 
-export type MixedShelfEntry =
+type MixedShelfEntry =
   | { kind: 'series'; series: SeriesGroup }
   | { kind: 'video'; video: VideoItem };
 
-export interface SmartShelf {
+interface SmartShelf {
   id: string;
   title: string;
   kind: 'videos' | 'series' | 'mixed';
@@ -32,7 +32,7 @@ export function isPlayableVideo(video: VideoItem): boolean {
   return video.status === 'LOCAL_READY' || video.status === 'READY' || video.status === 'REMOTE_ONLY';
 }
 
-export function sortEpisodes(list: VideoItem[]): VideoItem[] {
+function sortEpisodes(list: VideoItem[]): VideoItem[] {
   return [...list].sort(
     (a, b) =>
       Number(a.season_number || 1) - Number(b.season_number || 1) ||
@@ -48,7 +48,7 @@ export function inferSeriesName(video: VideoItem): string {
   return match ? match[1].replace(/[._]+/g, ' ').trim() : '';
 }
 
-export function groupSeriesFromVideos(videos: VideoItem[]): SeriesGroup[] {
+function groupSeriesFromVideos(videos: VideoItem[]): SeriesGroup[] {
   const buckets = new Map<string, VideoItem[]>();
   videos.forEach((v) => {
     const sName = inferSeriesName(v);
@@ -109,7 +109,7 @@ export function findNextEpisode(current: VideoItem, allVideos: VideoItem[]): Vid
   return null;
 }
 
-export function canonicalTitleKey(video: VideoItem): string {
+function canonicalTitleKey(video: VideoItem): string {
   const sName = inferSeriesName(video);
   const season = video.season_number != null ? Number(video.season_number) : null;
   const ep = video.episode_number != null ? Number(video.episode_number) : null;
@@ -138,7 +138,7 @@ export function canonicalTitleKey(video: VideoItem): string {
   return `${base}${epSuffix}`;
 }
 
-export function dedupeVideosForShelf(videos: VideoItem[]): VideoItem[] {
+function dedupeVideosForShelf(videos: VideoItem[]): VideoItem[] {
   const bestByKey = new Map<string, VideoItem>();
   const rank = (v: VideoItem) =>
     (isPlayableVideo(v) ? 5000 : 0) +

@@ -1,6 +1,6 @@
 import { TransferItem } from '../types';
 
-export interface CompiledTransferEntry {
+interface CompiledTransferEntry {
   id: string;
   isPack: boolean;
   title: string;

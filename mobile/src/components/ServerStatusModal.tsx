@@ -20,7 +20,7 @@ import {
 } from 'lucide-react-native';
 import { HealthInfo, StorageBreakdownInfo, VpnStatusInfo } from '../types';
 import { TransferConnectionState } from '../services/transferStream';
-import { formatBytes } from '../utils/format';
+import { formatBytes, formatUptime } from '../utils/format';
 
 interface ServerStatusModalProps {
   visible: boolean;
@@ -32,18 +32,6 @@ interface ServerStatusModalProps {
   sseState: TransferConnectionState;
   refreshing: boolean;
   onRefresh: () => void;
-}
-
-function formatUptime(seconds?: number | null): string {
-  const s = Math.max(0, Math.floor(Number(seconds || 0)));
-  if (!s) return '—';
-  const d = Math.floor(s / 86400);
-  const h = Math.floor((s % 86400) / 3600);
-  const m = Math.floor((s % 3600) / 60);
-  if (d > 0) return `${d}d ${h}h`;
-  if (h > 0) return `${h}h ${m}m`;
-  if (m > 0) return `${m}m`;
-  return `${s}s`;
 }
 
 export const ServerStatusModal: React.FC<ServerStatusModalProps> = ({

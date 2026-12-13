@@ -5,37 +5,30 @@ import {
   Dimensions,
   Modal,
   PanResponder,
-  ScrollView,
   StatusBar,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
 } from 'react-native';
-import { VideoContentFit, VideoSource, VideoView, useVideoPlayer } from 'expo-video';
+import { VideoSource, VideoView, useVideoPlayer } from 'expo-video';
 import * as Brightness from 'expo-brightness';
 import * as Haptics from 'expo-haptics';
 import * as ScreenOrientation from 'expo-screen-orientation';
 import {
   ArrowLeft,
   Captions,
-  Check,
-  CircleHelp,
   Cloud,
-  Download,
   EllipsisVertical,
   Languages,
   Lock,
-  Maximize2,
   Pause,
   PictureInPicture2,
   Play,
-  RotateCw,
   Sun,
   Unlock,
   Volume2,
   VolumeX,
-  X,
   Zap,
 } from 'lucide-react-native';
 import { AudioTrack, PlayerLaunchRequest, SubtitleTrack } from '../types';
@@ -59,6 +52,13 @@ import {
 } from '../utils/playerGestures';
 import { findActiveCueText, parseWebVttCues, VttCaptionCue } from '../utils/vtt';
 import { PlayerSeekBar } from './PlayerSeekBar';
+import {
+  ASPECT_OPTIONS,
+  AudioSubtitlesOverlay,
+  ControlsHelpOverlay,
+  MoreOptionsOverlay,
+  NextEpisodeOverlay,
+} from './PlayerOverlays';
 
 interface CinemaVideoPlayerProps {
   request: PlayerLaunchRequest | null;
@@ -67,11 +67,6 @@ interface CinemaVideoPlayerProps {
 }
 
 const SPEED_OPTIONS = [0.75, 1.0, 1.25, 1.5, 2.0];
-const ASPECT_OPTIONS: Array<{ key: VideoContentFit; label: string }> = [
-  { key: 'contain', label: 'Fit' },
-  { key: 'cover', label: 'Fill' },
-  { key: 'fill', label: 'Stretch' },
-];
 
 type ServerFetchState = {
   active: boolean;
@@ -1527,262 +1522,68 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
 
         {/* Minimal Player More Options Sheet */}
         {moreMenuOpen && (
-          <View style={styles.overlayBackdrop}>
-            <View style={styles.overlayCard}>
-              <View style={styles.overlayHeader}>
-                <View style={styles.overlayTitleRow}>
-                  <EllipsisVertical size={16} color="#fafafa" />
-                  <Text style={styles.overlayTitle}>Player Options</Text>
-                </View>
-                <TouchableOpacity
-                  onPress={() => {
-                    setMoreMenuOpen(false);
-                    wakeHud();
-                  }}
-                  style={styles.overlayClose}
-                >
-                  <X size={18} color="#a1a1aa" />
-                </TouchableOpacity>
-              </View>
-
-              <View style={{ gap: 10 }}>
-                <Text style={styles.sectionHeading}>ASPECT RATIO</Text>
-                <View style={{ flexDirection: 'row', gap: 8 }}>
-                  {ASPECT_OPTIONS.map((opt, idx) => {
-                    const active = aspectIdx === idx;
-                    return (
-                      <TouchableOpacity
-                        key={opt.key}
-                        onPress={() => setAspectIdx(idx)}
-                        style={[
-                          styles.qualityRow,
-                          { flex: 1, justifyContent: 'center', paddingVertical: 10 },
-                          active && styles.qualityRowActive,
-                        ]}
-                      >
-                        <Maximize2 size={13} color={active ? '#c4b5fd' : '#a1a1aa'} />
-                        <Text style={[styles.qualityLabel, active && styles.qualityLabelActive]}>
-                          {opt.label}
-                        </Text>
-                      </TouchableOpacity>
-                    );
-                  })}
-                </View>
-
-                <TouchableOpacity
-                  onPress={() => {
-                    toggleOrientation();
-                    setMoreMenuOpen(false);
-                  }}
-                  style={styles.qualityRow}
-                >
-                  <RotateCw size={16} color="#fafafa" />
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.qualityLabel}>Rotate Screen</Text>
-                    <Text style={styles.qualityDesc}>
-                      Current: {isLandscape ? 'Landscape' : 'Portrait'}
-                    </Text>
-                  </View>
-                </TouchableOpacity>
-
-                {request.downloadUrl && onStartDownload && (
-                  <TouchableOpacity
-                    onPress={() => {
-                      onStartDownload(request.downloadUrl!, request.title, request.headers);
-                      setMoreMenuOpen(false);
-                      flashBanner('audio', 'Added to Downloads');
-                      clearBannerSoon(1300);
-                    }}
-                    style={styles.qualityRow}
-                  >
-                    <Download size={16} color="#34d399" />
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.qualityLabel}>Download Offline</Text>
-                      <Text style={styles.qualityDesc}>Save privately inside app Downloads</Text>
-                    </View>
-                  </TouchableOpacity>
-                )}
-
-                <TouchableOpacity
-                  onPress={() => {
-                    setMoreMenuOpen(false);
-                    setHelpOpen(true);
-                  }}
-                  style={styles.qualityRow}
-                >
-                  <CircleHelp size={16} color="#fafafa" />
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.qualityLabel}>Controls &amp; Gestures Guide</Text>
-                    <Text style={styles.qualityDesc}>Brightness, volume, seek, and 2x hold gestures</Text>
-                  </View>
-                </TouchableOpacity>
-              </View>
-            </View>
-          </View>
+          <MoreOptionsOverlay
+            aspectIdx={aspectIdx}
+            isLandscape={isLandscape}
+            canDownloadOffline={Boolean(request.downloadUrl && onStartDownload)}
+            onSelectAspect={setAspectIdx}
+            onRotateScreen={() => {
+              toggleOrientation();
+              setMoreMenuOpen(false);
+            }}
+            onDownloadOffline={() => {
+              if (!request.downloadUrl || !onStartDownload) return;
+              onStartDownload(request.downloadUrl, request.title, request.headers);
+              setMoreMenuOpen(false);
+              flashBanner('audio', 'Added to Downloads');
+              clearBannerSoon(1300);
+            }}
+            onOpenHelp={() => {
+              setMoreMenuOpen(false);
+              setHelpOpen(true);
+            }}
+            onClose={() => {
+              setMoreMenuOpen(false);
+              wakeHud();
+            }}
+          />
         )}
 
         {/* Quick Controls Guide Overlay */}
         {helpOpen && (
-          <View style={styles.overlayBackdrop}>
-            <View style={styles.overlayCard}>
-              <View style={styles.overlayHeader}>
-                <View style={styles.overlayTitleRow}>
-                  <CircleHelp size={16} color="#fafafa" />
-                  <Text style={styles.overlayTitle}>Player Controls</Text>
-                </View>
-                <TouchableOpacity
-                  onPress={() => {
-                    setHelpOpen(false);
-    setMoreMenuOpen(false);
-                    wakeHud();
-                  }}
-                  style={styles.overlayClose}
-                >
-                  <X size={18} color="#a1a1aa" />
-                </TouchableOpacity>
-              </View>
-
-              <View style={styles.helpList}>
-                <Text style={styles.helpItem}>• Double-tap left or right side to skip -10s / +10s</Text>
-                <Text style={styles.helpItem}>• Swipe left side up or down for Brightness</Text>
-                <Text style={styles.helpItem}>• Swipe right side up or down for Volume</Text>
-                <Text style={styles.helpItem}>• Drag across the screen to jump forward/back</Text>
-                <Text style={styles.helpItem}>• Press and hold anywhere for 2x fast playback</Text>
-              </View>
-            </View>
-          </View>
+          <ControlsHelpOverlay
+            onClose={() => {
+              setHelpOpen(false);
+              setMoreMenuOpen(false);
+              wakeHud();
+            }}
+          />
         )}
 
         {/* Audio & Subtitles Picker Overlay */}
         {audioMenuOpen && (
-          <View style={styles.overlayBackdrop}>
-            <View style={[styles.overlayCard, { maxHeight: '82%' }]}>
-              <View style={styles.overlayHeader}>
-                <View style={styles.overlayTitleRow}>
-                  <Captions size={17} color="#a78bfa" />
-                  <Text style={styles.overlayTitle}>Audio &amp; Subtitles</Text>
-                </View>
-                <TouchableOpacity
-                  onPress={() => {
-                    setAudioMenuOpen(false);
-                    wakeHud();
-                  }}
-                  style={styles.overlayClose}
-                >
-                  <X size={18} color="#a1a1aa" />
-                </TouchableOpacity>
-              </View>
-
-              <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: 14 }}>
-                <View style={styles.qualityList}>
-                  <Text style={styles.sectionHeading}>AUDIO TRACK</Text>
-                  <TouchableOpacity
-                    onPress={() => handleSelectAudioTrack(-1)}
-                    style={[styles.qualityRow, selectedAudioTrack === -1 && styles.qualityRowActive]}
-                  >
-                    <View style={{ flex: 1 }}>
-                      <Text style={[styles.qualityLabel, selectedAudioTrack === -1 && styles.qualityLabelActive]}>
-                        Original / Default
-                      </Text>
-                      <Text style={styles.qualityDesc}>Primary stream audio</Text>
-                    </View>
-                    {selectedAudioTrack === -1 ? <Check size={16} color="#a78bfa" /> : null}
-                  </TouchableOpacity>
-                  {effectiveAudioTracks.map((trk, i) => {
-                    const active = selectedAudioTrack === trk.index;
-                    const title = trk.title || trk.language?.toUpperCase() || `Audio Track ${i + 1}`;
-                    const desc = [
-                      trk.language?.toUpperCase(),
-                      trk.codec?.toUpperCase(),
-                      trk.channels ? `${trk.channels}ch` : '',
-                    ]
-                      .filter(Boolean)
-                      .join(' · ');
-                    return (
-                      <TouchableOpacity
-                        key={`aud-${trk.index}`}
-                        onPress={() => handleSelectAudioTrack(trk.index)}
-                        style={[styles.qualityRow, active && styles.qualityRowActive]}
-                      >
-                        <View style={{ flex: 1 }}>
-                          <Text style={[styles.qualityLabel, active && styles.qualityLabelActive]}>{title}</Text>
-                          {desc ? <Text style={styles.qualityDesc}>{desc}</Text> : null}
-                        </View>
-                        {active ? <Check size={16} color="#a78bfa" /> : null}
-                      </TouchableOpacity>
-                    );
-                  })}
-                </View>
-
-                <View style={styles.qualityList}>
-                  <Text style={styles.sectionHeading}>SUBTITLES (CC)</Text>
-                  <TouchableOpacity
-                    onPress={() => handleSelectSubtitleTrack(null)}
-                    style={[styles.qualityRow, selectedSubtitleTrack === null && styles.qualityRowActive]}
-                  >
-                    <View style={{ flex: 1 }}>
-                      <Text style={[styles.qualityLabel, selectedSubtitleTrack === null && styles.qualityLabelActive]}>
-                        Off
-                      </Text>
-                    </View>
-                    {selectedSubtitleTrack === null ? <Check size={16} color="#a78bfa" /> : null}
-                  </TouchableOpacity>
-                  {effectiveSubtitleTracks.length === 0 ? (
-                    <Text style={styles.qualityDesc}>No embedded subtitle tracks detected for this video.</Text>
-                  ) : (
-                    effectiveSubtitleTracks.map((sub, i) => {
-                      const active = selectedSubtitleTrack === sub.index;
-                      const title = sub.title || sub.language?.toUpperCase() || `Subtitle ${i + 1}`;
-                      return (
-                        <TouchableOpacity
-                          key={`sub-${sub.index}`}
-                          onPress={() => handleSelectSubtitleTrack(sub.index)}
-                          style={[styles.qualityRow, active && styles.qualityRowActive]}
-                        >
-                          <View style={{ flex: 1 }}>
-                            <Text style={[styles.qualityLabel, active && styles.qualityLabelActive]}>{title}</Text>
-                            {sub.language ? <Text style={styles.qualityDesc}>{sub.language.toUpperCase()}</Text> : null}
-                          </View>
-                          {active ? <Check size={16} color="#a78bfa" /> : null}
-                        </TouchableOpacity>
-                      );
-                    })
-                  )}
-                </View>
-              </ScrollView>
-            </View>
-          </View>
+          <AudioSubtitlesOverlay
+            audioTracks={effectiveAudioTracks}
+            subtitleTracks={effectiveSubtitleTracks}
+            selectedAudioTrack={selectedAudioTrack}
+            selectedSubtitleTrack={selectedSubtitleTrack}
+            onSelectAudioTrack={handleSelectAudioTrack}
+            onSelectSubtitleTrack={handleSelectSubtitleTrack}
+            onClose={() => {
+              setAudioMenuOpen(false);
+              wakeHud();
+            }}
+          />
         )}
 
         {/* Netflix-Style Next Episode Countdown Card */}
         {showNextEpisodeCard && request?.nextEpisode && (
-          <View style={styles.nextCard}>
-            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.nextEyebrow}>
-                  Next Episode in {nextCountdown}s
-                </Text>
-                <Text numberOfLines={1} style={styles.nextTitle}>
-                  {request.nextEpisode.title}
-                </Text>
-              </View>
-              <TouchableOpacity onPress={() => setNextDismissed(true)}>
-                <X size={16} color="#a1a1aa" />
-              </TouchableOpacity>
-            </View>
-            <View style={{ flexDirection: 'row', gap: 8 }}>
-              <TouchableOpacity
-                onPress={() => request.onPlayNext?.(request.nextEpisode!)}
-                style={styles.nextPlayBtn}
-              >
-                <Play size={13} color="#09090b" />
-                <Text style={styles.nextPlayText}>Play Now</Text>
-              </TouchableOpacity>
-              <TouchableOpacity onPress={() => setNextDismissed(true)} style={styles.nextCancelBtn}>
-                <Text style={styles.nextCancelText}>Cancel</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
+          <NextEpisodeOverlay
+            nextEpisode={request.nextEpisode}
+            countdown={nextCountdown}
+            onPlayNow={() => request.onPlayNext?.(request.nextEpisode!)}
+            onDismiss={() => setNextDismissed(true)}
+          />
         )}
       </View>
     </Modal>
@@ -2132,13 +1933,6 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     overflow: 'hidden',
   },
-  sectionHeading: {
-    color: '#a1a1aa',
-    fontSize: 10,
-    fontWeight: '800',
-    letterSpacing: 1,
-    marginBottom: 2,
-  },
   bottomBar: {
     position: 'absolute',
     bottom: 0,
@@ -2191,131 +1985,5 @@ const styles = StyleSheet.create({
     color: '#fafafa',
     fontSize: 12,
     fontWeight: '700',
-  },
-  overlayBackdrop: {
-    ...StyleSheet.absoluteFillObject,
-    backgroundColor: 'rgba(0,0,0,0.78)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 20,
-  },
-  overlayCard: {
-    width: '100%',
-    maxWidth: 400,
-    backgroundColor: '#111114',
-    borderRadius: 20,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.16)',
-    padding: 16,
-    gap: 12,
-  },
-  overlayHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  overlayTitleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  overlayTitle: {
-    color: '#fafafa',
-    fontSize: 16,
-    fontWeight: '800',
-  },
-  overlayClose: {
-    padding: 4,
-  },
-  qualityList: {
-    gap: 6,
-  },
-  qualityRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    borderRadius: 12,
-    backgroundColor: 'rgba(255,255,255,0.04)',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.08)',
-  },
-  qualityRowActive: {
-    backgroundColor: 'rgba(255,255,255,0.14)',
-    borderColor: 'rgba(255,255,255,0.35)',
-  },
-  qualityLabel: {
-    color: '#e4e4e7',
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  qualityLabelActive: {
-    color: '#fafafa',
-  },
-  qualityDesc: {
-    color: '#a1a1aa',
-    fontSize: 11,
-    marginTop: 1,
-  },
-  helpList: {
-    gap: 8,
-  },
-  helpItem: {
-    color: '#d4d4d8',
-    fontSize: 13,
-    lineHeight: 19,
-  },
-  nextCard: {
-    position: 'absolute',
-    right: 16,
-    bottom: 84,
-    width: 265,
-    backgroundColor: 'rgba(17,17,20,0.95)',
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.2)',
-    padding: 12,
-    gap: 10,
-  },
-  nextEyebrow: {
-    color: '#a1a1aa',
-    fontSize: 10,
-    fontWeight: '700',
-    textTransform: 'uppercase',
-  },
-  nextTitle: {
-    color: '#fafafa',
-    fontSize: 13,
-    fontWeight: '800',
-    marginTop: 2,
-  },
-  nextPlayBtn: {
-    flex: 1,
-    height: 34,
-    borderRadius: 10,
-    backgroundColor: '#fafafa',
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 5,
-  },
-  nextPlayText: {
-    color: '#09090b',
-    fontSize: 12,
-    fontWeight: '800',
-  },
-  nextCancelBtn: {
-    height: 34,
-    paddingHorizontal: 12,
-    borderRadius: 10,
-    backgroundColor: 'rgba(255,255,255,0.1)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  nextCancelText: {
-    color: '#e4e4e7',
-    fontSize: 12,
-    fontWeight: '600',
   },
 });

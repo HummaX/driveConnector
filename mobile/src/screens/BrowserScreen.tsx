@@ -1,14 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ActivityIndicator,
   BackHandler,
-  FlatList,
-  Modal,
-  Pressable,
   ScrollView,
-  Share,
   StyleSheet,
-  Switch,
   Text,
   TextInput,
   TouchableOpacity,
@@ -22,25 +16,17 @@ import {
   ChevronLeft,
   ChevronRight,
   ChevronUp,
-  CircleCheck,
-  Cloud,
   Download,
   Ellipsis,
   EyeOff,
   Globe,
-  History,
   House,
   Lock,
-  Monitor,
-  Play,
-  Plus,
   RotateCw,
   Search,
-  Share2,
   Shield,
   ShieldCheck,
   ShieldOff,
-  Trash2,
   X,
 } from 'lucide-react-native';
 import { BrowserTab, PlayerLaunchRequest, SniffedMediaItem } from '../types';
@@ -52,29 +38,22 @@ import {
   MOBILE_CHROME_UA,
   rankAndDedupeSniffedMedia,
 } from '../services/adblock';
-import { api } from '../services/api';
 import { nativeBrowserBridge } from '../services/nativeBrowserBridge';
 import { formatBytes } from '../utils/format';
+import {
+  BookmarkItem,
+  BrowserModals,
+  getHostLabel,
+  HistoryEntry,
+  isNewTabUrl,
+  NEWTAB_URL,
+} from '../components/BrowserModals';
 
 interface BrowserScreenProps {
   isActive?: boolean;
   onLaunchPlayer: (req: PlayerLaunchRequest) => void;
   onStartDownload: (url: string, title: string, headers?: Record<string, string>) => void;
   onNotify: (msg: string) => void;
-}
-
-interface BookmarkItem {
-  id: string;
-  url: string;
-  title: string;
-  addedAt: number;
-}
-
-interface HistoryEntry {
-  id: string;
-  url: string;
-  title: string;
-  visitedAt: number;
 }
 
 interface SpeedDialItem {
@@ -84,7 +63,6 @@ interface SpeedDialItem {
   color: string;
 }
 
-const BRAVE_NEWTAB_URL = 'brave://newtab';
 const BOOKMARKS_KEY = 'cc_browser_bookmarks_v1';
 const HISTORY_KEY = 'cc_browser_history_v1';
 const BLOCKED_TOTAL_KEY = 'cc_browser_blocked_total_v1';
@@ -98,32 +76,16 @@ const SPEED_DIALS: SpeedDialItem[] = [
   { label: 'Vimeo', url: 'https://vimeo.com', short: 'VM', color: '#06b6d4' },
 ];
 
-function isNewTabUrl(u?: string): boolean {
-  const s = (u || '').trim().toLowerCase();
-  return !s || s === 'about:blank' || s === BRAVE_NEWTAB_URL;
-}
-
-function getHostLabel(u: string): string {
-  if (isNewTabUrl(u)) return '';
-  try {
-    return new URL(u).hostname.replace(/^www\./, '');
-  } catch {
-    return u;
-  }
-}
-
 function formatUrlInput(raw: string): string {
   const trimmed = raw.trim();
-  if (!trimmed) return BRAVE_NEWTAB_URL;
-  if (trimmed.toLowerCase() === BRAVE_NEWTAB_URL || trimmed.toLowerCase() === 'about:blank') {
-    return BRAVE_NEWTAB_URL;
-  }
+  if (!trimmed) return NEWTAB_URL;
+  if (isNewTabUrl(trimmed)) return NEWTAB_URL;
   if (/^https?:\/\//i.test(trimmed)) return trimmed;
   if (trimmed.includes('.') && !trimmed.includes(' ')) return `https://${trimmed}`;
   return `https://www.google.com/search?q=${encodeURIComponent(trimmed)}`;
 }
 
-function makeTab(url: string = BRAVE_NEWTAB_URL, isPrivate = false): BrowserTab {
+function makeTab(url: string = NEWTAB_URL, isPrivate = false): BrowserTab {
   const id = `tab-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
   return {
     id,
@@ -144,7 +106,7 @@ function makeTab(url: string = BRAVE_NEWTAB_URL, isPrivate = false): BrowserTab 
 }
 
 export function BrowserScreen({ isActive = true, onLaunchPlayer, onStartDownload, onNotify }: BrowserScreenProps) {
-  const [tabs, setTabs] = useState<BrowserTab[]>(() => [makeTab(BRAVE_NEWTAB_URL, false)]);
+  const [tabs, setTabs] = useState<BrowserTab[]>(() => [makeTab(NEWTAB_URL, false)]);
   const [activeTabId, setActiveTabId] = useState<string>(() => '');
   const resolvedActiveId = useMemo(
     () => (tabs.some((t) => t.id === activeTabId) ? activeTabId : tabs[0]?.id || ''),
@@ -159,7 +121,7 @@ export function BrowserScreen({ isActive = true, onLaunchPlayer, onStartDownload
   const [omniboxFocused, setOmniboxFocused] = useState(false);
   const [sniffedByTab, setSniffedByTab] = useState<Record<string, SniffedMediaItem[]>>({});
 
-  // Brave Browser Modals & Drawers
+  // Browser Modals & Drawers
   const [mediaSheetOpen, setMediaSheetOpen] = useState(false);
   const [shieldsOpen, setShieldsOpen] = useState(false);
   const [tabsModalOpen, setTabsModalOpen] = useState(false);
@@ -171,13 +133,16 @@ export function BrowserScreen({ isActive = true, onLaunchPlayer, onStartDownload
   const [findOpen, setFindOpen] = useState(false);
   const [findQuery, setFindQuery] = useState('');
 
-  // Persisted Brave data
+  // Persisted Browser data
   const [bookmarks, setBookmarks] = useState<BookmarkItem[]>([]);
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [lifetimeBlocked, setLifetimeBlocked] = useState(0);
-  const [ingestingUrl, setIngestingUrl] = useState<string | null>(null);
-  const [ingestedUrls, setIngestedUrls] = useState<Record<string, boolean>>({});
+  const storageHydratedRef = useRef(false);
 
+  const tabsRef = useRef(tabs);
+  tabsRef.current = tabs;
+  const bookmarksRef = useRef(bookmarks);
+  bookmarksRef.current = bookmarks;
   const webViewRefs = useRef<Record<string, WebView | null>>({});
   const omniboxInputRef = useRef<TextInput | null>(null);
   const pageBaseByTabRef = useRef<Record<string, string>>({});
@@ -203,9 +168,16 @@ export function BrowserScreen({ isActive = true, onLaunchPlayer, onStartDownload
         if (blkRaw) setLifetimeBlocked(Number(blkRaw) || 0);
       } catch {
         // ignore storage hydration failures
+      } finally {
+        storageHydratedRef.current = true;
       }
     })();
   }, []);
+
+  useEffect(() => {
+    if (!storageHydratedRef.current) return;
+    AsyncStorage.setItem(BLOCKED_TOTAL_KEY, String(lifetimeBlocked)).catch(() => {});
+  }, [lifetimeBlocked]);
 
   useEffect(() => {
     if (!omniboxFocused && activeTab) {
@@ -222,11 +194,7 @@ export function BrowserScreen({ isActive = true, onLaunchPlayer, onStartDownload
     setTabs((prev) =>
       prev.map((t) => (t.id === tabId ? { ...t, blockedCount: (t.blockedCount || 0) + amount } : t))
     );
-    setLifetimeBlocked((prev) => {
-      const next = prev + amount;
-      AsyncStorage.setItem(BLOCKED_TOTAL_KEY, String(next)).catch(() => {});
-      return next;
-    });
+    setLifetimeBlocked((prev) => prev + amount);
   }, []);
 
   const syncNativeBlockedDelta = useCallback(
@@ -331,8 +299,8 @@ export function BrowserScreen({ isActive = true, onLaunchPlayer, onStartDownload
       const target = formatUrlInput(rawTarget);
       if (isNewTabUrl(target)) {
         updateTab(tabId, {
-          url: BRAVE_NEWTAB_URL,
-          initialUrl: BRAVE_NEWTAB_URL,
+          url: NEWTAB_URL,
+          initialUrl: NEWTAB_URL,
           title: activeTab?.isPrivate ? 'Private Tab' : 'New Tab',
           loading: false,
           error: null,
@@ -342,6 +310,7 @@ export function BrowserScreen({ isActive = true, onLaunchPlayer, onStartDownload
         return;
       }
       setSniffedByTab((prev) => ({ ...prev, [tabId]: [] }));
+      const currentTab = tabsRef.current.find((t) => t.id === tabId);
       updateTab(tabId, {
         initialUrl: target,
         url: target,
@@ -349,13 +318,13 @@ export function BrowserScreen({ isActive = true, onLaunchPlayer, onStartDownload
         error: null,
         loading: true,
         progress: 0.15,
-        reloadNonce: (tabs.find((t) => t.id === tabId)?.reloadNonce || 0) + 1,
+        reloadNonce: (currentTab?.reloadNonce || 0) + 1,
       });
     },
-    [activeTab?.isPrivate, tabs, updateTab]
+    [activeTab?.isPrivate, updateTab]
   );
 
-  const openNewTab = useCallback((url: string = BRAVE_NEWTAB_URL, isPrivate = false) => {
+  const openNewTab = useCallback((url: string = NEWTAB_URL, isPrivate = false) => {
     const nt = makeTab(url, isPrivate);
     setTabs((prev) => [...prev, nt]);
     setActiveTabId(nt.id);
@@ -370,20 +339,20 @@ export function BrowserScreen({ isActive = true, onLaunchPlayer, onStartDownload
         delete copy[id];
         return copy;
       });
-      setTabs((prev) => {
-        if (prev.length === 1) {
-          const fresh = makeTab(BRAVE_NEWTAB_URL, prev[0].isPrivate);
-          setActiveTabId(fresh.id);
-          return [fresh];
-        }
-        const idx = prev.findIndex((t) => t.id === id);
-        const remaining = prev.filter((t) => t.id !== id);
-        if (id === resolvedActiveId) {
-          const nextTab = remaining[Math.max(0, idx - 1)] || remaining[0];
-          if (nextTab) setActiveTabId(nextTab.id);
-        }
-        return remaining;
-      });
+      const current = tabsRef.current;
+      if (current.length === 1) {
+        const fresh = makeTab(NEWTAB_URL, current[0].isPrivate);
+        setTabs([fresh]);
+        setActiveTabId(fresh.id);
+        return;
+      }
+      const idx = current.findIndex((t) => t.id === id);
+      const remaining = current.filter((t) => t.id !== id);
+      setTabs(remaining);
+      if (id === resolvedActiveId) {
+        const nextTab = remaining[Math.max(0, idx - 1)] || remaining[0];
+        if (nextTab) setActiveTabId(nextTab.id);
+      }
     },
     [resolvedActiveId]
   );
@@ -398,24 +367,48 @@ export function BrowserScreen({ isActive = true, onLaunchPlayer, onStartDownload
       onNotify('Open a webpage first');
       return;
     }
-    setBookmarks((prev) => {
-      const exists = prev.some((b) => b.url === activeTab.url);
-      const next = exists
-        ? prev.filter((b) => b.url !== activeTab.url)
-        : [
-            {
-              id: `bm-${Date.now()}`,
-              url: activeTab.url,
-              title: activeTab.title || getHostLabel(activeTab.url),
-              addedAt: Date.now(),
-            },
-            ...prev,
-          ];
-      AsyncStorage.setItem(BOOKMARKS_KEY, JSON.stringify(next)).catch(() => {});
-      onNotify(exists ? 'Bookmark removed' : 'Bookmarked page');
-      return next;
-    });
+    const current = bookmarksRef.current;
+    const exists = current.some((b) => b.url === activeTab.url);
+    const next = exists
+      ? current.filter((b) => b.url !== activeTab.url)
+      : [
+          {
+            id: `bm-${Date.now()}`,
+            url: activeTab.url,
+            title: activeTab.title || getHostLabel(activeTab.url),
+            addedAt: Date.now(),
+          },
+          ...current,
+        ];
+    setBookmarks(next);
+    AsyncStorage.setItem(BOOKMARKS_KEY, JSON.stringify(next)).catch(() => {});
+    onNotify(exists ? 'Bookmark removed' : 'Bookmarked page');
   }, [activeTab, onNotify]);
+
+  const toggleAdblock = useCallback(
+    (val: boolean) => {
+      if (!activeTab) return;
+      const reloadUrl = isNewTabUrl(activeTab.url) ? NEWTAB_URL : activeTab.url;
+      updateTab(activeTab.id, {
+        adblockEnabled: val,
+        initialUrl: reloadUrl,
+        reloadNonce: (activeTab.reloadNonce || 0) + 1,
+      });
+    },
+    [activeTab, updateTab]
+  );
+
+  const toggleDesktopMode = useCallback(() => {
+    if (!activeTab) return;
+    const nextDesktop = !activeTab.desktopMode;
+    const reloadUrl = isNewTabUrl(activeTab.url) ? NEWTAB_URL : activeTab.url;
+    updateTab(activeTab.id, {
+      desktopMode: nextDesktop,
+      initialUrl: reloadUrl,
+      reloadNonce: (activeTab.reloadNonce || 0) + 1,
+    });
+    onNotify(nextDesktop ? 'Desktop site enabled' : 'Mobile site enabled');
+  }, [activeTab, onNotify, updateTab]);
 
   const removeBookmark = useCallback((id: string) => {
     setBookmarks((prev) => {
@@ -565,7 +558,7 @@ export function BrowserScreen({ isActive = true, onLaunchPlayer, onStartDownload
 
   return (
     <View style={styles.root}>
-      {/* Unified Brave Omnibox Header */}
+      {/* Unified Browser Omnibox Header */}
       <View style={[styles.omniboxRow, activeTab?.isPrivate && styles.omniboxRowPrivate]}>
         <View
           style={[
@@ -713,35 +706,35 @@ export function BrowserScreen({ isActive = true, onLaunchPlayer, onStartDownload
                 showsVerticalScrollIndicator={false}
               >
                 {/* Privacy & Ad Shield Stats Strip */}
-                <View style={[styles.braveStatsCard, tab.isPrivate && styles.braveStatsCardPrivate]}>
-                  <View style={styles.braveBrandHeader}>
-                    <View style={[styles.braveLionDot, tab.isPrivate && styles.braveLionDotPrivate]}>
+                <View style={[styles.shieldStatsCard, tab.isPrivate && styles.shieldStatsCardPrivate]}>
+                  <View style={styles.shieldBrandHeader}>
+                    <View style={[styles.shieldBadgeDot, tab.isPrivate && styles.shieldBadgeDotPrivate]}>
                       {tab.isPrivate ? (
                         <EyeOff size={15} color="#c084fc" />
                       ) : (
                         <ShieldCheck size={15} color="#a78bfa" />
                       )}
                     </View>
-                    <Text style={styles.braveWordmark}>
+                    <Text style={styles.shieldWordmark}>
                       {tab.isPrivate ? 'Private Browsing' : 'Ad Shield'}
                     </Text>
-                    <View style={styles.braveFilterPill}>
-                      <Text style={styles.braveFilterPillText}>45K+ Filters</Text>
+                    <View style={styles.shieldFilterPill}>
+                      <Text style={styles.shieldFilterPillText}>45K+ Filters</Text>
                     </View>
                   </View>
-                  <View style={styles.braveStatGrid}>
-                    <View style={styles.braveStatCell}>
-                      <Text style={[styles.braveStatValue, { color: '#a78bfa' }]}>
+                  <View style={styles.shieldStatGrid}>
+                    <View style={styles.shieldStatCell}>
+                      <Text style={[styles.shieldStatValue, { color: '#a78bfa' }]}>
                         {lifetimeBlocked}
                       </Text>
-                      <Text style={styles.braveStatLabel}>Trackers &amp; ads blocked</Text>
+                      <Text style={styles.shieldStatLabel}>Trackers &amp; ads blocked</Text>
                     </View>
-                    <View style={styles.braveStatDivider} />
-                    <View style={styles.braveStatCell}>
-                      <Text style={[styles.braveStatValue, { color: '#34d399' }]}>
+                    <View style={styles.shieldStatDivider} />
+                    <View style={styles.shieldStatCell}>
+                      <Text style={[styles.shieldStatValue, { color: '#34d399' }]}>
                         {formatBytes(estimatedDataSavedBytes)}
                       </Text>
-                      <Text style={styles.braveStatLabel}>Est. data saved</Text>
+                      <Text style={styles.shieldStatLabel}>Est. data saved</Text>
                     </View>
                   </View>
                 </View>
@@ -923,7 +916,7 @@ export function BrowserScreen({ isActive = true, onLaunchPlayer, onStartDownload
         )}
       </View>
 
-      {/* Brave Bottom Navigation Toolbar */}
+      {/* Bottom Navigation Toolbar */}
       <View style={[styles.bottomBar, activeTab?.isPrivate && styles.bottomBarPrivate]}>
         <TouchableOpacity
           style={styles.bottomBtn}
@@ -945,12 +938,12 @@ export function BrowserScreen({ isActive = true, onLaunchPlayer, onStartDownload
 
         <TouchableOpacity
           style={styles.bottomBtn}
-          onPress={() => activeTab && navigateTab(activeTab.id, BRAVE_NEWTAB_URL)}
+          onPress={() => activeTab && navigateTab(activeTab.id, NEWTAB_URL)}
         >
           <House size={20} color="#e4e4e7" />
         </TouchableOpacity>
 
-        {/* Brave Square Tab Switcher Counter */}
+        {/* Tab Switcher Counter */}
         <TouchableOpacity
           style={styles.bottomBtn}
           onPress={() => setTabsModalOpen(true)}
@@ -958,13 +951,13 @@ export function BrowserScreen({ isActive = true, onLaunchPlayer, onStartDownload
         >
           <View
             style={[
-              styles.braveTabSquare,
+              styles.tabCountSquare,
               activeTab?.isPrivate && { borderColor: '#c084fc' },
             ]}
           >
             <Text
               style={[
-                styles.braveTabSquareText,
+                styles.tabCountSquareText,
                 activeTab?.isPrivate && { color: '#e9d5ff' },
               ]}
             >
@@ -982,508 +975,43 @@ export function BrowserScreen({ isActive = true, onLaunchPlayer, onStartDownload
         </TouchableOpacity>
       </View>
 
-      {/* Ad Shield Panel Modal */}
-      <Modal
-        visible={shieldsOpen}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setShieldsOpen(false)}
-      >
-        <Pressable style={styles.modalBackdrop} onPress={() => setShieldsOpen(false)}>
-          <Pressable style={styles.sheetCard} onPress={(e) => e.stopPropagation()}>
-            <View style={styles.sheetHeader}>
-              <View style={styles.shieldsTitleRow}>
-                {activeTab?.adblockEnabled ? (
-                  <ShieldCheck size={20} color="#34d399" />
-                ) : (
-                  <ShieldOff size={20} color="#71717a" />
-                )}
-                <Text style={styles.sheetTitle}>
-                  Ad Shield {activeTab?.adblockEnabled ? 'UP' : 'DOWN'}
-                </Text>
-              </View>
-              <Switch
-                value={Boolean(activeTab?.adblockEnabled)}
-                onValueChange={(val) => {
-                  if (!activeTab) return;
-                  updateTab(activeTab.id, {
-                    adblockEnabled: val,
-                    reloadNonce: (activeTab.reloadNonce || 0) + 1,
-                  });
-                }}
-                trackColor={{ false: '#3f3f46', true: '#7c3aed' }}
-                thumbColor="#ffffff"
-              />
-            </View>
-
-            <View style={styles.shieldsMetricBox}>
-              <Text style={styles.shieldsMetricNum}>{activeTab?.blockedCount || 0}</Text>
-              <Text style={styles.shieldsMetricSub}>
-                Trackers, ads & popups blocked on this tab ({lifetimeBlocked} total)
-              </Text>
-            </View>
-
-            <TouchableOpacity
-              style={styles.shieldToggleRow}
-              onPress={() => {
-                if (!activeTab) return;
-                const nextDesktop = !activeTab.desktopMode;
-                updateTab(activeTab.id, {
-                  desktopMode: nextDesktop,
-                  reloadNonce: (activeTab.reloadNonce || 0) + 1,
-                });
-                setShieldsOpen(false);
-                onNotify(nextDesktop ? 'Desktop site enabled' : 'Mobile site enabled');
-              }}
-            >
-              <Monitor size={17} color="#e4e4e7" />
-              <Text style={styles.shieldToggleText}>Desktop site mode</Text>
-              <Text style={styles.shieldToggleState}>
-                {activeTab?.desktopMode ? 'ON' : 'OFF'}
-              </Text>
-            </TouchableOpacity>
-          </Pressable>
-        </Pressable>
-      </Modal>
-
-      {/* Brave Tab Switcher Modal */}
-      <Modal
-        visible={tabsModalOpen}
-        transparent
-        animationType="slide"
-        onRequestClose={() => setTabsModalOpen(false)}
-      >
-        <View style={styles.fullscreenModal}>
-          <View style={styles.modalHeader}>
-            <Text style={styles.modalTitle}>Tabs ({tabs.length})</Text>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-              <TouchableOpacity
-                onPress={() => openNewTab(BRAVE_NEWTAB_URL, true)}
-                style={[styles.tabCreatePill, { borderColor: 'rgba(192,132,252,0.4)' }]}
-              >
-                <EyeOff size={14} color="#c084fc" />
-                <Text style={{ color: '#e9d5ff', fontSize: 12, fontWeight: '700' }}>Private</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                onPress={() => openNewTab(BRAVE_NEWTAB_URL, false)}
-                style={[styles.tabCreatePill, { backgroundColor: '#7c3aed', borderColor: '#8b5cf6' }]}
-              >
-                <Plus size={14} color="#ffffff" />
-                <Text style={{ color: '#ffffff', fontSize: 12, fontWeight: '700' }}>New Tab</Text>
-              </TouchableOpacity>
-              <TouchableOpacity onPress={() => setTabsModalOpen(false)} style={styles.closeIconBtn}>
-                <X size={20} color="#e4e4e7" />
-              </TouchableOpacity>
-            </View>
-          </View>
-
-          <FlatList
-            data={tabs}
-            keyExtractor={(t) => t.id}
-            numColumns={2}
-            columnWrapperStyle={{ gap: 10 }}
-            contentContainerStyle={{ padding: 14, gap: 10 }}
-            renderItem={({ item }) => {
-              const selected = item.id === activeTab?.id;
-              return (
-                <TouchableOpacity
-                  onPress={() => {
-                    setActiveTabId(item.id);
-                    setTabsModalOpen(false);
-                  }}
-                  style={[
-                    styles.tabCard,
-                    selected && styles.tabCardActive,
-                    item.isPrivate && styles.tabCardPrivate,
-                  ]}
-                >
-                  <View style={styles.tabCardTop}>
-                    {item.isPrivate ? (
-                      <EyeOff size={14} color="#c084fc" />
-                    ) : (
-                      <Globe size={14} color="#a78bfa" />
-                    )}
-                    <Text style={styles.tabCardTitle} numberOfLines={1}>
-                      {item.title || 'New Tab'}
-                    </Text>
-                    <TouchableOpacity onPress={() => closeTab(item.id)} hitSlop={8}>
-                      <X size={15} color="#a1a1aa" />
-                    </TouchableOpacity>
-                  </View>
-                  <Text style={styles.tabCardUrl} numberOfLines={2}>
-                    {isNewTabUrl(item.url) ? (item.isPrivate ? 'Private New Tab' : 'Speed Dial') : item.url}
-                  </Text>
-                  {(sniffedByTab[item.id]?.length || 0) > 0 && (
-                    <View style={styles.tabMediaTag}>
-                      <Download size={11} color="#34d399" />
-                      <Text style={styles.tabMediaTagText}>
-                        {rankAndDedupeSniffedMedia(sniffedByTab[item.id] || []).length} files
-                      </Text>
-                    </View>
-                  )}
-                </TouchableOpacity>
-              );
-            }}
-          />
-        </View>
-      </Modal>
-
-      {/* Brave ••• Browser Menu Modal */}
-      <Modal
-        visible={menuOpen}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setMenuOpen(false)}
-      >
-        <Pressable style={styles.modalBackdrop} onPress={() => setMenuOpen(false)}>
-          <Pressable style={styles.menuCard} onPress={(e) => e.stopPropagation()}>
-            <TouchableOpacity
-              style={styles.menuRow}
-              onPress={() => openNewTab(BRAVE_NEWTAB_URL, false)}
-            >
-              <Plus size={18} color="#e4e4e7" />
-              <Text style={styles.menuRowText}>New tab</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.menuRow}
-              onPress={() => openNewTab(BRAVE_NEWTAB_URL, true)}
-            >
-              <EyeOff size={18} color="#c084fc" />
-              <Text style={styles.menuRowText}>New private tab</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.menuRow}
-              onPress={() => {
-                setMenuOpen(false);
-                toggleBookmark();
-              }}
-            >
-              <Bookmark size={18} color={isBookmarked ? '#a78bfa' : '#e4e4e7'} />
-              <Text style={styles.menuRowText}>
-                {isBookmarked ? 'Remove bookmark' : 'Add bookmark'}
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.menuRow}
-              onPress={() => {
-                setMenuOpen(false);
-                setBookmarksOpen(true);
-              }}
-            >
-              <Bookmark size={18} color="#fb923c" />
-              <Text style={styles.menuRowText}>Bookmarks ({bookmarks.length})</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.menuRow}
-              onPress={() => {
-                setMenuOpen(false);
-                setHistoryOpen(true);
-              }}
-            >
-              <History size={18} color="#38bdf8" />
-              <Text style={styles.menuRowText}>History ({history.length})</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.menuRow}
-              onPress={() => {
-                setMenuOpen(false);
-                setFindOpen(true);
-              }}
-            >
-              <Search size={18} color="#e4e4e7" />
-              <Text style={styles.menuRowText}>Find in page</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.menuRow}
-              onPress={() => {
-                if (!activeTab) return;
-                const nextDesktop = !activeTab.desktopMode;
-                updateTab(activeTab.id, {
-                  desktopMode: nextDesktop,
-                  reloadNonce: (activeTab.reloadNonce || 0) + 1,
-                });
-                setMenuOpen(false);
-                onNotify(nextDesktop ? 'Desktop site enabled' : 'Mobile site enabled');
-              }}
-            >
-              <Monitor size={18} color={activeTab?.desktopMode ? '#34d399' : '#e4e4e7'} />
-              <Text style={styles.menuRowText}>
-                Desktop site {activeTab?.desktopMode ? '(On)' : ''}
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.menuRow}
-              onPress={async () => {
-                setMenuOpen(false);
-                if (!activeTab || isNewTabUrl(activeTab.url)) return;
-                try {
-                  await Share.share({ message: activeTab.url, title: activeTab.title });
-                } catch {
-                  // ignore share dismissal
-                }
-              }}
-            >
-              <Share2 size={18} color="#e4e4e7" />
-              <Text style={styles.menuRowText}>Share link</Text>
-            </TouchableOpacity>
-          </Pressable>
-        </Pressable>
-      </Modal>
-
-      {/* Bookmarks Modal */}
-      <Modal
-        visible={bookmarksOpen}
-        transparent
-        animationType="slide"
-        onRequestClose={() => setBookmarksOpen(false)}
-      >
-        <View style={styles.fullscreenModal}>
-          <View style={styles.modalHeader}>
-            <Text style={styles.modalTitle}>Bookmarks</Text>
-            <TouchableOpacity onPress={() => setBookmarksOpen(false)} style={styles.closeIconBtn}>
-              <X size={20} color="#e4e4e7" />
-            </TouchableOpacity>
-          </View>
-          <FlatList
-            data={bookmarks}
-            keyExtractor={(b) => b.id}
-            contentContainerStyle={{ padding: 14, gap: 10 }}
-            ListEmptyComponent={<Text style={styles.emptyListText}>No bookmarks saved yet</Text>}
-            renderItem={({ item }) => (
-              <TouchableOpacity
-                style={styles.listRowCard}
-                onPress={() => {
-                  setBookmarksOpen(false);
-                  if (activeTab) navigateTab(activeTab.id, item.url);
-                }}
-              >
-                <Bookmark size={16} color="#a78bfa" />
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.listRowTitle} numberOfLines={1}>
-                    {item.title}
-                  </Text>
-                  <Text style={styles.listRowUrl} numberOfLines={1}>
-                    {item.url}
-                  </Text>
-                </View>
-                <TouchableOpacity onPress={() => removeBookmark(item.id)} hitSlop={8}>
-                  <Trash2 size={16} color="#a1a1aa" />
-                </TouchableOpacity>
-              </TouchableOpacity>
-            )}
-          />
-        </View>
-      </Modal>
-
-      {/* History Modal */}
-      <Modal
-        visible={historyOpen}
-        transparent
-        animationType="slide"
-        onRequestClose={() => setHistoryOpen(false)}
-      >
-        <View style={styles.fullscreenModal}>
-          <View style={styles.modalHeader}>
-            <Text style={styles.modalTitle}>History</Text>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-              {history.length > 0 && (
-                <TouchableOpacity onPress={clearHistory}>
-                  <Text style={{ color: '#f87171', fontSize: 13, fontWeight: '700' }}>Clear</Text>
-                </TouchableOpacity>
-              )}
-              <TouchableOpacity onPress={() => setHistoryOpen(false)} style={styles.closeIconBtn}>
-                <X size={20} color="#e4e4e7" />
-              </TouchableOpacity>
-            </View>
-          </View>
-          <FlatList
-            data={history}
-            keyExtractor={(h) => h.id}
-            contentContainerStyle={{ padding: 14, gap: 10 }}
-            ListEmptyComponent={<Text style={styles.emptyListText}>No browsing history</Text>}
-            renderItem={({ item }) => (
-              <TouchableOpacity
-                style={styles.listRowCard}
-                onPress={() => {
-                  setHistoryOpen(false);
-                  if (activeTab) navigateTab(activeTab.id, item.url);
-                }}
-              >
-                <History size={16} color="#38bdf8" />
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.listRowTitle} numberOfLines={1}>
-                    {item.title}
-                  </Text>
-                  <Text style={styles.listRowUrl} numberOfLines={1}>
-                    {item.url}
-                  </Text>
-                </View>
-              </TouchableOpacity>
-            )}
-          />
-        </View>
-      </Modal>
-
-      {/* Detected Media Downloader Sheet */}
-      <Modal
-        visible={mediaSheetOpen}
-        transparent
-        animationType="slide"
-        onRequestClose={() => setMediaSheetOpen(false)}
-      >
-        <Pressable style={styles.modalBackdrop} onPress={() => setMediaSheetOpen(false)}>
-          <Pressable style={styles.mediaSheetCard} onPress={(e) => e.stopPropagation()}>
-            <View style={styles.sheetHeader}>
-              <Text style={styles.sheetTitle}>
-                Detected Files ({rankedSniffed.length})
-              </Text>
-              <TouchableOpacity onPress={() => setMediaSheetOpen(false)} style={styles.closeIconBtn}>
-                <X size={18} color="#a1a1aa" />
-              </TouchableOpacity>
-            </View>
-
-            <FlatList
-              data={rankedSniffed}
-              keyExtractor={(it) => it.url}
-              style={{ maxHeight: 420 }}
-              contentContainerStyle={{ gap: 10, paddingBottom: 12 }}
-              renderItem={({ item }) => {
-                const isSaving = ingestingUrl === item.url;
-                const isSaved = Boolean(ingestedUrls[item.url]);
-                return (
-                  <View
-                    style={[
-                      styles.mediaRow,
-                      item.isRecommended && styles.mediaRowRecommended,
-                    ]}
-                  >
-                    <View style={styles.mediaMetaRow}>
-                      <View style={styles.mediaTagsRow}>
-                        {item.isRecommended && (
-                          <View style={styles.bestTag}>
-                            <Text style={styles.bestTagText}>BEST</Text>
-                          </View>
-                        )}
-                        {item.qualityLabel ? (
-                          <View style={styles.qualityTag}>
-                            <Text style={styles.qualityTagText}>{item.qualityLabel}</Text>
-                          </View>
-                        ) : null}
-                        <View style={styles.kindTag}>
-                          <Text style={styles.kindTagText}>{item.kind.toUpperCase()}</Text>
-                        </View>
-                        {item.bitrateKbps ? (
-                          <Text style={styles.mediaExtraText}>{item.bitrateKbps} kbps</Text>
-                        ) : null}
-                        {item.sizeBytes ? (
-                          <Text style={styles.mediaExtraText}>{formatBytes(item.sizeBytes)}</Text>
-                        ) : null}
-                      </View>
-                    </View>
-
-                    <Text style={styles.mediaTitle} numberOfLines={1}>
-                      {item.title || getHostLabel(item.url)}
-                    </Text>
-                    <Text style={styles.mediaUrlText} numberOfLines={1}>
-                      {item.url}
-                    </Text>
-
-                    <View style={styles.mediaActionRow}>
-                      {(() => {
-                        const isManifest = item.kind === 'hls' || item.kind === 'dash';
-                        return (
-                          <TouchableOpacity
-                            style={styles.mediaDlBtn}
-                            disabled={isManifest && (isSaving || isSaved)}
-                            onPress={async () => {
-                              const cleanTitle = (item.title || 'Web Video').trim();
-                              if (isManifest) {
-                                setIngestingUrl(item.url);
-                                try {
-                                  await api.ingestUrl(item.url, cleanTitle, item.headers);
-                                  setIngestedUrls((p) => ({ ...p, [item.url]: true }));
-                                  setMediaSheetOpen(false);
-                                  onNotify('HLS queued in Cloud Queue (Downloads → Cloud Queue)');
-                                } catch (err: unknown) {
-                                  onNotify(err instanceof Error ? err.message : 'Cloud save failed');
-                                } finally {
-                                  setIngestingUrl(null);
-                                }
-                                return;
-                              }
-                              setMediaSheetOpen(false);
-                              onStartDownload(item.url, cleanTitle, item.headers);
-                              onNotify('Starting download...');
-                            }}
-                          >
-                            <Download size={14} color="#09090b" />
-                            <Text style={styles.mediaDlBtnText}>
-                              {isManifest ? (isSaved ? 'Saved HLS' : 'Save HLS') : 'Download'}
-                            </Text>
-                          </TouchableOpacity>
-                        );
-                      })()}
-
-                      <TouchableOpacity
-                        style={styles.mediaSecondaryBtn}
-                        onPress={() => {
-                          setMediaSheetOpen(false);
-                          onLaunchPlayer({
-                            uri: item.url,
-                            title: item.title || 'Web Stream',
-                            subtitle: item.qualityLabel || item.kind.toUpperCase(),
-                            downloadUrl: item.url,
-                            headers: item.headers,
-                          });
-                        }}
-                      >
-                        <Play size={14} color="#f4f4f5" />
-                        <Text style={styles.mediaSecondaryBtnText}>Play</Text>
-                      </TouchableOpacity>
-
-                      <TouchableOpacity
-                        style={styles.mediaSecondaryBtn}
-                        disabled={isSaving || isSaved}
-                        onPress={async () => {
-                          setIngestingUrl(item.url);
-                          try {
-                            const cleanTitle = (item.title || 'Web Video').trim();
-                            await api.ingestUrl(item.url, cleanTitle, item.headers);
-                            setIngestedUrls((p) => ({ ...p, [item.url]: true }));
-                            onNotify('Saved to Cloud Library');
-                          } catch (err: unknown) {
-                            onNotify(err instanceof Error ? err.message : 'Save failed');
-                          } finally {
-                            setIngestingUrl(null);
-                          }
-                        }}
-                      >
-                        {isSaving ? (
-                          <ActivityIndicator size="small" color="#34d399" />
-                        ) : isSaved ? (
-                          <CircleCheck size={14} color="#34d399" />
-                        ) : (
-                          <Cloud size={14} color="#a78bfa" />
-                        )}
-                        <Text style={styles.mediaSecondaryBtnText}>
-                          {isSaved ? 'Saved' : 'Cloud'}
-                        </Text>
-                      </TouchableOpacity>
-                    </View>
-                  </View>
-                );
-              }}
-            />
-          </Pressable>
-        </Pressable>
-      </Modal>
+      <BrowserModals
+        tabs={tabs}
+        activeTab={activeTab}
+        lifetimeBlocked={lifetimeBlocked}
+        sniffedByTab={sniffedByTab}
+        rankedSniffed={rankedSniffed}
+        bookmarks={bookmarks}
+        history={history}
+        isBookmarked={isBookmarked}
+        shieldsOpen={shieldsOpen}
+        onCloseShields={() => setShieldsOpen(false)}
+        tabsModalOpen={tabsModalOpen}
+        onCloseTabsModal={() => setTabsModalOpen(false)}
+        menuOpen={menuOpen}
+        onCloseMenu={() => setMenuOpen(false)}
+        bookmarksOpen={bookmarksOpen}
+        onCloseBookmarks={() => setBookmarksOpen(false)}
+        historyOpen={historyOpen}
+        onCloseHistory={() => setHistoryOpen(false)}
+        mediaSheetOpen={mediaSheetOpen}
+        onCloseMediaSheet={() => setMediaSheetOpen(false)}
+        onToggleAdblock={toggleAdblock}
+        onToggleDesktopMode={toggleDesktopMode}
+        onSelectTab={setActiveTabId}
+        onOpenNewTab={openNewTab}
+        onCloseTab={closeTab}
+        onToggleBookmark={toggleBookmark}
+        onOpenBookmarks={() => setBookmarksOpen(true)}
+        onOpenHistory={() => setHistoryOpen(true)}
+        onOpenFind={() => setFindOpen(true)}
+        onNavigateTab={navigateTab}
+        onRemoveBookmark={removeBookmark}
+        onClearHistory={clearHistory}
+        onLaunchPlayer={onLaunchPlayer}
+        onStartDownload={onStartDownload}
+        onNotify={onNotify}
+      />
     </View>
   );
 }
@@ -1623,7 +1151,7 @@ const styles = StyleSheet.create({
     paddingBottom: 32,
     gap: 16,
   },
-  braveStatsCard: {
+  shieldStatsCard: {
     borderRadius: 20,
     backgroundColor: '#13131d',
     padding: 16,
@@ -1631,16 +1159,16 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(167,139,250,0.24)',
     gap: 14,
   },
-  braveStatsCardPrivate: {
+  shieldStatsCardPrivate: {
     borderColor: 'rgba(192,132,252,0.28)',
     backgroundColor: '#191029',
   },
-  braveBrandHeader: {
+  shieldBrandHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
   },
-  braveLionDot: {
+  shieldBadgeDot: {
     width: 28,
     height: 28,
     borderRadius: 10,
@@ -1648,16 +1176,16 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  braveLionDotPrivate: {
+  shieldBadgeDotPrivate: {
     backgroundColor: 'rgba(192,132,252,0.16)',
   },
-  braveWordmark: {
+  shieldWordmark: {
     flex: 1,
     color: '#f4f4f5',
     fontSize: 14,
     fontWeight: '700',
   },
-  braveFilterPill: {
+  shieldFilterPill: {
     paddingHorizontal: 9,
     paddingVertical: 3,
     borderRadius: 999,
@@ -1665,29 +1193,29 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: 'rgba(52,211,153,0.3)',
   },
-  braveFilterPillText: {
+  shieldFilterPillText: {
     color: '#6ee7b7',
     fontSize: 10,
     fontWeight: '800',
   },
-  braveStatGrid: {
+  shieldStatGrid: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 14,
   },
-  braveStatCell: {
+  shieldStatCell: {
     flex: 1,
   },
-  braveStatDivider: {
+  shieldStatDivider: {
     width: 1,
     height: 32,
     backgroundColor: 'rgba(255,255,255,0.08)',
   },
-  braveStatValue: {
+  shieldStatValue: {
     fontSize: 22,
     fontWeight: '800',
   },
-  braveStatLabel: {
+  shieldStatLabel: {
     color: '#a1a1aa',
     fontSize: 11,
     marginTop: 2,
@@ -1820,7 +1348,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  braveTabSquare: {
+  tabCountSquare: {
     width: 21,
     height: 21,
     borderRadius: 5,
@@ -1829,307 +1357,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  braveTabSquareText: {
+  tabCountSquareText: {
     color: '#f4f4f5',
     fontSize: 11,
     fontWeight: '800',
-  },
-  modalBackdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.6)',
-    justifyContent: 'flex-end',
-  },
-  sheetCard: {
-    backgroundColor: '#191924',
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
-    padding: 18,
-    gap: 14,
-  },
-  mediaSheetCard: {
-    backgroundColor: '#14141d',
-    borderTopLeftRadius: 22,
-    borderTopRightRadius: 22,
-    padding: 16,
-    gap: 12,
-  },
-  sheetHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  shieldsTitleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  sheetTitle: {
-    color: '#fafafa',
-    fontSize: 16,
-    fontWeight: '800',
-  },
-  shieldsMetricBox: {
-    backgroundColor: '#232332',
-    borderRadius: 12,
-    padding: 14,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 14,
-  },
-  shieldsMetricNum: {
-    color: '#a78bfa',
-    fontSize: 28,
-    fontWeight: '900',
-  },
-  shieldsMetricSub: {
-    flex: 1,
-    color: '#d4d4d8',
-    fontSize: 12.5,
-  },
-  shieldToggleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-    backgroundColor: '#232332',
-    borderRadius: 12,
-  },
-  shieldToggleText: {
-    flex: 1,
-    color: '#fafafa',
-    fontSize: 13.5,
-    fontWeight: '600',
-  },
-  shieldToggleState: {
-    color: '#a1a1aa',
-    fontSize: 12,
-    fontWeight: '800',
-  },
-  fullscreenModal: {
-    flex: 1,
-    backgroundColor: '#0e0e14',
-  },
-  modalHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-    borderBottomWidth: 1,
-    borderBottomColor: 'rgba(255,255,255,0.08)',
-    backgroundColor: '#17171f',
-  },
-  modalTitle: {
-    color: '#fafafa',
-    fontSize: 17,
-    fontWeight: '800',
-  },
-  closeIconBtn: {
-    padding: 6,
-  },
-  tabCreatePill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 11,
-    paddingVertical: 7,
-    borderRadius: 999,
-    borderWidth: 1,
-    backgroundColor: 'rgba(255,255,255,0.05)',
-  },
-  tabCard: {
-    flex: 1,
-    backgroundColor: '#1c1c28',
-    borderRadius: 14,
-    padding: 12,
-    borderWidth: 1.5,
-    borderColor: 'rgba(255,255,255,0.08)',
-    minHeight: 110,
-    justifyContent: 'space-between',
-  },
-  tabCardActive: {
-    borderColor: '#a78bfa',
-  },
-  tabCardPrivate: {
-    backgroundColor: '#221833',
-  },
-  tabCardTop: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  tabCardTitle: {
-    flex: 1,
-    color: '#fafafa',
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  tabCardUrl: {
-    color: '#a1a1aa',
-    fontSize: 11,
-    marginTop: 6,
-  },
-  tabMediaTag: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    marginTop: 8,
-  },
-  tabMediaTagText: {
-    color: '#34d399',
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  menuCard: {
-    backgroundColor: '#1b1b26',
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
-    paddingVertical: 10,
-    paddingHorizontal: 8,
-  },
-  menuRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 14,
-    paddingHorizontal: 16,
-    paddingVertical: 13,
-    borderRadius: 10,
-  },
-  menuRowText: {
-    color: '#f4f4f5',
-    fontSize: 14.5,
-    fontWeight: '600',
-  },
-  emptyListText: {
-    color: '#71717a',
-    textAlign: 'center',
-    marginTop: 40,
-    fontSize: 14,
-  },
-  listRowCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    backgroundColor: '#1a1a25',
-    borderRadius: 12,
-    padding: 12,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.06)',
-  },
-  listRowTitle: {
-    color: '#fafafa',
-    fontSize: 13.5,
-    fontWeight: '700',
-  },
-  listRowUrl: {
-    color: '#a1a1aa',
-    fontSize: 11,
-    marginTop: 2,
-  },
-  mediaRow: {
-    backgroundColor: '#1c1c28',
-    borderRadius: 14,
-    padding: 12,
-    gap: 6,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.08)',
-  },
-  mediaRowRecommended: {
-    borderColor: 'rgba(16,185,129,0.55)',
-    backgroundColor: '#162421',
-  },
-  mediaMetaRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  mediaTagsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexWrap: 'wrap',
-    gap: 6,
-  },
-  bestTag: {
-    backgroundColor: '#10b981',
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 5,
-  },
-  bestTagText: {
-    color: '#052e16',
-    fontSize: 10,
-    fontWeight: '900',
-  },
-  qualityTag: {
-    backgroundColor: 'rgba(167,139,250,0.18)',
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 5,
-  },
-  qualityTagText: {
-    color: '#c4b5fd',
-    fontSize: 10,
-    fontWeight: '800',
-  },
-  kindTag: {
-    backgroundColor: 'rgba(255,255,255,0.1)',
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 5,
-  },
-  kindTagText: {
-    color: '#e4e4e7',
-    fontSize: 10,
-    fontWeight: '700',
-  },
-  mediaExtraText: {
-    color: '#a1a1aa',
-    fontSize: 11,
-  },
-  mediaTitle: {
-    color: '#fafafa',
-    fontSize: 13.5,
-    fontWeight: '700',
-  },
-  mediaUrlText: {
-    color: '#71717a',
-    fontSize: 11,
-  },
-  mediaActionRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    marginTop: 4,
-  },
-  mediaDlBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    backgroundColor: '#10b981',
-    paddingVertical: 8,
-    borderRadius: 10,
-  },
-  mediaDlBtnText: {
-    color: '#052e16',
-    fontSize: 12.5,
-    fontWeight: '800',
-  },
-  mediaSecondaryBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 5,
-    backgroundColor: 'rgba(255,255,255,0.08)',
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 10,
-  },
-  mediaSecondaryBtnText: {
-    color: '#f4f4f5',
-    fontSize: 12,
-    fontWeight: '700',
   },
 });

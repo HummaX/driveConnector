@@ -48,6 +48,17 @@ export function formatEta(sec?: number | null): string {
   return `ETA ${Math.floor(s / 60)}m ${s % 60}s`;
 }
 
+export function formatUptime(sec?: number | null): string {
+  const s = Math.max(0, Math.floor(Number(sec || 0)));
+  const d = Math.floor(s / 86400);
+  const h = Math.floor((s % 86400) / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const rem = s % 60;
+  if (d > 0) return `${d}d ${h}h ${m}m`;
+  if (h > 0) return `${h}h ${m}m ${rem}s`;
+  return `${m}m ${rem}s`;
+}
+
 export function isCloudVideo(v?: Partial<VideoItem> | null): boolean {
   return Boolean(v && (v.source === 'GDRIVE' || v.status === 'REMOTE_ONLY' || v.drive_file_id));
 }

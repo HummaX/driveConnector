@@ -1,6 +1,6 @@
 import type { TransferItem } from '../types';
 
-export interface CompiledTransferEntry {
+interface CompiledTransferEntry {
   id: string;
   isPack: boolean;
   title: string;
@@ -25,7 +25,7 @@ export interface CompiledTransferEntry {
 const ACTIVE_STATUSES = new Set(['DOWNLOADING', 'PROCESSING', 'UPLOADING', 'PAUSED']);
 const EP_TAG_RE = /^(.+?)\s+S(\d{1,2})E\d{1,3}\b/i;
 
-export function getTransferPackKey(t: TransferItem): { key: string | null; title: string | null } {
+function getTransferPackKey(t: TransferItem): { key: string | null; title: string | null } {
   if (t.pack_id) {
     return {
       key: t.pack_id,

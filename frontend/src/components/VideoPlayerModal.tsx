@@ -139,11 +139,17 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
   const rebufferCountRef = useRef(0);
   const [nextDismissed, setNextDismissed] = useState(false);
   const [nextCountdown, setNextCountdown] = useState(5);
+  const autoNextFiredRef = useRef(false);
+  const isMutedRef = useRef(isMuted);
+  isMutedRef.current = isMuted;
+  const volumeRef = useRef(volume);
+  volumeRef.current = volume;
 
   useEffect(() => {
     playStartRef.current = Date.now();
     startupReportedRef.current = false;
     rebufferCountRef.current = 0;
+    autoNextFiredRef.current = false;
     setNextDismissed(false);
     setNextCountdown(5);
   }, [activeVideo.video_id]);
@@ -161,17 +167,24 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
     if (localStorage.getItem('dc_autoplay_next') === '0') return;
     setNextCountdown(5);
     const interval = window.setInterval(() => {
-      setNextCountdown((prev) => {
-        if (prev <= 1) {
-          window.clearInterval(interval);
-          onPlayNext(nextEpisode);
-          return 0;
-        }
-        return prev - 1;
-      });
+      setNextCountdown((prev) => Math.max(0, prev - 1));
     }, 1000);
     return () => window.clearInterval(interval);
   }, [showNextCard, nextEpisode, onPlayNext]);
+
+  useEffect(() => {
+    if (
+      showNextCard &&
+      nextCountdown === 0 &&
+      nextEpisode &&
+      onPlayNext &&
+      !autoNextFiredRef.current &&
+      localStorage.getItem('dc_autoplay_next') !== '0'
+    ) {
+      autoNextFiredRef.current = true;
+      onPlayNext(nextEpisode);
+    }
+  }, [showNextCard, nextCountdown, nextEpisode, onPlayNext]);
 
   const persistProgress = useCallback(async () => {
     const vid = videoRef.current;
@@ -241,6 +254,17 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
     setSpriteCues([]);
     setSpriteReady(false);
     setSettingsOpen(false);
+    setActiveAudioTrack(-1);
+    setActiveSubVal('off');
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current.removeAttribute('src');
+      audioRef.current.load();
+    }
+    if (videoRef.current) {
+      videoRef.current.muted = isMutedRef.current;
+      videoRef.current.volume = isMutedRef.current ? 0 : volumeRef.current;
+    }
 
     let active = true;
     api

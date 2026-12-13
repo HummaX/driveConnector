@@ -17,6 +17,8 @@ import {
 import { parseReleaseUpdateStatus } from '../src/utils/updateParser.ts';
 import {
   formatDriveFetchTelemetry,
+  formatUptime,
+  parseMagnetLink,
   parseNativeWebViewDownloadPayload,
 } from '../src/utils/format.ts';
 import {
@@ -470,4 +472,36 @@ https://cdn.example.com/sprites.jpg#xywh=160,0,160,90
   const here = path.dirname(fileURLToPath(import.meta.url));
   const pluginSrc = fs.readFileSync(path.join(here, '..', 'plugins', 'withNativeAdblock.js'), 'utf8');
   assert.match(pluginSrc, /fun getCookiesForUrl/);
+});
+
+test('formatUptime and parseMagnetLink handle hex, base32, raw hash, and direct URLs', () => {
+  assert.equal(formatUptime(null), '—');
+  assert.equal(formatUptime(0), '—');
+  assert.equal(formatUptime(42), '42s');
+  assert.equal(formatUptime(125), '2m');
+  assert.equal(formatUptime(3665), '1h 1m');
+  assert.equal(formatUptime(90000), '1d 1h');
+
+  const hexMagnet = parseMagnetLink(
+    'magnet:?xt=urn:btih:0123456789ABCDEF0123456789ABCDEF01234567&dn=Big+Buck+Bunny&tr=udp%3A%2F%2Ftracker.example.com%3A6969'
+  );
+  assert.equal(hexMagnet.isTorrent, true);
+  assert.equal(hexMagnet.infohash, '0123456789abcdef0123456789abcdef01234567');
+  assert.equal(hexMagnet.title, 'Big Buck Bunny');
+  assert.deepEqual(hexMagnet.sources, ['udp://tracker.example.com:6969']);
+
+  // Base32 encoded infohash (32 chars -> 40 hex chars)
+  const b32Magnet = parseMagnetLink('magnet:?xt=urn:btih:AEBAGBAFAYDQQCIKBMGA2DQPCA======');
+  assert.equal(b32Magnet.isTorrent, false); // padded with '=' fails regex, test valid unpadded 32-char base32:
+  const validB32 = parseMagnetLink('magnet:?xt=urn:btih:AEBAGBAFAYDQQCIKBMGA2DQPCAJR2GI3');
+  assert.equal(validB32.isTorrent, true);
+  assert.equal(validB32.infohash.length, 40);
+
+  const rawHash = parseMagnetLink('ABCDEF0123456789ABCDEF0123456789ABCDEF01');
+  assert.equal(rawHash.isTorrent, true);
+  assert.equal(rawHash.infohash, 'abcdef0123456789abcdef0123456789abcdef01');
+
+  const httpUrl = parseMagnetLink('https://example.com/video.mp4');
+  assert.equal(httpUrl.isTorrent, false);
+  assert.equal(httpUrl.infohash, '');
 });

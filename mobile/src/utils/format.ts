@@ -33,6 +33,75 @@ export function formatEta(seconds?: number | null): string {
   return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
 }
 
+export function formatUptime(seconds?: number | null): string {
+  const s = Math.max(0, Math.floor(Number(seconds || 0)));
+  if (!s) return '—';
+  const d = Math.floor(s / 86400);
+  const h = Math.floor((s % 86400) / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  if (d > 0) return `${d}d ${h}h`;
+  if (h > 0) return `${h}h ${m}m`;
+  if (m > 0) return `${m}m`;
+  return `${s}s`;
+}
+
+export function parseMagnetLink(rawInput: string): {
+  isTorrent: boolean;
+  infohash: string;
+  title: string;
+  sources: string[];
+} {
+  const s = String(rawInput || '').trim();
+  if (!s) return { isTorrent: false, infohash: '', title: '', sources: [] };
+  if (/^magnet:\?/i.test(s)) {
+    const xtMatch = s.match(/xt=urn:btih:([a-zA-Z0-9]+)/i);
+    const dnMatch = s.match(/[?&]dn=([^&]+)/i);
+    const trackers: string[] = [];
+    const trRe = /[?&]tr=([^&]+)/gi;
+    let m: RegExpExecArray | null;
+    while ((m = trRe.exec(s)) !== null) {
+      try {
+        trackers.push(decodeURIComponent(m[1]));
+      } catch {
+        // ignore malformed tracker URL
+      }
+    }
+    let ih = (xtMatch && xtMatch[1]) || '';
+    if (ih.length === 32 && /^[A-Z2-7]+$/i.test(ih)) {
+      const alpha = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+      let bits = '';
+      for (const ch of ih.toUpperCase()) {
+        const idx = alpha.indexOf(ch);
+        if (idx >= 0) bits += idx.toString(2).padStart(5, '0');
+      }
+      let hex = '';
+      for (let i = 0; i + 4 <= bits.length && hex.length < 40; i += 4) {
+        hex += parseInt(bits.slice(i, i + 4), 2).toString(16);
+      }
+      ih = hex;
+    }
+    ih = ih.toLowerCase();
+    let title = '';
+    if (dnMatch && dnMatch[1]) {
+      try {
+        title = decodeURIComponent(dnMatch[1].replace(/\+/g, ' '));
+      } catch {
+        title = dnMatch[1];
+      }
+    }
+    return {
+      isTorrent: /^[a-f0-9]{40}$/.test(ih),
+      infohash: ih,
+      title,
+      sources: trackers,
+    };
+  }
+  if (/^[a-fA-F0-9]{40}$/.test(s)) {
+    return { isTorrent: true, infohash: s.toLowerCase(), title: '', sources: [] };
+  }
+  return { isTorrent: false, infohash: '', title: '', sources: [] };
+}
+
 export function formatDisplayTitle(rawTitle?: string | null): string {
   const clean = String(rawTitle || 'Untitled Video')
     .replace(/\.(mp4|mkv|webm|mov|avi|m4v|ts)$/i, '')

@@ -36,7 +36,7 @@ export function getAuthToken(): string | null {
   return localStorage.getItem(TOKEN_KEY);
 }
 
-export function setAuthToken(token: string | null): void {
+function setAuthToken(token: string | null): void {
   if (token) {
     localStorage.setItem(TOKEN_KEY, token);
   } else {
@@ -44,7 +44,7 @@ export function setAuthToken(token: string | null): void {
   }
 }
 
-export function getClientId(): string {
+function getClientId(): string {
   let cid = localStorage.getItem(CLIENT_ID_KEY);
   if (!cid || !/^[A-Za-z0-9_-]{8,64}$/.test(cid)) {
     if (window.crypto && typeof window.crypto.randomUUID === 'function') {
@@ -223,21 +223,6 @@ export const api = {
     return await api.getMe();
   },
 
-  async register(payload: { username: string; password: string; displayName?: string }): Promise<UserSession> {
-    const data = await request<{ access_token?: string }>('/api/auth/register', {
-      method: 'POST',
-      body: JSON.stringify({
-        username: payload.username,
-        password: payload.password,
-        display_name: payload.displayName || undefined,
-      }),
-    });
-    if (data && data.access_token) {
-      setAuthToken(data.access_token);
-    }
-    return await api.getMe();
-  },
-
   async logout(): Promise<void> {
     try {
       await request('/api/auth/logout', { method: 'POST' });
@@ -282,7 +267,7 @@ export const api = {
     });
   },
 
-  async bulkAction(action: string, videoIds: string[]): Promise<{ updated?: number; deleted?: number }> {
+  async bulkAction(action: string, videoIds: string[]): Promise<{ action?: string; processed?: number; failed?: string[] }> {
     return await request('/api/media/bulk', {
       method: 'POST',
       body: JSON.stringify({ action, video_ids: videoIds }),
@@ -319,7 +304,7 @@ export const api = {
     });
   },
 
-  async scanLocal(): Promise<{ added_count: number }> {
+  async scanLocal(): Promise<{ scanned?: number; added?: number; added_count?: number }> {
     return await request('/api/media/scan-local', { method: 'POST' });
   },
 
@@ -345,6 +330,8 @@ export const api = {
       xhr.open('POST', '/api/media/upload');
       const token = getAuthToken();
       if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+      const csrf = readCookie('csrf_token');
+      if (csrf) xhr.setRequestHeader('X-CSRF-Token', csrf);
       xhr.setRequestHeader('X-Client-Id', getClientId());
 
       let lastTime = performance.now();
@@ -626,11 +613,11 @@ export const api = {
   },
 
   async createPlaylist(name: string, videoIds: string[] = []): Promise<PlaylistItem> {
-    const res = await request<{ playlist: PlaylistItem }>('/api/playlists', {
+    const res = await request<PlaylistItem | { playlist: PlaylistItem }>('/api/playlists', {
       method: 'POST',
       body: JSON.stringify({ name, video_ids: videoIds }),
     });
-    return res.playlist;
+    return ('playlist' in res && res.playlist ? res.playlist : res) as PlaylistItem;
   },
 
   async deletePlaylist(playlistId: string): Promise<void> {

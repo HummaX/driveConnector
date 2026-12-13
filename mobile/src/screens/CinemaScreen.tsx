@@ -1176,7 +1176,6 @@ const styles = StyleSheet.create({
   chipActive: { backgroundColor: '#fafafa', borderColor: '#fafafa' },
   chipText: { color: '#a1a1aa', fontSize: 12, fontWeight: '600' },
   chipTextActive: { color: '#09090b', fontWeight: '700' },
-  center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   gridContent: { padding: 14, paddingBottom: 28, gap: 14 },
   gridRow: { gap: 12 },
   heroEyebrow: { color: '#ddd6fe', fontSize: 10, fontWeight: '800', letterSpacing: 1 },
@@ -1211,7 +1210,6 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     borderWidth: 1,
   },
-  typeBadgeMovie: { backgroundColor: 'rgba(124,58,237,0.88)', borderColor: 'rgba(196,181,253,0.45)' },
   typeBadgeSeries: { backgroundColor: 'rgba(2,132,199,0.88)', borderColor: 'rgba(125,211,252,0.45)' },
   typeBadgeText: { color: '#ffffff', fontSize: 9, fontWeight: '800', textTransform: 'uppercase' },
   progressTrack: { position: 'absolute', bottom: 0, left: 0, right: 0, height: 3, backgroundColor: 'rgba(255,255,255,0.2)' },
@@ -1363,7 +1361,6 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: 'rgba(255,255,255,0.18)',
   },
-  shelfRow: { gap: 12 },
   shelfCard: { width: 122, gap: 5 },
   discoverHitRow: {
     flexDirection: 'row',

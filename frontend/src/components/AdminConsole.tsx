@@ -40,7 +40,7 @@ import {
   VpnStatus,
   WireguardStatus,
 } from '../types';
-import { formatBytes, formatDisplayTitle, formatEta } from '../utils/format';
+import { formatBytes, formatDisplayTitle, formatEta, formatUptime } from '../utils/format';
 
 interface AdminConsoleProps {
   theme: Theme;
@@ -48,17 +48,6 @@ interface AdminConsoleProps {
   onBackToCinema: () => void;
   onNotify: (msg: string, type?: 'info' | 'success' | 'error') => void;
   onRequestConfirm: (opts: { title: string; message: string; confirmLabel?: string }) => Promise<boolean>;
-}
-
-function formatUptime(totalSeconds?: number): string {
-  const sec = Math.max(0, Math.floor(Number(totalSeconds || 0)));
-  const d = Math.floor(sec / 86400);
-  const h = Math.floor((sec % 86400) / 3600);
-  const m = Math.floor((sec % 3600) / 60);
-  const s = sec % 60;
-  if (d > 0) return `${d}d ${h}h ${m}m`;
-  if (h > 0) return `${h}h ${m}m ${s}s`;
-  return `${m}m ${s}s`;
 }
 
 function formatShortTimestamp(iso?: string): string {
@@ -557,7 +546,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                 <p className="text-xs font-medium text-neutral-200">WireGuard Config (wg0.conf)</p>
                 <p className="text-[11px] font-mono text-neutral-400 truncate">
                   {wireguard?.configured
-                    ? `Configured (${wireguard.endpoint_ip || wireguard.server_endpoint || 'active'})`
+                    ? `Configured (${wireguard.original_endpoint || wireguard.endpoint || wireguard.vpn_name || 'active'})`
                     : wireguard?.message || 'Not uploaded'}
                 </p>
               </div>
@@ -638,7 +627,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                 onClick={async () => {
                   try {
                     const res = await api.scanLocal();
-                    onNotify(`Scan complete (${res.added_count || 0} new)`, 'success');
+                    onNotify(`Scan complete (${res.added ?? res.added_count ?? 0} new)`, 'success');
                     refreshAll();
                   } catch (err: unknown) {
                     onNotify(err instanceof Error ? err.message : 'Local scan failed', 'error');

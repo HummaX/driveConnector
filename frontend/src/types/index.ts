@@ -67,27 +67,6 @@ export interface SignedMediaUrls {
   subtitle_urls: Record<string, string>;
 }
 
-export interface ExternalSubtitleResult {
-  id: string;
-  label: string;
-  language: string;
-  url: string;
-  provider: string;
-}
-
-export interface MetadataCandidate {
-  clean_title: string;
-  poster_url?: string | null;
-  imdb_id?: string | null;
-  tmdb_id?: string | null;
-  imdb_rating?: string | null;
-  network?: string | null;
-  release_year?: number | null;
-  genres?: string[];
-  overview?: string | null;
-  media_type?: 'movie' | 'series' | string;
-}
-
 export interface HealthInfo {
   status: string;
   version?: string;
@@ -141,11 +120,12 @@ export interface VpnStatus {
 
 export interface WireguardStatus {
   configured?: boolean;
-  server_endpoint?: string | null;
-  endpoint_ip?: string | null;
-  country?: string | null;
-  city?: string | null;
-  isp?: string | null;
+  vpn_name?: string | null;
+  source_filename?: string | null;
+  endpoint?: string | null;
+  original_endpoint?: string | null;
+  address?: string | null;
+  updated_at?: string | null;
   message?: string | null;
 }
 

@@ -156,27 +156,8 @@ html[data-theme="light"] .dc-poster-overlay-pill * {
   border-color: rgba(255, 255, 255, 0.22) !important;
 }
 
-html[data-theme="light"] .dc-cinema-viewport,
-html[data-theme="light"] .dc-cinema-viewport * {
-  color: #fafafa !important;
-}
-html[data-theme="light"] .dc-cinema-viewport {
-  background-color: #000000 !important;
-}
-
 html[data-theme="light"] #hero-scrim {
   background: linear-gradient(90deg, rgba(255,255,255,0.96) 0%, rgba(255,255,255,0.88) 55%, rgba(255,255,255,0.45) 100%) !important;
-}
-
-.dc-hero-gradient {
-  background:
-    linear-gradient(90deg, #09090b 0%, rgba(9, 9, 11, 0.88) 45%, rgba(9, 9, 11, 0.28) 100%),
-    linear-gradient(0deg, #09090b 0%, rgba(9, 9, 11, 0.58) 38%, rgba(9, 9, 11, 0.14) 100%);
-}
-html[data-theme="light"] .dc-hero-gradient {
-  background:
-    linear-gradient(90deg, #f5f5f7 0%, rgba(245, 245, 247, 0.92) 48%, rgba(245, 245, 247, 0.34) 100%),
-    linear-gradient(0deg, #f5f5f7 0%, rgba(245, 245, 247, 0.65) 38%, rgba(245, 245, 247, 0.14) 100%) !important;
 }
 
 .dc-glass-popover {
@@ -303,18 +284,9 @@ html[data-theme="light"] .explore-card:hover {
   from { opacity: 0; transform: translateY(18px) scale(0.97); }
   to { opacity: 1; transform: translateY(0) scale(1); }
 }
-@keyframes dcToastIn {
-  from { opacity: 0; transform: translateY(-14px) scale(0.96); }
-  to { opacity: 1; transform: translateY(0) scale(1); }
-}
 @keyframes dcCardIn {
   from { opacity: 0; transform: translateY(14px) scale(0.985); }
   to { opacity: 1; transform: translateY(0) scale(1); }
-}
-@keyframes dcHeroKenBurns {
-  0% { transform: scale(1.04); }
-  50% { transform: scale(1.1); }
-  100% { transform: scale(1.04); }
 }
 @keyframes dcShimmer {
   0% { background-position: -200% 0; }
@@ -333,14 +305,8 @@ html[data-theme="light"] .explore-card:hover {
 .dc-drawer-spring {
   animation: dcDrawerSpring 0.28s var(--ease-spring) both;
 }
-.dc-toast-enter {
-  animation: dcToastIn 0.28s var(--ease-spring) both;
-}
 .dc-card-enter {
   animation: dcCardIn 0.36s var(--ease-spring) both;
-}
-.dc-hero-kenburns {
-  animation: dcHeroKenBurns 20s ease-in-out infinite;
 }
 .dc-skeleton {
   background: linear-gradient(90deg, rgba(255, 255, 255, 0.03) 25%, rgba(255, 255, 255, 0.09) 50%, rgba(255, 255, 255, 0.03) 75%);
@@ -424,9 +390,7 @@ html[data-theme="light"] .dc-torrent-leech {
   .dc-backdrop,
   .dc-modal-panel,
   .dc-drawer-spring,
-  .dc-toast-enter,
   .dc-card-enter,
-  .dc-hero-kenburns,
   .dc-skeleton {
     transition: none !important;
     animation: none !important;

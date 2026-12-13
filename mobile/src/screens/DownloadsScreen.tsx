@@ -24,7 +24,7 @@ import { PlayerLaunchRequest } from '../types';
 import { api } from '../services/api';
 import { useDownloads } from '../services/downloadManager';
 import { useServerTransfers } from '../services/transferStream';
-import { formatBytes, formatDisplayTitle, formatEta, formatSpeed } from '../utils/format';
+import { formatBytes, formatDisplayTitle, formatEta, formatSpeed, parseMagnetLink } from '../utils/format';
 import { compileTransferPacks } from '../utils/transferGrouping';
 
 interface DownloadsScreenProps {
@@ -32,7 +32,7 @@ interface DownloadsScreenProps {
   onNotify: (msg: string) => void;
 }
 
-export function sanitizeStageText(raw?: string): string {
+function sanitizeStageText(raw?: string): string {
   if (!raw) return '';
   return raw
     .replace(/\(\s*\)/g, '')
@@ -79,7 +79,24 @@ export const DownloadsScreen: React.FC<DownloadsScreenProps> = ({ onLaunchPlayer
   const handleQuickAdd = async () => {
     const clean = pasteUrl.trim();
     if (!clean) return;
-    if (subTab === 'server' || clean.startsWith('magnet:') || clean.endsWith('.torrent')) {
+    const magnet = parseMagnetLink(clean);
+    if (magnet.isTorrent) {
+      try {
+        const res = await api.downloadCatalogStream({
+          infohash: magnet.infohash,
+          title: magnet.title || undefined,
+          sources: magnet.sources,
+        });
+        setPasteUrl('');
+        setSubTab('server');
+        loadServerTransfers();
+        onNotify(res.message || 'Torrent queued on server');
+      } catch (err: unknown) {
+        onNotify(err instanceof Error ? err.message : 'Unable to queue torrent');
+      }
+      return;
+    }
+    if (subTab === 'server') {
       try {
         await api.ingestUrl(clean);
         setPasteUrl('');

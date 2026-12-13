@@ -122,12 +122,23 @@ export const UpdatePromptModal: React.FC<UpdatePromptModalProps> = ({
       );
       activeDownloadIdRef.current = nativeId;
 
+      let missingPolls = 0;
       pollTimerRef.current = setInterval(async () => {
         const id = activeDownloadIdRef.current;
         if (!id) return;
         const map = await nativeBrowserBridge.queryNativeDownloads([id]);
         const snap = map[id];
-        if (!snap) return;
+        if (!snap) {
+          missingPolls += 1;
+          if (missingPolls >= 3) {
+            stopPolling();
+            activeDownloadIdRef.current = null;
+            setPhase('error');
+            setErrorMsg('Download was cancelled. Tap Try Again or Open in Browser.');
+          }
+          return;
+        }
+        missingPolls = 0;
 
         setDownloadedBytes(snap.downloadedBytes || 0);
         setTotalBytes(Math.max(snap.totalBytes || 0, updateInfo.assetSizeBytes || 0));

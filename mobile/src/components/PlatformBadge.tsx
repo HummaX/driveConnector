@@ -6,7 +6,7 @@ interface PlatformBadgeProps {
   compact?: boolean;
 }
 
-export function normalizePlatformName(raw?: string | null): string | null {
+function normalizePlatformName(raw?: string | null): string | null {
   const clean = (raw || '').trim();
   if (!clean) return null;
   const low = clean.toLowerCase();

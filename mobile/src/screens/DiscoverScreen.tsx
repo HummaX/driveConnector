@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -78,8 +78,13 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = ({
   const [seasonPackLoading, setSeasonPackLoading] = useState(false);
   const [streams, setStreams] = useState<CatalogStream[]>([]);
   const [loadingStreams, setLoadingStreams] = useState(false);
+  const [queuingHash, setQueuingHash] = useState<string | null>(null);
   const [sourceFilter, setSourceFilter] = useState<SourceFilter>('all');
   const [typeFilter, setTypeFilter] = useState<'all' | 'movie' | 'series'>('all');
+
+  const catalogReqIdRef = useRef(0);
+  const streamsReqIdRef = useRef(0);
+  const openTitleReqIdRef = useRef(0);
 
   const filteredItems = useMemo(() => {
     if (typeFilter === 'all') return items;
@@ -95,6 +100,7 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = ({
   const effectiveLibrary = libraryVideos.length > 0 ? libraryVideos : fallbackLib;
 
   const loadCatalog = useCallback(async (isRefresh = false) => {
+    const reqId = ++catalogReqIdRef.current;
     if (isRefresh) setRefreshing(true);
     else setLoading(true);
     try {
@@ -102,12 +108,15 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = ({
         api.getCatalog({ type: 'movie', search: activeSearch, limit: 16 }).catch(() => ({ items: [] as CatalogItem[] })),
         api.getCatalog({ type: 'series', search: activeSearch, limit: 16 }).catch(() => ({ items: [] as CatalogItem[] })),
       ]);
+      if (reqId !== catalogReqIdRef.current) return;
       setItems(interleaveCatalog(movieRes.items || [], seriesRes.items || []));
     } catch {
-      setItems([]);
+      if (reqId === catalogReqIdRef.current) setItems([]);
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (reqId === catalogReqIdRef.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
   }, [activeSearch]);
 
@@ -117,21 +126,29 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = ({
 
   const fetchStreamsFor = useCallback(
     async (type: 'movie' | 'series', targetId: string) => {
+      const reqId = ++streamsReqIdRef.current;
       setLoadingStreams(true);
       setStreams([]);
       try {
         const res = await api.getCatalogStreams({ type, id: targetId });
+        if (reqId !== streamsReqIdRef.current) return;
         setStreams((res.streams || []).slice(0, 30));
       } catch (err: unknown) {
-        onNotify(err instanceof Error ? err.message : 'Could not load sources');
+        if (reqId === streamsReqIdRef.current) {
+          onNotify(err instanceof Error ? err.message : 'Could not load sources');
+        }
       } finally {
-        setLoadingStreams(false);
+        if (reqId === streamsReqIdRef.current) {
+          setLoadingStreams(false);
+        }
       }
     },
     [onNotify]
   );
 
   const openTitle = async (item: CatalogItem) => {
+    const reqId = ++openTitleReqIdRef.current;
+    streamsReqIdRef.current += 1;
     setSelectedTitle(item);
     setStreams([]);
     setSeriesEpisodes([]);
@@ -145,6 +162,7 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = ({
         const meta = await api
           .getCatalogMeta('series', item.id)
           .catch(() => ({ seasons: [], episodes: [], videos: [], network: null }));
+        if (reqId !== openTitleReqIdRef.current) return;
         if (meta.network && !item.network) {
           setSelectedTitle((prev) => (prev && prev.id === item.id ? { ...prev, network: meta.network } : prev));
         }
@@ -178,10 +196,14 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = ({
           setSelectedEpId(targetId);
         }
       }
-      await fetchStreamsFor(item.type, targetId);
+      if (reqId === openTitleReqIdRef.current) {
+        await fetchStreamsFor(item.type, targetId);
+      }
     } catch (err: unknown) {
-      onNotify(err instanceof Error ? err.message : 'Could not load sources');
-      setLoadingStreams(false);
+      if (reqId === openTitleReqIdRef.current) {
+        onNotify(err instanceof Error ? err.message : 'Could not load sources');
+        setLoadingStreams(false);
+      }
     }
   };
 
@@ -261,7 +283,8 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = ({
   }, [streams, sourceFilter]);
 
   const queueStream = async (s: CatalogStream) => {
-    if (!s.infohash) return;
+    if (!s.infohash || queuingHash) return;
+    setQueuingHash(s.infohash);
     const epObj =
       selectedTitle?.type === 'series'
         ? seriesEpisodes.find((e) => e.id === selectedEpId) || selectedSeasonEpisodes[0]
@@ -293,6 +316,8 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = ({
       onQueued(title);
     } catch (err: unknown) {
       onNotify(err instanceof Error ? err.message : 'Download failed');
+    } finally {
+      setQueuingHash(null);
     }
   };
 
@@ -579,9 +604,15 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = ({
                         ) : null}
                       </View>
                     </View>
-                    <TouchableOpacity onPress={() => queueStream(bestStream)} style={styles.smartBtn}>
+                    <TouchableOpacity
+                      disabled={Boolean(queuingHash)}
+                      onPress={() => queueStream(bestStream)}
+                      style={[styles.smartBtn, queuingHash ? { opacity: 0.6 } : null]}
+                    >
                       <Download size={14} color="#09090b" />
-                      <Text style={styles.toggleTextActive}>Get Best</Text>
+                      <Text style={styles.toggleTextActive}>
+                        {queuingHash && queuingHash === bestStream.infohash ? 'Queuing...' : 'Get Best'}
+                      </Text>
                     </TouchableOpacity>
                   </View>
                 );
@@ -676,8 +707,14 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = ({
                             ) : null}
                           </View>
                         </View>
-                        <TouchableOpacity onPress={() => queueStream(item)} style={styles.dlBtn}>
-                          <Text style={styles.toggleTextActive}>Download</Text>
+                        <TouchableOpacity
+                          disabled={Boolean(queuingHash)}
+                          onPress={() => queueStream(item)}
+                          style={[styles.dlBtn, queuingHash ? { opacity: 0.6 } : null]}
+                        >
+                          <Text style={styles.toggleTextActive}>
+                            {queuingHash && queuingHash === item.infohash ? 'Queuing...' : 'Download'}
+                          </Text>
                         </TouchableOpacity>
                       </View>
                     );
@@ -749,7 +786,6 @@ const styles = StyleSheet.create({
   },
   typeChipText: { color: '#a1a1aa', fontSize: 12, fontWeight: '600' },
   typeChipTextActive: { color: '#09090b', fontWeight: '700' },
-  center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   gridContent: { padding: 14, gap: 14 },
   gridRow: { gap: 12 },
   card: { flex: 1, maxWidth: '48.5%', gap: 5 },

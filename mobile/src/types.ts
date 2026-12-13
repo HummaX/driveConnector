@@ -63,13 +63,6 @@ export interface CatalogItem {
   description?: string;
 }
 
-export interface CatalogEpisode {
-  id: string;
-  season: number;
-  episode: number;
-  title?: string;
-}
-
 export interface CatalogStream {
   infohash?: string;
   file_idx?: number;

@@ -89,7 +89,7 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
         onUpdateFound?.(res);
       }
     } catch {
-      setUpdateInfo(null);
+      // Keep prior updateInfo on transient network failure
     } finally {
       setUpdateChecking(false);
     }
@@ -132,13 +132,14 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
     };
   }, [visible, runUpdateCheck]);
 
+  const hasActiveCode = Boolean(info?.code) && secondsLeft > 0;
   useEffect(() => {
-    if (!visible || !browserLoginOpen || secondsLeft <= 0) return;
+    if (!visible || !browserLoginOpen || !hasActiveCode) return;
     const timer = setInterval(() => {
       setSecondsLeft((cur) => (cur > 0 ? cur - 1 : 0));
     }, 1000);
     return () => clearInterval(timer);
-  }, [visible, browserLoginOpen, secondsLeft]);
+  }, [visible, browserLoginOpen, hasActiveCode]);
 
   const mins = Math.floor(secondsLeft / 60);
   const secs = String(secondsLeft % 60).padStart(2, '0');
@@ -207,7 +208,7 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
                     <KeyRound size={13} color="#d4d4d8" />
                     <Text style={styles.codeStepTitle}>How to sign in on browser:</Text>
                   </View>
-                  <Text style={styles.codeStep}>1. Open app.driveconnector.site in any web browser</Text>
+                  <Text style={styles.codeStep}>1. Open {getServerUrl().replace(/^https?:\/\//i, '')} in any web browser</Text>
                   <Text style={styles.codeStep}>2. Type this 6-digit code on the login page</Text>
                 </View>
 

@@ -347,7 +347,6 @@ export const App: React.FC = () => {
   // Global Drag & Drop
   const [draggingFiles, setDraggingFiles] = useState(false);
   const dragDepthRef = useRef(0);
-  const hiddenFileInputRef = useRef<HTMLInputElement>(null);
 
   // Local browser upload transfers
   const [localTransfers, setLocalTransfers] = useState<TransferItem[]>([]);
@@ -734,7 +733,7 @@ export const App: React.FC = () => {
   const handleScanLocal = async () => {
     try {
       const res = await api.scanLocal();
-      showToast(`Scan complete (${res.added_count || 0} new)`, 'success');
+      showToast(`Scan complete (${res.added ?? res.added_count ?? 0} new)`, 'success');
       loadLibrary();
     } catch (err: unknown) {
       showToast(err instanceof Error ? err.message : 'Scan failed', 'error');
@@ -753,8 +752,13 @@ export const App: React.FC = () => {
       if (!ok) return;
     }
     try {
-      await api.bulkAction(action, ids);
-      showToast(`Updated ${ids.length} items`, 'success');
+      const res = await api.bulkAction(action, ids);
+      const count = res.processed ?? ids.length;
+      const failedCount = res.failed?.length ?? 0;
+      showToast(
+        failedCount > 0 ? `Updated ${count} items (${failedCount} failed)` : `Updated ${count} items`,
+        failedCount > 0 && count === 0 ? 'error' : 'success'
+      );
       setSelectedIds(new Set());
       if (action === 'download') {
         setIsTransfersOpen(true);
@@ -894,18 +898,6 @@ export const App: React.FC = () => {
 
   return (
     <div className="min-h-screen flex flex-col pb-24 sm:pb-16">
-      <input
-        ref={hiddenFileInputRef}
-        type="file"
-        multiple
-        accept=".mp4,.mkv,.webm,.mov,.avi,.m4v,.ts,video/*"
-        className="hidden"
-        onChange={(e) => {
-          if (e.target.files?.length) handleUploadFiles(e.target.files);
-          e.target.value = '';
-        }}
-      />
-
       {draggingFiles && (
         <div className="fixed inset-0 z-[75] bg-black/80 backdrop-blur-md border-4 border-dashed border-white/60 flex flex-col items-center justify-center gap-3 pointer-events-none">
           <div className="w-16 h-16 rounded-2xl bg-white/10 border border-white/30 flex items-center justify-center text-white">
@@ -931,7 +923,10 @@ export const App: React.FC = () => {
         onOpenSearch={() => setIsCmdOpen(true)}
         onToggleTheme={toggleTheme}
         onOpenDrive={() => setIsDriveOpen(true)}
-        onOpenUpload={() => hiddenFileInputRef.current?.click()}
+        onOpenUpload={() => {
+          setSourcesTab('upload');
+          setIsSourcesOpen(true);
+        }}
         onOpenUrl={() => {
           setSourcesTab('url');
           setIsSourcesOpen(true);
@@ -1435,7 +1430,10 @@ export const App: React.FC = () => {
           window.scrollTo({ top: 0, behavior: 'smooth' });
         }}
         onOpenDrive={() => setIsDriveOpen(true)}
-        onOpenUpload={() => hiddenFileInputRef.current?.click()}
+        onOpenUpload={() => {
+          setSourcesTab('upload');
+          setIsSourcesOpen(true);
+        }}
         onOpenUrl={() => {
           setSourcesTab('url');
           setIsSourcesOpen(true);
