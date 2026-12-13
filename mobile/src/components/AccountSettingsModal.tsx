@@ -11,7 +11,6 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   ArrowDownToLine,
   ChevronRight,
@@ -30,8 +29,6 @@ import { DeviceSessionItem, UserSession, WebLoginCodeInfo } from '../types';
 import { api } from '../services/api';
 import { checkServerHealth, getServerUrl } from '../services/serverConfig';
 import { AppUpdateStatus, checkForAppUpdate } from '../services/updateChecker';
-
-const AUTOPLAY_KEY = 'cc_autoplay_next';
 
 interface AccountSettingsModalProps {
   visible: boolean;
@@ -65,7 +62,6 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
   const [devicesOpen, setDevicesOpen] = useState(false);
   const [devices, setDevices] = useState<DeviceSessionItem[]>([]);
   const [devicesLoading, setDevicesLoading] = useState(false);
-  const [autoplayNext, setAutoplayNext] = useState(true);
   const [updateChecking, setUpdateChecking] = useState(false);
   const [updateInfo, setUpdateInfo] = useState<AppUpdateStatus | null>(initialUpdateInfo);
 
@@ -123,11 +119,6 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
       return;
     }
     let active = true;
-    AsyncStorage.getItem(AUTOPLAY_KEY)
-      .then((val) => {
-        if (active) setAutoplayNext(val !== '0');
-      })
-      .catch(() => {});
     runUpdateCheck();
     checkServerHealth(getServerUrl(), 4000)
       .then((res) => {
@@ -246,23 +237,6 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
                 </TouchableOpacity>
               </View>
             )}
-
-            {/* Auto-Play Next Episode Toggle */}
-            <View style={styles.settingItem}>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.settingTitle}>Auto-Play Next Episode</Text>
-                <Text style={styles.settingSub}>5s countdown card near the end of TV episodes</Text>
-              </View>
-              <Switch
-                value={autoplayNext}
-                onValueChange={(next) => {
-                  setAutoplayNext(next);
-                  AsyncStorage.setItem(AUTOPLAY_KEY, next ? '1' : '0').catch(() => {});
-                }}
-                trackColor={{ false: '#27272a', true: '#fafafa' }}
-                thumbColor={autoplayNext ? '#09090b' : '#a1a1aa'}
-              />
-            </View>
 
             {/* Show RG Tab Stealth Toggle */}
             {onToggleRgTab ? (

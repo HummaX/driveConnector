@@ -13,7 +13,6 @@ import {
   View,
 } from 'react-native';
 import { VideoContentFit, VideoSource, VideoView, useVideoPlayer } from 'expo-video';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Brightness from 'expo-brightness';
 import * as Haptics from 'expo-haptics';
 import * as ScreenOrientation from 'expo-screen-orientation';
@@ -155,7 +154,6 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
   const [loadingSubtitle, setLoadingSubtitle] = useState(false);
   const [audioMenuOpen, setAudioMenuOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
-  const [autoplayNextEnabled, setAutoplayNextEnabled] = useState(true);
   const [nextDismissed, setNextDismissed] = useState(false);
   const [nextCountdown, setNextCountdown] = useState(5);
 
@@ -218,7 +216,6 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
       return;
     }
 
-    let active = true;
     const resumeAt = request.resumeSeconds && request.resumeSeconds > 5 ? Math.floor(request.resumeSeconds) : 0;
     const shouldDownloadFirst = Boolean(request.isCloudStream && request.videoId);
     setDirectFallback(false);
@@ -265,15 +262,6 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
     setNextCountdown(5);
     playStartRef.current = Date.now();
     startupReportedRef.current = false;
-    AsyncStorage.getItem('cc_autoplay_next')
-      .then((v) => {
-        if (active) setAutoplayNextEnabled(v !== '0');
-      })
-      .catch(() => {});
-
-    return () => {
-      active = false;
-    };
   }, [request]);
 
   // Lock landscape on open; initialize brightness & clean up on close
@@ -712,7 +700,7 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
   useEffect(() => {
     const nextEp = request?.nextEpisode;
     const onPlayNext = request?.onPlayNext;
-    if (!showNextEpisodeCard || !autoplayNextEnabled || !nextEp || !onPlayNext) return;
+    if (!showNextEpisodeCard || !nextEp || !onPlayNext) return;
     setNextCountdown(5);
     const timer = setInterval(() => {
       setNextCountdown((prev) => {
@@ -725,7 +713,7 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
       });
     }, 1000);
     return () => clearInterval(timer);
-  }, [showNextEpisodeCard, autoplayNextEnabled, request?.nextEpisode, request?.onPlayNext]);
+  }, [showNextEpisodeCard, request?.nextEpisode, request?.onPlayNext]);
 
   const handleSelectAudioTrack = useCallback(
     async (trackIdx: number) => {
@@ -1597,7 +1585,7 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
               <View style={{ flex: 1 }}>
                 <Text style={styles.nextEyebrow}>
-                  {autoplayNextEnabled ? `Next Episode in ${nextCountdown}s` : 'Up Next'}
+                  Next Episode in {nextCountdown}s
                 </Text>
                 <Text numberOfLines={1} style={styles.nextTitle}>
                   {request.nextEpisode.title}
