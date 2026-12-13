@@ -82,10 +82,16 @@ class DownloadManager {
   }
 
   private sanitizeFilename(title: string, url: string): string {
-    let ext = '.mp4';
-    const extMatch = url.match(/\.(mp4|mkv|webm|mov|m4v|ts|zip|pdf)(?:[?#]|$)/i);
-    if (extMatch) ext = `.${extMatch[1].toLowerCase()}`;
-    const stem = (title || 'video')
+    const extRegex = /\.(mp4|mkv|webm|mov|m4v|ts|zip|pdf|apk)(?:[?#]|$)/i;
+    const urlExtMatch = url.match(extRegex);
+    const titleExtMatch = (title || '').match(extRegex);
+    const ext = urlExtMatch
+      ? `.${urlExtMatch[1].toLowerCase()}`
+      : titleExtMatch
+      ? `.${titleExtMatch[1].toLowerCase()}`
+      : '.mp4';
+    const cleanTitle = (title || 'video').replace(/\.(mp4|mkv|webm|mov|m4v|ts|zip|pdf|apk)$/i, '');
+    const stem = cleanTitle
       .replace(/[^A-Za-z0-9._ -]+/g, '_')
       .replace(/\s+/g, '_')
       .slice(0, 60);

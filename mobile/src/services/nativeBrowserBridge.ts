@@ -1,4 +1,11 @@
-import { NativeModules, Platform } from 'react-native';
+import { DeviceEventEmitter, NativeModules, Platform } from 'react-native';
+import {
+  NativeWebViewDownloadEvent,
+  parseNativeWebViewDownloadPayload,
+} from '../utils/format';
+
+export type { NativeWebViewDownloadEvent };
+export { parseNativeWebViewDownloadPayload };
 
 export interface NativeDownloadSnapshot {
   status: 'pending' | 'running' | 'paused' | 'successful' | 'failed';
@@ -107,5 +114,13 @@ export const nativeBrowserBridge = {
     if (!nativeBridge?.installDownloadedApk || !fileUri) return 'unavailable';
     const res = await nativeBridge.installDownloadedApk(fileUri);
     return res === 'permission_required' ? 'permission_required' : 'launched';
+  },
+
+  addWebViewDownloadListener(cb: (ev: NativeWebViewDownloadEvent) => void): () => void {
+    const sub = DeviceEventEmitter.addListener('CCWebViewDownload', (raw: unknown) => {
+      const ev = parseNativeWebViewDownloadPayload(raw);
+      if (ev) cb(ev);
+    });
+    return () => sub.remove();
   },
 };

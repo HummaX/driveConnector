@@ -3,6 +3,7 @@ const path = require('node:path');
 const { withAndroidManifest, withDangerousMod, withMainApplication } = require('@expo/config-plugins');
 
 const SENTINEL = 'CLOUDCINEMA_NATIVE_ADBLOCK';
+const DOWNLOAD_SENTINEL = 'CLOUDCINEMA_NATIVE_DOWNLOAD_INTERCEPT';
 
 const CC_ADBLOCK_ENGINE_JAVA = `package com.reactnativecommunity.webview;
 
@@ -509,6 +510,48 @@ function patchRncWebViewClient(filePath) {
   fs.writeFileSync(filePath, src, 'utf8');
 }
 
+function patchRncWebViewManager(filePath) {
+  if (!fs.existsSync(filePath)) {
+    throw new Error(`Expected react-native-webview file not found: ${filePath}`);
+  }
+  let src = fs.readFileSync(filePath, 'utf8');
+  if (src.includes(DOWNLOAD_SENTINEL)) {
+    return;
+  }
+
+  const downloadAnchor = `        webView.setDownloadListener(DownloadListener { url, userAgent, contentDisposition, mimetype, contentLength ->
+            webView.setIgnoreErrFailedForThisURL(url)`;
+  if (!src.includes(downloadAnchor)) {
+    throw new Error('Could not find setDownloadListener hook in RNCWebViewManagerImpl.kt');
+  }
+
+  const downloadIntercept = `        webView.setDownloadListener(DownloadListener { url, userAgent, contentDisposition, mimetype, contentLength ->
+            /* ${DOWNLOAD_SENTINEL} */
+            webView.setIgnoreErrFailedForThisURL(url)
+            try {
+                var fileName = URLUtil.guessFileName(url, contentDisposition, mimetype)
+                fileName = fileName.replace(invalidCharRegex, "_")
+                val payload = JSONObject()
+                payload.put("url", url ?: "")
+                payload.put("userAgent", userAgent ?: "")
+                payload.put("contentDisposition", contentDisposition ?: "")
+                payload.put("mimetype", mimetype ?: "")
+                payload.put("fileName", fileName)
+                payload.put("pageUrl", webView.url ?: "")
+                payload.put("pageTitle", webView.title ?: "")
+                payload.put("contentLength", contentLength)
+                webView.reactApplicationContext
+                    .getJSModule(com.facebook.react.modules.core.DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
+                    .emit("CCWebViewDownload", payload.toString())
+                return@DownloadListener
+            } catch (e: Throwable) {
+                Log.w(TAG, "CloudCinema download intercept failed, falling back", e)
+            }`;
+
+  src = src.replace(downloadAnchor, downloadIntercept);
+  fs.writeFileSync(filePath, src, 'utf8');
+}
+
 const withNativeAdblock = (config) => {
   config = withDangerousMod(config, [
     'android',
@@ -544,6 +587,7 @@ const withNativeAdblock = (config) => {
       }
       fs.writeFileSync(path.join(rncDir, 'CCAdBlockEngine.java'), CC_ADBLOCK_ENGINE_JAVA, 'utf8');
       patchRncWebViewClient(path.join(rncDir, 'RNCWebViewClient.java'));
+      patchRncWebViewManager(path.join(rncDir, 'RNCWebViewManagerImpl.kt'));
 
       // 3. Write CCBrowserBridgeModule.kt and CCBrowserBridgePackage.kt in Android app package
       const appPkgDir = path.join(

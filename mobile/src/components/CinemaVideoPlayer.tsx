@@ -61,7 +61,7 @@ import { PlayerSeekBar } from './PlayerSeekBar';
 interface CinemaVideoPlayerProps {
   request: PlayerLaunchRequest | null;
   onClose: () => void;
-  onStartDownload?: (url: string, title: string) => void;
+  onStartDownload?: (url: string, title: string, headers?: Record<string, string>) => void;
 }
 
 const SPEED_OPTIONS = [0.75, 1.0, 1.25, 1.5, 2.0];
@@ -1321,7 +1321,11 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
             <View style={styles.topActions}>
               {request.downloadUrl && onStartDownload && (
                 <TouchableOpacity
-                  onPress={() => onStartDownload(request.downloadUrl!, request.title)}
+                  onPress={() => {
+                    onStartDownload(request.downloadUrl!, request.title, request.headers);
+                    flashBanner('audio', 'Added to Downloads');
+                    clearBannerSoon(1300);
+                  }}
                   style={styles.iconPill}
                   accessibilityLabel="Download offline"
                 >

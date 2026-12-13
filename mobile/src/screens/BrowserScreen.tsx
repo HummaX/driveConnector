@@ -183,6 +183,13 @@ export function BrowserScreen({ isActive = true, onLaunchPlayer, onStartDownload
   const omniboxInputRef = useRef<TextInput | null>(null);
   const pageBaseByTabRef = useRef<Record<string, string>>({});
   const lastNativeBlockedRef = useRef<number>(0);
+  const activeTabRef = useRef(activeTab);
+  activeTabRef.current = activeTab;
+  const onStartDownloadRef = useRef(onStartDownload);
+  onStartDownloadRef.current = onStartDownload;
+  const onNotifyRef = useRef(onNotify);
+  onNotifyRef.current = onNotify;
+  const lastInterceptedRef = useRef<{ url: string; at: number }>({ url: '', at: 0 });
 
   useEffect(() => {
     (async () => {
@@ -250,6 +257,61 @@ export function BrowserScreen({ isActive = true, onLaunchPlayer, onStartDownload
     }, 2000);
     return () => clearInterval(iv);
   }, [isActive, activeTab?.id, activeTab?.url, syncNativeBlockedDelta]);
+
+  const incrementBlockedRef = useRef(incrementBlocked);
+  incrementBlockedRef.current = incrementBlocked;
+
+  useEffect(() => {
+    return nativeBrowserBridge.addWebViewDownloadListener((ev) => {
+      const url = (ev.url || '').trim();
+      if (!url) return;
+      if (!/^https?:\/\//i.test(url)) {
+        onNotifyRef.current('Direct blob download unsupported — use the video download button');
+        return;
+      }
+      const now = Date.now();
+      if (lastInterceptedRef.current.url === url && now - lastInterceptedRef.current.at < 1500) {
+        return;
+      }
+      lastInterceptedRef.current = { url, at: now };
+
+      const curTab = activeTabRef.current;
+      const pageUrl = (ev.pageUrl || curTab?.url || '').trim();
+      if ((curTab?.adblockEnabled ?? true) && isBlockedRequest(url, getHostLabel(pageUrl))) {
+        if (curTab?.id) incrementBlockedRef.current(curTab.id);
+        return;
+      }
+
+      const ua =
+        (ev.userAgent || '').trim() ||
+        (curTab?.desktopMode ? DESKTOP_CHROME_UA : MOBILE_CHROME_UA);
+      const dlHeaders: Record<string, string> = {
+        'User-Agent': ua,
+        Accept: '*/*',
+      };
+      if (pageUrl && /^https?:\/\//i.test(pageUrl)) {
+        dlHeaders.Referer = pageUrl;
+        try {
+          dlHeaders.Origin = new URL(pageUrl).origin;
+        } catch {
+          // ignore malformed page URL
+        }
+      }
+
+      const rawName = (ev.fileName || '').trim();
+      const genericName = /^(?:download(?:file)?(?:\.\w+)?|index\.html?|videoplayback(?:\.\w+)?|file(?:\.\w+)?)$/i.test(
+        rawName
+      );
+      const extMatch = rawName.match(/\.(mp4|mkv|webm|mov|m4v|ts|zip|pdf|apk)$/i);
+      const pageTitle = (ev.pageTitle || curTab?.title || '').trim();
+      let cleanTitle = rawName && !genericName ? rawName : pageTitle || rawName || 'Download';
+      if (genericName && pageTitle && extMatch && !cleanTitle.toLowerCase().endsWith(extMatch[0].toLowerCase())) {
+        cleanTitle = `${cleanTitle}${extMatch[0]}`;
+      }
+
+      onStartDownloadRef.current(url, cleanTitle, dlHeaders);
+    });
+  }, []);
 
   const pushHistory = useCallback((url: string, title: string, isPrivate?: boolean) => {
     if (isPrivate || isNewTabUrl(url) || !/^https?:/i.test(url)) return;

@@ -94,3 +94,47 @@ export function formatDriveFetchTelemetry(opts: {
 
   return parts.length > 0 ? parts.join(' · ') : 'Connecting at full speed...';
 }
+
+export interface NativeWebViewDownloadEvent {
+  url: string;
+  userAgent?: string;
+  contentDisposition?: string;
+  mimetype?: string;
+  fileName?: string;
+  pageUrl?: string;
+  pageTitle?: string;
+  contentLength?: number;
+}
+
+export function parseNativeWebViewDownloadPayload(
+  raw: unknown
+): NativeWebViewDownloadEvent | null {
+  if (!raw) return null;
+  let obj: Record<string, unknown> | null = null;
+  if (typeof raw === 'string') {
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') {
+        obj = parsed as Record<string, unknown>;
+      }
+    } catch {
+      return null;
+    }
+  } else if (typeof raw === 'object') {
+    obj = raw as Record<string, unknown>;
+  }
+  if (!obj) return null;
+  const url = typeof obj.url === 'string' ? obj.url.trim() : '';
+  if (!url) return null;
+  return {
+    url,
+    userAgent: typeof obj.userAgent === 'string' ? obj.userAgent : undefined,
+    contentDisposition:
+      typeof obj.contentDisposition === 'string' ? obj.contentDisposition : undefined,
+    mimetype: typeof obj.mimetype === 'string' ? obj.mimetype : undefined,
+    fileName: typeof obj.fileName === 'string' ? obj.fileName : undefined,
+    pageUrl: typeof obj.pageUrl === 'string' ? obj.pageUrl : undefined,
+    pageTitle: typeof obj.pageTitle === 'string' ? obj.pageTitle : undefined,
+    contentLength: typeof obj.contentLength === 'number' ? obj.contentLength : undefined,
+  };
+}

@@ -15,7 +15,10 @@ import {
   buildAdblockAndSnifferScript,
 } from '../src/services/adblock.ts';
 import { parseReleaseUpdateStatus } from '../src/utils/updateParser.ts';
-import { formatDriveFetchTelemetry } from '../src/utils/format.ts';
+import {
+  formatDriveFetchTelemetry,
+  parseNativeWebViewDownloadPayload,
+} from '../src/utils/format.ts';
 
 test('isDomainBlocked catches exact tracker domains and subdomains', () => {
   assert.equal(AD_TRACKER_DOMAINS.has('doubleclick.net'), true);
@@ -269,4 +272,33 @@ test('formatDriveFetchTelemetry formats speed, buffer seconds, cached bytes, and
     formatDriveFetchTelemetry({}),
     'Connecting at full speed...'
   );
+});
+
+test('parseNativeWebViewDownloadPayload parses native WebView download events safely', () => {
+  const raw = JSON.stringify({
+    url: 'https://cdn.site.com/stream/movie.mp4?token=123',
+    userAgent: 'Mozilla/5.0',
+    fileName: 'movie.mp4',
+    pageUrl: 'https://site.com/watch/1',
+    pageTitle: 'Sample Video',
+    contentLength: 104857600,
+  });
+  const parsed = parseNativeWebViewDownloadPayload(raw);
+  assert.ok(parsed);
+  assert.equal(parsed.url, 'https://cdn.site.com/stream/movie.mp4?token=123');
+  assert.equal(parsed.fileName, 'movie.mp4');
+  assert.equal(parsed.pageUrl, 'https://site.com/watch/1');
+  assert.equal(parsed.contentLength, 104857600);
+
+  assert.equal(parseNativeWebViewDownloadPayload('not-json{'), null);
+  assert.equal(parseNativeWebViewDownloadPayload({ url: '   ' }), null);
+  assert.equal(parseNativeWebViewDownloadPayload(null), null);
+});
+
+test('withNativeAdblock plugin patches RNCWebViewManagerImpl download intercept', () => {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const pluginSrc = fs.readFileSync(path.join(here, '..', 'plugins', 'withNativeAdblock.js'), 'utf8');
+  assert.match(pluginSrc, /CLOUDCINEMA_NATIVE_DOWNLOAD_INTERCEPT/);
+  assert.match(pluginSrc, /CCWebViewDownload/);
+  assert.match(pluginSrc, /patchRncWebViewManager/);
 });
