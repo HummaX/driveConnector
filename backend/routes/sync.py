@@ -9,7 +9,7 @@ import os
 from pathlib import Path
 import secrets
 import time
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 from urllib.parse import urlencode
 import uuid
 
@@ -104,6 +104,131 @@ async def _reset_user_cloud_provider(request: Request, username: str) -> None:
             pass
 
 
+def _get_settings(request: Request):
+    return getattr(request.app.state, "settings", None) or settings
+
+
+def _is_admin_user(current_user: Dict[str, Any], app_settings: Any = None) -> bool:
+    cfg = app_settings or settings
+    return bool(
+        current_user.get("role") == "admin"
+        or current_user.get("username") == getattr(cfg, "ADMIN_USERNAME", "admin")
+    )
+
+
+def _has_existing_local_file(item: Dict[str, Any]) -> bool:
+    local_path = item.get("local_path")
+    return bool(isinstance(local_path, str) and local_path.strip() and os.path.isfile(local_path))
+
+
+async def _get_connected_drive_state(repo: Any, owner: str) -> Tuple[Set[str], Set[str]]:
+    """Return currently connected (account_ids, emails) for an owner."""
+    effective_owner = (owner or "").strip() or settings.ADMIN_USERNAME
+    connected_ids: Set[str] = set()
+    connected_emails: Set[str] = set()
+
+    primary_cfg = await drive_catalog.get_drive_config(username=effective_owner)
+    has_primary = bool(
+        (primary_cfg.get("oauth_token") or "").strip()
+        or (primary_cfg.get("service_account_json") or "").strip()
+        or (primary_cfg.get("api_key") or "").strip()
+    )
+    if has_primary:
+        connected_ids.add("primary")
+        primary_da = primary_cfg.get("drive_account")
+        if isinstance(primary_da, dict):
+            primary_email = str(primary_da.get("email") or "").strip().lower()
+            if primary_email:
+                connected_emails.add(primary_email)
+
+    accounts = await drive_accounts.list_drive_accounts(repo, effective_owner, include_secrets=False)
+    for acct in accounts:
+        aid = str(acct.get("account_id") or "").strip()
+        if aid:
+            connected_ids.add(aid)
+        email = str(acct.get("email") or "").strip().lower()
+        if email:
+            connected_emails.add(email)
+
+    return connected_ids, connected_emails
+
+
+async def _purge_disconnected_drive_videos(
+    repo: Any,
+    username: str,
+    is_admin: bool = False,
+    include_all_cloud: bool = False,
+    target_account_id: Optional[str] = None,
+    target_email: Optional[str] = None,
+) -> Tuple[int, int]:
+    """Remove stale REMOTE_ONLY Drive catalog records while preserving local files."""
+    items, _ = await repo.list_videos(
+        skip=0,
+        limit=50000,
+        status="REMOTE_ONLY",
+        owner_username=None if is_admin else username,
+        include_unowned=is_admin,
+    )
+
+    owner_states: Dict[str, Tuple[Set[str], Set[str]]] = {}
+    clean_target_aid = (target_account_id or "").strip()
+    clean_target_email = (target_email or "").strip().lower()
+    removed_count = 0
+    remaining_cloud_count = 0
+
+    for item in items:
+        if not item.get("drive_file_id"):
+            continue
+        if item.get("status") != "REMOTE_ONLY":
+            continue
+        if _has_existing_local_file(item):
+            continue
+
+        raw_owner = (item.get("owner_username") or "").strip()
+        effective_owner = raw_owner or settings.ADMIN_USERNAME
+
+        if include_all_cloud and is_admin:
+            should_delete = True
+        else:
+            matches_target_owner = (
+                raw_owner == username
+                or (not raw_owner and username == settings.ADMIN_USERNAME)
+            )
+            item_aid = (item.get("drive_account_id") or "primary").strip() or "primary"
+            item_email = (item.get("drive_account_email") or "").strip().lower()
+
+            matches_explicit_target = False
+            if matches_target_owner and (clean_target_aid or clean_target_email):
+                if clean_target_email and item_email:
+                    matches_explicit_target = item_email == clean_target_email
+                elif clean_target_aid:
+                    matches_explicit_target = item_aid == clean_target_aid
+
+            if matches_explicit_target:
+                should_delete = True
+            else:
+                if effective_owner not in owner_states:
+                    owner_states[effective_owner] = await _get_connected_drive_state(repo, effective_owner)
+                connected_ids, connected_emails = owner_states[effective_owner]
+                is_still_connected = bool(connected_ids) and (
+                    (
+                        item_aid in connected_ids
+                        and (not item_email or not connected_emails or item_email in connected_emails)
+                    )
+                    or (bool(item_email) and item_email in connected_emails)
+                )
+                should_delete = not is_still_connected
+
+        if should_delete:
+            vid = item.get("video_id")
+            if vid and await repo.delete_video(vid):
+                removed_count += 1
+        else:
+            remaining_cloud_count += 1
+
+    return removed_count, remaining_cloud_count
+
+
 @router.get("/config")
 async def get_sync_configuration(
     request: Request,
@@ -159,6 +284,13 @@ async def update_sync_configuration(
     """Update cloud storage credentials safely for the current user."""
     username = current_user["username"]
     data = payload.model_dump(exclude_unset=True)
+    prev_email: Optional[str] = None
+    if data.get("clear_credentials"):
+        prev_cfg = await drive_catalog.get_drive_config(username=username)
+        prev_da = prev_cfg.get("drive_account")
+        if isinstance(prev_da, dict):
+            prev_email = str(prev_da.get("email") or "").strip().lower() or None
+
     try:
         updated = await drive_catalog.save_drive_config(data, username=username)
     except ValueError as exc:
@@ -167,7 +299,17 @@ async def update_sync_configuration(
     await _reset_user_cloud_provider(request, username)
 
     masked = drive_catalog.mask_drive_config(updated)
-    if "folder_id" in data and masked.get("configured") and not data.get("clear_credentials"):
+    if data.get("clear_credentials"):
+        repo = getattr(request.app.state, "repository", None) or get_repository()
+        removed_count, _ = await _purge_disconnected_drive_videos(
+            repo,
+            username,
+            is_admin=_is_admin_user(current_user, _get_settings(request)),
+            target_account_id="primary",
+            target_email=prev_email,
+        )
+        masked["removed_cloud_videos"] = removed_count
+    elif "folder_id" in data and masked.get("configured"):
         drive_client = getattr(request.app.state, "drive_client", None)
         acct = await drive_catalog.fetch_drive_account_details(
             updated, username=username, drive_service=drive_client
@@ -873,6 +1015,32 @@ class DriveTransferStartRequest(BaseModel):
     mode: str = "copy"
 
 
+class PurgeDisconnectedRequest(BaseModel):
+    include_all_cloud: bool = False
+
+
+@router.post("/purge-disconnected")
+async def purge_disconnected_drive_videos(
+    request: Request,
+    payload: Optional[PurgeDisconnectedRequest] = None,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Remove disconnected/orphaned REMOTE_ONLY Drive catalog entries while preserving local files."""
+    repo = getattr(request.app.state, "repository", None) or get_repository()
+    is_admin = _is_admin_user(current_user, _get_settings(request))
+    force_all = bool(payload.include_all_cloud) if (payload and is_admin) else False
+    removed_count, remaining_cloud_count = await _purge_disconnected_drive_videos(
+        repo,
+        current_user["username"],
+        is_admin=is_admin,
+        include_all_cloud=force_all,
+    )
+    return {
+        "removed_count": removed_count,
+        "remaining_cloud_count": remaining_cloud_count,
+    }
+
+
 @router.get("/accounts")
 async def list_connected_drive_accounts(
     request: Request,
@@ -892,13 +1060,32 @@ async def delete_connected_drive_account(
 ) -> Dict[str, Any]:
     """Remove a secondary Google Drive account for the current user."""
     repo = getattr(request.app.state, "repository", None) or get_repository()
+    username = current_user["username"]
+    removed_email: Optional[str] = None
+    if account_id.strip() != "primary":
+        try:
+            acct = await drive_accounts.get_drive_account(repo, username, account_id)
+            da = acct.get("drive_account") if isinstance(acct.get("drive_account"), dict) else {}
+            removed_email = str(acct.get("email") or da.get("email") or "").strip().lower() or None
+        except KeyError:
+            removed_email = None
+
     try:
-        await drive_accounts.remove_drive_account(repo, current_user["username"], account_id)
+        await drive_accounts.remove_drive_account(repo, username, account_id)
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     except KeyError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
-    return {"deleted": True, "account_id": account_id}
+
+    await _reset_user_cloud_provider(request, username)
+    removed_count, _ = await _purge_disconnected_drive_videos(
+        repo,
+        username,
+        is_admin=_is_admin_user(current_user, _get_settings(request)),
+        target_account_id=account_id,
+        target_email=removed_email,
+    )
+    return {"deleted": True, "account_id": account_id, "removed_cloud_videos": removed_count}
 
 
 @router.get("/accounts/{account_id}/browse")

@@ -485,6 +485,7 @@ export const DriveTransferPanel: React.FC<{
                       title="Remove account"
                       onClick={async () => {
                         await api.removeDriveAccount(a.account_id).catch(() => {});
+                        onSyncComplete?.(0);
                         loadAccounts();
                       }}
                       className="p-1.5 rounded-lg hover:bg-red-500/20 text-neutral-400 hover:text-red-300 transition shrink-0"

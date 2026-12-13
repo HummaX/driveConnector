@@ -404,10 +404,20 @@ export const api = {
     return await request<DriveConfig>('/api/sync/config');
   },
 
-  async updateSyncConfig(payload: { folder_id?: string; clear_credentials?: boolean }): Promise<DriveConfig> {
-    return await request<DriveConfig>('/api/sync/config', {
+  async updateSyncConfig(payload: { folder_id?: string; clear_credentials?: boolean }): Promise<DriveConfig & { removed_cloud_videos?: number }> {
+    return await request<DriveConfig & { removed_cloud_videos?: number }>('/api/sync/config', {
       method: 'POST',
       body: JSON.stringify(payload),
+    });
+  },
+
+  async purgeDisconnectedCloudVideos(includeAllCloud = false): Promise<{
+    removed_count: number;
+    remaining_cloud_count: number;
+  }> {
+    return await request('/api/sync/purge-disconnected', {
+      method: 'POST',
+      body: JSON.stringify({ include_all_cloud: includeAllCloud }),
     });
   },
 
@@ -501,7 +511,7 @@ export const api = {
     return res.accounts || [];
   },
 
-  async removeDriveAccount(accountId: string): Promise<{ deleted: boolean }> {
+  async removeDriveAccount(accountId: string): Promise<{ deleted: boolean; account_id?: string; removed_cloud_videos?: number }> {
     return await request(`/api/sync/accounts/${encodeURIComponent(accountId)}`, {
       method: 'DELETE',
     });

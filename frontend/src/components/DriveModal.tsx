@@ -43,6 +43,7 @@ export const DriveModal: React.FC<DriveModalProps> = ({
   // Loading & feedback
   const [startingAuth, setStartingAuth] = useState(false);
   const [syncing, setSyncing] = useState(false);
+  const [purging, setPurging] = useState(false);
   const [feedback, setFeedback] = useState<{ msg: string; ok: boolean } | null>(null);
   const [activeTab, setActiveTab] = useState<'sync' | 'transfer'>('sync');
 
@@ -214,18 +215,47 @@ export const DriveModal: React.FC<DriveModalProps> = ({
   const handleDisconnect = async () => {
     const ok = await onRequestConfirm({
       title: 'Disconnect Google Drive',
-      message: 'Disconnect your Google Drive account from Cloud Cinema?',
+      message: 'Disconnect your Google Drive account and remove its cloud-only videos from your library? Local downloaded videos will be kept.',
       confirmLabel: 'Disconnect',
     });
     if (!ok) return;
     try {
-      await api.updateSyncConfig({ clear_credentials: true });
+      const res = await api.updateSyncConfig({ clear_credentials: true });
       setConfig({ configured: false, folder_id: '' });
       setAccount(null);
       setSwitchAccountView(false);
-      setFeedback({ msg: 'Google Drive disconnected.', ok: true });
+      onSyncComplete(0);
+      setFeedback({
+        msg: res?.removed_cloud_videos
+          ? `Google Drive disconnected and removed ${res.removed_cloud_videos} cloud videos.`
+          : 'Google Drive disconnected.',
+        ok: true,
+      });
     } catch (err: unknown) {
       setFeedback({ msg: err instanceof Error ? err.message : 'Failed to disconnect', ok: false });
+    }
+  };
+
+  const handlePurgeStale = async () => {
+    setPurging(true);
+    setFeedback(null);
+    try {
+      const res = await api.purgeDisconnectedCloudVideos(false);
+      onSyncComplete(0);
+      setFeedback({
+        msg:
+          res.removed_count > 0
+            ? `Removed ${res.removed_count} disconnected cloud videos.`
+            : 'No disconnected cloud videos found.',
+        ok: true,
+      });
+    } catch (err: unknown) {
+      setFeedback({
+        msg: err instanceof Error ? err.message : 'Failed to clean disconnected cloud videos',
+        ok: false,
+      });
+    } finally {
+      setPurging(false);
     }
   };
 
@@ -344,6 +374,15 @@ export const DriveModal: React.FC<DriveModalProps> = ({
                   </button>
                 </div>
               )}
+
+              <button
+                type="button"
+                disabled={purging}
+                onClick={handlePurgeStale}
+                className="w-full py-2 rounded-xl text-xs font-medium bg-white/5 hover:bg-white/10 text-neutral-300 hover:text-white border border-white/10 transition disabled:opacity-60"
+              >
+                {purging ? 'Removing Disconnected Cloud Videos...' : 'Remove Disconnected Cloud Videos'}
+              </button>
 
               {showOAuthSetup && (
                 <div className="space-y-2.5 p-3.5 rounded-2xl bg-white/[0.03] border border-white/10 text-xs">

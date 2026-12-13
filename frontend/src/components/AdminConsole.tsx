@@ -694,6 +694,29 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                 <Trash2 className="w-3.5 h-3.5" />
                 <span>Clear Cloud Cache</span>
               </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const ok = await onRequestConfirm({
+                    title: 'Clear Cloud Catalog',
+                    message: 'Remove all cloud-only Google Drive catalog entries from the library? All local downloaded videos on disk stay safe.',
+                    confirmLabel: 'Clear Cloud Catalog',
+                  });
+                  if (!ok) return;
+                  try {
+                    const res = await api.purgeDisconnectedCloudVideos(true);
+                    onNotify(`Removed ${res.removed_count} cloud-only catalog entries`, 'success');
+                    loadStorage();
+                    loadMedia();
+                  } catch (err: unknown) {
+                    onNotify(err instanceof Error ? err.message : 'Clear cloud catalog failed', 'error');
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-white/10 hover:bg-white/20 text-white border border-white/15 transition"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Clear Cloud Catalog</span>
+              </button>
             </div>
           </section>
         </div>

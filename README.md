@@ -104,7 +104,7 @@ DOMAIN=app.yourdomain.com bash start.sh
 Your database, library, watch progress, and `.env` keys stay safe across updates:
 
 ```bash
-cd ~/driveConnector && bash update.sh
+cd ~/driveConnector && git pull && bash start.sh
 ```
 
 </details>
