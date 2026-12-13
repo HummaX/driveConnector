@@ -30,6 +30,14 @@ import {
   resolveRgSearchInput,
   RG_TRANS_PRESETS,
 } from '../src/utils/redgifsParser.ts';
+import {
+  parseSseChunks,
+  parseTransferEventPayload,
+} from '../src/utils/sseParser.ts';
+import {
+  findSpriteCueAt,
+  parseSpriteVtt,
+} from '../src/utils/spriteParser.ts';
 
 test('isDomainBlocked catches exact tracker domains and subdomains', () => {
   assert.equal(AD_TRACKER_DOMAINS.has('doubleclick.net'), true);
@@ -417,4 +425,49 @@ test('RG_TRANS_PRESETS, resolveRgSearchInput, parseRgNiches, and parseRgTagSugge
 
   const suggested = parseRgTagSuggestions(['Trans', 'Trans Woman', 'trans', { name: 'Femboy' }]);
   assert.deepEqual(suggested, ['Trans', 'Trans Woman', 'Femboy']);
+});
+
+test('parseSseChunks, parseTransferEventPayload, parseSpriteVtt, findSpriteCueAt, and native cookie bridge work', () => {
+  const chunk1 = parseSseChunks(
+    ': heartbeat\r\n\r\nevent: snapshot\r\ndata: {"transfers":[{"video_id":"v1","status":"DOWNLOADING"}]}\r\n\r\nevent: transfers\r\ndata: {"tran'
+  );
+  assert.equal(chunk1.events.length, 1);
+  assert.equal(chunk1.events[0].event, 'snapshot');
+  assert.equal(chunk1.remainder, 'event: transfers\ndata: {"tran');
+
+  const chunk2 = parseSseChunks(chunk1.remainder + 'sfers":[{"video_id":"v1","status":"LOCAL_READY"}]}\n\n');
+  assert.equal(chunk2.events.length, 1);
+  assert.equal(chunk2.events[0].event, 'transfers');
+  assert.equal(chunk2.remainder, '');
+
+  const transfers = parseTransferEventPayload(chunk2.events[0].data);
+  assert.ok(transfers);
+  assert.equal(transfers.length, 1);
+  assert.equal(transfers[0].video_id, 'v1');
+  assert.equal(parseTransferEventPayload('not-json{'), null);
+
+  const sampleVtt = `WEBVTT
+
+00:00:00.000 --> 00:00:10.000
+/api/media/vid123/sprites.jpg#xywh=0,0,160,90
+
+00:10.000 --> 00:20.000
+https://cdn.example.com/sprites.jpg#xywh=160,0,160,90
+`;
+  const cues = parseSpriteVtt(sampleVtt, 'https://app.driveconnector.site/');
+  assert.equal(cues.length, 2);
+  assert.equal(cues[0].imageUrl, 'https://app.driveconnector.site/api/media/vid123/sprites.jpg');
+  assert.deepEqual({ x: cues[0].x, y: cues[0].y, w: cues[0].w, h: cues[0].h }, { x: 0, y: 0, w: 160, h: 90 });
+  assert.equal(cues[1].imageUrl, 'https://cdn.example.com/sprites.jpg');
+  assert.equal(cues[1].start, 10);
+  assert.equal(cues[1].end, 20);
+
+  assert.equal(findSpriteCueAt(cues, 4)?.x, 0);
+  assert.equal(findSpriteCueAt(cues, 15)?.x, 160);
+  assert.equal(findSpriteCueAt(cues, 999)?.x, 160);
+  assert.equal(findSpriteCueAt([], 5), null);
+
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const pluginSrc = fs.readFileSync(path.join(here, '..', 'plugins', 'withNativeAdblock.js'), 'utf8');
+  assert.match(pluginSrc, /fun getCookiesForUrl/);
 });

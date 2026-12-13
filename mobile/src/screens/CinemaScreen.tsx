@@ -31,8 +31,9 @@ import {
   Trash2,
   X,
 } from 'lucide-react-native';
-import { CatalogItem, PlayerLaunchRequest, VideoItem } from '../types';
+import { CatalogItem, PlayerLaunchRequest, VideoItem, HealthInfo, StorageBreakdownInfo, VpnStatusInfo } from '../types';
 import { api } from '../services/api';
+import { useServerTransfers } from '../services/transferStream';
 import { getServerUrl } from '../services/serverConfig';
 import {
   formatBytes,
@@ -48,6 +49,7 @@ import {
 } from '../utils/libraryGrouping';
 import { inferNetworkFromTitle, PlatformBadge } from '../components/PlatformBadge';
 import { BrandLogo } from '../components/BrandLogo';
+import { ServerStatusModal } from '../components/ServerStatusModal';
 import { SkeletonLoader } from '../components/SkeletonLoader';
 
 interface CinemaScreenProps {
@@ -61,7 +63,119 @@ interface CinemaScreenProps {
 
 type FilterType = 'all' | 'REMOTE_ONLY' | 'LOCAL_READY' | 'favorites';
 
-export const CinemaScreen: React.FC<CinemaScreenProps> = ({
+const ShelfSpacer = React.memo(() => <View style={{ width: 12 }} />);
+
+const SeriesCardItem = React.memo(
+  ({
+    sg,
+    serverBase,
+    onPress,
+  }: {
+    sg: SeriesGroup;
+    serverBase: string;
+    onPress: (sg: SeriesGroup) => void;
+  }) => {
+    const posterUri = resolveAbsoluteUrl(serverBase, sg.posterUrl);
+    const seriesNetwork = sg.network || inferNetworkFromTitle(sg.episodes[0]?.title || sg.name);
+    return (
+      <TouchableOpacity onPress={() => onPress(sg)} style={styles.shelfCard}>
+        <View style={styles.posterBox}>
+          {posterUri ? (
+            <Image source={{ uri: posterUri }} style={styles.posterImg} resizeMode="cover" />
+          ) : (
+            <View style={styles.posterFallback}>
+              <Film size={24} color="#52525b" />
+            </View>
+          )}
+          <View style={[styles.typeBadge, styles.typeBadgeSeries]}>
+            <Text style={styles.typeBadgeText}>Series · {sg.totalCount}</Text>
+          </View>
+          {seriesNetwork ? (
+            <View style={{ position: 'absolute', bottom: 7, left: 7 }}>
+              <PlatformBadge network={seriesNetwork} compact />
+            </View>
+          ) : null}
+        </View>
+        <Text numberOfLines={1} style={styles.cardTitle}>
+          {sg.name}
+        </Text>
+        <Text numberOfLines={1} style={styles.cardMeta}>
+          {sg.seasons.length} {sg.seasons.length === 1 ? 'Season' : 'Seasons'}
+          {sg.watchedCount > 0 ? ` · ${sg.watchedCount}/${sg.totalCount}` : ''}
+        </Text>
+      </TouchableOpacity>
+    );
+  }
+);
+
+const VideoCardItem = React.memo(
+  ({
+    item,
+    serverBase,
+    isGrid,
+    onPress,
+  }: {
+    item: VideoItem;
+    serverBase: string;
+    isGrid: boolean;
+    onPress: (item: VideoItem) => void;
+  }) => {
+    const posterUri = resolveAbsoluteUrl(serverBase, item.poster_url);
+    const pos = Number(item.last_position_seconds || 0);
+    const dur = Number(item.duration_seconds || 0);
+    const pct = dur > 0 ? Math.min(100, Math.round((pos / dur) * 100)) : 0;
+    const isSeries = Boolean(item.media_type === 'series' || item.series_name);
+    const itemNetwork = item.network || inferNetworkFromTitle(item.title);
+    return (
+      <TouchableOpacity
+        onPress={() => onPress(item)}
+        style={isGrid ? styles.card : styles.shelfCard}
+      >
+        <View style={styles.posterBox}>
+          {posterUri ? (
+            <Image source={{ uri: posterUri }} style={styles.posterImg} resizeMode="cover" />
+          ) : (
+            <View style={styles.posterFallback}>
+              <Film size={isGrid ? 28 : 24} color="#52525b" />
+            </View>
+          )}
+          <View style={[styles.typeBadge, isSeries ? styles.typeBadgeSeries : styles.typeBadgeMovie]}>
+            <Text style={styles.typeBadgeText}>{isSeries ? 'Series' : 'Movie'}</Text>
+          </View>
+          {(item.status === 'REMOTE_ONLY' || item.drive_file_id) && (
+            <View style={styles.cloudBadge}>
+              <Cloud size={11} color="#fafafa" />
+            </View>
+          )}
+          {itemNetwork ? (
+            <View style={{ position: 'absolute', bottom: pct > 0 ? 10 : 7, left: 7 }}>
+              <PlatformBadge network={itemNetwork} compact />
+            </View>
+          ) : null}
+          {pct > 0 && (
+            <View style={styles.progressTrack}>
+              <View style={[styles.progressFill, { width: `${pct}%` }]} />
+            </View>
+          )}
+        </View>
+        <Text numberOfLines={1} style={styles.cardTitle}>
+          {formatDisplayTitle(item.title)}
+        </Text>
+        <Text numberOfLines={1} style={styles.cardMeta}>
+          {[
+            item.release_year ? String(item.release_year) : '',
+            item.imdb_rating ? `★ ${item.imdb_rating}` : '',
+            item.resolution_tag || formatBytes(item.file_size_bytes),
+          ]
+            .filter(Boolean)
+            .join(' · ')}
+        </Text>
+      </TouchableOpacity>
+    );
+  }
+);
+
+const CinemaScreenInner: React.FC<CinemaScreenProps> = ({
   hasAppUpdate = false,
   onOpenAccount,
   onLaunchPlayer,
@@ -80,9 +194,46 @@ export const CinemaScreen: React.FC<CinemaScreenProps> = ({
   const [selectedVideo, setSelectedVideo] = useState<VideoItem | null>(null);
   const [selectedSeries, setSelectedSeries] = useState<SeriesGroup | null>(null);
   const [selectedSeason, setSelectedSeason] = useState(1);
+  const [vpnStatus, setVpnStatus] = useState<VpnStatusInfo | null>(null);
+  const [serverHealth, setServerHealth] = useState<HealthInfo | null>(null);
+  const [storageBreakdown, setStorageBreakdown] = useState<StorageBreakdownInfo | null>(null);
+  const [statusModalOpen, setStatusModalOpen] = useState(false);
+  const [statusRefreshing, setStatusRefreshing] = useState(false);
   const prewarmedRef = useRef<string | null>(null);
+  const loadSeqRef = useRef(0);
+  const prevSearchRef = useRef(search);
+
+  const { transfers: modalTransfers, connectionState: modalSseState } =
+    useServerTransfers(statusModalOpen);
+
+  const refreshServerTelemetry = useCallback(async (forceVpn = false) => {
+    setStatusRefreshing(true);
+    try {
+      const [vpnRes, healthRes, breakdownRes] = await Promise.allSettled([
+        api.getVpnStatus(forceVpn),
+        api.getServerHealth(),
+        api.getStorageBreakdown(),
+      ]);
+      if (vpnRes.status === 'fulfilled') setVpnStatus(vpnRes.value);
+      if (healthRes.status === 'fulfilled') setServerHealth(healthRes.value);
+      if (breakdownRes.status === 'fulfilled' && breakdownRes.value) {
+        setStorageBreakdown(breakdownRes.value);
+      }
+    } finally {
+      setStatusRefreshing(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    refreshServerTelemetry(false);
+    const iv = setInterval(() => {
+      refreshServerTelemetry(false);
+    }, 45000);
+    return () => clearInterval(iv);
+  }, [refreshServerTelemetry]);
 
   const loadVideos = useCallback(async () => {
+    const seq = ++loadSeqRef.current;
     try {
       const res = await api.listMedia({
         page: 1,
@@ -90,23 +241,35 @@ export const CinemaScreen: React.FC<CinemaScreenProps> = ({
         status: filter === 'REMOTE_ONLY' || filter === 'LOCAL_READY' ? filter : undefined,
         search: search.trim() || undefined,
       });
+      if (seq !== loadSeqRef.current) return;
       let items = res.items || [];
       if (filter === 'favorites') items = items.filter((v) => v.is_favorite);
       setVideos(items);
       setLoadError(false);
       setLoadErrorMsg(null);
     } catch (err) {
+      if (seq !== loadSeqRef.current) return;
       setLoadError(true);
       setLoadErrorMsg(err instanceof Error && err.message ? err.message : null);
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (seq === loadSeqRef.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
   }, [filter, search]);
 
   useEffect(() => {
+    const searchChanged = prevSearchRef.current !== search;
+    prevSearchRef.current = search;
+    if (searchChanged && search.trim().length > 0) {
+      const timer = setTimeout(() => {
+        loadVideos();
+      }, 260);
+      return () => clearTimeout(timer);
+    }
     loadVideos();
-  }, [loadVideos]);
+  }, [loadVideos, search]);
 
   // Unified Search: query Discover catalog alongside library search
   useEffect(() => {
@@ -182,103 +345,14 @@ export const CinemaScreen: React.FC<CinemaScreenProps> = ({
     [videos, serverBase, onLaunchPlayer]
   );
 
-  const openDetail = (v: VideoItem) => {
+  const openDetail = useCallback((v: VideoItem) => {
     setSelectedVideo(v);
-  };
+  }, []);
 
-  const openSeriesModal = (sg: SeriesGroup) => {
+  const openSeriesModal = useCallback((sg: SeriesGroup) => {
     setSelectedSeries(sg);
     setSelectedSeason(sg.seasons[0] || 1);
-  };
-
-  const renderSeriesCard = (sg: SeriesGroup, cardKey: string) => {
-    const posterUri = resolveAbsoluteUrl(serverBase, sg.posterUrl);
-    const seriesNetwork = sg.network || inferNetworkFromTitle(sg.episodes[0]?.title || sg.name);
-    return (
-      <TouchableOpacity key={cardKey} onPress={() => openSeriesModal(sg)} style={styles.shelfCard}>
-        <View style={styles.posterBox}>
-          {posterUri ? (
-            <Image source={{ uri: posterUri }} style={styles.posterImg} resizeMode="cover" />
-          ) : (
-            <View style={styles.posterFallback}>
-              <Film size={24} color="#52525b" />
-            </View>
-          )}
-          <View style={[styles.typeBadge, styles.typeBadgeSeries]}>
-            <Text style={styles.typeBadgeText}>Series · {sg.totalCount}</Text>
-          </View>
-          {seriesNetwork ? (
-            <View style={{ position: 'absolute', bottom: 7, left: 7 }}>
-              <PlatformBadge network={seriesNetwork} compact />
-            </View>
-          ) : null}
-        </View>
-        <Text numberOfLines={1} style={styles.cardTitle}>
-          {sg.name}
-        </Text>
-        <Text numberOfLines={1} style={styles.cardMeta}>
-          {sg.seasons.length} {sg.seasons.length === 1 ? 'Season' : 'Seasons'}
-          {sg.watchedCount > 0 ? ` · ${sg.watchedCount}/${sg.totalCount}` : ''}
-        </Text>
-      </TouchableOpacity>
-    );
-  };
-
-  const renderVideoCard = (item: VideoItem, cardKey: string, isGrid = false) => {
-    const posterUri = resolveAbsoluteUrl(serverBase, item.poster_url);
-    const pos = Number(item.last_position_seconds || 0);
-    const dur = Number(item.duration_seconds || 0);
-    const pct = dur > 0 ? Math.min(100, Math.round((pos / dur) * 100)) : 0;
-    const isSeries = Boolean(item.media_type === 'series' || item.series_name);
-    const itemNetwork = item.network || inferNetworkFromTitle(item.title);
-    return (
-      <TouchableOpacity
-        key={cardKey}
-        onPress={() => openDetail(item)}
-        style={isGrid ? styles.card : styles.shelfCard}
-      >
-        <View style={styles.posterBox}>
-          {posterUri ? (
-            <Image source={{ uri: posterUri }} style={styles.posterImg} resizeMode="cover" />
-          ) : (
-            <View style={styles.posterFallback}>
-              <Film size={isGrid ? 28 : 24} color="#52525b" />
-            </View>
-          )}
-          <View style={[styles.typeBadge, isSeries ? styles.typeBadgeSeries : styles.typeBadgeMovie]}>
-            <Text style={styles.typeBadgeText}>{isSeries ? 'Series' : 'Movie'}</Text>
-          </View>
-          {(item.status === 'REMOTE_ONLY' || item.drive_file_id) && (
-            <View style={styles.cloudBadge}>
-              <Cloud size={11} color="#fafafa" />
-            </View>
-          )}
-          {itemNetwork ? (
-            <View style={{ position: 'absolute', bottom: pct > 0 ? 10 : 7, left: 7 }}>
-              <PlatformBadge network={itemNetwork} compact />
-            </View>
-          ) : null}
-          {pct > 0 && (
-            <View style={styles.progressTrack}>
-              <View style={[styles.progressFill, { width: `${pct}%` }]} />
-            </View>
-          )}
-        </View>
-        <Text numberOfLines={1} style={styles.cardTitle}>
-          {formatDisplayTitle(item.title)}
-        </Text>
-        <Text numberOfLines={1} style={styles.cardMeta}>
-          {[
-            item.release_year ? String(item.release_year) : '',
-            item.imdb_rating ? `★ ${item.imdb_rating}` : '',
-            item.resolution_tag || formatBytes(item.file_size_bytes),
-          ]
-            .filter(Boolean)
-            .join(' · ')}
-        </Text>
-      </TouchableOpacity>
-    );
-  };
+  }, []);
 
   const handleQuickGetBest = async (c: CatalogItem) => {
     setQueuingId(c.id);
@@ -327,6 +401,33 @@ export const CinemaScreen: React.FC<CinemaScreenProps> = ({
         </View>
 
         <View style={styles.headerRight}>
+          <TouchableOpacity
+            onPress={() => {
+              setStatusModalOpen(true);
+              refreshServerTelemetry(false);
+            }}
+            style={[
+              styles.vpnQuickPill,
+              vpnStatus?.connected ? styles.vpnQuickPillOk : styles.vpnQuickPillOff,
+            ]}
+            accessibilityLabel="Server VPN and disk status"
+          >
+            <View
+              style={[
+                styles.vpnQuickDot,
+                { backgroundColor: vpnStatus?.connected ? '#34d399' : '#f87171' },
+              ]}
+            />
+            <Text numberOfLines={1} style={styles.vpnQuickText}>
+              {vpnStatus?.connected
+                ? `VPN${vpnStatus.country_code ? ` · ${vpnStatus.country_code}` : ''}`
+                : 'VPN Off'}
+              {(storageBreakdown?.free_bytes ?? serverHealth?.storage?.free_bytes ?? 0) > 0
+                ? ` · ${formatBytes(storageBreakdown?.free_bytes ?? serverHealth?.storage?.free_bytes)}`
+                : ''}
+            </Text>
+          </TouchableOpacity>
+
           <TouchableOpacity
             onPress={onOpenAccount}
             style={styles.userBtn}
@@ -430,7 +531,7 @@ export const CinemaScreen: React.FC<CinemaScreenProps> = ({
                 style={styles.heroCard}
               >
                 {heroPoster ? (
-                  <Image source={{ uri: heroPoster }} style={styles.heroBgImg} blurRadius={18} resizeMode="cover" />
+                  <Image source={{ uri: heroPoster }} style={styles.heroBgImg} resizeMode="cover" />
                 ) : null}
                 <View style={styles.heroScrim} />
                 <View style={styles.heroBody}>
@@ -489,21 +590,71 @@ export const CinemaScreen: React.FC<CinemaScreenProps> = ({
                   </View>
                 </View>
                 {shelf.kind === 'mixed' && shelf.entries ? (
-                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.shelfRow}>
-                    {shelf.entries.map((entry) =>
+                  <FlatList
+                    horizontal
+                    data={shelf.entries}
+                    keyExtractor={(entry) =>
                       entry.kind === 'series'
-                        ? renderSeriesCard(entry.series, `${shelf.id}-s-${entry.series.key}`)
-                        : renderVideoCard(entry.video, `${shelf.id}-v-${entry.video.video_id}`)
-                    )}
-                  </ScrollView>
+                        ? `${shelf.id}-s-${entry.series.key}`
+                        : `${shelf.id}-v-${entry.video.video_id}`
+                    }
+                    showsHorizontalScrollIndicator={false}
+                    ItemSeparatorComponent={ShelfSpacer}
+                    initialNumToRender={4}
+                    maxToRenderPerBatch={4}
+                    windowSize={3}
+                    removeClippedSubviews
+                    getItemLayout={(_d, i) => ({ length: 134, offset: 134 * i, index: i })}
+                    renderItem={({ item: entry }) =>
+                      entry.kind === 'series' ? (
+                        <SeriesCardItem sg={entry.series} serverBase={serverBase} onPress={openSeriesModal} />
+                      ) : (
+                        <VideoCardItem
+                          item={entry.video}
+                          serverBase={serverBase}
+                          isGrid={false}
+                          onPress={openDetail}
+                        />
+                      )
+                    }
+                  />
                 ) : shelf.kind === 'series' && shelf.series ? (
-                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.shelfRow}>
-                    {shelf.series.map((sg) => renderSeriesCard(sg, sg.key))}
-                  </ScrollView>
+                  <FlatList
+                    horizontal
+                    data={shelf.series}
+                    keyExtractor={(sg) => sg.key}
+                    showsHorizontalScrollIndicator={false}
+                    ItemSeparatorComponent={ShelfSpacer}
+                    initialNumToRender={4}
+                    maxToRenderPerBatch={4}
+                    windowSize={3}
+                    removeClippedSubviews
+                    getItemLayout={(_d, i) => ({ length: 134, offset: 134 * i, index: i })}
+                    renderItem={({ item: sg }) => (
+                      <SeriesCardItem sg={sg} serverBase={serverBase} onPress={openSeriesModal} />
+                    )}
+                  />
                 ) : (
-                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.shelfRow}>
-                    {(shelf.videos || []).map((item) => renderVideoCard(item, `${shelf.id}-${item.video_id}`))}
-                  </ScrollView>
+                  <FlatList
+                    horizontal
+                    data={shelf.videos || []}
+                    keyExtractor={(item) => `${shelf.id}-${item.video_id}`}
+                    showsHorizontalScrollIndicator={false}
+                    ItemSeparatorComponent={ShelfSpacer}
+                    initialNumToRender={4}
+                    maxToRenderPerBatch={4}
+                    windowSize={3}
+                    removeClippedSubviews
+                    getItemLayout={(_d, i) => ({ length: 134, offset: 134 * i, index: i })}
+                    renderItem={({ item }) => (
+                      <VideoCardItem
+                        item={item}
+                        serverBase={serverBase}
+                        isGrid={false}
+                        onPress={openDetail}
+                      />
+                    )}
+                  />
                 )}
               </View>
             );
@@ -516,6 +667,10 @@ export const CinemaScreen: React.FC<CinemaScreenProps> = ({
           numColumns={2}
           columnWrapperStyle={styles.gridRow}
           contentContainerStyle={styles.gridContent}
+          initialNumToRender={8}
+          maxToRenderPerBatch={8}
+          windowSize={5}
+          removeClippedSubviews
           refreshControl={
             <RefreshControl
               refreshing={refreshing}
@@ -578,7 +733,14 @@ export const CinemaScreen: React.FC<CinemaScreenProps> = ({
               </View>
             ) : null
           }
-          renderItem={({ item }) => renderVideoCard(item, item.video_id, true)}
+          renderItem={({ item }) => (
+            <VideoCardItem
+              item={item}
+              serverBase={serverBase}
+              isGrid
+              onPress={openDetail}
+            />
+          )}
         />
       )}
 
@@ -913,9 +1075,23 @@ export const CinemaScreen: React.FC<CinemaScreenProps> = ({
           </Pressable>
         )}
       </Modal>
+
+      <ServerStatusModal
+        visible={statusModalOpen}
+        onClose={() => setStatusModalOpen(false)}
+        vpn={vpnStatus}
+        health={serverHealth}
+        breakdown={storageBreakdown}
+        activeTransferCount={modalTransfers.length}
+        sseState={modalSseState}
+        refreshing={statusRefreshing}
+        onRefresh={() => refreshServerTelemetry(true)}
+      />
     </View>
   );
 };
+
+export const CinemaScreen = React.memo(CinemaScreenInner);
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: '#09090d' },
@@ -941,6 +1117,26 @@ const styles = StyleSheet.create({
   },
   brandTitle: { color: '#fafafa', fontSize: 17, fontWeight: '800', letterSpacing: -0.3 },
   headerRight: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  vpnQuickPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 999,
+    borderWidth: 1,
+    maxWidth: 165,
+  },
+  vpnQuickPillOk: {
+    backgroundColor: 'rgba(16,185,129,0.12)',
+    borderColor: 'rgba(52,211,153,0.35)',
+  },
+  vpnQuickPillOff: {
+    backgroundColor: 'rgba(239,68,68,0.12)',
+    borderColor: 'rgba(248,113,113,0.35)',
+  },
+  vpnQuickDot: { width: 6, height: 6, borderRadius: 3 },
+  vpnQuickText: { color: '#e4e4e7', fontSize: 11, fontWeight: '700' },
   userBtn: {
     width: 34,
     height: 34,

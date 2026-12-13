@@ -56,6 +56,97 @@ interface RGScreenProps {
 
 type RgMode = RgSortOrder | 'saved';
 
+const RgGridCard = React.memo(
+  ({
+    item,
+    index,
+    isFavorited,
+    onOpen,
+    onToggleFavorite,
+    onSelectCreator,
+  }: {
+    item: RgGifItem;
+    index: number;
+    isFavorited: boolean;
+    onOpen: (index: number) => void;
+    onToggleFavorite: (item: RgGifItem) => void;
+    onSelectCreator: (userName: string) => void;
+  }) => {
+    const poster = item.posterUrl || item.thumbnailUrl;
+    return (
+      <TouchableOpacity
+        activeOpacity={0.86}
+        onPress={() => onOpen(index)}
+        style={styles.card}
+      >
+        <View style={styles.posterBox}>
+          {poster ? (
+            <Image
+              source={{ uri: poster, headers: getRgMediaHeaders() }}
+              style={styles.posterImg}
+              resizeMode="cover"
+            />
+          ) : (
+            <View style={styles.posterFallback}>
+              <Flame size={24} color="#52525b" />
+            </View>
+          )}
+
+          <View style={styles.topLeftBadges}>
+            {item.hdUrl ? (
+              <View style={styles.hdBadge}>
+                <Text style={styles.hdBadgeText}>HD</Text>
+              </View>
+            ) : null}
+            {item.hasAudio ? (
+              <View style={styles.audioBadge}>
+                <Volume2 size={10} color="#fafafa" />
+              </View>
+            ) : null}
+          </View>
+
+          <TouchableOpacity
+            onPress={() => onToggleFavorite(item)}
+            hitSlop={8}
+            style={[styles.favCornerBtn, isFavorited && styles.favCornerBtnActive]}
+          >
+            <Heart
+              size={13}
+              color={isFavorited ? '#fb7185' : '#ffffff'}
+              fill={isFavorited ? '#fb7185' : 'none'}
+            />
+          </TouchableOpacity>
+
+          <View style={styles.bottomBadges}>
+            <View style={styles.viewsBadge}>
+              <Eye size={10} color="#e4e4e7" />
+              <Text style={styles.bottomBadgeText}>{formatCompactCount(item.views)}</Text>
+            </View>
+            <View style={styles.durBadge}>
+              <Text style={styles.bottomBadgeText}>
+                {formatDuration(item.duration) || '0:05'}
+              </Text>
+            </View>
+          </View>
+        </View>
+
+        <View style={styles.cardFooter}>
+          <TouchableOpacity onPress={() => onSelectCreator(item.userName)}>
+            <Text numberOfLines={1} style={styles.cardCreator}>
+              @{item.userName}
+            </Text>
+          </TouchableOpacity>
+          {item.tags[0] ? (
+            <Text numberOfLines={1} style={styles.cardTag}>
+              #{item.tags[0]}
+            </Text>
+          ) : null}
+        </View>
+      </TouchableOpacity>
+    );
+  }
+);
+
 export const RGScreen: React.FC<RGScreenProps> = ({
   onLaunchPlayer,
   onStartDownload,
@@ -89,6 +180,7 @@ export const RGScreen: React.FC<RGScreenProps> = ({
   const [feedOpen, setFeedOpen] = useState(false);
   const [feedStartIndex, setFeedStartIndex] = useState(0);
   const userInteractedRef = useRef(false);
+  const feedSeqRef = useRef(0);
 
   useEffect(() => {
     AsyncStorage.getItem(RG_FAVORITES_KEY)
@@ -168,6 +260,7 @@ export const RGScreen: React.FC<RGScreenProps> = ({
         setRefreshing(false);
         return;
       }
+      const seq = ++feedSeqRef.current;
       if (opts?.refresh) {
         setRefreshing(true);
       } else if (opts?.append) {
@@ -189,6 +282,7 @@ export const RGScreen: React.FC<RGScreenProps> = ({
           page: targetPage,
           count: 30,
         });
+        if (seq !== feedSeqRef.current) return;
         setPage(res.page);
         setTotalPages(res.pages);
         if (!opts?.append && res.relatedTags.length > 0) {
@@ -217,11 +311,14 @@ export const RGScreen: React.FC<RGScreenProps> = ({
           setItems(res.items);
         }
       } catch (err: unknown) {
+        if (seq !== feedSeqRef.current) return;
         setErrorMsg(err instanceof Error ? err.message : 'Unable to reach RedGIFs from device');
       } finally {
-        setLoading(false);
-        setRefreshing(false);
-        setLoadingMore(false);
+        if (seq === feedSeqRef.current) {
+          setLoading(false);
+          setRefreshing(false);
+          setLoadingMore(false);
+        }
       }
     },
     [mode, activeSearch, activeCreator, activeNiche, activeTags, selectedPreset, transFocus]
@@ -237,20 +334,18 @@ export const RGScreen: React.FC<RGScreenProps> = ({
 
   const handleToggleTransFocus = useCallback(() => {
     userInteractedRef.current = true;
-    setTransFocus((prev) => {
-      const next = !prev;
-      AsyncStorage.setItem(RG_TRANS_FOCUS_KEY, next ? '1' : '0').catch(() => {});
-      setActivePresetId(next ? 'all-trans' : 'all-rg');
-      setSearchInput('');
-      setActiveSearch('');
-      setActiveCreator(null);
-      setActiveNiche(null);
-      setActiveTags(null);
-      setShowSuggestions(false);
-      if (next) setTrendingTags(RG_TRANS_QUICK_TAGS);
-      return next;
-    });
-  }, []);
+    const next = !transFocus;
+    setTransFocus(next);
+    AsyncStorage.setItem(RG_TRANS_FOCUS_KEY, next ? '1' : '0').catch(() => {});
+    setActivePresetId(next ? 'all-trans' : 'all-rg');
+    setSearchInput('');
+    setActiveSearch('');
+    setActiveCreator(null);
+    setActiveNiche(null);
+    setActiveTags(null);
+    setShowSuggestions(false);
+    if (next) setTrendingTags(RG_TRANS_QUICK_TAGS);
+  }, [transFocus]);
 
   const handleSelectPreset = useCallback((preset: RgPresetCategory) => {
     userInteractedRef.current = true;
@@ -345,6 +440,20 @@ export const RGScreen: React.FC<RGScreenProps> = ({
       );
     });
   }, [mode, items, favorites, activeSearch, activeCreator, activeTags]);
+
+  const handleOpenFeedIndex = useCallback((idx: number) => {
+    setFeedStartIndex(idx);
+    setFeedOpen(true);
+  }, []);
+
+  const handleCardCreator = useCallback(
+    (creatorName: string) => {
+      setActiveCreator(creatorName);
+      setActiveNiche(null);
+      if (mode === 'saved') setMode('trending');
+    },
+    [mode]
+  );
 
   const handleLoadMore = useCallback(() => {
     if (mode === 'saved' || loading || loadingMore || page >= totalPages) return;
@@ -624,6 +733,10 @@ export const RGScreen: React.FC<RGScreenProps> = ({
           numColumns={2}
           columnWrapperStyle={styles.gridRow}
           contentContainerStyle={styles.gridContent}
+          initialNumToRender={8}
+          maxToRenderPerBatch={6}
+          windowSize={5}
+          removeClippedSubviews
           onEndReached={handleLoadMore}
           onEndReachedThreshold={0.45}
           refreshControl={
@@ -652,89 +765,16 @@ export const RGScreen: React.FC<RGScreenProps> = ({
               </View>
             ) : null
           }
-          renderItem={({ item, index }) => {
-            const fav = Boolean(favoriteIds[item.id]);
-            const poster = item.posterUrl || item.thumbnailUrl;
-            return (
-              <TouchableOpacity
-                activeOpacity={0.86}
-                onPress={() => {
-                  setFeedStartIndex(index);
-                  setFeedOpen(true);
-                }}
-                style={styles.card}
-              >
-                <View style={styles.posterBox}>
-                  {poster ? (
-                    <Image
-                      source={{ uri: poster, headers: getRgMediaHeaders() }}
-                      style={styles.posterImg}
-                      resizeMode="cover"
-                    />
-                  ) : (
-                    <View style={styles.posterFallback}>
-                      <Flame size={24} color="#52525b" />
-                    </View>
-                  )}
-
-                  <View style={styles.topLeftBadges}>
-                    {item.hdUrl ? (
-                      <View style={styles.hdBadge}>
-                        <Text style={styles.hdBadgeText}>HD</Text>
-                      </View>
-                    ) : null}
-                    {item.hasAudio ? (
-                      <View style={styles.audioBadge}>
-                        <Volume2 size={10} color="#fafafa" />
-                      </View>
-                    ) : null}
-                  </View>
-
-                  <TouchableOpacity
-                    onPress={() => toggleFavorite(item)}
-                    hitSlop={8}
-                    style={[styles.favCornerBtn, fav && styles.favCornerBtnActive]}
-                  >
-                    <Heart
-                      size={13}
-                      color={fav ? '#fb7185' : '#ffffff'}
-                      fill={fav ? '#fb7185' : 'none'}
-                    />
-                  </TouchableOpacity>
-
-                  <View style={styles.bottomBadges}>
-                    <View style={styles.viewsBadge}>
-                      <Eye size={10} color="#e4e4e7" />
-                      <Text style={styles.bottomBadgeText}>{formatCompactCount(item.views)}</Text>
-                    </View>
-                    <View style={styles.durBadge}>
-                      <Text style={styles.bottomBadgeText}>
-                        {formatDuration(item.duration) || '0:05'}
-                      </Text>
-                    </View>
-                  </View>
-                </View>
-
-                <View style={styles.cardFooter}>
-                  <TouchableOpacity
-                    onPress={() => {
-                      setActiveCreator(item.userName);
-                      if (mode === 'saved') setMode('trending');
-                    }}
-                  >
-                    <Text numberOfLines={1} style={styles.cardCreator}>
-                      @{item.userName}
-                    </Text>
-                  </TouchableOpacity>
-                  {item.tags[0] ? (
-                    <Text numberOfLines={1} style={styles.cardTag}>
-                      #{item.tags[0]}
-                    </Text>
-                  ) : null}
-                </View>
-              </TouchableOpacity>
-            );
-          }}
+          renderItem={({ item, index }) => (
+            <RgGridCard
+              item={item}
+              index={index}
+              isFavorited={Boolean(favoriteIds[item.id])}
+              onOpen={handleOpenFeedIndex}
+              onToggleFavorite={toggleFavorite}
+              onSelectCreator={handleCardCreator}
+            />
+          )}
         />
       )}
 

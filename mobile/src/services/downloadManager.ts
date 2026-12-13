@@ -78,7 +78,20 @@ class DownloadManager {
   private emit(): void {
     const snap = [...this.items];
     this.listeners.forEach((fn) => fn(snap));
-    AsyncStorage.setItem(DOWNLOADS_STORAGE_KEY, JSON.stringify(snap)).catch(() => {});
+    const persistable = snap.map((item) => {
+      if (!item.headers) return item;
+      const safeHeaders: Record<string, string> = {};
+      for (const [k, v] of Object.entries(item.headers)) {
+        const lower = k.toLowerCase();
+        if (lower === 'authorization' || lower === 'cookie') continue;
+        safeHeaders[k] = v;
+      }
+      return {
+        ...item,
+        headers: Object.keys(safeHeaders).length > 0 ? safeHeaders : undefined,
+      };
+    });
+    AsyncStorage.setItem(DOWNLOADS_STORAGE_KEY, JSON.stringify(persistable)).catch(() => {});
   }
 
   private sanitizeFilename(title: string, url: string): string {
@@ -361,37 +374,19 @@ class DownloadManager {
 
   private async dispatchDownload(
     item: LocalDownloadItem,
-    filename: string,
+    _filename: string,
     reqHeaders: Record<string, string>,
-    resumeData?: string
+    resumeData?: string,
+    initialBytes = 0
   ): Promise<void> {
-    if (!resumeData && nativeBrowserBridge.isAvailable() && /^https?:\/\//i.test(item.url)) {
-      try {
-        const nativeId = await nativeBrowserBridge.enqueueNativeDownload(
-          item.url,
-          item.title || filename,
-          filename,
-          reqHeaders
-        );
-        if (nativeId) {
-          const now = Date.now();
-          this.speedTrack.set(item.id, {
-            lastBytes: 0,
-            lastTime: now,
-            lastProgressAt: now,
-          });
-          this.items = this.items.map((x) =>
-            x.id === item.id ? { ...x, nativeDownloadId: nativeId } : x
-          );
-          this.emit();
-          this.ensureNativePolling();
-          return;
-        }
-      } catch {
-        // Fall back to expo-file-system if native DownloadManager fails
-      }
-    }
-    this.runFallbackDownload(item.id, item.url, item.fileUri, resumeData, reqHeaders);
+    this.runFallbackDownload(
+      item.id,
+      item.url,
+      item.fileUri,
+      resumeData,
+      reqHeaders,
+      initialBytes
+    );
   }
 
   private runFallbackDownload(
@@ -399,10 +394,21 @@ class DownloadManager {
     url: string,
     fileUri: string,
     resumeData?: string,
-    extraHeaders?: Record<string, string>
+    extraHeaders?: Record<string, string>,
+    initialBytes = 0
   ): void {
+    const startOffset =
+      initialBytes > 0
+        ? initialBytes
+        : resumeData && /^\d+$/.test(resumeData)
+        ? Number(resumeData)
+        : 0;
     const nowInit = Date.now();
-    this.speedTrack.set(id, { lastBytes: 0, lastTime: nowInit, lastProgressAt: nowInit });
+    this.speedTrack.set(id, {
+      lastBytes: startOffset,
+      lastTime: nowInit,
+      lastProgressAt: nowInit,
+    });
     const reqHeaders: Record<string, string> = { ...(extraHeaders || {}) };
     const serverBase = getServerUrl().replace(/\/+$/, '');
     const token = getAuthToken();
@@ -490,11 +496,23 @@ class DownloadManager {
           return;
         }
         if (result && result.uri) {
+          let finalSize = cur.downloadedBytes;
+          try {
+            const info = await FileSystem.getInfoAsync(result.uri);
+            if (info.exists && 'size' in info && typeof info.size === 'number') {
+              finalSize = Math.max(finalSize, info.size);
+            }
+          } catch {
+            // ignore stat error
+          }
+          const resolvedTotal = Math.max(cur.totalBytes, finalSize);
           this.items = this.items.map((it) =>
             it.id === id
               ? {
                   ...it,
                   fileUri: result.uri,
+                  downloadedBytes: resolvedTotal > 0 ? resolvedTotal : finalSize,
+                  totalBytes: resolvedTotal,
                   status: 'completed',
                   speedBps: 0,
                   etaSeconds: 0,
@@ -531,36 +549,99 @@ class DownloadManager {
     const res = this.activeResumables.get(id);
     this.stallRetries.delete(id);
     this.items = this.items.map((it) =>
-      it.id === id ? { ...it, status: 'paused', speedBps: 0, nativeDownloadId: undefined } : it
+      it.id === id ? { ...it, status: 'paused', speedBps: 0, etaSeconds: 0 } : it
     );
     this.emit();
     if (target?.nativeDownloadId) {
       await nativeBrowserBridge.cancelNativeDownload(target.nativeDownloadId);
     }
+    let snapshotData: string | undefined = target?.resumeData;
     if (res) {
       try {
         const snapshot = await res.pauseAsync();
-        this.activeResumables.delete(id);
-        this.items = this.items.map((it) =>
-          it.id === id
-            ? { ...it, status: 'paused', resumeData: snapshot.resumeData, speedBps: 0 }
-            : it
-        );
-        this.emit();
+        if (snapshot?.resumeData) {
+          snapshotData = snapshot.resumeData;
+        }
       } catch {
-        this.activeResumables.delete(id);
+        // ignore pause errors on already closed socket
+      }
+      this.activeResumables.delete(id);
+    }
+    let diskBytes = target?.downloadedBytes || 0;
+    if (target?.fileUri) {
+      try {
+        const info = await FileSystem.getInfoAsync(target.fileUri);
+        if (info.exists && 'size' in info && typeof info.size === 'number' && info.size > 0) {
+          diskBytes = info.size;
+        }
+      } catch {
+        // ignore stat errors
       }
     }
+    const resumeOffset =
+      diskBytes > 0 ? String(diskBytes) : snapshotData && /^\d+$/.test(snapshotData) ? snapshotData : snapshotData;
+    this.items = this.items.map((it) =>
+      it.id === id
+        ? {
+            ...it,
+            status: 'paused',
+            nativeDownloadId: undefined,
+            downloadedBytes: Math.max(diskBytes, it.downloadedBytes),
+            resumeData: resumeOffset,
+            speedBps: 0,
+            etaSeconds: 0,
+          }
+        : it
+    );
+    this.emit();
   }
 
   async resumeDownload(id: string): Promise<void> {
+    await this.init();
     const cur = this.items.find((x) => x.id === id);
     if (!cur) return;
     this.stallRetries.delete(id);
+
+    let existingBytes = 0;
+    if (cur.fileUri) {
+      try {
+        const info = await FileSystem.getInfoAsync(cur.fileUri);
+        if (info.exists && 'size' in info && typeof info.size === 'number') {
+          existingBytes = Math.max(0, info.size);
+        }
+      } catch {
+        existingBytes = 0;
+      }
+    }
+
+    if (existingBytes > 0 && cur.totalBytes > 0 && existingBytes >= cur.totalBytes) {
+      this.items = this.items.map((it) =>
+        it.id === id
+          ? {
+              ...it,
+              status: 'completed',
+              downloadedBytes: existingBytes,
+              totalBytes: Math.max(it.totalBytes, existingBytes),
+              speedBps: 0,
+              etaSeconds: 0,
+              resumeData: undefined,
+            }
+          : it
+      );
+      this.emit();
+      return;
+    }
+
     const reqHeaders = await this.buildRequestHeaders(cur.url, cur.headers);
+    const resumeOffset = existingBytes > 0 ? String(existingBytes) : undefined;
     const updatedItem: LocalDownloadItem = {
       ...cur,
       status: 'downloading',
+      nativeDownloadId: undefined,
+      downloadedBytes: existingBytes > 0 ? existingBytes : 0,
+      resumeData: resumeOffset,
+      speedBps: 0,
+      etaSeconds: 0,
       error: undefined,
       headers: Object.keys(reqHeaders).length > 0 ? reqHeaders : cur.headers,
     };
@@ -568,19 +649,29 @@ class DownloadManager {
     this.emit();
 
     const filename = this.sanitizeFilename(cur.title, cur.url);
-    if (cur.resumeData && !nativeBrowserBridge.isAvailable()) {
-      this.runFallbackDownload(id, cur.url, cur.fileUri, cur.resumeData, reqHeaders);
-    } else {
-      await this.dispatchDownload(updatedItem, filename, reqHeaders, cur.resumeData && !nativeBrowserBridge.isAvailable() ? cur.resumeData : undefined);
-    }
+    await this.dispatchDownload(
+      updatedItem,
+      filename,
+      reqHeaders,
+      resumeOffset,
+      existingBytes
+    );
   }
 
   async retryDownload(id: string): Promise<void> {
     const cur = this.items.find((x) => x.id === id);
     if (!cur) return;
     this.stallRetries.delete(id);
+    const active = this.activeResumables.get(id);
+    if (active) {
+      await active.pauseAsync().catch(() => {});
+      this.activeResumables.delete(id);
+    }
     if (cur.nativeDownloadId) {
       await nativeBrowserBridge.cancelNativeDownload(cur.nativeDownloadId);
+    }
+    if (cur.fileUri) {
+      await FileSystem.deleteAsync(cur.fileUri, { idempotent: true }).catch(() => {});
     }
     const reqHeaders = await this.buildRequestHeaders(cur.url, cur.headers);
     const filename = this.sanitizeFilename(cur.title, cur.url);
@@ -591,6 +682,7 @@ class DownloadManager {
       status: 'downloading',
       downloadedBytes: 0,
       speedBps: 0,
+      etaSeconds: 0,
       nativeDownloadId: undefined,
       resumeData: undefined,
       error: undefined,

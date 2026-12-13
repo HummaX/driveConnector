@@ -9,6 +9,7 @@ import { api, setApiUnauthorizedHandler } from './services/api';
 import { loadAuthSession } from './services/authStorage';
 import { getServerUrl, loadServerUrl } from './services/serverConfig';
 import { downloadManager, useDownloads } from './services/downloadManager';
+import { transferStream, useServerTransfers } from './services/transferStream';
 import { AppUpdateStatus, checkForAppUpdate } from './services/updateChecker';
 import {
   addNotificationTapListener,
@@ -31,6 +32,29 @@ import { DownloadsScreen } from './screens/DownloadsScreen';
 const DISMISSED_UPDATE_KEY = 'cc_dismissed_update_commit_v1';
 const SHOW_RG_TAB_KEY = 'cc_show_rg_tab_v1';
 
+const DownloadsTabBadge = React.memo(({ enabled }: { enabled: boolean }) => {
+  const { items: localDownloads } = useDownloads();
+  const { transfers: cloudTransfers } = useServerTransfers(enabled);
+  const activeLocalCount = localDownloads.filter((d) => d.status === 'downloading').length;
+  const activeCloudCount = compileTransferPacks(cloudTransfers).filter((entry) => {
+    const st = (entry.status || '').toUpperCase();
+    return (
+      st === 'DOWNLOADING' ||
+      st === 'PROCESSING' ||
+      st === 'UPLOADING' ||
+      st === 'QUEUED' ||
+      st === 'PAUSED'
+    );
+  }).length;
+  const total = activeLocalCount + activeCloudCount;
+  if (total <= 0) return null;
+  return (
+    <View style={styles.badge}>
+      <Text style={styles.badgeText}>{total}</Text>
+    </View>
+  );
+});
+
 export default function App() {
   const [booted, setBooted] = useState(false);
   const [user, setUser] = useState<UserSession | null>(null);
@@ -43,14 +67,9 @@ export default function App() {
     Map<string, { title: string; representativeVideoId: string; itemIds: string[]; count: number }>
   >(new Map());
   const notifiedPacksRef = useRef<Set<string>>(new Set());
-  const [activeCloudPacksCount, setActiveCloudPacksCount] = useState(0);
   const [appUpdate, setAppUpdate] = useState<AppUpdateStatus | null>(null);
   const [updateModalOpen, setUpdateModalOpen] = useState(false);
   const [showRgTab, setShowRgTab] = useState(true);
-
-  const { items: localDownloads, startDownload } = useDownloads();
-  const activeDownloadsCount = localDownloads.filter((d) => d.status === 'downloading').length;
-  const downloadsBadgeCount = activeDownloadsCount + activeCloudPacksCount;
 
   const notify = useCallback((msg: string) => {
     setToast(msg);
@@ -69,27 +88,30 @@ export default function App() {
 
   const launchVideoById = useCallback(async (videoId: string, fallbackTitle?: string) => {
     try {
-      const res = await api.listMedia({ page: 1, limit: 100 });
-      const list = res.items || [];
-      const found = list.find((v) => v.video_id === videoId);
       const serverBase = getServerUrl();
-      if (found) {
+      const [found, mediaListRes] = await Promise.all([
+        api.getMediaItem(videoId).catch(() => null),
+        api.listMedia({ page: 1, limit: 100 }).catch(() => ({ items: [] as VideoItem[] })),
+      ]);
+      const list = mediaListRes.items || [];
+      const resolved = found || list.find((v) => v.video_id === videoId);
+      if (resolved) {
         const isCloudStream =
-          found.status === 'REMOTE_ONLY' ||
-          (found.source === 'GDRIVE' && found.status !== 'LOCAL_READY');
+          resolved.status === 'REMOTE_ONLY' ||
+          (resolved.source === 'GDRIVE' && resolved.status !== 'LOCAL_READY');
         setPlayerRequest({
-          uri: api.getStreamUrl(found.video_id),
-          title: formatDisplayTitle(found.title),
-          subtitle: `${found.resolution_tag || 'HD'} · ${formatBytes(found.file_size_bytes)}`,
-          videoId: found.video_id,
-          resumeSeconds: Number(found.last_position_seconds || 0),
-          posterUrl: resolveAbsoluteUrl(serverBase, found.poster_url),
+          uri: api.getStreamUrl(resolved.video_id),
+          title: formatDisplayTitle(resolved.title),
+          subtitle: `${resolved.resolution_tag || 'HD'} · ${formatBytes(resolved.file_size_bytes)}`,
+          videoId: resolved.video_id,
+          resumeSeconds: Number(resolved.last_position_seconds || 0),
+          posterUrl: resolveAbsoluteUrl(serverBase, resolved.poster_url),
           isCloudStream,
-          fileSizeBytes: Number(found.file_size_bytes || 0),
-          downloadUrl: api.getDeviceDownloadUrl(found.video_id),
-          audioTracks: found.audio_tracks || [],
-          subtitleTracks: found.subtitle_tracks || [],
-          nextEpisode: findNextEpisode(found, list),
+          fileSizeBytes: Number(resolved.file_size_bytes || 0),
+          downloadUrl: api.getDeviceDownloadUrl(resolved.video_id),
+          audioTracks: resolved.audio_tracks || [],
+          subtitleTracks: resolved.subtitle_tracks || [],
+          nextEpisode: findNextEpisode(resolved, list),
           onPlayNext: (nxt) => launchVideoById(nxt.video_id, nxt.title),
         });
         return;
@@ -145,95 +167,94 @@ export default function App() {
     })();
   }, []);
 
-  // Poll cloud transfers every 8s to alert & show Watch Now once per finished movie or season pack
+  // Subscribe to real-time SSE cloud transfers to notify once per finished movie or season pack
   useEffect(() => {
     if (!user) {
       activeTransfersMapRef.current.clear();
       notifiedPacksRef.current.clear();
-      setActiveCloudPacksCount(0);
+      transferStream.stop();
       return;
     }
     let mounted = true;
-    const poll = async () => {
-      try {
-        const list = await api.getActiveTransfers();
-        if (!mounted) return;
-        const prev = activeTransfersMapRef.current;
-        const compiled = compileTransferPacks(list);
-        const nextMap = new Map<
-          string,
-          { title: string; representativeVideoId: string; itemIds: string[]; count: number }
-        >();
-        let cloudActiveCount = 0;
+    const checkingDisappearedRef = { active: false };
+    const unsub = transferStream.subscribe(({ transfers }) => {
+      if (!mounted) return;
+      const prev = activeTransfersMapRef.current;
+      const compiled = compileTransferPacks(transfers);
+      const nextMap = new Map<
+        string,
+        { title: string; representativeVideoId: string; itemIds: string[]; count: number }
+      >();
 
-        for (const entry of compiled) {
-          const status = (entry.status || '').toUpperCase();
-          const repId = entry.videoIds[0] || entry.id;
-          if (!entry.id || !repId) continue;
+      for (const entry of compiled) {
+        const status = (entry.status || '').toUpperCase();
+        const repId = entry.videoIds[0] || entry.id;
+        if (!entry.id || !repId) continue;
 
-          const isRunning =
-            status === 'DOWNLOADING' || status === 'PROCESSING' || status === 'UPLOADING' || status === 'QUEUED';
-          const isActiveBadge = isRunning || status === 'PAUSED';
-          if (isActiveBadge) cloudActiveCount += 1;
+        const isRunning =
+          status === 'DOWNLOADING' || status === 'PROCESSING' || status === 'UPLOADING' || status === 'QUEUED';
 
-          if (isRunning) {
-            nextMap.set(entry.id, {
-              title: entry.title || 'Media',
-              representativeVideoId: repId,
-              itemIds: entry.videoIds,
-              count: entry.children.length,
-            });
-          } else if (status === 'LOCAL_READY' && prev.has(entry.id) && !notifiedPacksRef.current.has(entry.id)) {
-            notifiedPacksRef.current.add(entry.id);
-            const cleanBase = formatDisplayTitle(entry.title || prev.get(entry.id)?.title || 'Video');
-            const label =
-              entry.isPack && entry.children.length > 1
-                ? `${cleanBase} (${entry.children.length} episodes)`
-                : cleanBase;
-            notifyDownloadComplete(repId, label);
-            setReadyBanner({ videoId: repId, title: label });
-          }
+        if (isRunning) {
+          nextMap.set(entry.id, {
+            title: entry.title || 'Media',
+            representativeVideoId: repId,
+            itemIds: entry.videoIds,
+            count: entry.children.length,
+          });
+        } else if (status === 'LOCAL_READY' && prev.has(entry.id) && !notifiedPacksRef.current.has(entry.id)) {
+          notifiedPacksRef.current.add(entry.id);
+          const cleanBase = formatDisplayTitle(entry.title || prev.get(entry.id)?.title || 'Video');
+          const label =
+            entry.isPack && entry.children.length > 1
+              ? `${cleanBase} (${entry.children.length} episodes)`
+              : cleanBase;
+          notifyDownloadComplete(repId, label);
+          setReadyBanner({ videoId: repId, title: label });
         }
-        setActiveCloudPacksCount(cloudActiveCount);
-
-        // Verify packs that left active transfers finished cleanly before notifying once per pack
-        const compiledIds = new Set(compiled.map((e) => e.id));
-        const disappeared = Array.from(prev.entries()).filter(
-          ([packId]) => !compiledIds.has(packId) && !notifiedPacksRef.current.has(packId)
-        );
-        if (disappeared.length > 0) {
-          const mediaRes = await api.listMedia({ page: 1, limit: 150 }).catch(() => ({ items: [] }));
-          if (!mounted) return;
-          const mediaById = new Map((mediaRes.items || []).map((m) => [m.video_id, m]));
-          for (const [packId, info] of disappeared) {
-            const matches = info.itemIds.map((vid) => mediaById.get(vid)).filter(Boolean);
-            if (matches.length === 0) continue;
-            const allFinished =
-              matches.length === info.itemIds.length &&
-              matches.every((m) => {
-                const st = (m?.status || '').toUpperCase();
-                return st === 'LOCAL_READY' || st === 'READY';
-              });
-            if (allFinished) {
-              notifiedPacksRef.current.add(packId);
-              const cleanBase = formatDisplayTitle(info.title || matches[0]?.title || 'Video');
-              const label = info.count > 1 ? `${cleanBase} (${info.count} episodes)` : cleanBase;
-              const repVid = matches[0]?.video_id || info.representativeVideoId;
-              notifyDownloadComplete(repVid, label);
-              setReadyBanner({ videoId: repVid, title: label });
-            }
-          }
-        }
-        activeTransfersMapRef.current = nextMap;
-      } catch {
-        // ignore transient network errors
       }
-    };
-    poll();
-    const iv = setInterval(poll, 8000);
+
+      // Verify packs that left active transfers finished cleanly before notifying once per pack
+      const compiledIds = new Set(compiled.map((e) => e.id));
+      const disappeared = Array.from(prev.entries()).filter(
+        ([packId]) => !compiledIds.has(packId) && !notifiedPacksRef.current.has(packId)
+      );
+      activeTransfersMapRef.current = nextMap;
+
+      if (disappeared.length > 0 && !checkingDisappearedRef.active) {
+        checkingDisappearedRef.active = true;
+        api
+          .listMedia({ page: 1, limit: 100 })
+          .then((mediaRes) => {
+            if (!mounted) return;
+            const mediaById = new Map((mediaRes.items || []).map((m) => [m.video_id, m]));
+            for (const [packId, info] of disappeared) {
+              const matches = info.itemIds.map((vid) => mediaById.get(vid)).filter(Boolean);
+              if (matches.length === 0) continue;
+              const allFinished =
+                matches.length === info.itemIds.length &&
+                matches.every((m) => {
+                  const st = (m?.status || '').toUpperCase();
+                  return st === 'LOCAL_READY' || st === 'READY';
+                });
+              if (allFinished) {
+                notifiedPacksRef.current.add(packId);
+                const cleanBase = formatDisplayTitle(info.title || matches[0]?.title || 'Video');
+                const label = info.count > 1 ? `${cleanBase} (${info.count} episodes)` : cleanBase;
+                const repVid = matches[0]?.video_id || info.representativeVideoId;
+                notifyDownloadComplete(repVid, label);
+                setReadyBanner({ videoId: repVid, title: label });
+              }
+            }
+          })
+          .catch(() => {})
+          .finally(() => {
+            checkingDisappearedRef.active = false;
+          });
+      }
+    });
     return () => {
       mounted = false;
-      clearInterval(iv);
+      unsub();
     };
   }, [user]);
 
@@ -284,12 +305,23 @@ export default function App() {
   }, []);
 
   const handleStartPhoneDownload = useCallback(
-    async (url: string, title: string, headers?: Record<string, string>) => {
-      await startDownload(url, title, headers);
-      notify(`Downloading "${title}"`);
-      setActiveTab('downloads');
+    async (
+      url: string,
+      title: string,
+      headers?: Record<string, string>,
+      opts?: { switchToDownloads?: boolean }
+    ) => {
+      try {
+        await downloadManager.startDownload(url, title, headers);
+        notify(`Downloading "${title}"`);
+        if (opts?.switchToDownloads === true) {
+          setActiveTab('downloads');
+        }
+      } catch (err: unknown) {
+        notify(err instanceof Error ? err.message : 'Download failed to start');
+      }
     },
-    [startDownload, notify]
+    [notify]
   );
 
   if (!booted) {
@@ -382,11 +414,7 @@ export default function App() {
                 <TouchableOpacity onPress={() => setActiveTab('downloads')} style={styles.tabBtn} activeOpacity={0.75}>
                   <View style={[styles.tabIconWrap, activeTab === 'downloads' && styles.tabWrapDownloads]}>
                     <ArrowDownToLine size={19} color={activeTab === 'downloads' ? '#6ee7b7' : '#71717a'} />
-                    {downloadsBadgeCount > 0 && (
-                      <View style={styles.badge}>
-                        <Text style={styles.badgeText}>{downloadsBadgeCount}</Text>
-                      </View>
-                    )}
+                    <DownloadsTabBadge enabled={Boolean(user)} />
                   </View>
                   <Text style={[styles.tabLabel, activeTab === 'downloads' && styles.tabLabelDownloads]}>Downloads</Text>
                 </TouchableOpacity>

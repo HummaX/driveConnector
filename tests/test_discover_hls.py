@@ -59,7 +59,7 @@ class DockerComposeVpnTests(unittest.TestCase):
             self.assertIn("127.0.0.1:8080:8080", gluetun["ports"])
             self.assertIn("127.0.0.1:8001:8000", gluetun["ports"])
             gluetun_env = "\n".join(str(x) for x in gluetun["environment"])
-            self.assertIn("FIREWALL_INPUT_PORTS=${FIREWALL_INPUT_PORTS:-11470,8000,8080}", gluetun_env)
+            self.assertIn("FIREWALL_INPUT_PORTS=${FIREWALL_INPUT_PORTS:-11470,8000,8080,8888}", gluetun_env)
             for port_map in gluetun["ports"]:
                 self.assertTrue(str(port_map).startswith("127.0.0.1:"))
             self.assertEqual(qbittorrent["image"], "lscr.io/linuxserver/qbittorrent:latest")

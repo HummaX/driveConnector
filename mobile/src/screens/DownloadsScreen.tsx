@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   FlatList,
   StyleSheet,
@@ -20,9 +20,10 @@ import {
   Trash2,
   X,
 } from 'lucide-react-native';
-import { PlayerLaunchRequest, TransferItem } from '../types';
+import { PlayerLaunchRequest } from '../types';
 import { api } from '../services/api';
 import { useDownloads } from '../services/downloadManager';
+import { useServerTransfers } from '../services/transferStream';
 import { formatBytes, formatDisplayTitle, formatEta, formatSpeed } from '../utils/format';
 import { compileTransferPacks } from '../utils/transferGrouping';
 
@@ -43,8 +44,12 @@ export function sanitizeStageText(raw?: string): string {
 export const DownloadsScreen: React.FC<DownloadsScreenProps> = ({ onLaunchPlayer, onNotify }) => {
   const [subTab, setSubTab] = useState<'phone' | 'server'>('phone');
   const [pasteUrl, setPasteUrl] = useState('');
-  const [serverTransfers, setServerTransfers] = useState<TransferItem[]>([]);
   const [expandedPacks, setExpandedPacks] = useState<Record<string, boolean>>({});
+  const {
+    transfers: serverTransfers,
+    connectionState,
+    refresh: loadServerTransfers,
+  } = useServerTransfers(true);
   const compiledServerTransfers = useMemo(() => compileTransferPacks(serverTransfers), [serverTransfers]);
 
   const {
@@ -71,21 +76,6 @@ export const DownloadsScreen: React.FC<DownloadsScreenProps> = ({ onLaunchPlayer
     };
   }, [localItems]);
 
-  const loadServerTransfers = useCallback(async () => {
-    try {
-      const list = await api.getActiveTransfers();
-      setServerTransfers(list);
-    } catch {
-      // ignore if server offline
-    }
-  }, []);
-
-  useEffect(() => {
-    loadServerTransfers();
-    const timer = setInterval(loadServerTransfers, 3500);
-    return () => clearInterval(timer);
-  }, [loadServerTransfers]);
-
   const handleQuickAdd = async () => {
     const clean = pasteUrl.trim();
     if (!clean) return;
@@ -107,8 +97,12 @@ export const DownloadsScreen: React.FC<DownloadsScreenProps> = ({ onLaunchPlayer
     }
     const guessTitle = clean.split('/').pop()?.split('?')[0] || 'Download.mp4';
     setPasteUrl('');
-    await startDownload(clean, guessTitle);
-    onNotify(`Downloading "${guessTitle}"`);
+    try {
+      await startDownload(clean, guessTitle);
+      onNotify(`Downloading "${guessTitle}"`);
+    } catch (err: unknown) {
+      onNotify(err instanceof Error ? err.message : 'Download failed');
+    }
   };
 
   return (
@@ -134,6 +128,7 @@ export const DownloadsScreen: React.FC<DownloadsScreenProps> = ({ onLaunchPlayer
             <Text style={[styles.switchText, subTab === 'server' && styles.switchTextActive]}>
               Cloud Queue ({compiledServerTransfers.length})
             </Text>
+            {connectionState === 'live' && <View style={styles.liveDot} />}
           </TouchableOpacity>
         </View>
       </View>
@@ -492,6 +487,12 @@ const styles = StyleSheet.create({
   switchActive: { backgroundColor: '#fafafa' },
   switchText: { color: '#a1a1aa', fontSize: 11, fontWeight: '600' },
   switchTextActive: { color: '#09090b', fontWeight: '700' },
+  liveDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: '#10b981',
+  },
   pasteRow: { flexDirection: 'row', gap: 8, padding: 14, paddingBottom: 8 },
   pasteBox: {
     flex: 1,

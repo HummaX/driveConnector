@@ -1,22 +1,29 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Animated, PanResponder, StyleSheet, Text, View } from 'react-native';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Animated, Image, PanResponder, StyleSheet, Text, View } from 'react-native';
 import { formatDuration } from '../utils/format';
 import { computeScrubRatio } from '../utils/playerGestures';
+import { findSpriteCueAt, SpriteCue } from '../utils/spriteParser';
 
 interface PlayerSeekBarProps {
   currentTime: number;
   bufferedTime?: number;
   duration: number;
   disabled?: boolean;
+  spriteCues?: SpriteCue[];
+  spriteHeaders?: Record<string, string>;
   onScrubStart?: () => void;
   onScrubEnd: (targetSeconds: number) => void;
 }
+
+const SPRITE_CARD_W = 160;
 
 const PlayerSeekBarInner: React.FC<PlayerSeekBarProps> = ({
   currentTime,
   bufferedTime = 0,
   duration,
   disabled = false,
+  spriteCues,
+  spriteHeaders,
   onScrubStart,
   onScrubEnd,
 }) => {
@@ -27,6 +34,7 @@ const PlayerSeekBarInner: React.FC<PlayerSeekBarProps> = ({
 
   const [isDragging, setIsDragging] = useState(false);
   const [scrubTimeSec, setScrubTimeSec] = useState(0);
+  const [sheetSize, setSheetSize] = useState<{ w: number; h: number } | null>(null);
   const isDraggingRef = useRef(false);
   const scrubRatioRef = useRef(0);
   const lastTooltipSecRef = useRef(-1);
@@ -47,6 +55,39 @@ const PlayerSeekBarInner: React.FC<PlayerSeekBarProps> = ({
   const liveRatio = duration > 0 ? Math.max(0, Math.min(1, currentTime / duration)) : 0;
   const bufferedRatio =
     duration > 0 ? Math.max(liveRatio, Math.min(1, Math.max(0, bufferedTime) / duration)) : 0;
+  const spriteUrl = spriteCues && spriteCues.length > 0 ? spriteCues[0].imageUrl : '';
+
+  useEffect(() => {
+    setSheetSize(null);
+    if (!spriteUrl) return;
+    let alive = true;
+    const onSuccess = (w: number, h: number) => {
+      if (alive && w > 0 && h > 0) setSheetSize({ w, h });
+    };
+    const getWithHeaders = (
+      Image as unknown as {
+        getSizeWithHeaders?: (
+          uri: string,
+          headers: Record<string, string>,
+          success: (w: number, h: number) => void,
+          failure?: () => void
+        ) => void;
+      }
+    ).getSizeWithHeaders;
+    if (typeof getWithHeaders === 'function' && spriteHeaders) {
+      getWithHeaders(spriteUrl, spriteHeaders, onSuccess, () => {});
+    } else {
+      Image.getSize(spriteUrl, onSuccess, () => {});
+    }
+    return () => {
+      alive = false;
+    };
+  }, [spriteUrl, spriteHeaders]);
+
+  const activeSpriteCue = useMemo(() => {
+    if (!isDragging || !spriteCues || spriteCues.length === 0) return null;
+    return findSpriteCueAt(spriteCues, scrubTimeSec);
+  }, [isDragging, spriteCues, scrubTimeSec]);
 
   useEffect(() => {
     if (isDraggingRef.current) return;
@@ -142,6 +183,16 @@ const PlayerSeekBarInner: React.FC<PlayerSeekBarProps> = ({
     outputRange: [0, safeWidth],
   });
 
+  const scrubRatio = duration > 0 ? Math.max(0, Math.min(1, scrubTimeSec / duration)) : 0;
+  const spriteCardLeft = Math.max(
+    4,
+    Math.min(Math.max(4, safeWidth - SPRITE_CARD_W - 4), scrubRatio * safeWidth - SPRITE_CARD_W / 2)
+  );
+  const spriteCardH =
+    activeSpriteCue && activeSpriteCue.w > 0
+      ? Math.max(72, Math.min(112, Math.round((SPRITE_CARD_W * activeSpriteCue.h) / activeSpriteCue.w)))
+      : 90;
+
   return (
     <View
       ref={trackWrapRef}
@@ -156,20 +207,63 @@ const PlayerSeekBarInner: React.FC<PlayerSeekBarProps> = ({
       style={styles.hitArea}
       {...panResponder.panHandlers}
     >
-      {isDragging && duration > 0 && (
-        <Animated.View
+      {spriteUrl ? (
+        <Image
+          source={{ uri: spriteUrl, headers: spriteHeaders }}
+          style={styles.spritePreload}
+          onLoad={(e) => {
+            const src = e.nativeEvent?.source;
+            if (src?.width > 0 && src?.height > 0) {
+              setSheetSize({ w: src.width, h: src.height });
+            }
+          }}
+        />
+      ) : null}
+
+      {isDragging && duration > 0 && activeSpriteCue && sheetSize && sheetSize.w > 0 && sheetSize.h > 0 ? (
+        <View
           pointerEvents="none"
           style={[
-            styles.tooltip,
+            styles.spriteCard,
             {
-              transform: [{ translateX: thumbTranslateX }],
+              left: spriteCardLeft,
+              width: SPRITE_CARD_W,
+              height: spriteCardH,
             },
           ]}
         >
-          <View style={styles.tooltipInner}>
+          <Image
+            source={{ uri: activeSpriteCue.imageUrl, headers: spriteHeaders }}
+            resizeMode="stretch"
+            style={{
+              position: 'absolute',
+              width: sheetSize.w * (SPRITE_CARD_W / activeSpriteCue.w),
+              height: sheetSize.h * (spriteCardH / activeSpriteCue.h),
+              left: -activeSpriteCue.x * (SPRITE_CARD_W / activeSpriteCue.w),
+              top: -activeSpriteCue.y * (spriteCardH / activeSpriteCue.h),
+            }}
+          />
+          <View style={styles.spriteTimeBadge}>
             <Text style={styles.tooltipText}>{formatDuration(scrubTimeSec) || '0:00'}</Text>
           </View>
-        </Animated.View>
+        </View>
+      ) : (
+        isDragging &&
+        duration > 0 && (
+          <Animated.View
+            pointerEvents="none"
+            style={[
+              styles.tooltip,
+              {
+                transform: [{ translateX: thumbTranslateX }],
+              },
+            ]}
+          >
+            <View style={styles.tooltipInner}>
+              <Text style={styles.tooltipText}>{formatDuration(scrubTimeSec) || '0:00'}</Text>
+            </View>
+          </Animated.View>
+        )
       )}
 
       <View style={[styles.track, isDragging && styles.trackActive]}>
@@ -229,7 +323,7 @@ const styles = StyleSheet.create({
     top: 0,
     left: 0,
     bottom: 0,
-    backgroundColor: 'rgba(196,181,253,0.45)',
+    backgroundColor: 'rgba(196,181,253,0.62)',
     borderRadius: 3,
   },
   fill: {
@@ -269,5 +363,33 @@ const styles = StyleSheet.create({
     color: '#fafafa',
     fontSize: 11,
     fontWeight: '700',
+  },
+  spritePreload: {
+    position: 'absolute',
+    width: 1,
+    height: 1,
+    opacity: 0,
+  },
+  spriteCard: {
+    position: 'absolute',
+    bottom: 34,
+    borderRadius: 10,
+    overflow: 'hidden',
+    backgroundColor: '#09090d',
+    borderWidth: 1.5,
+    borderColor: 'rgba(167,139,250,0.8)',
+    shadowColor: '#000',
+    shadowOpacity: 0.6,
+    shadowRadius: 8,
+    elevation: 6,
+  },
+  spriteTimeBadge: {
+    position: 'absolute',
+    bottom: 5,
+    alignSelf: 'center',
+    backgroundColor: 'rgba(9,9,13,0.85)',
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 6,
   },
 });

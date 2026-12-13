@@ -3,11 +3,14 @@ import {
   CatalogItem,
   CatalogStream,
   DeviceSessionItem,
+  HealthInfo,
   SeasonPackResult,
+  StorageBreakdownInfo,
   StreamFetchStatus,
   TransferItem,
   UserSession,
   VideoItem,
+  VpnStatusInfo,
   WebLoginCodeInfo,
 } from '../types';
 import { clearAuthSession, getAuthToken, saveAuthSession } from './authStorage';
@@ -326,6 +329,41 @@ export const api = {
 
   async getStreamStatus(videoId: string): Promise<StreamFetchStatus> {
     return request<StreamFetchStatus>(`/api/media/${encodeURIComponent(videoId)}/stream-status`);
+  },
+
+  async getVpnStatus(force = false): Promise<VpnStatusInfo> {
+    return request<VpnStatusInfo>(`/api/vpn/status${force ? '?force=true' : ''}`);
+  },
+
+  async getServerHealth(): Promise<HealthInfo> {
+    return request<HealthInfo>('/api/health');
+  },
+
+  async getStorageBreakdown(): Promise<StorageBreakdownInfo | null> {
+    try {
+      return await request<StorageBreakdownInfo>('/api/health/storage-breakdown');
+    } catch {
+      return null;
+    }
+  },
+
+  getThumbnailsVttUrl(videoId: string): string {
+    return `${getServerUrl()}/api/media/${encodeURIComponent(videoId)}/thumbnails.vtt`;
+  },
+
+  async fetchThumbnailsVtt(
+    videoId: string
+  ): Promise<{ text: string; statusHeader: string }> {
+    const token = getAuthToken();
+    const resp = await fetch(this.getThumbnailsVttUrl(videoId), {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!resp.ok) {
+      throw new Error(`HTTP ${resp.status}`);
+    }
+    const text = await resp.text();
+    const statusHeader = resp.headers.get('x-sprites-status') || '';
+    return { text, statusHeader };
   },
 
   async downloadSeasonPack(payload: {

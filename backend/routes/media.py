@@ -10,7 +10,7 @@ import re
 import shutil
 import sys
 import time
-from typing import Any, AsyncIterator, Dict, List, Optional
+from typing import Any, AsyncIterator, Dict, List, Optional, Set
 from urllib.parse import quote, unquote, urlparse
 import uuid
 
@@ -1945,9 +1945,12 @@ async def stream_audio_track(
     )
 
 
+_SPRITE_GEN_INFLIGHT: Set[str] = set()
+
+
 @router.get("/{video_id}/thumbnails.vtt", dependencies=[Depends(get_current_user_flexible)])
 async def get_thumbnails_vtt(video_id: str, request: Request) -> Response:
-    """Serve WebVTT seekbar scrub cues."""
+    """Serve WebVTT seekbar scrub cues (generating sprites on-demand when needed)."""
     clean_id = validate_video_id(video_id)
     app_settings = _get_settings(request)
     vtt_path = resolve_metadata_asset(
@@ -1957,7 +1960,61 @@ async def get_thumbnails_vtt(video_id: str, request: Request) -> Response:
         clean_id, "sprites.jpg", storage_dir=app_settings.storage_dir
     )
     if not vtt_path.is_file() or not sprites_path.is_file() or sprites_path.stat().st_size == 0:
-        return PlainResponse("WEBVTT\n", media_type="text/vtt")
+        if clean_id not in _SPRITE_GEN_INFLIGHT:
+            repo = getattr(request.app.state, "repository", None) or get_repository()
+            video = await repo.get_by_id(clean_id)
+            raw_local = video.get("local_path") if isinstance(video, dict) else None
+            local_file: Optional[Path] = None
+            if raw_local:
+                try:
+                    cand = validate_storage_path(str(raw_local), storage_dir=app_settings.storage_dir)
+                    if cand.is_file() and cand.stat().st_size > 0:
+                        local_file = cand
+                except Exception:
+                    local_file = None
+
+            if video and local_file is not None:
+                _SPRITE_GEN_INFLIGHT.add(clean_id)
+                initial_dur = float(video.get("duration_seconds") or 0.0)
+
+                async def _build_sprites_bg(
+                    vid: str = clean_id,
+                    src_file: Path = local_file,
+                    dur_hint: float = initial_dur,
+                ) -> None:
+                    try:
+                        meta_dir = app_settings.metadata_dir / vid
+                        meta_dir.mkdir(parents=True, exist_ok=True)
+                        dur = dur_hint
+                        if dur <= 0:
+                            info = await probe_video(src_file)
+                            dur = float(info.get("duration") or 0.0)
+                        if dur > 0:
+                            ok, _, _ = await generate_vtt_sprites(src_file, meta_dir, vid, dur)
+                            if ok:
+                                await repo.update_video(
+                                    vid,
+                                    {
+                                        "vtt_url": f"/api/media/{vid}/thumbnails.vtt",
+                                        "duration_seconds": dur,
+                                    },
+                                )
+                    except Exception as exc:
+                        logger.debug("On-demand sprite generation skipped for %s: %s", vid, exc)
+                    finally:
+                        _SPRITE_GEN_INFLIGHT.discard(vid)
+
+                asyncio.create_task(_build_sprites_bg())
+
+        return PlainResponse(
+            "WEBVTT\n",
+            media_type="text/vtt",
+            headers={
+                "X-Sprites-Status": "generating"
+                if clean_id in _SPRITE_GEN_INFLIGHT
+                else "unavailable"
+            },
+        )
     content = await asyncio.to_thread(vtt_path.read_text, encoding="utf-8")
     raw_qs = f"?{request.url.query}" if request.url.query else ""
     target_sprite_url = f"/api/media/{clean_id}/sprites.jpg{raw_qs}"

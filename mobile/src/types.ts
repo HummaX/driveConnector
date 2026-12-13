@@ -125,7 +125,44 @@ export interface HealthInfo {
   database?: string;
   db_backend?: string;
   media_count?: number;
+  storage?: {
+    total_bytes: number;
+    used_bytes: number;
+    free_bytes: number;
+    percent_free: number;
+  };
+  system?: {
+    cpu_percent: number;
+    ram_percent: number;
+    ram_used_gb: number;
+    ram_total_gb: number;
+  };
   build?: { version?: string; git_commit?: string };
+}
+
+export interface VpnStatusInfo {
+  connected: boolean;
+  status?: string;
+  provider?: string;
+  public_ip?: string | null;
+  country?: string | null;
+  country_code?: string | null;
+  city?: string | null;
+  connected_seconds?: number;
+  wg_configured?: boolean;
+  engines?: { torrent_engine?: boolean };
+}
+
+export interface StorageBreakdownInfo {
+  total_bytes?: number;
+  used_bytes?: number;
+  free_bytes?: number;
+  percent_free?: number;
+  videos_bytes?: number;
+  videos_count?: number;
+  metadata_bytes?: number;
+  database_bytes?: number;
+  cloud_cache_bytes?: number;
 }
 
 export interface LocalDownloadItem {

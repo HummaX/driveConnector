@@ -41,6 +41,8 @@ import { AudioTrack, PlayerLaunchRequest, SubtitleTrack } from '../types';
 import { api } from '../services/api';
 import { getAuthToken } from '../services/authStorage';
 import { getServerUrl } from '../services/serverConfig';
+import { transferStream } from '../services/transferStream';
+import { parseSpriteVtt, SpriteCue } from '../utils/spriteParser';
 import {
   formatBytes,
   formatCleanTitle,
@@ -131,6 +133,7 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
     audio?: AudioTrack[];
     subs?: SubtitleTrack[];
   } | null>(null);
+  const [spriteCues, setSpriteCues] = useState<SpriteCue[]>([]);
   const [hudVisible, setHudVisible] = useState(true);
   const [locked, setLocked] = useState(false);
   const [aspectIdx, setAspectIdx] = useState(0);
@@ -221,6 +224,7 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
     setDirectFallback(false);
     setFetchAttempt(0);
     setServerSyncedTracks(null);
+    setSpriteCues([]);
     setCurrentTime(0);
     setBufferedTime(0);
     setDuration(0);
@@ -300,6 +304,16 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
       }
     };
   }, [request]);
+
+  const spriteHeaders = useMemo(() => {
+    const token = getAuthToken();
+    const serverBase = getServerUrl().replace(/\/+$/, '');
+    const merged: Record<string, string> = { ...(request?.headers || {}) };
+    if (token && serverBase) {
+      merged.Authorization = `Bearer ${token}`;
+    }
+    return Object.keys(merged).length > 0 ? merged : undefined;
+  }, [request?.videoId, request?.headers]);
 
   const videoSource: VideoSource = useMemo(() => {
     if (!resolvedUri) return null;
@@ -440,17 +454,21 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
       const curReq = requestRef.current;
       const totalDur = player.duration > 0 ? player.duration : displayDurationRef.current;
       const fileBytes = Number(curReq?.fileSizeBytes || 0);
-      if (curReq?.isCloudStream && bufPos > lastBufSampleRef.current.pos + 0.15 && totalDur > 0 && fileBytes > 0) {
-        const now = Date.now();
+      const now = Date.now();
+      if (bufPos > lastBufSampleRef.current.pos + 0.12 && totalDur > 0 && fileBytes > 0) {
         const dt = (now - lastBufSampleRef.current.t) / 1000;
         if (dt >= 0.25) {
           const deltaSec = bufPos - lastBufSampleRef.current.pos;
           const estBps = Math.min(250 * 1024 * 1024, Math.round((deltaSec * (fileBytes / totalDur)) / dt));
-          if (estBps > 0) setClientSpeedBps(estBps);
+          if (estBps > 0) {
+            setClientSpeedBps((prev) => (prev > 0 ? Math.round(prev * 0.65 + estBps * 0.35) : estBps));
+          }
           lastBufSampleRef.current = { t: now, pos: bufPos };
         }
       } else if (bufPos < lastBufSampleRef.current.pos) {
-        lastBufSampleRef.current = { t: Date.now(), pos: bufPos };
+        lastBufSampleRef.current = { t: now, pos: bufPos };
+      } else if (now - lastBufSampleRef.current.t > 2800) {
+        setClientSpeedBps((prev) => (prev > 0 ? 0 : prev));
       }
     });
     return () => {
@@ -460,21 +478,36 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
     };
   }, [player]);
 
-  // Download entire Drive file to server SSD before starting local server stream playback
+  // Download entire Drive file to server SSD before starting local server stream playback (driven by SSE)
   useEffect(() => {
     if (!request?.isCloudStream || !request?.videoId || directFallback) return;
     let alive = true;
     const vid = request.videoId;
     const baseStreamUrl = request.uri;
     const readyStreamUrl = `${baseStreamUrl}${baseStreamUrl.includes('?') ? '&' : '?'}local=${Date.now()}`;
-    let timer: ReturnType<typeof setInterval> | null = null;
-    let tickCount = 0;
+    let safetyTimer: ReturnType<typeof setInterval> | null = null;
+    let unsubSse: (() => void) | null = null;
+    let activated = false;
 
     try {
       playerRef.current?.pause();
     } catch {}
 
+    const cleanupTransport = () => {
+      if (safetyTimer) {
+        clearInterval(safetyTimer);
+        safetyTimer = null;
+      }
+      if (unsubSse) {
+        unsubSse();
+        unsubSse = null;
+      }
+    };
+
     const activateLocalStream = async () => {
+      if (activated || !alive) return;
+      activated = true;
+      cleanupTransport();
       try {
         const metaItem = await api.getMediaItem(vid);
         if (!alive) return;
@@ -488,83 +521,74 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
         // non-fatal
       }
       if (!alive) return;
-      if (timer) {
-        clearInterval(timer);
-        timer = null;
-      }
       setServerFetch(EMPTY_SERVER_FETCH);
       setIsBuffering(true);
       setResolvedUri(readyStreamUrl);
     };
 
-    const pollProgress = async () => {
-      if (!alive) return;
-      tickCount += 1;
+    const applyMatch = async (match: {
+      status?: string;
+      error?: string | null;
+      speed_bytes_sec?: number;
+      speed_mbs?: number;
+      percentage?: number;
+      downloaded_bytes?: number;
+      total_bytes?: number;
+      eta_seconds?: number;
+      stage?: string;
+    }) => {
+      if (!alive || activated) return;
+      const st = (match.status || '').toUpperCase();
+      if (st === 'LOCAL_READY' || st === 'READY' || st === 'PROCESSING') {
+        await activateLocalStream();
+        return;
+      }
+      if (st === 'FAILED' || st === 'CANCELLED') {
+        cleanupTransport();
+        setServerFetch((prev) => ({
+          ...prev,
+          active: true,
+          phase: 'error',
+          error: match.error || 'Server failed to download video from Google Drive.',
+        }));
+        return;
+      }
+      const speedBps =
+        Number(match.speed_bytes_sec || 0) ||
+        Math.round(Number(match.speed_mbs || 0) * 1024 * 1024);
+      setServerFetch((prev) => ({
+        ...prev,
+        active: true,
+        phase: 'downloading',
+        percentage: Math.max(0, Math.min(100, Number(match.percentage || 0))),
+        downloadedBytes: Number(match.downloaded_bytes || prev.downloadedBytes || 0),
+        totalBytes: Number(match.total_bytes || prev.totalBytes || request.fileSizeBytes || 0),
+        speedBps,
+        etaSeconds: Number(match.eta_seconds || 0),
+        stage: match.stage || 'Downloading full file to server...',
+        error: null,
+      }));
+    };
+
+    const checkMediaSafety = async () => {
+      if (!alive || activated) return;
       try {
-        const transfers = await api.getActiveTransfers();
-        if (!alive) return;
-        const match = transfers.find((t) => t.video_id === vid);
-        if (match) {
-          if (match.status === 'LOCAL_READY' || match.status === 'PROCESSING') {
-            await activateLocalStream();
-            return;
-          }
-          if (match.status === 'FAILED' || match.status === 'CANCELLED') {
-            if (timer) {
-              clearInterval(timer);
-              timer = null;
-            }
-            setServerFetch((prev) => ({
-              ...prev,
-              active: true,
-              phase: 'error',
-              error: match.error || 'Server failed to download video from Google Drive.',
-            }));
-            return;
-          }
-          const speedBps =
-            Number(match.speed_bytes_sec || 0) ||
-            Math.round(Number(match.speed_mbs || 0) * 1024 * 1024);
+        const item = await api.getMediaItem(vid).catch(() => null);
+        if (!alive || activated || !item) return;
+        const st = (item.status || '').toUpperCase();
+        if (st === 'LOCAL_READY' || st === 'READY' || st === 'PROCESSING') {
+          await activateLocalStream();
+        } else if (st === 'FAILED') {
+          cleanupTransport();
           setServerFetch((prev) => ({
             ...prev,
             active: true,
-            phase: 'downloading',
-            percentage: Math.max(0, Math.min(100, Number(match.percentage || 0))),
-            downloadedBytes: Number(match.downloaded_bytes || prev.downloadedBytes || 0),
-            totalBytes: Number(match.total_bytes || prev.totalBytes || request.fileSizeBytes || 0),
-            speedBps,
-            etaSeconds: Number(match.eta_seconds || 0),
-            stage: match.stage || 'Downloading full file to server...',
-            error: null,
+            phase: 'error',
+            error: 'Server failed to download video from Google Drive.',
           }));
         }
-
-        if (!match || tickCount % 2 === 0) {
-          const item = await api.getMediaItem(vid).catch(() => null);
-          if (!alive || !item) return;
-          if (
-            item.status === 'LOCAL_READY' ||
-            item.status === 'READY' ||
-            item.status === 'PROCESSING'
-          ) {
-            await activateLocalStream();
-            return;
-          }
-          if (item.status === 'FAILED') {
-            if (timer) {
-              clearInterval(timer);
-              timer = null;
-            }
-            setServerFetch((prev) => ({
-              ...prev,
-              active: true,
-              phase: 'error',
-              error: 'Server failed to download video from Google Drive.',
-            }));
-          }
-        }
       } catch {
-        // transient poll error; retry next tick
+        // transient poll error
       }
     };
 
@@ -587,12 +611,20 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
           await activateLocalStream();
           return;
         }
-        await pollProgress();
-        if (alive && !timer) {
-          timer = setInterval(pollProgress, 650);
+        unsubSse = transferStream.subscribe(({ transfers }) => {
+          const match = transfers.find((t) => t.video_id === vid);
+          if (match) {
+            applyMatch(match);
+          }
+        });
+        transferStream.refresh().catch(() => {});
+        await checkMediaSafety();
+        if (alive && !activated && !safetyTimer) {
+          safetyTimer = setInterval(checkMediaSafety, 2500);
         }
       } catch (err) {
         if (!alive) return;
+        cleanupTransport();
         setServerFetch((prev) => ({
           ...prev,
           active: true,
@@ -607,9 +639,45 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
 
     return () => {
       alive = false;
-      if (timer) clearInterval(timer);
+      cleanupTransport();
     };
   }, [request, fetchAttempt, directFallback]);
+
+  // Fetch seekbar thumbnail sprites once playable (including background Drive sprite generation)
+  useEffect(() => {
+    const vid = request?.videoId;
+    if (!vid || request?.isLocalFile || serverFetch.active) return;
+    let alive = true;
+    let attempts = 0;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const loadSprites = async () => {
+      if (!alive) return;
+      attempts += 1;
+      try {
+        const { text, statusHeader } = await api.fetchThumbnailsVtt(vid);
+        if (!alive) return;
+        const cues = parseSpriteVtt(text, getServerUrl());
+        if (cues.length > 0) {
+          setSpriteCues(cues);
+          return;
+        }
+        if ((statusHeader === 'generating' || attempts < 8) && attempts < 8) {
+          retryTimer = setTimeout(loadSprites, 4000);
+        }
+      } catch {
+        if (alive && attempts < 4) {
+          retryTimer = setTimeout(loadSprites, 4000);
+        }
+      }
+    };
+
+    loadSprites();
+    return () => {
+      alive = false;
+      if (retryTimer) clearTimeout(retryTimer);
+    };
+  }, [request?.videoId, request?.isLocalFile, serverFetch.active]);
 
   // Poll backend Drive stream telemetry ONLY when playing via direct Drive fallback
   useEffect(() => {
@@ -648,7 +716,7 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
       alive = false;
       clearInterval(iv);
     };
-  }, [request?.isCloudStream, request?.videoId, isBuffering]);
+  }, [request?.isCloudStream, directFallback, serverFetch.active, request?.videoId, isBuffering]);
 
   // Periodically persist watch progress to Cloud Cinema backend (10s interval + unmount)
   useEffect(() => {
@@ -698,22 +766,19 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
   );
 
   useEffect(() => {
-    const nextEp = request?.nextEpisode;
-    const onPlayNext = request?.onPlayNext;
-    if (!showNextEpisodeCard || !nextEp || !onPlayNext) return;
+    if (!showNextEpisodeCard || !request?.nextEpisode || !request?.onPlayNext) return;
     setNextCountdown(5);
     const timer = setInterval(() => {
-      setNextCountdown((prev) => {
-        if (prev <= 1) {
-          clearInterval(timer);
-          onPlayNext(nextEp);
-          return 0;
-        }
-        return prev - 1;
-      });
+      setNextCountdown((prev) => Math.max(0, prev - 1));
     }, 1000);
     return () => clearInterval(timer);
   }, [showNextEpisodeCard, request?.nextEpisode, request?.onPlayNext]);
+
+  useEffect(() => {
+    if (showNextEpisodeCard && nextCountdown === 0 && request?.nextEpisode && request?.onPlayNext) {
+      request.onPlayNext(request.nextEpisode);
+    }
+  }, [showNextEpisodeCard, nextCountdown, request]);
 
   const handleSelectAudioTrack = useCallback(
     async (trackIdx: number) => {
@@ -1074,7 +1139,12 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
     request?.videoId || effectiveAudioTracks.length > 0 || effectiveSubtitleTracks.length > 0
   );
 
+  const effectiveBufferedSec = hlsSessionId ? streamOffsetSec + bufferedTime : bufferedTime;
   const bufferedAheadSec = Math.max(0, bufferedTime - currentTime);
+  const loadedPct =
+    displayDuration > 0
+      ? Math.min(100, Math.max(0, Math.round((effectiveBufferedSec / displayDuration) * 100)))
+      : 0;
   const effectiveSpeedBps = fetchStats.speedBps > 0 ? fetchStats.speedBps : clientSpeedBps;
   const driveTelemetryText = formatDriveFetchTelemetry({
     speedBps: effectiveSpeedBps,
@@ -1089,6 +1159,11 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
       : bufferedAheadSec >= 1
       ? `Drive · ${Math.round(bufferedAheadSec)}s`
       : 'Google Drive';
+  const showCornerTelemetry =
+    !serverFetch.active &&
+    !locked &&
+    (hudVisible || isBuffering) &&
+    (Boolean(driveSpeedStr) || loadedPct > 0);
 
   return (
     <Modal visible animationType="fade" presentationStyle="fullScreen" statusBarTranslucent onRequestClose={onClose}>
@@ -1234,6 +1309,25 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
           </View>
         )}
 
+        {/* Corner Transfer Speed & Loaded Progress Pill */}
+        {showCornerTelemetry && (
+          <View
+            pointerEvents="none"
+            style={[
+              styles.cornerTelemetryWrap,
+              hudVisible ? styles.cornerTelemetryWithHud : styles.cornerTelemetryNoHud,
+            ]}
+          >
+            <View style={styles.cornerTelemetryPill}>
+              <View style={styles.cornerTelemetryDot} />
+              <Text style={styles.cornerTelemetryText}>
+                {driveSpeedStr ? `${driveSpeedStr} · ` : ''}
+                {loadedPct}% loaded
+              </Text>
+            </View>
+          </View>
+        )}
+
         {/* Gesture / Audio Visual Indicator */}
         {hudBanner && (
           <View style={styles.centerOverlay} pointerEvents="none">
@@ -1350,12 +1444,14 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
           </View>
 
           <View style={styles.bottomBar}>
-            {/* Lightweight 60fps Draggable Seekbar */}
+            {/* Lightweight 60fps Draggable Seekbar with Sprites */}
             <PlayerSeekBar
               currentTime={displayTime}
-              bufferedTime={hlsSessionId ? streamOffsetSec + bufferedTime : bufferedTime}
+              bufferedTime={effectiveBufferedSec}
               duration={displayDuration}
               disabled={locked}
+              spriteCues={spriteCues}
+              spriteHeaders={spriteHeaders}
               onScrubStart={() => {
                 isScrubbingRef.current = true;
                 if (hudTimerRef.current) clearTimeout(hudTimerRef.current);
@@ -1385,6 +1481,7 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
 
                 <Text style={styles.timeText}>
                   {formatDuration(displayTime) || '0:00'} / {formatDuration(displayDuration) || '0:00'}
+                  {displayDuration > 0 ? ` · ${loadedPct}%` : ''}
                 </Text>
               </View>
 
@@ -1856,6 +1953,39 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
+  },
+  cornerTelemetryWrap: {
+    position: 'absolute',
+    right: 16,
+    zIndex: 14,
+  },
+  cornerTelemetryWithHud: {
+    top: 78,
+  },
+  cornerTelemetryNoHud: {
+    top: 16,
+  },
+  cornerTelemetryPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: 'rgba(13,13,22,0.82)',
+    borderWidth: 1,
+    borderColor: 'rgba(167,139,250,0.38)',
+  },
+  cornerTelemetryDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: '#a78bfa',
+  },
+  cornerTelemetryText: {
+    color: '#e4e4e7',
+    fontSize: 11,
+    fontWeight: '700',
   },
   titleWrap: {
     flex: 1,

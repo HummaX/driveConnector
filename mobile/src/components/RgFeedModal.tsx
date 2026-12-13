@@ -87,9 +87,9 @@ const RgActiveVideo: React.FC<ActiveVideoProps> = ({
     p.timeUpdateEventInterval = 0.15;
     try {
       p.bufferOptions = {
-        preferredForwardBufferDuration: 15,
-        minBufferForPlayback: 0.5,
-        maxBufferBytes: 24 * 1024 * 1024,
+        preferredForwardBufferDuration: 6,
+        minBufferForPlayback: 0.25,
+        maxBufferBytes: 10 * 1024 * 1024,
         prioritizeTimeOverSizeThreshold: false,
       };
     } catch {
@@ -333,7 +333,11 @@ const RgSlide: React.FC<SlideProps> = React.memo(
             <Text style={styles.railLabel}>Save</Text>
           </TouchableOpacity>
 
-          <TouchableOpacity onPress={onSaveCloud} disabled={savingCloud} style={styles.railBtn}>
+          <TouchableOpacity
+            onPress={onSaveCloud}
+            disabled={savingCloud || savedCloud}
+            style={styles.railBtn}
+          >
             <View style={[styles.railCircle, savedCloud && styles.railCircleCloud]}>
               {savingCloud ? (
                 <ActivityIndicator size="small" color="#34d399" />
@@ -398,13 +402,14 @@ export const RgFeedModal: React.FC<RgFeedModalProps> = ({
 
   const [activeIndex, setActiveIndex] = useState(safeInitialIndex);
   const [muted, setMuted] = useState(true); // Always start muted on open
-  const [quality, setQuality] = useState<'hd' | 'sd'>('hd');
+  const [quality, setQuality] = useState<'hd' | 'sd'>('sd');
   const [savingId, setSavingId] = useState<string | null>(null);
   const [savedIds, setSavedIds] = useState<Record<string, boolean>>({});
   const [inlineNotice, setInlineNotice] = useState<string | null>(null);
 
   const flatListRef = useRef<FlatList<RgGifItem>>(null);
   const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const wasVisibleRef = useRef(false);
   const viewabilityConfig = useRef({ itemVisiblePercentThreshold: 60 }).current;
 
   const flashNotice = useCallback((msg: string) => {
@@ -414,7 +419,9 @@ export const RgFeedModal: React.FC<RgFeedModalProps> = ({
   }, []);
 
   useEffect(() => {
-    if (visible) {
+    const justOpened = visible && !wasVisibleRef.current;
+    wasVisibleRef.current = visible;
+    if (justOpened) {
       setMuted(true);
       setActiveIndex(safeInitialIndex);
       setInlineNotice(null);
@@ -423,6 +430,21 @@ export const RgFeedModal: React.FC<RgFeedModalProps> = ({
       if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
     };
   }, [visible, safeInitialIndex]);
+
+  // Keep activeIndex in bounds if Saved items shrink, and prefetch upcoming posters
+  useEffect(() => {
+    if (!visible) return;
+    if (items.length > 0 && activeIndex >= items.length) {
+      setActiveIndex(items.length - 1);
+    }
+    for (let offset = 1; offset <= 3; offset += 1) {
+      const nextItem = items[activeIndex + offset];
+      const nextPoster = nextItem?.posterUrl || nextItem?.thumbnailUrl;
+      if (nextPoster) {
+        Image.prefetch(nextPoster).catch(() => {});
+      }
+    }
+  }, [visible, activeIndex, items]);
 
   const onViewableItemsChanged = useRef(
     ({ viewableItems }: { viewableItems: Array<ViewToken> }) => {
@@ -439,7 +461,7 @@ export const RgFeedModal: React.FC<RgFeedModalProps> = ({
       const idx = Math.round(y / slideHeight);
       if (idx >= 0 && idx < items.length) {
         setActiveIndex(idx);
-        if (idx >= items.length - 4) {
+        if (idx >= items.length - 6) {
           onEndReached?.();
         }
       }
@@ -461,7 +483,7 @@ export const RgFeedModal: React.FC<RgFeedModalProps> = ({
       <View style={styles.modalRoot}>
         <FlatList
           ref={flatListRef}
-          key={`rg-feed-${safeInitialIndex}`}
+          key="rg-feed-list"
           data={items}
           keyExtractor={(item) => item.id}
           pagingEnabled
@@ -499,11 +521,9 @@ export const RgFeedModal: React.FC<RgFeedModalProps> = ({
               savedCloud={Boolean(savedIds[item.id])}
               onToggleMute={() => setMuted((m) => !m)}
               onToggleQuality={() => {
-                setQuality((q) => {
-                  const next = q === 'hd' ? 'sd' : 'hd';
-                  flashNotice(`Quality: ${next.toUpperCase()}`);
-                  return next;
-                });
+                const next = quality === 'hd' ? 'sd' : 'hd';
+                setQuality(next);
+                flashNotice(`Quality: ${next.toUpperCase()}`);
               }}
               onClose={onClose}
               onToggleFavorite={() => onToggleFavorite(item)}
