@@ -16,6 +16,7 @@ import {
   ViewToken,
 } from 'react-native';
 import { VideoSource, VideoView, useVideoPlayer } from 'expo-video';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   ArrowLeft,
   Check,
@@ -56,6 +57,7 @@ interface ActiveVideoProps {
   isActive: boolean;
   muted: boolean;
   fallbackDuration: number;
+  bottomSafe: number;
   onToggleMute: () => void;
 }
 
@@ -65,6 +67,7 @@ const RgActiveVideo: React.FC<ActiveVideoProps> = ({
   isActive,
   muted,
   fallbackDuration,
+  bottomSafe,
   onToggleMute,
 }) => {
   const [userPaused, setUserPaused] = useState(false);
@@ -187,7 +190,7 @@ const RgActiveVideo: React.FC<ActiveVideoProps> = ({
       ) : null}
 
       {/* Bottom Interactive GIF Progress Bar */}
-      <View style={styles.progressDock}>
+      <View style={[styles.progressDock, { bottom: bottomSafe }]}>
         <PlayerSeekBar
           currentTime={currentTime}
           bufferedTime={bufferedTime}
@@ -224,6 +227,8 @@ interface SlideProps {
   index: number;
   totalCount: number;
   slideHeight: number;
+  topInset: number;
+  bottomSafe: number;
   isActive: boolean;
   isNearActive: boolean;
   muted: boolean;
@@ -248,6 +253,8 @@ const RgSlide: React.FC<SlideProps> = React.memo(
     index,
     totalCount,
     slideHeight,
+    topInset,
+    bottomSafe,
     isActive,
     isNearActive,
     muted,
@@ -277,6 +284,7 @@ const RgSlide: React.FC<SlideProps> = React.memo(
             isActive={isActive}
             muted={muted}
             fallbackDuration={item.duration}
+            bottomSafe={bottomSafe}
             onToggleMute={onToggleMute}
           />
         ) : poster ? (
@@ -284,7 +292,7 @@ const RgSlide: React.FC<SlideProps> = React.memo(
         ) : null}
 
         {/* Top Bar */}
-        <View style={styles.topOverlay}>
+        <View style={[styles.topOverlay, { top: topInset }]}>
           <TouchableOpacity onPress={onClose} style={styles.topIconBtn} accessibilityLabel="Close feed">
             <ArrowLeft size={20} color="#ffffff" />
           </TouchableOpacity>
@@ -301,7 +309,7 @@ const RgSlide: React.FC<SlideProps> = React.memo(
         </View>
 
         {/* Right Action Rail */}
-        <View style={styles.rightRail}>
+        <View style={[styles.rightRail, { bottom: bottomSafe + 72 }]}>
           <TouchableOpacity onPress={onToggleFavorite} style={styles.railBtn}>
             <View style={[styles.railCircle, isFavorited && styles.railCircleFav]}>
               <Heart
@@ -359,7 +367,7 @@ const RgSlide: React.FC<SlideProps> = React.memo(
         </View>
 
         {/* Bottom Info Overlay above Progress Bar */}
-        <View style={styles.bottomInfo} pointerEvents="box-none">
+        <View style={[styles.bottomInfo, { bottom: bottomSafe + 64 }]} pointerEvents="box-none">
           <View style={styles.creatorRow}>
             <TouchableOpacity onPress={onSelectCreator} style={styles.creatorPill}>
               <Text style={styles.creatorText}>@{item.userName}</Text>
@@ -396,7 +404,11 @@ export const RgFeedModal: React.FC<RgFeedModalProps> = ({
   onEndReached,
 }) => {
   const { height: winHeight } = useWindowDimensions();
-  const slideHeight = Math.max(480, winHeight);
+  const insets = useSafeAreaInsets();
+  const topInset = Math.max(insets.top + 8, 38);
+  const bottomSafe = Math.max(insets.bottom, 16) + 12;
+  const [containerHeight, setContainerHeight] = useState(0);
+  const slideHeight = containerHeight > 0 ? containerHeight : Math.max(480, winHeight);
   const safeInitialIndex =
     items.length > 0 ? Math.max(0, Math.min(items.length - 1, initialIndex)) : 0;
 
@@ -480,7 +492,13 @@ export const RgFeedModal: React.FC<RgFeedModalProps> = ({
       onRequestClose={onClose}
     >
       <StatusBar hidden />
-      <View style={styles.modalRoot}>
+      <View
+        style={styles.modalRoot}
+        onLayout={(e) => {
+          const h = Math.round(e.nativeEvent.layout.height);
+          if (h >= 360 && Math.abs(h - containerHeight) > 2) setContainerHeight(h);
+        }}
+      >
         <FlatList
           ref={flatListRef}
           key="rg-feed-list"
@@ -512,6 +530,8 @@ export const RgFeedModal: React.FC<RgFeedModalProps> = ({
               index={index}
               totalCount={items.length}
               slideHeight={slideHeight}
+              topInset={topInset}
+              bottomSafe={bottomSafe}
               isActive={index === activeIndex}
               isNearActive={Math.abs(index - activeIndex) <= 1}
               muted={muted}
@@ -559,7 +579,7 @@ export const RgFeedModal: React.FC<RgFeedModalProps> = ({
         />
 
         {inlineNotice && (
-          <View style={styles.inlineToast} pointerEvents="none">
+          <View style={[styles.inlineToast, { top: topInset + 52 }]} pointerEvents="none">
             <Text style={styles.inlineToastText}>{inlineNotice}</Text>
           </View>
         )}
@@ -729,8 +749,10 @@ const styles = StyleSheet.create({
     position: 'absolute',
     left: 14,
     right: 14,
-    bottom: 22,
+    bottom: 28,
     gap: 2,
+    zIndex: 20,
+    elevation: 6,
   },
   progressMetaRow: {
     flexDirection: 'row',
