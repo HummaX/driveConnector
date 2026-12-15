@@ -1271,5 +1271,30 @@ export function buildAdblockAndSnifferScript(input: boolean | AdblockScriptOptio
   });
   setTimeout(function() { scanVideos(); scanInlineScriptsOnce(); }, 1200);
   setInterval(scanVideos, 2000);
+
+  if (window === window.top) {
+    try {
+      var lastScrollY = window.scrollY || 0;
+      var lastScrollHidden = false;
+      var scrollTicking = false;
+      window.addEventListener('scroll', function() {
+        if (scrollTicking) return;
+        scrollTicking = true;
+        setTimeout(function() {
+          scrollTicking = false;
+          var y = window.scrollY || document.documentElement.scrollTop || 0;
+          var delta = y - lastScrollY;
+          lastScrollY = y;
+          if ((y <= 40 || delta < -14) && lastScrollHidden) {
+            lastScrollHidden = false;
+            post({ type: 'SCROLL_DIR', hidden: false });
+          } else if (y > 90 && delta > 18 && !lastScrollHidden) {
+            lastScrollHidden = true;
+            post({ type: 'SCROLL_DIR', hidden: true });
+          }
+        }, 120);
+      }, { passive: true });
+    } catch (e) {}
+  }
 })();true;`;
 }

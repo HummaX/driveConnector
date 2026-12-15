@@ -126,6 +126,7 @@ export function BrowserScreen({
 
   const [omniboxText, setOmniboxText] = useState('');
   const [omniboxFocused, setOmniboxFocused] = useState(false);
+  const [bottomBarHidden, setBottomBarHidden] = useState(false);
   const [sniffedByTab, setSniffedByTab] = useState<Record<string, SniffedMediaItem[]>>({});
 
   // Browser Modals & Drawers
@@ -149,10 +150,10 @@ export function BrowserScreen({
   const [speedDials, setSpeedDials] = useState<SpeedDialItem[]>(DEFAULT_SPEED_DIALS);
   const [selectedFolder, setSelectedFolder] = useState<string>('All');
   const [editingDials, setEditingDials] = useState(false);
-  const [quickSearchText, setQuickSearchText] = useState('');
   const [quickSearchSiteHost, setQuickSearchSiteHost] = useState<string | null>(null);
   const [blockedRedirect, setBlockedRedirect] = useState<{ url: string; host: string } | null>(null);
   const storageHydratedRef = useRef(false);
+  const omniboxBlurTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const tabsRef = useRef(tabs);
   tabsRef.current = tabs;
@@ -269,6 +270,7 @@ export function BrowserScreen({
   useEffect(() => {
     return () => {
       if (redirectBannerTimerRef.current) clearTimeout(redirectBannerTimerRef.current);
+      if (omniboxBlurTimerRef.current) clearTimeout(omniboxBlurTimerRef.current);
     };
   }, []);
 
@@ -456,6 +458,7 @@ export function BrowserScreen({
     (tabId: string, rawTarget: string, siteHost?: string) => {
       lastIntentionalNavRef.current = Date.now();
       playingByTabRef.current[tabId] = false;
+      setBottomBarHidden(false);
       const target = buildSearchUrl(rawTarget, browserPrefsRef.current.searchEngine, siteHost);
       if (isNewTabUrl(target)) {
         updateTab(tabId, {
@@ -491,6 +494,7 @@ export function BrowserScreen({
     const nt = makeTab(url, isPrivate);
     setTabs((prev) => [...prev, nt]);
     setActiveTabId(nt.id);
+    setBottomBarHidden(false);
     setTabsModalOpen(false);
     setMenuOpen(false);
   }, []);
@@ -719,6 +723,12 @@ export function BrowserScreen({
           showBlockedRedirectBanner(msg.url);
           return;
         }
+        if (msg.type === 'SCROLL_DIR') {
+          if (tabId === activeTabRef.current?.id) {
+            setBottomBarHidden(Boolean(msg.hidden));
+          }
+          return;
+        }
         if (msg.type === 'VIDEO_STATE') {
           playingByTabRef.current[tabId] = Boolean(msg.playing);
           syncScreenAwake();
@@ -784,10 +794,15 @@ export function BrowserScreen({
     return Array.from(names);
   }, [speedDials]);
 
+  const hasCustomFolders = useMemo(
+    () => folderTabs.some((f) => f !== 'All' && f !== 'Videos' && f !== 'General'),
+    [folderTabs]
+  );
+
   const visibleSpeedDials = useMemo(() => {
-    if (selectedFolder === 'All') return speedDials;
+    if (!hasCustomFolders || selectedFolder === 'All') return speedDials;
     return speedDials.filter((d) => (d.folder || 'General') === selectedFolder);
-  }, [selectedFolder, speedDials]);
+  }, [hasCustomFolders, selectedFolder, speedDials]);
 
   const runFind = useCallback(
     (backward: boolean) => {
@@ -803,6 +818,10 @@ export function BrowserScreen({
   const isHttps = Boolean(activeTab && /^https:\/\//i.test(activeTab.url));
   const isNtp = !activeTab || isNewTabUrl(activeTab.url);
   const estimatedDataSavedBytes = (lifetimeBlocked || 0) * 180 * 1024;
+
+  useEffect(() => {
+    setBottomBarHidden(false);
+  }, [resolvedActiveId, isNtp]);
 
   return (
     <View style={styles.root}>
@@ -831,7 +850,13 @@ export function BrowserScreen({
             ref={omniboxInputRef}
             style={styles.omniboxInput}
             value={omniboxFocused ? omniboxText : isNtp ? '' : getHostLabel(activeTab.url)}
-            placeholder={activeTab?.isPrivate ? 'Search privately or enter URL' : 'Search or enter website URL'}
+            placeholder={
+              quickSearchSiteHost
+                ? `Search ${quickSearchSiteHost}...`
+                : activeTab?.isPrivate
+                ? 'Search privately or enter URL'
+                : `Search (${SEARCH_ENGINES[browserPrefs.searchEngine]?.short || 'DDG'}) or enter URL`
+            }
             placeholderTextColor="#71717a"
             autoCapitalize="none"
             autoCorrect={false}
@@ -839,16 +864,34 @@ export function BrowserScreen({
             returnKeyType="go"
             selectTextOnFocus
             onFocus={() => {
+              if (omniboxBlurTimerRef.current) clearTimeout(omniboxBlurTimerRef.current);
               setOmniboxFocused(true);
               setOmniboxText(isNtp ? '' : activeTab.url);
             }}
-            onBlur={() => setOmniboxFocused(false)}
+            onBlur={() => {
+              if (omniboxBlurTimerRef.current) clearTimeout(omniboxBlurTimerRef.current);
+              omniboxBlurTimerRef.current = setTimeout(() => setOmniboxFocused(false), 160);
+            }}
             onChangeText={setOmniboxText}
             onSubmitEditing={() => {
               setOmniboxFocused(false);
-              if (activeTab) navigateTab(activeTab.id, omniboxText);
+              if (activeTab && omniboxText.trim()) {
+                navigateTab(activeTab.id, omniboxText, quickSearchSiteHost || undefined);
+              }
             }}
           />
+
+          {quickSearchSiteHost && (omniboxFocused || isNtp) ? (
+            <TouchableOpacity
+              onPress={() => setQuickSearchSiteHost(null)}
+              style={styles.siteScopeBadge}
+              hitSlop={6}
+            >
+              <Text style={styles.siteScopeBadgeText} numberOfLines={1}>
+                {quickSearchSiteHost.replace(/^www\./, '').split('.')[0]} ×
+              </Text>
+            </TouchableOpacity>
+          ) : null}
 
           {omniboxFocused && omniboxText.length > 0 ? (
             <TouchableOpacity onPress={() => setOmniboxText('')} style={styles.omniboxActionBtn}>
@@ -911,6 +954,68 @@ export function BrowserScreen({
         </TouchableOpacity>
       </View>
 
+      {/* Focus-Only Search Engine & Site Scope Chips */}
+      {omniboxFocused && (
+        <ScrollView
+          horizontal
+          keyboardShouldPersistTaps="always"
+          showsHorizontalScrollIndicator={false}
+          style={styles.focusChipScroll}
+          contentContainerStyle={styles.focusChipRow}
+        >
+          {(['ddg', 'yandex', 'bing', 'google'] as SearchEngineId[]).map((engId) => {
+            const active = browserPrefs.searchEngine === engId;
+            return (
+              <TouchableOpacity
+                key={engId}
+                onPress={() => {
+                  if (omniboxBlurTimerRef.current) clearTimeout(omniboxBlurTimerRef.current);
+                  updatePrefs({ searchEngine: engId });
+                  omniboxInputRef.current?.focus();
+                }}
+                style={[styles.enginePill, active && styles.enginePillActive]}
+              >
+                <Text style={[styles.enginePillText, active && styles.enginePillTextActive]}>
+                  {SEARCH_ENGINES[engId].short}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+          <View style={styles.engineDivider} />
+          <TouchableOpacity
+            onPress={() => {
+              if (omniboxBlurTimerRef.current) clearTimeout(omniboxBlurTimerRef.current);
+              setQuickSearchSiteHost(null);
+              omniboxInputRef.current?.focus();
+            }}
+            style={[styles.enginePill, !quickSearchSiteHost && styles.enginePillSiteActive]}
+          >
+            <Text style={[styles.enginePillText, !quickSearchSiteHost && styles.enginePillSiteTextActive]}>
+              All Web
+            </Text>
+          </TouchableOpacity>
+          {speedDials.slice(0, 5).map((d) => {
+            const host = getHostLabel(d.url);
+            const isSel = quickSearchSiteHost === host;
+            return (
+              <TouchableOpacity
+                key={d.id}
+                onPress={() => {
+                  if (omniboxBlurTimerRef.current) clearTimeout(omniboxBlurTimerRef.current);
+                  setQuickSearchSiteHost(isSel ? null : host);
+                  omniboxInputRef.current?.focus();
+                }}
+                style={[styles.enginePill, isSel && styles.enginePillSiteActive]}
+              >
+                <Text style={[styles.enginePillText, isSel && styles.enginePillSiteTextActive]}>
+                  {d.label}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </ScrollView>
+      )}
+
       {/* Thin Violet Load Progress */}
       {activeTab?.loading && !isNtp && (
         <View style={styles.progressTrack}>
@@ -964,178 +1069,71 @@ export function BrowserScreen({
                 contentContainerStyle={styles.ntpContent}
                 showsVerticalScrollIndicator={false}
               >
-                {/* Privacy & Ad Shield Stats Strip */}
-                <View style={[styles.shieldStatsCard, tab.isPrivate && styles.shieldStatsCardPrivate]}>
-                  <View style={styles.shieldBrandHeader}>
-                    <View style={[styles.shieldBadgeDot, tab.isPrivate && styles.shieldBadgeDotPrivate]}>
-                      {tab.isPrivate ? (
-                        <EyeOff size={15} color="#c084fc" />
-                      ) : (
-                        <ShieldCheck size={15} color="#a78bfa" />
-                      )}
-                    </View>
-                    <Text style={styles.shieldWordmark}>
-                      {tab.isPrivate ? 'Private Browsing' : 'Ad Shield'}
+                {/* Slim 1-Line Ad Shield Pill */}
+                <TouchableOpacity
+                  onPress={() => setShieldsOpen(true)}
+                  activeOpacity={0.8}
+                  style={[styles.shieldSlimPill, tab.isPrivate && styles.shieldSlimPillPrivate]}
+                >
+                  {tab.isPrivate ? (
+                    <EyeOff size={14} color="#c084fc" />
+                  ) : (
+                    <ShieldCheck size={14} color="#a78bfa" />
+                  )}
+                  <Text style={styles.shieldSlimTitle}>
+                    {tab.isPrivate ? 'Private' : 'Ad Shield'}
+                  </Text>
+                  <Text style={styles.shieldSlimStats} numberOfLines={1}>
+                    {lifetimeBlocked} blocked · {formatBytes(estimatedDataSavedBytes)} saved
+                  </Text>
+                  <ChevronRight size={14} color="#71717a" />
+                </TouchableOpacity>
+
+                {/* Clean 4-Column Top Sites Grid */}
+                <View style={styles.ntpHeaderRow}>
+                  <Text style={styles.ntpSectionTitle}>Top Sites</Text>
+                  <TouchableOpacity
+                    onPress={() => setEditingDials((v) => !v)}
+                    style={[styles.ntpActionBtn, editingDials && styles.ntpActionBtnActive]}
+                  >
+                    {editingDials ? (
+                      <Check size={12} color="#ffffff" />
+                    ) : (
+                      <Pencil size={12} color="#a1a1aa" />
+                    )}
+                    <Text
+                      style={[
+                        styles.ntpActionText,
+                        editingDials && { color: '#ffffff' },
+                      ]}
+                    >
+                      {editingDials ? 'Done' : 'Edit'}
                     </Text>
-                    <View style={styles.shieldFilterPill}>
-                      <Text style={styles.shieldFilterPillText}>45K+ Filters</Text>
-                    </View>
-                  </View>
-                  <View style={styles.shieldStatGrid}>
-                    <View style={styles.shieldStatCell}>
-                      <Text style={[styles.shieldStatValue, { color: '#a78bfa' }]}>
-                        {lifetimeBlocked}
-                      </Text>
-                      <Text style={styles.shieldStatLabel}>Trackers &amp; ads blocked</Text>
-                    </View>
-                    <View style={styles.shieldStatDivider} />
-                    <View style={styles.shieldStatCell}>
-                      <Text style={[styles.shieldStatValue, { color: '#34d399' }]}>
-                        {formatBytes(estimatedDataSavedBytes)}
-                      </Text>
-                      <Text style={styles.shieldStatLabel}>Est. data saved</Text>
-                    </View>
-                  </View>
+                  </TouchableOpacity>
                 </View>
 
-                {/* Quick Search Bar + SafeSearch-OFF Engine Selector + Site Search */}
-                <View style={styles.quickSearchCard}>
-                  <View style={styles.quickSearchInputRow}>
-                    <Search size={15} color="#a78bfa" />
-                    <TextInput
-                      value={quickSearchText}
-                      onChangeText={setQuickSearchText}
-                      placeholder={
-                        quickSearchSiteHost
-                          ? `Search inside ${quickSearchSiteHost}...`
-                          : `Search with ${SEARCH_ENGINES[browserPrefs.searchEngine]?.short || 'DDG'} (SafeSearch OFF)`
-                      }
-                      placeholderTextColor="#71717a"
-                      autoCapitalize="none"
-                      autoCorrect={false}
-                      returnKeyType="search"
-                      style={styles.quickSearchInput}
-                      onSubmitEditing={() => {
-                        if (!quickSearchText.trim()) return;
-                        navigateTab(tab.id, quickSearchText, quickSearchSiteHost || undefined);
-                        setQuickSearchText('');
-                      }}
-                    />
-                    {quickSearchText.length > 0 && (
-                      <TouchableOpacity onPress={() => setQuickSearchText('')} hitSlop={8}>
-                        <X size={14} color="#a1a1aa" />
-                      </TouchableOpacity>
-                    )}
-                  </View>
-
+                {hasCustomFolders && (
                   <ScrollView
                     horizontal
                     showsHorizontalScrollIndicator={false}
-                    contentContainerStyle={styles.enginePillRow}
+                    contentContainerStyle={styles.folderPillRow}
                   >
-                    {(['ddg', 'yandex', 'bing', 'google'] as SearchEngineId[]).map((engId) => {
-                      const active = browserPrefs.searchEngine === engId;
+                    {folderTabs.map((fname) => {
+                      const active = selectedFolder === fname;
                       return (
                         <TouchableOpacity
-                          key={engId}
-                          onPress={() => updatePrefs({ searchEngine: engId })}
-                          style={[styles.enginePill, active && styles.enginePillActive]}
+                          key={fname}
+                          onPress={() => setSelectedFolder(fname)}
+                          style={[styles.folderPill, active && styles.folderPillActive]}
                         >
-                          <Text style={[styles.enginePillText, active && styles.enginePillTextActive]}>
-                            {SEARCH_ENGINES[engId].short}
-                          </Text>
-                        </TouchableOpacity>
-                      );
-                    })}
-                    <View style={styles.engineDivider} />
-                    <TouchableOpacity
-                      onPress={() => setQuickSearchSiteHost(null)}
-                      style={[styles.enginePill, !quickSearchSiteHost && styles.enginePillSiteActive]}
-                    >
-                      <Text
-                        style={[
-                          styles.enginePillText,
-                          !quickSearchSiteHost && styles.enginePillSiteTextActive,
-                        ]}
-                      >
-                        All Web
-                      </Text>
-                    </TouchableOpacity>
-                    {speedDials.slice(0, 5).map((d) => {
-                      const host = getHostLabel(d.url);
-                      const isSel = quickSearchSiteHost === host;
-                      return (
-                        <TouchableOpacity
-                          key={d.id}
-                          onPress={() => setQuickSearchSiteHost(isSel ? null : host)}
-                          style={[styles.enginePill, isSel && styles.enginePillSiteActive]}
-                        >
-                          <Text
-                            style={[
-                              styles.enginePillText,
-                              isSel && styles.enginePillSiteTextActive,
-                            ]}
-                          >
-                            {d.label}
+                          <Text style={[styles.folderPillText, active && styles.folderPillTextActive]}>
+                            {fname}
                           </Text>
                         </TouchableOpacity>
                       );
                     })}
                   </ScrollView>
-                </View>
-
-                {/* Speed Dial Top Sites with Folders, Reorder & Add */}
-                <View style={styles.ntpHeaderRow}>
-                  <Text style={styles.ntpSectionTitle}>Top Sites</Text>
-                  <View style={styles.ntpHeaderActions}>
-                    <TouchableOpacity
-                      onPress={() => setEditingDials((v) => !v)}
-                      style={[styles.ntpActionBtn, editingDials && styles.ntpActionBtnActive]}
-                    >
-                      {editingDials ? (
-                        <Check size={12} color="#ffffff" />
-                      ) : (
-                        <Pencil size={12} color="#a1a1aa" />
-                      )}
-                      <Text
-                        style={[
-                          styles.ntpActionText,
-                          editingDials && { color: '#ffffff' },
-                        ]}
-                      >
-                        {editingDials ? 'Done' : 'Edit'}
-                      </Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                      onPress={() => setAddDialOpen(true)}
-                      style={styles.ntpActionBtn}
-                    >
-                      <Plus size={12} color="#c4b5fd" />
-                      <Text style={[styles.ntpActionText, { color: '#c4b5fd' }]}>Add</Text>
-                    </TouchableOpacity>
-                  </View>
-                </View>
-
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  contentContainerStyle={styles.folderPillRow}
-                >
-                  {folderTabs.map((fname) => {
-                    const active = selectedFolder === fname;
-                    return (
-                      <TouchableOpacity
-                        key={fname}
-                        onPress={() => setSelectedFolder(fname)}
-                        style={[styles.folderPill, active && styles.folderPillActive]}
-                      >
-                        <Text style={[styles.folderPillText, active && styles.folderPillTextActive]}>
-                          {fname}
-                        </Text>
-                      </TouchableOpacity>
-                    );
-                  })}
-                </ScrollView>
+                )}
 
                 <View style={styles.dialGrid}>
                   {visibleSpeedDials.map((dial) => (
@@ -1386,109 +1384,110 @@ export function BrowserScreen({
           </View>
         )}
 
-        {/* Floating Quick Launch into App Native Player */}
+        {/* Combined Floating Media Split Pill (Play in App | Download Sheet) */}
         {rankedSniffed.length > 0 && (
-          <TouchableOpacity
-            style={styles.watchAppPill}
-            activeOpacity={0.85}
-            onPress={async () => {
-              const top = rankedSniffed[0];
-              if (!top) return;
-              const cookieStr = await nativeBrowserBridge.getCookiesForUrl(top.pageUrl || top.url);
-              const headers: Record<string, string> = { ...(top.headers || {}) };
-              if (cookieStr) headers.Cookie = cookieStr;
-              onLaunchPlayer({
-                uri: top.url,
-                title: top.title || 'Web Video',
-                subtitle: top.qualityLabel || top.kind.toUpperCase(),
-                downloadUrl: top.url,
-                headers,
-              });
-            }}
-            accessibilityLabel="Watch detected video in native App Player"
-          >
-            <Play size={13} color="#09090b" fill="#09090b" />
-            <Text style={styles.watchAppPillText}>
-              {rankedSniffed[0]?.qualityLabel ? `Watch ${rankedSniffed[0].qualityLabel}` : 'App Player'}
-            </Text>
-          </TouchableOpacity>
-        )}
-
-        {/* Right-Side Circular Floating Download Count Button */}
-        {rankedSniffed.length > 0 && (
-          <TouchableOpacity
-            testID="browser-download-fab"
-            style={styles.downloadCircleFab}
-            onPress={() => setMediaSheetOpen(true)}
-            activeOpacity={0.85}
-            accessibilityLabel={`${rankedSniffed.length} downloadable videos detected`}
-          >
-            <Download size={22} color="#ffffff" />
-            <View style={styles.downloadFabCountBadge}>
-              <Text style={styles.downloadFabCountText}>{rankedSniffed.length}</Text>
-            </View>
-          </TouchableOpacity>
+          <View style={styles.mediaSplitPill}>
+            <TouchableOpacity
+              style={styles.mediaSplitPlayHalf}
+              activeOpacity={0.85}
+              onPress={async () => {
+                const top = rankedSniffed[0];
+                if (!top) return;
+                const cookieStr = await nativeBrowserBridge.getCookiesForUrl(top.pageUrl || top.url);
+                const headers: Record<string, string> = { ...(top.headers || {}) };
+                if (cookieStr) headers.Cookie = cookieStr;
+                onLaunchPlayer({
+                  uri: top.url,
+                  title: top.title || 'Web Video',
+                  subtitle: top.qualityLabel || top.kind.toUpperCase(),
+                  downloadUrl: top.url,
+                  headers,
+                });
+              }}
+              accessibilityLabel="Watch detected video in native App Player"
+            >
+              <Play size={13} color="#09090b" fill="#09090b" />
+              <Text style={styles.mediaSplitPlayText}>
+                {rankedSniffed[0]?.qualityLabel ? `Watch ${rankedSniffed[0].qualityLabel}` : 'Play'}
+              </Text>
+            </TouchableOpacity>
+            <View style={styles.mediaSplitDivider} />
+            <TouchableOpacity
+              testID="browser-download-fab"
+              style={styles.mediaSplitDlHalf}
+              onPress={() => setMediaSheetOpen(true)}
+              activeOpacity={0.85}
+              accessibilityLabel={`${rankedSniffed.length} downloadable videos detected`}
+            >
+              <Download size={16} color="#ffffff" />
+              <View style={styles.mediaSplitCountBadge}>
+                <Text style={styles.mediaSplitCountText}>{rankedSniffed.length}</Text>
+              </View>
+            </TouchableOpacity>
+          </View>
         )}
       </View>
 
-      {/* Bottom Navigation Toolbar */}
-      <View style={[styles.bottomBar, activeTab?.isPrivate && styles.bottomBarPrivate]}>
-        <TouchableOpacity
-          style={styles.bottomBtn}
-          disabled={!activeTab?.canGoBack && !isNtp}
-          onPress={() => {
-            if (activeTab?.canGoBack) webViewRefs.current[activeTab.id]?.goBack();
-          }}
-        >
-          <ChevronLeft size={22} color={activeTab?.canGoBack ? '#f4f4f5' : '#52525b'} />
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={styles.bottomBtn}
-          disabled={!activeTab?.canGoForward}
-          onPress={() => webViewRefs.current[activeTab.id]?.goForward()}
-        >
-          <ChevronRight size={22} color={activeTab?.canGoForward ? '#f4f4f5' : '#52525b'} />
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={styles.bottomBtn}
-          onPress={() => activeTab && navigateTab(activeTab.id, NEWTAB_URL)}
-        >
-          <House size={20} color="#e4e4e7" />
-        </TouchableOpacity>
-
-        {/* Tab Switcher Counter */}
-        <TouchableOpacity
-          style={styles.bottomBtn}
-          onPress={() => setTabsModalOpen(true)}
-          accessibilityLabel="Open tabs"
-        >
-          <View
-            style={[
-              styles.tabCountSquare,
-              activeTab?.isPrivate && { borderColor: '#c084fc' },
-            ]}
+      {/* Bottom Navigation Toolbar (auto-hides on downward scroll on live pages) */}
+      {(!bottomBarHidden || isNtp) && (
+        <View style={[styles.bottomBar, activeTab?.isPrivate && styles.bottomBarPrivate]}>
+          <TouchableOpacity
+            style={styles.bottomBtn}
+            disabled={!activeTab?.canGoBack && !isNtp}
+            onPress={() => {
+              if (activeTab?.canGoBack) webViewRefs.current[activeTab.id]?.goBack();
+            }}
           >
-            <Text
+            <ChevronLeft size={22} color={activeTab?.canGoBack ? '#f4f4f5' : '#52525b'} />
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.bottomBtn}
+            disabled={!activeTab?.canGoForward}
+            onPress={() => webViewRefs.current[activeTab.id]?.goForward()}
+          >
+            <ChevronRight size={22} color={activeTab?.canGoForward ? '#f4f4f5' : '#52525b'} />
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.bottomBtn}
+            onPress={() => activeTab && navigateTab(activeTab.id, NEWTAB_URL)}
+          >
+            <House size={20} color="#e4e4e7" />
+          </TouchableOpacity>
+
+          {/* Tab Switcher Counter */}
+          <TouchableOpacity
+            style={styles.bottomBtn}
+            onPress={() => setTabsModalOpen(true)}
+            accessibilityLabel="Open tabs"
+          >
+            <View
               style={[
-                styles.tabCountSquareText,
-                activeTab?.isPrivate && { color: '#e9d5ff' },
+                styles.tabCountSquare,
+                activeTab?.isPrivate && { borderColor: '#c084fc' },
               ]}
             >
-              {tabs.length}
-            </Text>
-          </View>
-        </TouchableOpacity>
+              <Text
+                style={[
+                  styles.tabCountSquareText,
+                  activeTab?.isPrivate && { color: '#e9d5ff' },
+                ]}
+              >
+                {tabs.length}
+              </Text>
+            </View>
+          </TouchableOpacity>
 
-        <TouchableOpacity
-          style={styles.bottomBtn}
-          onPress={() => setMenuOpen(true)}
-          accessibilityLabel="Browser menu"
-        >
-          <Ellipsis size={21} color="#e4e4e7" />
-        </TouchableOpacity>
-      </View>
+          <TouchableOpacity
+            style={styles.bottomBtn}
+            onPress={() => setMenuOpen(true)}
+            accessibilityLabel="Browser menu"
+          >
+            <Ellipsis size={21} color="#e4e4e7" />
+          </TouchableOpacity>
+        </View>
+      )}
 
       <BrowserModals
         tabs={tabs}
@@ -1668,77 +1667,62 @@ const styles = StyleSheet.create({
   },
   ntpContent: {
     padding: 16,
-    paddingBottom: 32,
-    gap: 16,
-  },
-  shieldStatsCard: {
-    borderRadius: 20,
-    backgroundColor: '#13131d',
-    padding: 16,
-    borderWidth: 1,
-    borderColor: 'rgba(167,139,250,0.24)',
+    paddingBottom: 28,
     gap: 14,
   },
-  shieldStatsCardPrivate: {
-    borderColor: 'rgba(192,132,252,0.28)',
-    backgroundColor: '#191029',
+  siteScopeBadge: {
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+    borderRadius: 999,
+    backgroundColor: 'rgba(16,185,129,0.2)',
+    borderWidth: 1,
+    borderColor: 'rgba(52,211,153,0.45)',
+    marginRight: 4,
+    maxWidth: 88,
   },
-  shieldBrandHeader: {
+  siteScopeBadgeText: {
+    color: '#a7f3d0',
+    fontSize: 10.5,
+    fontWeight: '800',
+  },
+  focusChipScroll: {
+    maxHeight: 42,
+    backgroundColor: '#0c0c12',
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(255,255,255,0.06)',
+  },
+  focusChipRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+  },
+  shieldSlimPill: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-  },
-  shieldBadgeDot: {
-    width: 28,
-    height: 28,
-    borderRadius: 10,
-    backgroundColor: 'rgba(167,139,250,0.16)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  shieldBadgeDotPrivate: {
-    backgroundColor: 'rgba(192,132,252,0.16)',
-  },
-  shieldWordmark: {
-    flex: 1,
-    color: '#f4f4f5',
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  shieldFilterPill: {
-    paddingHorizontal: 9,
-    paddingVertical: 3,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
     borderRadius: 999,
-    backgroundColor: 'rgba(52,211,153,0.12)',
+    backgroundColor: '#13131d',
     borderWidth: 1,
-    borderColor: 'rgba(52,211,153,0.3)',
+    borderColor: 'rgba(167,139,250,0.24)',
   },
-  shieldFilterPillText: {
-    color: '#6ee7b7',
-    fontSize: 10,
+  shieldSlimPillPrivate: {
+    backgroundColor: '#191029',
+    borderColor: 'rgba(192,132,252,0.32)',
+  },
+  shieldSlimTitle: {
+    color: '#fafafa',
+    fontSize: 12.5,
     fontWeight: '800',
   },
-  shieldStatGrid: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 14,
-  },
-  shieldStatCell: {
+  shieldSlimStats: {
     flex: 1,
-  },
-  shieldStatDivider: {
-    width: 1,
-    height: 32,
-    backgroundColor: 'rgba(255,255,255,0.08)',
-  },
-  shieldStatValue: {
-    fontSize: 22,
-    fontWeight: '800',
-  },
-  shieldStatLabel: {
     color: '#a1a1aa',
-    fontSize: 11,
-    marginTop: 2,
+    fontSize: 11.5,
+    fontWeight: '600',
   },
   ntpSectionTitle: {
     color: '#d4d4d8',
@@ -1751,22 +1735,22 @@ const styles = StyleSheet.create({
   dialGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 10,
+    gap: 8,
   },
   dialTileWrap: {
-    width: '31%',
+    width: '23%',
     position: 'relative',
   },
   dialTile: {
     width: '100%',
-    paddingVertical: 13,
-    paddingHorizontal: 6,
-    borderRadius: 16,
+    paddingVertical: 10,
+    paddingHorizontal: 4,
+    borderRadius: 14,
     backgroundColor: '#13131d',
     borderWidth: 1,
     borderColor: 'rgba(255,255,255,0.07)',
     alignItems: 'center',
-    gap: 8,
+    gap: 6,
   },
   dialAddTile: {
     borderStyle: 'dashed',
@@ -1802,33 +1786,27 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  quickSearchCard: {
-    borderRadius: 16,
-    backgroundColor: '#13131d',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.08)',
-    padding: 10,
-    gap: 8,
-  },
-  quickSearchInputRow: {
+  ntpHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    backgroundColor: '#1c1c28',
-    borderRadius: 11,
-    paddingHorizontal: 10,
-    height: 40,
+    justifyContent: 'space-between',
   },
-  quickSearchInput: {
-    flex: 1,
-    color: '#fafafa',
-    fontSize: 13,
-    paddingVertical: 0,
-  },
-  enginePillRow: {
+  ntpActionBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 8,
+    backgroundColor: 'rgba(255,255,255,0.06)',
+  },
+  ntpActionBtnActive: {
+    backgroundColor: '#7c3aed',
+  },
+  ntpActionText: {
+    color: '#a1a1aa',
+    fontSize: 11,
+    fontWeight: '700',
   },
   enginePill: {
     paddingHorizontal: 10,
@@ -1862,33 +1840,6 @@ const styles = StyleSheet.create({
     height: 16,
     backgroundColor: 'rgba(255,255,255,0.12)',
     marginHorizontal: 2,
-  },
-  ntpHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  ntpHeaderActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  ntpActionBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 9,
-    paddingVertical: 4,
-    borderRadius: 8,
-    backgroundColor: 'rgba(255,255,255,0.06)',
-  },
-  ntpActionBtnActive: {
-    backgroundColor: '#7c3aed',
-  },
-  ntpActionText: {
-    color: '#a1a1aa',
-    fontSize: 11,
-    fontWeight: '700',
   },
   folderPillRow: {
     flexDirection: 'row',
@@ -1949,20 +1900,20 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   dialAvatar: {
-    width: 46,
-    height: 46,
-    borderRadius: 14,
+    width: 42,
+    height: 42,
+    borderRadius: 13,
     alignItems: 'center',
     justifyContent: 'center',
   },
   dialAvatarText: {
     color: '#ffffff',
-    fontSize: 14,
+    fontSize: 13,
     fontWeight: '800',
   },
   dialLabel: {
     color: '#e4e4e7',
-    fontSize: 11.5,
+    fontSize: 11,
     fontWeight: '600',
     textAlign: 'center',
   },
@@ -1996,64 +1947,65 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
   },
-  downloadCircleFab: {
+  mediaSplitPill: {
     position: 'absolute',
-    right: 16,
-    bottom: 20,
-    width: 54,
-    height: 54,
-    borderRadius: 27,
-    backgroundColor: '#7c3aed',
+    right: 14,
+    bottom: 16,
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    elevation: 6,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: '#161622',
+    borderWidth: 1,
+    borderColor: 'rgba(167,139,250,0.45)',
+    overflow: 'hidden',
+    elevation: 7,
     shadowColor: '#000',
     shadowOpacity: 0.4,
     shadowRadius: 8,
     shadowOffset: { width: 0, height: 4 },
-    borderWidth: 2,
-    borderColor: 'rgba(255,255,255,0.2)',
   },
-  downloadFabCountBadge: {
-    position: 'absolute',
-    top: -4,
-    right: -4,
-    minWidth: 22,
-    height: 22,
-    borderRadius: 11,
-    backgroundColor: '#10b981',
-    borderWidth: 2,
-    borderColor: '#0e0e14',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 4,
-  },
-  downloadFabCountText: {
-    color: '#052e16',
-    fontSize: 11,
-    fontWeight: '900',
-  },
-  watchAppPill: {
-    position: 'absolute',
-    right: 80,
-    bottom: 26,
+  mediaSplitPlayHalf: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
     backgroundColor: '#fafafa',
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderRadius: 999,
-    elevation: 6,
-    shadowColor: '#000',
-    shadowOpacity: 0.35,
-    shadowRadius: 8,
-    shadowOffset: { width: 0, height: 3 },
+    height: '100%',
+    paddingLeft: 14,
+    paddingRight: 12,
   },
-  watchAppPillText: {
+  mediaSplitPlayText: {
     color: '#09090b',
     fontSize: 12,
     fontWeight: '800',
+  },
+  mediaSplitDivider: {
+    width: 1,
+    height: '100%',
+    backgroundColor: 'rgba(255,255,255,0.12)',
+  },
+  mediaSplitDlHalf: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: '#7c3aed',
+    height: '100%',
+    paddingLeft: 12,
+    paddingRight: 13,
+  },
+  mediaSplitCountBadge: {
+    minWidth: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: '#10b981',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 5,
+  },
+  mediaSplitCountText: {
+    color: '#052e16',
+    fontSize: 11,
+    fontWeight: '900',
   },
   bottomBar: {
     height: 44,

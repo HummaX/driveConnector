@@ -122,7 +122,7 @@ test('buildAdblockAndSnifferScript compiles as valid JS and includes multi-engin
   });
   // Must parse cleanly in JS engine
   assert.doesNotThrow(() => new Function(script));
-  for (const token of ['video_alt_url', 'html5player', 'xplayerSettings', 'stream_data', 'jwplayer', 'get_file']) {
+  for (const token of ['video_alt_url', 'html5player', 'xplayerSettings', 'stream_data', 'jwplayer', 'get_file', 'SCROLL_DIR']) {
     assert.equal(script.includes(token), true, `Missing sniffer extractor token: ${token}`);
   }
 });
