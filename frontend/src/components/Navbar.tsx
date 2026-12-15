@@ -35,6 +35,7 @@ interface NavbarProps {
   onSelectTab: (tab: NavTab) => void;
   activeTransfersCount: number;
   isTransfersLive: boolean;
+  isTransfersOpen?: boolean;
   activeTransferSummary?: { title: string; pct: number; speedText?: string } | null;
   enrichingLibrary?: boolean;
   onOpenSearch: () => void;
@@ -58,6 +59,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   onSelectTab,
   activeTransfersCount,
   isTransfersLive,
+  isTransfersOpen = false,
   activeTransferSummary,
   enrichingLibrary = false,
   onOpenSearch,
@@ -459,7 +461,7 @@ export const Navbar: React.FC<NavbarProps> = ({
       </header>
 
       {/* Mobile Slim Mini-Transfer Bar above bottom tab bar */}
-      {activeTransferSummary && (
+      {activeTransferSummary && !isTransfersOpen && (
         <button
           type="button"
           onClick={onOpenTransfers}

@@ -1,12 +1,12 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   ChevronDown,
   ChevronUp,
   Minus,
-  Pause,
   Play,
   Plus,
+  Pause,
   Radio,
   Trash2,
   X,
@@ -21,7 +21,9 @@ interface TransfersDrawerProps {
   transfers: TransferItem[];
   localTransfers: TransferItem[];
   isLive: boolean;
+  compactBottom?: boolean;
   onClearFinished: () => void;
+  onDismissLocal?: (videoId: string) => void;
   onPause: (videoId: string) => void;
   onResume: (videoId: string) => void;
   onCancel: (videoId: string) => void;
@@ -46,7 +48,9 @@ export const TransfersDrawer: React.FC<TransfersDrawerProps> = ({
   transfers,
   localTransfers,
   isLive,
+  compactBottom = false,
   onClearFinished,
+  onDismissLocal,
   onPause,
   onResume,
   onCancel,
@@ -57,13 +61,23 @@ export const TransfersDrawer: React.FC<TransfersDrawerProps> = ({
   const [minimized, setMinimized] = useState(false);
   const [expandedPacks, setExpandedPacks] = useState<Record<string, boolean>>({});
 
+  useEffect(() => {
+    if (isOpen) setMinimized(false);
+  }, [isOpen]);
+
   const combined = useMemo(() => [...localTransfers, ...transfers], [localTransfers, transfers]);
   const compiled = useMemo(() => compileTransferPacks(combined), [combined]);
 
   if (!isOpen) return null;
 
   return (
-    <aside className="dc-drawer-spring dc-surface fixed bottom-20 sm:bottom-5 inset-x-3 sm:inset-x-auto sm:right-4 z-40 sm:w-80 max-w-full rounded-2xl bg-[#111114]/95 backdrop-blur-xl border border-white/15 shadow-2xl overflow-hidden flex flex-col">
+    <aside
+      className={`dc-drawer-spring dc-surface fixed ${
+        compactBottom
+          ? 'bottom-[calc(1rem+env(safe-area-inset-bottom))]'
+          : 'bottom-[calc(4.5rem+env(safe-area-inset-bottom))] sm:bottom-5'
+      } inset-x-3 sm:inset-x-auto sm:right-4 z-50 sm:w-80 max-w-full rounded-2xl bg-[#111114]/95 backdrop-blur-xl border border-white/15 shadow-2xl overflow-hidden flex flex-col`}
+    >
       <div className="px-3.5 py-2.5 border-b border-white/10 flex items-center justify-between bg-white/[0.03]">
         <div className="flex items-center gap-2">
           <Activity className="w-3.5 h-3.5 text-accent" />
@@ -222,7 +236,7 @@ export const TransfersDrawer: React.FC<TransfersDrawerProps> = ({
                     </p>
                   )}
 
-                  {!isDone && actionableIds.length > 0 && (
+                  {!isDone && (actionableIds.length > 0 || (isFailed && t.videoIds.some((v) => v.startsWith('local-')))) && (
                     <div className="flex items-center justify-end gap-1 pt-0.5">
                       {isTorrent && !isFailed && activeChildIds.length > 0 && (
                         isPaused ? (
@@ -249,18 +263,33 @@ export const TransfersDrawer: React.FC<TransfersDrawerProps> = ({
                           </button>
                         )
                       )}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const targetIds = activeChildIds.length > 0 ? activeChildIds : actionableIds;
-                          if (onCancelMany) onCancelMany(targetIds);
-                          else targetIds.forEach((vid) => onCancel(vid));
-                        }}
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white/5 hover:bg-white/15 text-[10px] text-neutral-300"
-                      >
-                        <Trash2 className="w-2.5 h-2.5" />
-                        <span>{isFailed ? 'Dismiss' : 'Cancel'}</span>
-                      </button>
+                      {actionableIds.length > 0 ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const targetIds = activeChildIds.length > 0 ? activeChildIds : actionableIds;
+                            if (onCancelMany) onCancelMany(targetIds);
+                            else targetIds.forEach((vid) => onCancel(vid));
+                          }}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white/5 hover:bg-white/15 text-[10px] text-neutral-300"
+                        >
+                          <Trash2 className="w-2.5 h-2.5" />
+                          <span>{isFailed ? 'Dismiss' : 'Cancel'}</span>
+                        </button>
+                      ) : (
+                        onDismissLocal && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              t.videoIds.filter((v) => v.startsWith('local-')).forEach((vid) => onDismissLocal(vid));
+                            }}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white/5 hover:bg-white/15 text-[10px] text-neutral-300"
+                          >
+                            <Trash2 className="w-2.5 h-2.5" />
+                            <span>Dismiss</span>
+                          </button>
+                        )
+                      )}
                     </div>
                   )}
                 </div>

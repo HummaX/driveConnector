@@ -70,7 +70,12 @@ function isVideoBrowseItem(it: BrowseItem): boolean {
 export const DriveTransferPanel: React.FC<{
   oauthConfigured: boolean;
   onSyncComplete?: (count: number) => void;
-}> = ({ oauthConfigured, onSyncComplete }) => {
+  onRequestConfirm?: (opts: {
+    title: string;
+    message: string;
+    confirmLabel: string;
+  }) => Promise<boolean>;
+}> = ({ oauthConfigured, onSyncComplete, onRequestConfirm }) => {
   const [accounts, setAccounts] = useState<ConnectedAccount[]>([]);
   const [loadingAccounts, setLoadingAccounts] = useState(true);
   const [addingAccount, setAddingAccount] = useState(false);
@@ -105,6 +110,16 @@ export const DriveTransferPanel: React.FC<{
   const dstReqSeqRef = useRef(0);
   const jobsInitRef = useRef(false);
   const completedJobsRef = useRef<Set<string>>(new Set());
+  const addPopupWatchRef = useRef<number | null>(null);
+
+  const clearAddPopupWatch = useCallback(() => {
+    if (addPopupWatchRef.current !== null) {
+      window.clearInterval(addPopupWatchRef.current);
+      addPopupWatchRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => () => clearAddPopupWatch(), [clearAddPopupWatch]);
 
   const currentSrcFolder = srcPath[srcPath.length - 1] || { id: 'root', name: 'My Drive' };
   const currentDstFolder = dstPath[dstPath.length - 1] || { id: 'root', name: 'My Drive' };
@@ -158,9 +173,11 @@ export const DriveTransferPanel: React.FC<{
 
   const loadMoreSourceItems = async () => {
     if (!srcAccountId || !srcNextPageToken || srcLoadingMore) return;
+    const seq = srcReqSeqRef.current;
     setSrcLoadingMore(true);
     try {
       const res = await api.browseDriveAccount(srcAccountId, currentSrcFolder.id, debouncedSrcSearch, srcNextPageToken, false);
+      if (seq !== srcReqSeqRef.current) return;
       setSrcItems((prev) => {
         const seen = new Set(prev.map((x) => x.id));
         const extra = (res.items || []).filter((x) => !seen.has(x.id));
@@ -168,9 +185,10 @@ export const DriveTransferPanel: React.FC<{
       });
       setSrcNextPageToken(res.next_page_token || null);
     } catch (err: unknown) {
+      if (seq !== srcReqSeqRef.current) return;
       setFeedback({ msg: err instanceof Error ? err.message : 'Failed to load remaining files', ok: false });
     } finally {
-      setSrcLoadingMore(false);
+      if (seq === srcReqSeqRef.current) setSrcLoadingMore(false);
     }
   };
 
@@ -199,9 +217,11 @@ export const DriveTransferPanel: React.FC<{
 
   const loadMoreDestItems = async () => {
     if (!dstAccountId || !dstNextPageToken || dstLoadingMore) return;
+    const seq = dstReqSeqRef.current;
     setDstLoadingMore(true);
     try {
       const res = await api.browseDriveAccount(dstAccountId, currentDstFolder.id, '', dstNextPageToken, false);
+      if (seq !== dstReqSeqRef.current) return;
       setDstItems((prev) => {
         const seen = new Set(prev.map((x) => x.id));
         const extra = (res.items || []).filter((x) => !seen.has(x.id));
@@ -211,9 +231,14 @@ export const DriveTransferPanel: React.FC<{
     } catch {
       // ignore incremental pagination error
     } finally {
-      setDstLoadingMore(false);
+      if (seq === dstReqSeqRef.current) setDstLoadingMore(false);
     }
   };
+
+  const loadSourceRef = useRef(loadSourceFolder);
+  loadSourceRef.current = loadSourceFolder;
+  const loadDestRef = useRef(loadDestFolder);
+  loadDestRef.current = loadDestFolder;
 
   const loadJobs = useCallback(async () => {
     try {
@@ -232,14 +257,14 @@ export const DriveTransferPanel: React.FC<{
           }
         }
         if (newlyDone) {
-          loadSourceFolder();
-          loadDestFolder();
+          loadSourceRef.current();
+          loadDestRef.current();
         }
       }
     } catch {
       // ignore transient polling errors
     }
-  }, [loadSourceFolder, loadDestFolder]);
+  }, []);
 
   useEffect(() => {
     loadAccounts();
@@ -260,7 +285,8 @@ export const DriveTransferPanel: React.FC<{
   );
 
   useEffect(() => {
-    const iv = window.setInterval(loadJobs, hasRunningJobs ? 1500 : 5000);
+    if (!hasRunningJobs) return;
+    const iv = window.setInterval(loadJobs, 1500);
     return () => window.clearInterval(iv);
   }, [hasRunningJobs, loadJobs]);
 
@@ -268,17 +294,19 @@ export const DriveTransferPanel: React.FC<{
     const onMsg = (ev: MessageEvent) => {
       if (ev.origin !== window.location.origin || !ev.data || typeof ev.data !== 'object') return;
       if (ev.data.type === 'GDRIVE_OAUTH_SUCCESS' && ev.data.target_slot === 'additional') {
+        clearAddPopupWatch();
         setAddingAccount(false);
         setFeedback({ msg: 'Google Drive account linked! Ready to transfer.', ok: true });
         loadAccounts();
       } else if (ev.data.type === 'GDRIVE_OAUTH_ERROR') {
+        clearAddPopupWatch();
         setAddingAccount(false);
         setFeedback({ msg: String(ev.data.error || 'Could not add Google Drive account'), ok: false });
       }
     };
     window.addEventListener('message', onMsg);
     return () => window.removeEventListener('message', onMsg);
-  }, [loadAccounts]);
+  }, [loadAccounts, clearAddPopupWatch]);
 
   const handleAddAccount = async () => {
     if (!oauthConfigured) {
@@ -288,6 +316,7 @@ export const DriveTransferPanel: React.FC<{
       });
       return;
     }
+    clearAddPopupWatch();
     setAddingAccount(true);
     setFeedback(null);
     try {
@@ -295,8 +324,16 @@ export const DriveTransferPanel: React.FC<{
       const popup = window.open(res.auth_url, 'cc_google_oauth_add', 'width=520,height=660');
       if (!popup) {
         window.location.href = res.auth_url;
+        return;
       }
+      addPopupWatchRef.current = window.setInterval(() => {
+        if (popup.closed) {
+          clearAddPopupWatch();
+          setAddingAccount(false);
+        }
+      }, 500);
     } catch (err: unknown) {
+      clearAddPopupWatch();
       setAddingAccount(false);
       setFeedback({ msg: err instanceof Error ? err.message : 'Failed to start account sign-in', ok: false });
     }
@@ -484,9 +521,27 @@ export const DriveTransferPanel: React.FC<{
                       type="button"
                       title="Remove account"
                       onClick={async () => {
-                        await api.removeDriveAccount(a.account_id).catch(() => {});
-                        onSyncComplete?.(0);
-                        loadAccounts();
+                        const label = a.email || a.display_name || 'this Drive account';
+                        if (onRequestConfirm) {
+                          const ok = await onRequestConfirm({
+                            title: 'Remove Google Drive Account',
+                            message: `Remove ${label} and clear its cloud videos from your library?`,
+                            confirmLabel: 'Remove Account',
+                          });
+                          if (!ok) return;
+                        }
+                        try {
+                          await api.removeDriveAccount(a.account_id);
+                          if (srcAccountId === a.account_id) setSelectedMap({});
+                          setFeedback({ msg: `Removed ${label}.`, ok: true });
+                          onSyncComplete?.(0);
+                          loadAccounts();
+                        } catch (err: unknown) {
+                          setFeedback({
+                            msg: err instanceof Error ? err.message : `Failed to remove ${label}`,
+                            ok: false,
+                          });
+                        }
                       }}
                       className="p-1.5 rounded-lg hover:bg-red-500/20 text-neutral-400 hover:text-red-300 transition shrink-0"
                     >

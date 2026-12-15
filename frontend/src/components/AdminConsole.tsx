@@ -70,6 +70,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
   onRequestConfirm,
 }) => {
   const [health, setHealth] = useState<HealthInfo | null>(null);
+  const [healthLoaded, setHealthLoaded] = useState(false);
   const [storage, setStorage] = useState<StorageBreakdown | null>(null);
   const [vpn, setVpn] = useState<VpnStatus | null>(null);
   const [wireguard, setWireguard] = useState<WireguardStatus | null>(null);
@@ -98,6 +99,8 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
       setHealth(await api.getHealth());
     } catch {
       setHealth(null);
+    } finally {
+      setHealthLoaded(true);
     }
   }, []);
 
@@ -214,15 +217,28 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
     loadDeviceSessions();
     loadUsers();
 
-    const hTimer = window.setInterval(loadHealth, 5000);
-    const vTimer = window.setInterval(() => loadVpn(false), 10000);
-    const tTimer = window.setInterval(loadTransfers, 2500);
-    const aTimer = window.setInterval(loadAnalytics, 8000);
+    const runIfVisible = (fn: () => void) => {
+      if (!document.hidden) fn();
+    };
+    const hTimer = window.setInterval(() => runIfVisible(loadHealth), 5000);
+    const vTimer = window.setInterval(() => runIfVisible(() => loadVpn(false)), 10000);
+    const tTimer = window.setInterval(() => runIfVisible(loadTransfers), 2500);
+    const aTimer = window.setInterval(() => runIfVisible(loadAnalytics), 8000);
+    const onVisibility = () => {
+      if (!document.hidden) {
+        loadHealth();
+        loadVpn(false);
+        loadTransfers();
+        loadAnalytics();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
     return () => {
       window.clearInterval(hTimer);
       window.clearInterval(vTimer);
       window.clearInterval(tTimer);
       window.clearInterval(aTimer);
+      document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [
     loadHealth,
@@ -428,14 +444,20 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
             <div className="flex items-center gap-2">
               <span
                 className={`w-2.5 h-2.5 rounded-full shrink-0 ${
-                  health ? 'bg-accent-fill animate-pulse' : 'border border-neutral-400'
+                  !healthLoaded
+                    ? 'border border-neutral-500 animate-pulse'
+                    : health
+                    ? 'bg-accent-fill animate-pulse'
+                    : 'border border-neutral-400'
                 }`}
               />
-              <span className="text-xl font-bold text-white">{health ? 'Online' : 'Offline'}</span>
+              <span className="text-xl font-bold text-white">
+                {!healthLoaded ? 'Loading...' : health ? 'Online' : 'Offline'}
+              </span>
             </div>
             <div className="flex items-center justify-between text-[11px] font-mono text-neutral-400 pt-1 border-t border-white/10">
-              <span>Uptime: {formatUptime(health?.uptime_seconds)}</span>
-              <span>{Number(health?.media_count || 0)} media</span>
+              <span>Uptime: {healthLoaded ? formatUptime(health?.uptime_seconds) : '—'}</span>
+              <span>{healthLoaded ? `${Number(health?.media_count || 0)} media` : '—'}</span>
             </div>
             <p className="text-[10px] font-mono text-neutral-500 truncate">
               v{health?.build?.version || health?.version || '2.1.0'}
@@ -448,7 +470,9 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
               <span>CPU LOAD</span>
               <Cpu className="w-4 h-4 text-neutral-400" />
             </div>
-            <p className="text-2xl font-bold font-mono text-white">{cpuPct.toFixed(1)}%</p>
+            <p className="text-2xl font-bold font-mono text-white">
+              {healthLoaded ? `${cpuPct.toFixed(1)}%` : '—'}
+            </p>
             <div className="h-1.5 rounded-full bg-white/10 overflow-hidden">
               <div className="h-full bg-accent-fill transition-all duration-300" style={{ width: `${Math.min(100, cpuPct)}%` }} />
             </div>
@@ -463,7 +487,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
               <MemoryStick className="w-4 h-4 text-neutral-400" />
             </div>
             <p className="text-2xl font-bold font-mono text-white">
-              {health?.system?.ram_used_gb || 0} / {health?.system?.ram_total_gb || 0} GB
+              {healthLoaded ? `${health?.system?.ram_used_gb || 0} / ${health?.system?.ram_total_gb || 0} GB` : '—'}
             </p>
             <div className="h-1.5 rounded-full bg-white/10 overflow-hidden">
               <div className="h-full bg-accent-fill transition-all duration-300" style={{ width: `${Math.min(100, ramPct)}%` }} />
@@ -478,7 +502,9 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
               <span>STORAGE DISK</span>
               <HardDrive className="w-4 h-4 text-neutral-400" />
             </div>
-            <p className="text-2xl font-bold font-mono text-white">{formatBytes(diskFree)} free</p>
+            <p className="text-2xl font-bold font-mono text-white">
+              {healthLoaded ? `${formatBytes(diskFree)} free` : '—'}
+            </p>
             <div className="h-1.5 rounded-full bg-white/10 overflow-hidden">
               <div
                 className="h-full bg-accent-fill transition-all duration-300"
@@ -491,7 +517,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
 
         {/* VPN & Storage Grid */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-          <section className="dc-surface rounded-2xl bg-white/[0.03] border border-white/10 p-4 sm:p-5 space-y-4">
+          <section id="vpn" className="dc-surface rounded-2xl bg-white/[0.03] border border-white/10 p-4 sm:p-5 space-y-4">
             <div className="flex items-center justify-between gap-2 pb-3 border-b border-white/10">
               <div className="flex items-center gap-2 min-w-0">
                 <Shield className="w-4 h-4 text-accent shrink-0" />
@@ -916,14 +942,29 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                       </div>
                     </div>
                     <div className="flex items-center gap-1.5 shrink-0">
-                      <a
-                        href={api.getDeviceDownloadUrl(m.video_id)}
-                        download
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          let url = api.getDeviceDownloadUrl(m.video_id);
+                          try {
+                            const signed = await api.getSignedMediaUrls(m.video_id);
+                            if (signed.download_url) url = signed.download_url;
+                          } catch {
+                            // fallback to session cookie URL
+                          }
+                          const a = document.createElement('a');
+                          a.href = url;
+                          a.download = '';
+                          a.rel = 'noopener';
+                          document.body.appendChild(a);
+                          a.click();
+                          document.body.removeChild(a);
+                        }}
                         className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] font-mono bg-white/10 hover:bg-white/20 text-white border border-white/15 transition"
                       >
                         <Download className="w-3 h-3" />
                         <span>Download</span>
-                      </a>
+                      </button>
                       <button
                         type="button"
                         onClick={async () => {
@@ -1293,6 +1334,11 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                       try {
                         await api.revokeDeviceSession(d.session_id);
                         onNotify(`Signed out ${d.device_label}`, 'success');
+                        if (d.is_current) {
+                          await api.logout();
+                          window.dispatchEvent(new CustomEvent('dc-unauthorized'));
+                          return;
+                        }
                         loadDeviceSessions();
                       } catch (err: unknown) {
                         onNotify(err instanceof Error ? err.message : 'Sign out failed', 'error');

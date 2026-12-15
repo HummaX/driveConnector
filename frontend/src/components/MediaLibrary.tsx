@@ -1,5 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { motion } from 'framer-motion';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ChevronRight,
@@ -21,7 +20,7 @@ import {
 } from 'lucide-react';
 import { PlaylistItem, VideoItem } from '../types';
 import { formatBytes, formatDisplayTitle, formatDuration, isCloudVideo } from '../utils/format';
-import { isPlayableVideo } from '../utils/libraryGrouping';
+import { inferSeriesName, isPlayableVideo } from '../utils/libraryGrouping';
 import { inferNetworkFromTitle, PlatformBadge } from './PlatformBadge';
 import { MediaCard } from './MediaCard';
 
@@ -137,18 +136,26 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
   const [selectedSeason, setSelectedSeason] = useState<number>(1);
   // null = main library (with 1 Google Drive folder card), 'root' = email list, '<email>' = videos of that email
   const [driveView, setDriveView] = useState<'root' | string | null>(null);
+  const [folderDriveEmail, setFolderDriveEmail] = useState<string | null>(null);
   const [syncingDrives, setSyncingDrives] = useState(false);
   const loadMoreRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!currentFolder) setFolderDriveEmail(null);
+  }, [currentFolder]);
 
   const cloudVideos = useMemo(() => videos.filter((v) => isCloudVideo(v)), [videos]);
   const localVideos = useMemo(() => videos.filter((v) => !isCloudVideo(v)), [videos]);
 
-  const resolveDriveEmail = (v: VideoItem): string => {
-    const raw = (v.drive_account_email || '').trim().toLowerCase();
-    if (raw) return raw;
-    if (primaryDriveEmail) return primaryDriveEmail.trim().toLowerCase();
-    return 'google-drive';
-  };
+  const resolveDriveEmail = useCallback(
+    (v: VideoItem): string => {
+      const raw = (v.drive_account_email || '').trim().toLowerCase();
+      if (raw) return raw;
+      if (primaryDriveEmail) return primaryDriveEmail.trim().toLowerCase();
+      return 'google-drive';
+    },
+    [primaryDriveEmail]
+  );
 
   const emailGroups = useMemo(() => {
     const map = new Map<
@@ -189,7 +196,7 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
     });
 
     return Array.from(map.values()).sort((a, b) => a.email.localeCompare(b.email));
-  }, [cloudVideos, driveAccounts, primaryDriveEmail]);
+  }, [cloudVideos, driveAccounts, resolveDriveEmail]);
 
   const isDriveHierarchyActive =
     viewMode !== 'folders' &&
@@ -210,6 +217,9 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
   }, [isDriveHierarchyActive, searchQuery, driveView, statusFilter]);
 
   const scopedVideosForEntries = useMemo(() => {
+    if (folderDriveEmail && currentFolder) {
+      return cloudVideos.filter((v) => resolveDriveEmail(v) === folderDriveEmail);
+    }
     if (effectiveDriveView && effectiveDriveView !== 'root') {
       return cloudVideos.filter((v) => resolveDriveEmail(v) === effectiveDriveView);
     }
@@ -217,7 +227,18 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
       return localVideos;
     }
     return videos;
-  }, [effectiveDriveView, cloudVideos, isDriveHierarchyActive, searchQuery, statusFilter, localVideos, videos]);
+  }, [
+    folderDriveEmail,
+    currentFolder,
+    effectiveDriveView,
+    cloudVideos,
+    resolveDriveEmail,
+    isDriveHierarchyActive,
+    searchQuery,
+    statusFilter,
+    localVideos,
+    videos,
+  ]);
 
   const showTopLevelDriveCard =
     isDriveHierarchyActive &&
@@ -228,14 +249,16 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
 
   const activeEmailGroup = useMemo(() => {
     if (!effectiveDriveView || effectiveDriveView === 'root') return null;
-    return emailGroups.find((g) => g.key === effectiveDriveView) || {
-      key: effectiveDriveView,
-      email: effectiveDriveView === 'google-drive' ? 'Primary Google Drive' : effectiveDriveView,
-      videos: cloudVideos.filter((v) => resolveDriveEmail(v) === effectiveDriveView),
-      totalBytes: 0,
-      poster: null,
-    };
-  }, [effectiveDriveView, emailGroups, cloudVideos]);
+    return (
+      emailGroups.find((g) => g.key === effectiveDriveView) || {
+        key: effectiveDriveView,
+        email: effectiveDriveView === 'google-drive' ? 'Primary Google Drive' : effectiveDriveView,
+        videos: cloudVideos.filter((v) => resolveDriveEmail(v) === effectiveDriveView),
+        totalBytes: 0,
+        poster: null,
+      }
+    );
+  }, [effectiveDriveView, emailGroups, cloudVideos, resolveDriveEmail]);
 
   const handleSyncClick = async () => {
     if (!onSyncDrives || syncingDrives) return;
@@ -283,7 +306,7 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
 
     const seriesBuckets = new Map<string, VideoItem[]>();
     uniqueVideos.forEach((v) => {
-      const sName = (v.series_name || '').trim();
+      const sName = inferSeriesName(v);
       if (sName) {
         const key = sName.toLowerCase();
         const arr = seriesBuckets.get(key) || [];
@@ -318,7 +341,7 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
     > = [];
 
     uniqueVideos.forEach((v) => {
-      const sName = (v.series_name || '').trim();
+      const sName = inferSeriesName(v);
       const key = sName.toLowerCase();
       const bucket = sName ? seriesBuckets.get(key) : undefined;
       if (bucket && (bucket.length >= 2 || v.season_number != null)) {
@@ -354,25 +377,57 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
     );
   }, [activeSeriesEntry]);
 
+  useEffect(() => {
+    if (activeSeriesSeasons.length > 0 && !activeSeriesSeasons.includes(selectedSeason)) {
+      setSelectedSeason(activeSeriesSeasons[0]);
+    }
+  }, [activeSeriesSeasons, selectedSeason]);
+
   // Build folder summary groups for folders view
   const folderGroups = React.useMemo(() => {
-    const map = new Map<string, { path: string; name: string; count: number; poster?: string | null }>();
+    const map = new Map<
+      string,
+      {
+        key: string;
+        path: string;
+        name: string;
+        driveEmail: string | null;
+        isRootOnly: boolean;
+        count: number;
+        poster?: string | null;
+      }
+    >();
     allLoadedVideos.forEach((v) => {
       const rawFp = (v.folder_path || '').trim();
-      const cloudPrefix = isCloudVideo(v)
-        ? `Google Drive / ${((v.drive_account_email || '').trim().toLowerCase() || primaryDriveEmail || 'Primary')}`
-        : '';
-      const fp = cloudPrefix ? (rawFp ? `${cloudPrefix} / ${rawFp}` : cloudPrefix) : !rawFp ? 'Root Library' : rawFp;
+      const cloud = isCloudVideo(v);
+      const emailKey = cloud ? resolveDriveEmail(v) : null;
+      const emailLabel = emailKey === 'google-drive' ? 'Primary' : emailKey;
+      const fp = cloud
+        ? rawFp
+          ? `Google Drive / ${emailLabel} / ${rawFp}`
+          : `Google Drive / ${emailLabel}`
+        : !rawFp
+        ? 'Root Library'
+        : rawFp;
+      const pathValue = !cloud && !rawFp ? '__ROOT__' : rawFp;
       const existing = map.get(fp);
       if (!existing) {
-        map.set(fp, { path: rawFp, name: fp, count: 1, poster: v.poster_url });
+        map.set(fp, {
+          key: fp,
+          path: pathValue,
+          name: fp,
+          driveEmail: emailKey,
+          isRootOnly: !cloud && !rawFp,
+          count: 1,
+          poster: v.poster_url,
+        });
       } else {
         existing.count += 1;
         if (!existing.poster && v.poster_url) existing.poster = v.poster_url;
       }
     });
     return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name));
-  }, [allLoadedVideos, primaryDriveEmail]);
+  }, [allLoadedVideos, resolveDriveEmail]);
 
   return (
     <section className="space-y-3.5">
@@ -389,20 +444,34 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
 
           {currentFolder && (
             <div className="flex items-center gap-1 text-xs text-neutral-400 font-mono">
-              <button type="button" onClick={() => onSelectFolder('')} className="hover:text-white underline">
+              <button
+                type="button"
+                onClick={() => {
+                  setFolderDriveEmail(null);
+                  onSelectFolder('');
+                }}
+                className="hover:text-white underline"
+              >
                 All
               </button>
-              {folderParts.map((part, idx) => {
-                const target = folderParts.slice(0, idx + 1).join('/');
-                return (
-                  <React.Fragment key={target}>
-                    <span>/</span>
-                    <button type="button" onClick={() => onSelectFolder(target)} className="hover:text-white">
-                      {part}
-                    </button>
-                  </React.Fragment>
-                );
-              })}
+              {currentFolder === '__ROOT__' ? (
+                <>
+                  <span>/</span>
+                  <span className="text-white">Root Library</span>
+                </>
+              ) : (
+                folderParts.map((part, idx) => {
+                  const target = folderParts.slice(0, idx + 1).join('/');
+                  return (
+                    <React.Fragment key={target}>
+                      <span>/</span>
+                      <button type="button" onClick={() => onSelectFolder(target)} className="hover:text-white">
+                        {part}
+                      </button>
+                    </React.Fragment>
+                  );
+                })
+              )}
             </div>
           )}
         </div>
@@ -648,10 +717,24 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             {folderGroups.map((f) => (
               <button
-                key={f.name}
+                key={f.key}
                 type="button"
                 onClick={() => {
-                  onSelectFolder(f.path);
+                  if (f.driveEmail) {
+                    if (!f.path) {
+                      setFolderDriveEmail(null);
+                      setDriveView(f.driveEmail);
+                      onSelectFolder('');
+                    } else {
+                      setFolderDriveEmail(f.driveEmail);
+                      setDriveView(null);
+                      onSelectFolder(f.path);
+                    }
+                  } else {
+                    setFolderDriveEmail(null);
+                    setDriveView(null);
+                    onSelectFolder(f.path);
+                  }
                   onViewModeChange('grid');
                 }}
                 className="cinema-card text-left rounded-2xl bg-white/[0.03] hover:bg-white/[0.07] border border-white/10 hover:border-white/25 overflow-hidden transition group"
@@ -800,9 +883,7 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
           </div>
         </div>
       ) : (
-        <motion.div
-          layout
-          transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
+        <div
           className={
             viewMode === 'list'
               ? 'flex flex-col gap-2.5'
@@ -945,12 +1026,15 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
               />
             )
           )}
-        </motion.div>
+        </div>
       )}
 
       {/* Series Season/Episode Browser Modal */}
       {activeSeriesEntry && (
         <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={activeSeriesEntry.name}
           className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5 dc-backdrop"
           onClick={(e) => {
             if (e.target === e.currentTarget) setActiveSeriesKey(null);

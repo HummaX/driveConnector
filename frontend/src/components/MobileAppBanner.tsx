@@ -5,15 +5,13 @@ import { BrandLogo } from './BrandLogo';
 export const ANDROID_APK_DOWNLOAD_URL =
   'https://github.com/HummaX/driveConnector/releases/download/android-latest/CloudCinema-Android.apk';
 
-export function isMobileBrowser(): boolean {
-  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
-    if (window.matchMedia('(max-width: 640px)').matches) return true;
-  }
+export function isAndroidBrowser(): boolean {
   if (typeof navigator === 'undefined') return false;
-  if (/Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile/i.test(navigator.userAgent)) {
-    return true;
-  }
-  return false;
+  return /Android/i.test(navigator.userAgent);
+}
+
+export function isMobileBrowser(): boolean {
+  return isAndroidBrowser();
 }
 
 export const MobileAppBanner: React.FC = () => {
@@ -25,7 +23,7 @@ export const MobileAppBanner: React.FC = () => {
     }
   });
 
-  if (dismissed || !isMobileBrowser()) return null;
+  if (dismissed || !isAndroidBrowser()) return null;
 
   return (
     <div className="bg-[#111114] border-b border-white/10 px-3 sm:px-6 py-2.5">

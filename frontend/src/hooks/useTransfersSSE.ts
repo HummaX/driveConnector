@@ -19,42 +19,42 @@ export function useTransfersSSE({ enabled, includeHidden = false, onTransferRead
   const reconnectTimerRef = useRef<number | null>(null);
   const pollTimerRef = useRef<number | null>(null);
   const activeIdsRef = useRef<Set<string>>(new Set());
+  const connGenRef = useRef(0);
+  const backoffMsRef = useRef(5000);
+  const isLiveRef = useRef(false);
   const onReadyRef = useRef(onTransferReady);
   onReadyRef.current = onTransferReady;
 
   const applyServerList = useCallback((list: TransferItem[]) => {
     const items = Array.isArray(list) ? list : [];
-    const packStates = new Map<
-      string,
-      { label: string; active: number; ready: number; total: number }
-    >();
+    const seenIds = new Set<string>();
+    const readyLabels: string[] = [];
+    const notifiedPacks = new Set<string>();
 
     items.forEach((t) => {
       const tid = t.video_id || t.id || '';
       if (!tid) return;
-      const { key: packKey, title: packTitle } = getTransferPackKey(t);
-      const trackKey = packKey || tid;
-      const existing = packStates.get(trackKey) || {
-        label: packTitle || t.title || 'Media',
-        active: 0,
-        ready: 0,
-        total: 0,
-      };
-      existing.total += 1;
-      if (ACTIVE_STATUSES.has(t.status)) existing.active += 1;
-      if (t.status === 'LOCAL_READY') existing.ready += 1;
-      packStates.set(trackKey, existing);
+      seenIds.add(tid);
+
+      if (ACTIVE_STATUSES.has(t.status)) {
+        activeIdsRef.current.add(tid);
+      } else if (t.status === 'LOCAL_READY' && activeIdsRef.current.has(tid)) {
+        activeIdsRef.current.delete(tid);
+        const { key: packKey, title: packTitle } = getTransferPackKey(t);
+        const label = packTitle || t.title || 'Media';
+        const dedupeKey = packKey || tid;
+        if (!notifiedPacks.has(dedupeKey)) {
+          notifiedPacks.add(dedupeKey);
+          readyLabels.push(label);
+        }
+      } else {
+        activeIdsRef.current.delete(tid);
+      }
     });
 
-    const readyLabels: string[] = [];
-    packStates.forEach((state, trackKey) => {
-      if (state.active > 0) {
-        activeIdsRef.current.add(trackKey);
-      } else if (state.ready > 0 && activeIdsRef.current.has(trackKey)) {
-        activeIdsRef.current.delete(trackKey);
-        const label =
-          state.total > 1 ? `${state.label} (${state.ready} episodes)` : state.label;
-        readyLabels.push(label);
+    activeIdsRef.current.forEach((tid) => {
+      if (!seenIds.has(tid)) {
+        activeIdsRef.current.delete(tid);
       }
     });
 
@@ -80,21 +80,27 @@ export function useTransfersSSE({ enabled, includeHidden = false, onTransferRead
     }
   }, []);
 
-  const startPollingFallback = useCallback(() => {
-    if (pollTimerRef.current !== null) return;
-    const fetchOnce = async () => {
-      try {
-        const list = await api.getActiveTransfers(includeHidden);
-        applyServerList(list);
-      } catch {
-        // ignore transient poll failures
-      }
-    };
-    fetchOnce();
-    pollTimerRef.current = window.setInterval(fetchOnce, 2500);
-  }, [applyServerList, includeHidden]);
+  const startPollingFallback = useCallback(
+    (gen: number) => {
+      if (pollTimerRef.current !== null) return;
+      const fetchOnce = async () => {
+        if (connGenRef.current !== gen) return;
+        try {
+          const list = await api.getActiveTransfers(includeHidden);
+          if (connGenRef.current !== gen) return;
+          applyServerList(list);
+        } catch {
+          // ignore transient poll failures
+        }
+      };
+      fetchOnce();
+      pollTimerRef.current = window.setInterval(fetchOnce, 2500);
+    },
+    [applyServerList, includeHidden]
+  );
 
   const disconnect = useCallback(() => {
+    connGenRef.current += 1;
     if (esRef.current) {
       esRef.current.close();
       esRef.current = null;
@@ -104,21 +110,33 @@ export function useTransfersSSE({ enabled, includeHidden = false, onTransferRead
       reconnectTimerRef.current = null;
     }
     stopPolling();
+    isLiveRef.current = false;
     setIsLive(false);
   }, [stopPolling]);
 
   const connectSSE = useCallback(() => {
     if (!enabled) return;
+    if (reconnectTimerRef.current !== null) {
+      window.clearTimeout(reconnectTimerRef.current);
+      reconnectTimerRef.current = null;
+    }
     if (esRef.current) {
       esRef.current.close();
       esRef.current = null;
     }
+    stopPolling();
+    const gen = ++connGenRef.current;
 
-    // Also do an immediate REST fetch so initial drawer open isn't blank
-    api.getActiveTransfers(includeHidden).then(applyServerList).catch(() => {});
+    // Immediate REST snapshot so initial drawer open isn't blank
+    api
+      .getActiveTransfers(includeHidden)
+      .then((list) => {
+        if (connGenRef.current === gen) applyServerList(list);
+      })
+      .catch(() => {});
 
     if (typeof EventSource !== 'function') {
-      startPollingFallback();
+      startPollingFallback(gen);
       return;
     }
 
@@ -134,6 +152,7 @@ export function useTransfersSSE({ enabled, includeHidden = false, onTransferRead
       esRef.current = es;
 
       const handleEvent = (ev: MessageEvent) => {
+        if (connGenRef.current !== gen) return;
         try {
           const payload = JSON.parse(ev.data || '{}');
           if (Array.isArray(payload)) {
@@ -141,6 +160,8 @@ export function useTransfersSSE({ enabled, includeHidden = false, onTransferRead
           } else {
             applyServerList(payload.transfers || []);
           }
+          backoffMsRef.current = 5000;
+          isLiveRef.current = true;
           setIsLive(true);
           stopPolling();
         } catch {
@@ -149,6 +170,9 @@ export function useTransfersSSE({ enabled, includeHidden = false, onTransferRead
       };
 
       es.onopen = () => {
+        if (connGenRef.current !== gen) return;
+        backoffMsRef.current = 5000;
+        isLiveRef.current = true;
         setIsLive(true);
         stopPolling();
       };
@@ -157,22 +181,27 @@ export function useTransfersSSE({ enabled, includeHidden = false, onTransferRead
       es.addEventListener('transfers', handleEvent);
 
       es.onerror = () => {
+        if (connGenRef.current !== gen) return;
+        isLiveRef.current = false;
         setIsLive(false);
         if (esRef.current) {
           esRef.current.close();
           esRef.current = null;
         }
-        startPollingFallback();
+        startPollingFallback(gen);
         if (reconnectTimerRef.current === null && enabled) {
+          const delay = backoffMsRef.current;
+          backoffMsRef.current = Math.min(30_000, delay * 2);
           reconnectTimerRef.current = window.setTimeout(() => {
             reconnectTimerRef.current = null;
             connectSSE();
-          }, 5000);
+          }, delay);
         }
       };
     } catch {
+      isLiveRef.current = false;
       setIsLive(false);
-      startPollingFallback();
+      startPollingFallback(gen);
     }
   }, [enabled, includeHidden, applyServerList, startPollingFallback, stopPolling]);
 
@@ -183,18 +212,36 @@ export function useTransfersSSE({ enabled, includeHidden = false, onTransferRead
       activeIdsRef.current.clear();
       return;
     }
+    activeIdsRef.current.clear();
+    backoffMsRef.current = 5000;
     connectSSE();
     return () => disconnect();
   }, [enabled, connectSSE, disconnect]);
 
   const clearFinished = useCallback(async () => {
+    const gen = connGenRef.current;
     try {
-      const remaining = await api.clearFinishedTransfers();
-      applyServerList(remaining);
+      const remaining = await api.clearFinishedTransfers(includeHidden);
+      if (connGenRef.current === gen) applyServerList(remaining);
     } catch {
       // ignore
     }
-  }, [applyServerList]);
+  }, [applyServerList, includeHidden]);
+
+  const refresh = useCallback(() => {
+    if (!enabled) return;
+    if (esRef.current && isLiveRef.current) {
+      const gen = connGenRef.current;
+      api
+        .getActiveTransfers(includeHidden)
+        .then((list) => {
+          if (connGenRef.current === gen) applyServerList(list);
+        })
+        .catch(() => {});
+      return;
+    }
+    connectSSE();
+  }, [enabled, includeHidden, applyServerList, connectSSE]);
 
   const activeCount = transfers.filter((t) => ACTIVE_STATUSES.has(t.status)).length;
 
@@ -203,6 +250,6 @@ export function useTransfersSSE({ enabled, includeHidden = false, onTransferRead
     activeCount,
     isLive,
     clearFinished,
-    refresh: connectSSE,
+    refresh,
   };
 }

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { Cloud, Film, History, X } from 'lucide-react';
 import { ContinueWatchingItem, VideoItem } from '../types';
 import { formatDisplayTitle, formatDuration, isCloudVideo } from '../utils/format';
@@ -16,6 +16,11 @@ export const ContinueWatching: React.FC<ContinueWatchingProps> = ({
   onResume,
   onRemove,
 }) => {
+  const videoById = useMemo(
+    () => new Map(libraryVideos.map((v) => [v.video_id, v])),
+    [libraryVideos]
+  );
+
   if (!items || items.length === 0) return null;
 
   return (
@@ -36,7 +41,7 @@ export const ContinueWatching: React.FC<ContinueWatchingProps> = ({
           const pos = Number(item.position_seconds || 0);
           const pct = dur > 0 ? Math.min(100, Math.round((pos / dur) * 100)) : 25;
           const remainingMin = dur > pos ? Math.max(1, Math.round((dur - pos) / 60)) : 0;
-          const match = libraryVideos.find((v) => v.video_id === item.item_id);
+          const match = videoById.get(item.item_id);
           const poster = item.poster_url || match?.poster_url || null;
           const fromCloud = isCloudVideo(match || item);
           const displayTitle = formatDisplayTitle(item.title);
@@ -72,7 +77,7 @@ export const ContinueWatching: React.FC<ContinueWatchingProps> = ({
                   }}
                   aria-label="Remove from Continue Watching"
                   title="Remove"
-                  className="dc-poster-overlay-pill opacity-0 group-hover:opacity-100 absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-black/80 text-white border border-white/25 flex items-center justify-center transition"
+                  className="dc-poster-overlay-pill opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus-visible:opacity-100 absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-black/80 text-white border border-white/25 flex items-center justify-center transition"
                 >
                   <X className="w-3 h-3" />
                 </button>

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Compass, Download, ExternalLink, Film, Play, ShieldAlert, Sparkles, X } from 'lucide-react';
 import { api } from '../api/client';
 import { CatalogEpisode, CatalogItem, CatalogStream, UserSession, VideoItem } from '../types';
@@ -73,8 +73,28 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
   const [serviceOffline, setServiceOffline] = useState(false);
   const [sourceFilter, setSourceFilter] = useState<SourceFilter>('all');
   const [brokenPosters, setBrokenPosters] = useState<Record<string, boolean>>({});
+  const [queuingHash, setQueuingHash] = useState<string | null>(null);
+  const catalogSeqRef = useRef(0);
+  const modalSeqRef = useRef(0);
+  const streamsSeqRef = useRef(0);
+  const queuingHashRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!selectedTitle) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        modalSeqRef.current += 1;
+        streamsSeqRef.current += 1;
+        setSelectedTitle(null);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [selectedTitle]);
 
   const loadCatalog = useCallback(async () => {
+    const seq = ++catalogSeqRef.current;
     setLoading(true);
     setStatusError(null);
     try {
@@ -88,6 +108,7 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
           error: null as string | null,
         })),
       ]);
+      if (seq !== catalogSeqRef.current) return;
       const list = interleaveCatalog(movieRes.items || [], seriesRes.items || []);
       setItems(list);
       const err = movieRes.error || seriesRes.error || null;
@@ -96,10 +117,11 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
         onCatalogLoaded(list);
       }
     } catch (err: unknown) {
+      if (seq !== catalogSeqRef.current) return;
       setStatusError(err instanceof Error ? err.message : 'Catalog unavailable');
       setItems([]);
     } finally {
-      setLoading(false);
+      if (seq === catalogSeqRef.current) setLoading(false);
     }
   }, [activeSearch, onCatalogLoaded]);
 
@@ -109,21 +131,24 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
 
   const fetchStreams = useCallback(
     async (type: 'movie' | 'series', streamId: string) => {
+      const seq = ++streamsSeqRef.current;
       setLoadingStreams(true);
       setServiceOffline(false);
       setStreams([]);
       setSourceFilter('all');
       try {
         const res = await api.getCatalogStreams({ type, id: streamId });
+        if (seq !== streamsSeqRef.current) return;
         if (res.vpn_required) {
           setServiceOffline(true);
         } else {
           setStreams((res.streams || []).slice(0, 30));
         }
       } catch (err: unknown) {
+        if (seq !== streamsSeqRef.current) return;
         onNotify(err instanceof Error ? err.message : 'Could not fetch sources', 'error');
       } finally {
-        setLoadingStreams(false);
+        if (seq === streamsSeqRef.current) setLoadingStreams(false);
       }
     },
     [onNotify]
@@ -131,6 +156,8 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
 
   const openTitleModal = useCallback(
     async (item: CatalogItem) => {
+      const modalSeq = ++modalSeqRef.current;
+      streamsSeqRef.current += 1;
       setSelectedTitle(item);
       setEpisodes([]);
       setStreams([]);
@@ -140,6 +167,7 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
         setLoadingStreams(true);
         try {
           const meta = await api.getCatalogMeta('series', item.id);
+          if (modalSeq !== modalSeqRef.current) return;
           if (meta.network && !item.network) {
             setSelectedTitle((prev) => (prev && prev.id === item.id ? { ...prev, network: meta.network } : prev));
           }
@@ -171,7 +199,7 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
             return;
           }
         } catch {
-          // fallback below
+          if (modalSeq !== modalSeqRef.current) return;
         }
         const fallbackId = `${item.id}:1:1`;
         setSelectedSeason(1);
@@ -182,6 +210,7 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
           api
             .getCatalogMeta('movie', item.id)
             .then((meta) => {
+              if (modalSeq !== modalSeqRef.current) return;
               if (meta.network) {
                 setSelectedTitle((prev) => (prev && prev.id === item.id ? { ...prev, network: meta.network } : prev));
               }
@@ -281,6 +310,10 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
 
   const handleQueueStream = async (s: CatalogStream) => {
     if (!s.infohash) return;
+    const hashKey = `${s.infohash}:${Number(s.file_idx || 0)}`;
+    if (queuingHashRef.current === hashKey) return;
+    queuingHashRef.current = hashKey;
+    setQueuingHash(hashKey);
     const baseLabel = selectedTitle?.name || s.clean_name || 'Media';
     const selectedEpObj =
       selectedTitle?.type === 'series'
@@ -310,10 +343,15 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
         onNotify(res.message || 'Already in your library', 'info');
         return;
       }
+      modalSeqRef.current += 1;
+      streamsSeqRef.current += 1;
       setSelectedTitle(null);
       onStreamQueued(fullTitle);
     } catch (err: unknown) {
       onNotify(err instanceof Error ? err.message : 'Download failed', 'error');
+    } finally {
+      if (queuingHashRef.current === hashKey) queuingHashRef.current = null;
+      setQueuingHash((cur) => (cur === hashKey ? null : cur));
     }
   };
 
@@ -333,13 +371,28 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
             }}
             className="flex items-center gap-2 w-full sm:w-auto"
           >
-            <input
-              type="text"
-              value={searchInput}
-              onChange={(e) => setSearchInput(e.target.value)}
-              placeholder="Search movies & shows..."
-              className="flex-1 min-w-0 sm:w-56 h-10 sm:h-8 px-3 rounded-xl bg-white/5 border border-white/10 text-sm sm:text-xs text-white placeholder-neutral-500 focus:outline-none focus:border-white/50"
-            />
+            <div className="relative flex-1 min-w-0 sm:w-56">
+              <input
+                type="text"
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
+                placeholder="Search movies & shows..."
+                className="w-full h-10 sm:h-8 pl-3 pr-8 rounded-xl bg-white/5 border border-white/10 text-sm sm:text-xs text-white placeholder-neutral-500 focus:outline-none focus:border-white/50"
+              />
+              {(searchInput || activeSearch) && (
+                <button
+                  type="button"
+                  aria-label="Clear catalog search"
+                  onClick={() => {
+                    setSearchInput('');
+                    setActiveSearch('');
+                  }}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 rounded text-neutral-400 hover:text-white"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
             <button
               type="submit"
               className="h-10 sm:h-8 px-4 sm:px-3 rounded-xl text-xs font-semibold btn-accent transition shrink-0"
@@ -351,17 +404,28 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
       </div>
 
       {(loading || statusError || items.length === 0 || activeSearch) && (
-        <p className="text-xs text-neutral-400">
-          {loading
-            ? 'Loading catalog...'
-            : statusError
-            ? `Could not reach catalog (${statusError}). Please try again shortly.`
-            : items.length === 0
-            ? activeSearch
-              ? `No titles matched "${activeSearch}".`
-              : 'No catalog items returned.'
-            : `Showing ${items.length} results for "${activeSearch}"`}
-        </p>
+        <div className="flex flex-wrap items-center gap-2 text-xs text-neutral-400">
+          <p>
+            {loading
+              ? 'Loading catalog...'
+              : statusError
+              ? `Could not reach catalog (${statusError}). Please try again shortly.`
+              : items.length === 0
+              ? activeSearch
+                ? `No titles matched "${activeSearch}".`
+                : 'No catalog items returned.'
+              : `Showing ${items.length} results for "${activeSearch}"`}
+          </p>
+          {!loading && statusError && (
+            <button
+              type="button"
+              onClick={loadCatalog}
+              className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/15 text-white text-[11px] font-semibold border border-white/15"
+            >
+              Retry
+            </button>
+          )}
+        </div>
       )}
 
       {loading && items.length === 0 ? (
@@ -431,9 +495,16 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
       {/* Available Sources Modal */}
       {selectedTitle && (
         <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={selectedTitle.name}
           className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 dc-backdrop"
           onClick={(e) => {
-            if (e.target === e.currentTarget) setSelectedTitle(null);
+            if (e.target === e.currentTarget) {
+              modalSeqRef.current += 1;
+              streamsSeqRef.current += 1;
+              setSelectedTitle(null);
+            }
           }}
         >
           <div className="dc-modal-panel w-full sm:max-w-xl rounded-t-3xl sm:rounded-3xl bg-[#111114] border border-white/15 shadow-2xl overflow-hidden max-h-[90dvh] flex flex-col">
@@ -467,7 +538,11 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
               </div>
               <button
                 type="button"
-                onClick={() => setSelectedTitle(null)}
+                onClick={() => {
+                  modalSeqRef.current += 1;
+                  streamsSeqRef.current += 1;
+                  setSelectedTitle(null);
+                }}
                 aria-label="Close sources modal"
                 className="p-1.5 rounded-full bg-white/5 hover:bg-white/10 text-neutral-400 hover:text-white shrink-0"
               >
@@ -759,10 +834,11 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
                             </div>
                             <button
                               type="button"
+                              disabled={queuingHash === `${s.infohash}:${Number(s.file_idx || 0)}`}
                               onClick={() => handleQueueStream(s)}
-                              className="btn-accent px-3.5 py-1.5 rounded-lg text-[11px] font-semibold shrink-0"
+                              className="btn-accent px-3.5 py-1.5 rounded-lg text-[11px] font-semibold shrink-0 disabled:opacity-60"
                             >
-                              Download
+                              {queuingHash === `${s.infohash}:${Number(s.file_idx || 0)}` ? 'Queueing...' : 'Download'}
                             </button>
                           </div>
                         );

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowLeftRight, Check, Cloud, Copy, KeyRound, RefreshCw, X } from 'lucide-react';
 import { api } from '../api/client';
 import { DriveAccountInfo, DriveConfig } from '../types';
@@ -46,6 +46,24 @@ export const DriveModal: React.FC<DriveModalProps> = ({
   const [purging, setPurging] = useState(false);
   const [feedback, setFeedback] = useState<{ msg: string; ok: boolean } | null>(null);
   const [activeTab, setActiveTab] = useState<'sync' | 'transfer'>('sync');
+  const popupWatchRef = useRef<number | null>(null);
+  const copiedTimerRef = useRef<number | null>(null);
+
+  const clearPopupWatch = useCallback(() => {
+    if (popupWatchRef.current !== null) {
+      window.clearInterval(popupWatchRef.current);
+      popupWatchRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      clearPopupWatch();
+      if (copiedTimerRef.current !== null) {
+        window.clearTimeout(copiedTimerRef.current);
+      }
+    };
+  }, [clearPopupWatch]);
 
   const loadModalState = useCallback(async () => {
     setFeedback(null);
@@ -91,11 +109,13 @@ export const DriveModal: React.FC<DriveModalProps> = ({
       if (ev.origin !== window.location.origin || !ev.data || typeof ev.data !== 'object') return;
       if (ev.data.target_slot === 'additional') return;
       if (ev.data.type === 'GDRIVE_OAUTH_ERROR') {
+        clearPopupWatch();
         setStartingAuth(false);
         setFeedback({ msg: String(ev.data.error || 'Google Sign-In failed.'), ok: false });
         return;
       }
       if (ev.data.type === 'GDRIVE_OAUTH_SUCCESS') {
+        clearPopupWatch();
         setStartingAuth(false);
         setSwitchAccountView(false);
         setFeedback({ msg: 'Google Drive connected! Syncing videos...', ok: true });
@@ -123,13 +143,14 @@ export const DriveModal: React.FC<DriveModalProps> = ({
     };
     window.addEventListener('message', onMsg);
     return () => window.removeEventListener('message', onMsg);
-  }, [isOpen, folderId, onSyncComplete]);
+  }, [isOpen, folderId, onSyncComplete, clearPopupWatch]);
 
   if (!isOpen) return null;
 
   const isConnected = Boolean(config?.configured) && !switchAccountView;
 
   const handleStartOAuthSignIn = async () => {
+    clearPopupWatch();
     setStartingAuth(true);
     setFeedback(null);
     try {
@@ -139,8 +160,15 @@ export const DriveModal: React.FC<DriveModalProps> = ({
         window.location.href = res.auth_url;
         return;
       }
+      popupWatchRef.current = window.setInterval(() => {
+        if (popup.closed) {
+          clearPopupWatch();
+          setStartingAuth(false);
+        }
+      }, 500);
       setFeedback({ msg: 'Complete sign-in in the Google popup window...', ok: true });
     } catch (err: unknown) {
+      clearPopupWatch();
       setFeedback({ msg: err instanceof Error ? err.message : 'Failed to start Google Sign-In', ok: false });
       setStartingAuth(false);
     }
@@ -270,22 +298,25 @@ export const DriveModal: React.FC<DriveModalProps> = ({
 
   return (
     <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Google Drive"
       className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 dc-backdrop"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
       <div className={`dc-modal-panel w-full ${activeTab === 'transfer' ? 'max-w-4xl' : 'max-w-md'} rounded-2xl bg-[#111114] border border-white/15 shadow-2xl overflow-hidden max-h-[92dvh] flex flex-col transition-all`}>
-        <div className="px-4 sm:px-5 py-3.5 sm:py-4 border-b border-white/10 flex items-center justify-between gap-3">
+        <div className="px-4 sm:px-5 py-3.5 sm:py-4 border-b border-white/10 flex flex-wrap items-center justify-between gap-2 sm:gap-3">
           <div className="flex items-center gap-2">
             <Cloud className="w-4 h-4 text-accent" />
             <h2 className="text-sm font-semibold text-white">Google Drive</h2>
           </div>
-          <div className="flex items-center gap-1 rounded-xl bg-black/40 border border-white/10 p-0.5">
+          <div className="flex items-center gap-1 rounded-xl bg-black/40 border border-white/10 p-0.5 order-3 sm:order-2 w-full sm:w-auto justify-center">
             <button
               type="button"
               onClick={() => setActiveTab('sync')}
-              className={`px-2.5 py-1 rounded-lg text-[11px] font-medium transition ${
+              className={`flex-1 sm:flex-initial px-2.5 py-1 rounded-lg text-[11px] font-medium transition ${
                 activeTab === 'sync'
                   ? 'bg-white/15 text-white'
                   : 'text-neutral-400 hover:text-white'
@@ -296,7 +327,7 @@ export const DriveModal: React.FC<DriveModalProps> = ({
             <button
               type="button"
               onClick={() => setActiveTab('transfer')}
-              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium transition ${
+              className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium transition ${
                 activeTab === 'transfer'
                   ? 'bg-white/15 text-white'
                   : 'text-neutral-400 hover:text-white'
@@ -310,7 +341,7 @@ export const DriveModal: React.FC<DriveModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Close Google Drive modal"
-            className="p-1.5 rounded-lg hover:bg-white/10 text-neutral-400 hover:text-white transition"
+            className="p-1.5 rounded-lg hover:bg-white/10 text-neutral-400 hover:text-white transition order-2 sm:order-3"
           >
             <X className="w-4 h-4" />
           </button>
@@ -321,6 +352,7 @@ export const DriveModal: React.FC<DriveModalProps> = ({
             <DriveTransferPanel
               oauthConfigured={Boolean(oauthStatus?.configured)}
               onSyncComplete={onSyncComplete}
+              onRequestConfirm={onRequestConfirm}
             />
           ) : (
           <>
@@ -394,12 +426,17 @@ export const DriveModal: React.FC<DriveModalProps> = ({
                       </code>
                       <button
                         type="button"
-                        onClick={() => {
-                          navigator.clipboard?.writeText(
-                            oauthStatus?.redirect_uri || `${window.location.origin}/api/sync/oauth/callback`
-                          );
-                          setCopiedRedirect(true);
-                          setTimeout(() => setCopiedRedirect(false), 1800);
+                        onClick={async () => {
+                          const text =
+                            oauthStatus?.redirect_uri || `${window.location.origin}/api/sync/oauth/callback`;
+                          try {
+                            await navigator.clipboard?.writeText(text);
+                            setCopiedRedirect(true);
+                            if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current);
+                            copiedTimerRef.current = window.setTimeout(() => setCopiedRedirect(false), 1800);
+                          } catch {
+                            setFeedback({ msg: 'Could not copy automatically. Select and copy the URI above.', ok: false });
+                          }
                         }}
                         className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-white shrink-0 inline-flex items-center gap-1"
                       >

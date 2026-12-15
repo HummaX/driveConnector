@@ -61,9 +61,15 @@ async function trySilentRefresh(): Promise<boolean> {
   if (_refreshInFlight) return _refreshInFlight;
   _refreshInFlight = (async () => {
     try {
+      const headers: Record<string, string> = {
+        Accept: 'application/json',
+        'X-Client-Id': getClientId(),
+      };
+      const csrf = readCookie('csrf_token');
+      if (csrf) headers['X-CSRF-Token'] = csrf;
       const resp = await fetch('/api/auth/refresh', {
         method: 'POST',
-        headers: { Accept: 'application/json', 'X-Client-Id': getClientId() },
+        headers,
       });
       if (!resp.ok) return false;
       const data = await resp.json();
@@ -119,10 +125,8 @@ async function request<T>(path: string, options: RequestInit = {}, _retried = fa
     if (refreshed) {
       return request<T>(path, options, true);
     }
-    if (token) {
-      setAuthToken(null);
-      window.dispatchEvent(new CustomEvent('dc-unauthorized'));
-    }
+    setAuthToken(null);
+    window.dispatchEvent(new CustomEvent('dc-unauthorized'));
   }
 
   if (!response.ok) {
@@ -131,6 +135,17 @@ async function request<T>(path: string, options: RequestInit = {}, _retried = fa
       const errJson = await response.json();
       if (errJson && typeof errJson.detail === 'string') {
         errorDetail = errJson.detail;
+      } else if (errJson && Array.isArray(errJson.detail)) {
+        const msgs = errJson.detail
+          .map((d: unknown) =>
+            typeof d === 'string'
+              ? d
+              : d && typeof d === 'object' && 'msg' in d
+              ? String((d as { msg: unknown }).msg)
+              : ''
+          )
+          .filter(Boolean);
+        if (msgs.length > 0) errorDetail = msgs.join('; ');
       } else if (errJson && typeof errJson.message === 'string') {
         errorDetail = errJson.message;
       }
@@ -233,14 +248,17 @@ export const api = {
   },
 
   // -------------------- Media Library --------------------
-  async listMedia(params: {
-    page?: number;
-    limit?: number;
-    status?: string;
-    search?: string;
-    include_hidden?: boolean;
-    only_hidden?: boolean;
-  } = {}): Promise<{
+  async listMedia(
+    params: {
+      page?: number;
+      limit?: number;
+      status?: string;
+      search?: string;
+      include_hidden?: boolean;
+      only_hidden?: boolean;
+    } = {},
+    signal?: AbortSignal
+  ): Promise<{
     items: VideoItem[];
     page: number;
     limit: number;
@@ -255,7 +273,7 @@ export const api = {
     if (params.include_hidden) qs.set('include_hidden', '1');
     if (params.only_hidden) qs.set('only_hidden', '1');
     const query = qs.toString();
-    return await request(`/api/media${query ? `?${query}` : ''}`);
+    return await request(`/api/media${query ? `?${query}` : ''}`, { signal });
   },
 
   async getMedia(videoId: string): Promise<VideoItem> {
@@ -345,26 +363,35 @@ export const api = {
 
       let lastTime = performance.now();
       let lastLoaded = 0;
+      let lastBps = 0;
       xhr.upload.onprogress = (ev) => {
         if (!ev.lengthComputable || !onProgress) return;
         const now = performance.now();
         const dt = (now - lastTime) / 1000;
-        const bps = dt > 0.15 ? (ev.loaded - lastLoaded) / dt : 0;
-        if (dt > 0.15) {
+        if (dt < 0.18 && ev.loaded < ev.total) return;
+        if (dt > 0.05 && ev.loaded >= lastLoaded) {
+          lastBps = (ev.loaded - lastLoaded) / dt;
           lastTime = now;
           lastLoaded = ev.loaded;
         }
-        onProgress({ loaded: ev.loaded, total: ev.total, speedBps: bps });
+        onProgress({ loaded: ev.loaded, total: ev.total, speedBps: lastBps });
       };
       xhr.onload = () => {
-        try {
-          const data = JSON.parse(xhr.responseText || '{}');
-          if (xhr.status >= 200 && xhr.status < 300) resolve(data);
-          else reject(new Error(data.detail || 'Upload failed'));
-        } catch (err) {
-          reject(err);
+        let data: { status?: string; video?: VideoItem; detail?: string } = {};
+        if (xhr.responseText) {
+          try {
+            data = JSON.parse(xhr.responseText);
+          } catch {
+            // Non-JSON proxy/server error body (e.g. 413 Request Entity Too Large HTML)
+          }
+        }
+        if (xhr.status >= 200 && xhr.status < 300) {
+          resolve({ status: data.status || 'ok', video: data.video });
+        } else {
+          reject(new Error(data.detail || `Upload failed (${xhr.status || 'network'})`));
         }
       };
+      xhr.onabort = () => reject(new Error('Upload cancelled'));
       xhr.onerror = () => reject(new Error('Network error during upload'));
       xhr.send(form);
     });
@@ -389,8 +416,9 @@ export const api = {
     await request(`/api/media/transfers/${encodeURIComponent(videoId)}`, { method: 'DELETE' });
   },
 
-  async clearFinishedTransfers(): Promise<TransferItem[]> {
-    const res = await request<{ transfers: TransferItem[] }>('/api/media/transfers/clear-finished', {
+  async clearFinishedTransfers(includeHidden = false): Promise<TransferItem[]> {
+    const suffix = includeHidden ? '?include_hidden=1' : '';
+    const res = await request<{ transfers: TransferItem[] }>(`/api/media/transfers/clear-finished${suffix}`, {
       method: 'POST',
     });
     return res.transfers || [];

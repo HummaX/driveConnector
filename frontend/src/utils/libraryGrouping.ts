@@ -32,23 +32,49 @@ export function isPlayableVideo(video: VideoItem): boolean {
   return video.status === 'LOCAL_READY' || video.status === 'READY' || video.status === 'REMOTE_ONLY';
 }
 
+function extractSeasonEpisode(video: VideoItem): { season: number; ep: number } {
+  const s = Number(video.season_number || 0);
+  const e = Number(video.episode_number || 0);
+  if (s > 0 || e > 0) {
+    return { season: s > 0 ? s : 1, ep: e };
+  }
+  const title = video.title || '';
+  const seMatch = title.match(/(?:^|[^a-z0-9])S(\d{1,2})[\s._-]*E(\d{1,3})\b/i);
+  if (seMatch) {
+    return { season: Math.max(1, Number(seMatch[1])), ep: Number(seMatch[2]) };
+  }
+  const xMatch = title.match(/(?:^|[^a-z0-9])(\d{1,2})x(\d{1,3})\b/i);
+  if (xMatch) {
+    return { season: Math.max(1, Number(xMatch[1])), ep: Number(xMatch[2]) };
+  }
+  return { season: 1, ep: 0 };
+}
+
+function recencyMs(video: VideoItem): number {
+  const raw = video.updated_at || video.created_at || '';
+  const parsed = raw ? Date.parse(raw) : 0;
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
 function sortEpisodes(list: VideoItem[]): VideoItem[] {
-  return [...list].sort(
-    (a, b) =>
-      Number(a.season_number || 1) - Number(b.season_number || 1) ||
-      Number(a.episode_number || 0) - Number(b.episode_number || 0) ||
-      (a.title || '').localeCompare(b.title || '')
-  );
+  return [...list].sort((a, b) => {
+    const ae = extractSeasonEpisode(a);
+    const be = extractSeasonEpisode(b);
+    return ae.season - be.season || ae.ep - be.ep || (a.title || '').localeCompare(b.title || '');
+  });
 }
 
 export function inferSeriesName(video: VideoItem): string {
   const raw = (video.series_name || '').trim();
   if (raw) return raw;
-  const match = (video.title || '').match(/^(.+?)[.\s_-]+S\d{1,2}E\d{1,3}\b/i);
+  const title = video.title || '';
+  const match =
+    title.match(/^(.+?)[.\s_-]+S\d{1,2}[\s._-]*E\d{1,3}\b/i) ||
+    title.match(/^(.+?)[.\s_-]+\d{1,2}x\d{1,3}\b/i);
   return match ? match[1].replace(/[._]+/g, ' ').trim() : '';
 }
 
-function groupSeriesFromVideos(videos: VideoItem[]): SeriesGroup[] {
+export function groupSeriesFromVideos(videos: VideoItem[]): SeriesGroup[] {
   const buckets = new Map<string, VideoItem[]>();
   videos.forEach((v) => {
     const sName = inferSeriesName(v);
@@ -61,15 +87,19 @@ function groupSeriesFromVideos(videos: VideoItem[]): SeriesGroup[] {
     }
   });
 
-  const groups: SeriesGroup[] = [];
+  const groupsWithRecency: Array<{ group: SeriesGroup; latestAt: number }> = [];
   buckets.forEach((rawEps, key) => {
     const episodes = sortEpisodes(rawEps);
     const rep = episodes.find((e) => e.poster_url) || episodes[0];
     const seasonsSet = new Set<number>();
     let watchedCount = 0;
+    let latestAt = 0;
     const genreSet = new Set<string>();
     episodes.forEach((ep) => {
-      seasonsSet.add(Math.max(1, Number(ep.season_number || 1)));
+      const se = extractSeasonEpisode(ep);
+      seasonsSet.add(se.season);
+      const ts = recencyMs(ep);
+      if (ts > latestAt) latestAt = ts;
       const dur = Number(ep.duration_seconds || 0);
       const pos = Number(ep.last_position_seconds || 0);
       if (ep.watched || (dur > 0 && pos / dur >= 0.9)) {
@@ -77,30 +107,43 @@ function groupSeriesFromVideos(videos: VideoItem[]): SeriesGroup[] {
       }
       (ep.genres || []).forEach((g) => genreSet.add(g));
     });
-    groups.push({
-      key,
-      name: inferSeriesName(rep) || rep.title || 'Series',
-      posterUrl: rep.poster_url,
-      episodes,
-      seasons: Array.from(seasonsSet).sort((a, b) => a - b),
-      watchedCount,
-      totalCount: episodes.length,
-      imdbRating: rep.imdb_rating,
-      network: episodes.find((e) => e.network && e.network.trim())?.network || null,
-      releaseYear: rep.release_year,
-      genres: Array.from(genreSet).slice(0, 4),
-      overview: rep.overview,
+    groupsWithRecency.push({
+      latestAt,
+      group: {
+        key,
+        name: inferSeriesName(rep) || rep.title || 'Series',
+        posterUrl: rep.poster_url,
+        episodes,
+        seasons: Array.from(seasonsSet).sort((a, b) => a - b),
+        watchedCount,
+        totalCount: episodes.length,
+        imdbRating: rep.imdb_rating,
+        network: episodes.find((e) => e.network && e.network.trim())?.network || null,
+        releaseYear: rep.release_year,
+        genres: Array.from(genreSet).slice(0, 4),
+        overview: rep.overview,
+      },
     });
   });
 
-  return groups.sort((a, b) => a.name.localeCompare(b.name));
+  return groupsWithRecency
+    .sort((a, b) => b.latestAt - a.latestAt || a.group.name.localeCompare(b.group.name))
+    .map((entry) => entry.group);
 }
 
 export function findNextEpisode(current: VideoItem, allVideos: VideoItem[]): VideoItem | null {
-  const curSeries = inferSeriesName(current).toLowerCase();
+  const curSeries =
+    inferSeriesName(current).toLowerCase() ||
+    (current.media_type === 'series' ? (current.title || '').trim().toLowerCase() : '');
   if (!curSeries) return null;
   const eps = sortEpisodes(
-    allVideos.filter((v) => isPlayableVideo(v) && inferSeriesName(v).toLowerCase() === curSeries)
+    allVideos.filter((v) => {
+      if (!isPlayableVideo(v)) return false;
+      const s =
+        inferSeriesName(v).toLowerCase() ||
+        (v.media_type === 'series' ? (v.title || '').trim().toLowerCase() : '');
+      return s === curSeries;
+    })
   );
   const idx = eps.findIndex((e) => e.video_id === current.video_id);
   if (idx >= 0 && idx + 1 < eps.length) {
@@ -111,9 +154,12 @@ export function findNextEpisode(current: VideoItem, allVideos: VideoItem[]): Vid
 
 function canonicalTitleKey(video: VideoItem): string {
   const sName = inferSeriesName(video);
-  const season = video.season_number != null ? Number(video.season_number) : null;
-  const ep = video.episode_number != null ? Number(video.episode_number) : null;
-  const epSuffix = season != null && ep != null ? `|s${season}e${ep}` : '';
+  const se = extractSeasonEpisode(video);
+  const hasEpMarker =
+    video.season_number != null ||
+    video.episode_number != null ||
+    /(?:^|[^a-z0-9])(?:S\d{1,2}[\s._-]*E\d{1,3}|\d{1,2}x\d{1,3})\b/i.test(video.title || '');
+  const epSuffix = hasEpMarker ? `|s${se.season}e${se.ep}` : '';
 
   if (video.imdb_id) {
     return `${video.imdb_id.split(':')[0].toLowerCase()}${epSuffix}`;
@@ -122,7 +168,8 @@ function canonicalTitleKey(video: VideoItem): string {
   let base = (sName || video.title || '')
     .replace(/\([^)]*\)|\[[^\]]*\]/g, ' ')
     .replace(/\.(mp4|mkv|webm|mov|m4v|avi|ts)$/i, '')
-    .replace(/\bS\d{1,2}\s*E\d{1,3}\b/gi, ' ')
+    .replace(/\bS\d{1,2}[\s._-]*E\d{1,3}\b/gi, ' ')
+    .replace(/\b\d{1,2}x\d{1,3}\b/gi, ' ')
     .replace(
       /\b(?:2160p|4k|1080p|720p|480p|web[-.\s]?dl|webrip|bluray|blu[-.\s]?ray|brrip|hdr10\+?|hdr|dv|hevc|x265|h\.?265|x264|h\.?264|ddp(?:\d(?:\.\d)?)?|aac|ac3|5\.1|7\.1|remux|10bit|bone|yts|yify)\b/gi,
       ' '
@@ -174,11 +221,13 @@ export function buildSmartShelves(videos: VideoItem[]): SmartShelf[] {
   if (!cleanVideos.length) return shelves;
 
   // Continue Watching (deduplicated to at most 1 latest in-progress episode per TV series)
-  const rawContinue = cleanVideos.filter((v) => {
-    const pos = Number(v.last_position_seconds || 0);
-    const dur = Number(v.duration_seconds || 0);
-    return pos > 10 && !v.watched && (dur === 0 || pos / dur < 0.9);
-  });
+  const rawContinue = cleanVideos
+    .filter((v) => {
+      const pos = Number(v.last_position_seconds || 0);
+      const dur = Number(v.duration_seconds || 0);
+      return pos > 10 && !v.watched && (dur === 0 || pos / dur < 0.9);
+    })
+    .sort((a, b) => recencyMs(b) - recencyMs(a));
   if (rawContinue.length > 0) {
     const seenSeries = new Set<string>();
     const dedupedContinue: VideoItem[] = [];

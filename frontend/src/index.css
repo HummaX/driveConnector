@@ -11,6 +11,9 @@
     --accent-text: #09090b;
     --bg-base: #09090b;
     --surface-bg: #111114;
+    --text-primary: #fafafa;
+    --text-muted: #a1a1aa;
+    --border-subtle: rgba(255, 255, 255, 0.12);
     --ease-spring: cubic-bezier(0.16, 1, 0.3, 1);
     --ease-smooth: cubic-bezier(0.22, 1, 0.36, 1);
     --ease-out-expo: cubic-bezier(0.19, 1, 0.22, 1);
@@ -23,6 +26,9 @@
     --accent-text: #fafafa;
     --bg-base: #f5f5f7;
     --surface-bg: #ffffff;
+    --text-primary: #09090b;
+    --text-muted: #52525b;
+    --border-subtle: rgba(0, 0, 0, 0.14);
   }
 
   html {
@@ -133,6 +139,13 @@ html[data-theme="light"] .btn-accent * {
   color: #fafafa !important;
 }
 
+html[data-theme="light"] .btn-cinema,
+html[data-theme="light"] .btn-cinema *,
+html[data-theme="light"] .dc-on-dark,
+html[data-theme="light"] .dc-on-dark * {
+  color: #ffffff !important;
+}
+
 html[data-theme="light"] [class*="bg-white/"],
 html[data-theme="light"] [class*="bg-neutral-9"] {
   background-color: rgba(0, 0, 0, 0.045) !important;
@@ -183,12 +196,17 @@ html[data-theme="light"] .dc-theater-player .text-neutral-200,
 html[data-theme="light"] .dc-theater-player .text-neutral-300 {
   color: #fafafa !important;
 }
-html[data-theme="light"] .dc-theater-player .text-neutral-400 {
+html[data-theme="light"] .dc-theater-player .text-neutral-400,
+html[data-theme="light"] .dc-theater-player .text-neutral-500 {
   color: #a1a1aa !important;
 }
 html[data-theme="light"] .dc-theater-player [class*="bg-white/"] {
   background-color: rgba(255, 255, 255, 0.14) !important;
   border-color: rgba(255, 255, 255, 0.2) !important;
+}
+html[data-theme="light"] .dc-theater-player [class*="bg-neutral-9"] {
+  background-color: #111114 !important;
+  border-color: rgba(255, 255, 255, 0.18) !important;
 }
 html[data-theme="light"] .dc-theater-player .bg-white {
   background-color: #ffffff !important;
@@ -212,12 +230,22 @@ html[data-theme="light"] .dc-theater-player .btn-accent * {
 }
 
 /* Redefined Spring Motion System */
-:focus-visible {
-  outline: 2px solid rgba(255, 255, 255, 0.55);
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid rgba(255, 255, 255, 0.65) !important;
   outline-offset: 2px;
 }
-html[data-theme="light"] :focus-visible {
-  outline-color: rgba(9, 9, 11, 0.55);
+html[data-theme="light"] button:focus-visible,
+html[data-theme="light"] a:focus-visible,
+html[data-theme="light"] input:focus-visible,
+html[data-theme="light"] select:focus-visible,
+html[data-theme="light"] textarea:focus-visible,
+html[data-theme="light"] [tabindex]:focus-visible {
+  outline-color: rgba(9, 9, 11, 0.65) !important;
 }
 
 header {
@@ -235,7 +263,9 @@ button,
 .explore-card {
   transition: transform 0.28s var(--ease-spring), background-color 0.22s ease, border-color 0.22s ease, opacity 0.22s ease, box-shadow 0.32s var(--ease-spring);
 }
-button:not(:disabled):active {
+.btn-press:not(:disabled):active,
+.btn-accent:not(:disabled):active,
+.btn-cinema:not(:disabled):active {
   transform: scale(0.965);
 }
 .cinema-card:hover,

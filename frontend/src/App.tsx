@@ -17,6 +17,7 @@ import {
   Sparkles,
   Tv,
   UploadCloud,
+  X,
   Zap,
 } from 'lucide-react';
 import { api } from './api/client';
@@ -31,7 +32,7 @@ import {
 } from './types';
 import { useTheme } from './hooks/useTheme';
 import { useTransfersSSE } from './hooks/useTransfersSSE';
-import { formatDisplayTitle } from './utils/format';
+import { formatDisplayTitle, isCloudVideo } from './utils/format';
 import { AuthGate } from './components/AuthGate';
 import { BrandLogo } from './components/BrandLogo';
 import { Navbar, NavTab } from './components/Navbar';
@@ -46,9 +47,9 @@ import { ActiveDevicesModal } from './components/ActiveDevicesModal';
 import { MobileAppBanner } from './components/MobileAppBanner';
 import { VaultReelsView, VaultSplitWallView, VaultViewMode } from './components/VaultViews';
 import {
-  SeriesGroup,
   buildSmartShelves,
   findNextEpisode,
+  groupSeriesFromVideos,
   inferSeriesName,
   isPlayableVideo,
 } from './utils/libraryGrouping';
@@ -151,6 +152,9 @@ export const App: React.FC = () => {
   // Library State & Filters
   const [page, setPage] = useState(1);
   const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [vaultSearch, setVaultSearch] = useState('');
+  const [debouncedVaultSearch, setDebouncedVaultSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<FilterType>('all');
   const [sortBy, setSortBy] = useState<SortType>('newest');
   const [viewMode, setViewMode] = useState<ViewMode>(() => {
@@ -159,14 +163,35 @@ export const App: React.FC = () => {
   });
   const [currentFolder, setCurrentFolder] = useState('');
 
+  useEffect(() => {
+    if (!searchQuery.trim()) {
+      setDebouncedSearch('');
+      return;
+    }
+    const timer = window.setTimeout(() => setDebouncedSearch(searchQuery.trim()), 260);
+    return () => window.clearTimeout(timer);
+  }, [searchQuery]);
+
+  useEffect(() => {
+    if (!vaultSearch.trim()) {
+      setDebouncedVaultSearch('');
+      return;
+    }
+    const timer = window.setTimeout(() => setDebouncedVaultSearch(vaultSearch.trim()), 260);
+    return () => window.clearTimeout(timer);
+  }, [vaultSearch]);
+
   // Navigation Tabs & Inspected Detail Sheet
   const [activeTab, setActiveTab] = useState<NavTab>('home');
   const [inspectedVideo, setInspectedVideo] = useState<VideoItem | null>(null);
-  const [inspectedSeries, setInspectedSeries] = useState<SeriesGroup | null>(null);
+  const [inspectedSeriesKey, setInspectedSeriesKey] = useState<string | null>(null);
   const [devicesModalOpen, setDevicesModalOpen] = useState(false);
   const [vaultViewMode, setVaultViewMode] = useState<VaultViewMode>('grid');
   const [dedupingVault, setDedupingVault] = useState(false);
   const prewarmedRef = useRef<string | null>(null);
+  const playSeqRef = useRef(0);
+  const userRef = useRef<UserSession | null>(null);
+  userRef.current = user;
 
   // Playlists, Continue Watching, Spotlight
   const [activePlaylistId, setActivePlaylistId] = useState<string | null>(null);
@@ -174,39 +199,70 @@ export const App: React.FC = () => {
   const [catalogMovies, setCatalogMovies] = useState<CatalogItem[]>([]);
   const [externalCatalogTitle, setExternalCatalogTitle] = useState<CatalogItem | null>(null);
 
+  const isAdminRoute = routePath.startsWith('/admin');
   const isVaultRoute = routePath.startsWith('/v/');
   const serverStatusParam = ['REMOTE_ONLY', 'LOCAL_READY', 'DOWNLOADING'].includes(statusFilter)
     ? statusFilter
     : undefined;
-  const mediaQueryKey = ['media', user?.username || '', serverStatusParam || 'all', searchQuery, isVaultRoute ? 'vault' : 'main'] as const;
+  const activeQuerySearch = isVaultRoute ? debouncedVaultSearch : debouncedSearch;
+  const baseMediaQueryKey = ['media', user?.username || '', 'all', '', 'main'] as const;
+  const mediaQueryKey = [
+    'media',
+    user?.username || '',
+    isVaultRoute ? 'all' : serverStatusParam || 'all',
+    activeQuerySearch,
+    isVaultRoute ? 'vault' : 'main',
+  ] as const;
+  const isSameAsBase = !isVaultRoute && !serverStatusParam && !debouncedSearch;
 
   type MediaPage = Awaited<ReturnType<typeof api.listMedia>>;
 
   const {
     data: mediaInfinite,
     isLoading: loadingLibrary,
+    isError: mediaError,
+    refetch: refetchMedia,
     hasNextPage,
     isFetchingNextPage,
     fetchNextPage,
   } = useInfiniteQuery<MediaPage>({
     queryKey: mediaQueryKey,
-    enabled: Boolean(user),
+    enabled: Boolean(user) && !isAdminRoute,
     initialPageParam: 1,
-    queryFn: ({ pageParam }) =>
-      api.listMedia({
-        page: Number(pageParam || 1),
-        limit: 200,
-        status: serverStatusParam,
-        search: searchQuery || undefined,
-        only_hidden: isVaultRoute || undefined,
-      }),
+    queryFn: ({ pageParam, signal }) =>
+      api.listMedia(
+        {
+          page: Number(pageParam || 1),
+          limit: 200,
+          status: isVaultRoute ? undefined : serverStatusParam,
+          search: activeQuerySearch || undefined,
+          only_hidden: isVaultRoute || undefined,
+        },
+        signal
+      ),
+    getNextPageParam: (lastPage) =>
+      lastPage.page < lastPage.total_pages ? lastPage.page + 1 : undefined,
+  });
+
+  const { data: baseMediaInfinite } = useInfiniteQuery<MediaPage>({
+    queryKey: baseMediaQueryKey,
+    enabled: Boolean(user) && !isAdminRoute && !isVaultRoute && !isSameAsBase,
+    initialPageParam: 1,
+    queryFn: ({ pageParam, signal }) =>
+      api.listMedia(
+        {
+          page: Number(pageParam || 1),
+          limit: 200,
+        },
+        signal
+      ),
     getNextPageParam: (lastPage) =>
       lastPage.page < lastPage.total_pages ? lastPage.page + 1 : undefined,
   });
 
   const { data: driveAccounts = [] } = useQuery({
     queryKey: ['drive-accounts', user?.username || ''],
-    enabled: Boolean(user),
+    enabled: Boolean(user) && !isAdminRoute && !isVaultRoute,
     staleTime: 60_000,
     queryFn: () => api.listDriveAccounts().catch(() => []),
   });
@@ -218,13 +274,13 @@ export const App: React.FC = () => {
 
   const { data: playlists = [] } = useQuery<PlaylistItem[]>({
     queryKey: ['playlists', user?.username || ''],
-    enabled: Boolean(user),
+    enabled: Boolean(user) && !isAdminRoute && !isVaultRoute,
     queryFn: () => api.getPlaylists(),
   });
 
   const { data: homeCatalogData } = useQuery<{ items: CatalogItem[] }>({
     queryKey: ['catalog-home'],
-    enabled: Boolean(user),
+    enabled: Boolean(user) && !isAdminRoute && !isVaultRoute,
     staleTime: 5 * 60_000,
     queryFn: async () => {
       const [mRes, sRes] = await Promise.all([
@@ -264,6 +320,11 @@ export const App: React.FC = () => {
     () => (mediaInfinite?.pages || []).flatMap((p) => p.items || []),
     [mediaInfinite]
   );
+  const allMainVideos = useMemo(() => {
+    const src = isSameAsBase ? mediaInfinite : baseMediaInfinite;
+    const loaded = (src?.pages || []).flatMap((p) => p.items || []);
+    return loaded.length > 0 || isSameAsBase ? loaded : allVideos;
+  }, [isSameAsBase, mediaInfinite, baseMediaInfinite, allVideos]);
   const totalPages = mediaInfinite?.pages?.[0]?.total_pages || 1;
 
   const loadLibrary = useCallback(async () => {
@@ -285,21 +346,30 @@ export const App: React.FC = () => {
       val: boolean;
     }) => api.setMediaFlags(videoId, { [field]: val }),
     onMutate: async ({ videoId, field, val }) => {
-      await queryClient.cancelQueries({ queryKey: mediaQueryKey });
-      const prev = queryClient.getQueryData<InfiniteData<MediaPage>>(mediaQueryKey);
-      if (prev) {
-        queryClient.setQueryData<InfiniteData<MediaPage>>(mediaQueryKey, {
-          ...prev,
-          pages: prev.pages.map((pg) => ({
-            ...pg,
-            items: pg.items.map((v) => (v.video_id === videoId ? { ...v, [field]: val } : v)),
-          })),
-        });
+      const capturedKey = mediaQueryKey;
+      const capturedBaseKey = !isSameAsBase && !isVaultRoute ? baseMediaQueryKey : null;
+      await queryClient.cancelQueries({ queryKey: capturedKey });
+      if (capturedBaseKey) await queryClient.cancelQueries({ queryKey: capturedBaseKey });
+      const prev = queryClient.getQueryData<InfiniteData<MediaPage>>(capturedKey);
+      const prevBase = capturedBaseKey
+        ? queryClient.getQueryData<InfiniteData<MediaPage>>(capturedBaseKey)
+        : undefined;
+      const patchPage = (data: InfiniteData<MediaPage>): InfiniteData<MediaPage> => ({
+        ...data,
+        pages: data.pages.map((pg) => ({
+          ...pg,
+          items: pg.items.map((v) => (v.video_id === videoId ? { ...v, [field]: val } : v)),
+        })),
+      });
+      if (prev) queryClient.setQueryData<InfiniteData<MediaPage>>(capturedKey, patchPage(prev));
+      if (capturedBaseKey && prevBase) {
+        queryClient.setQueryData<InfiniteData<MediaPage>>(capturedBaseKey, patchPage(prevBase));
       }
-      return { prev };
+      return { prev, capturedKey, prevBase, capturedBaseKey };
     },
     onError: (err, _vars, ctx) => {
-      if (ctx?.prev) queryClient.setQueryData(mediaQueryKey, ctx.prev);
+      if (ctx?.prev && ctx?.capturedKey) queryClient.setQueryData(ctx.capturedKey, ctx.prev);
+      if (ctx?.prevBase && ctx?.capturedBaseKey) queryClient.setQueryData(ctx.capturedBaseKey, ctx.prevBase);
       showToast(err instanceof Error ? err.message : 'Failed to update', 'error');
     },
     onSettled: () => {
@@ -310,21 +380,30 @@ export const App: React.FC = () => {
   const deleteMutation = useMutation({
     mutationFn: (videoId: string) => api.deleteMedia(videoId),
     onMutate: async (videoId) => {
-      await queryClient.cancelQueries({ queryKey: mediaQueryKey });
-      const prev = queryClient.getQueryData<InfiniteData<MediaPage>>(mediaQueryKey);
-      if (prev) {
-        queryClient.setQueryData<InfiniteData<MediaPage>>(mediaQueryKey, {
-          ...prev,
-          pages: prev.pages.map((pg) => ({
-            ...pg,
-            items: pg.items.filter((v) => v.video_id !== videoId),
-          })),
-        });
+      const capturedKey = mediaQueryKey;
+      const capturedBaseKey = !isSameAsBase && !isVaultRoute ? baseMediaQueryKey : null;
+      await queryClient.cancelQueries({ queryKey: capturedKey });
+      if (capturedBaseKey) await queryClient.cancelQueries({ queryKey: capturedBaseKey });
+      const prev = queryClient.getQueryData<InfiniteData<MediaPage>>(capturedKey);
+      const prevBase = capturedBaseKey
+        ? queryClient.getQueryData<InfiniteData<MediaPage>>(capturedBaseKey)
+        : undefined;
+      const stripPage = (data: InfiniteData<MediaPage>): InfiniteData<MediaPage> => ({
+        ...data,
+        pages: data.pages.map((pg) => ({
+          ...pg,
+          items: pg.items.filter((v) => v.video_id !== videoId),
+        })),
+      });
+      if (prev) queryClient.setQueryData<InfiniteData<MediaPage>>(capturedKey, stripPage(prev));
+      if (capturedBaseKey && prevBase) {
+        queryClient.setQueryData<InfiniteData<MediaPage>>(capturedBaseKey, stripPage(prevBase));
       }
-      return { prev };
+      return { prev, capturedKey, prevBase, capturedBaseKey };
     },
     onError: (err, _vid, ctx) => {
-      if (ctx?.prev) queryClient.setQueryData(mediaQueryKey, ctx.prev);
+      if (ctx?.prev && ctx?.capturedKey) queryClient.setQueryData(ctx.capturedKey, ctx.prev);
+      if (ctx?.prevBase && ctx?.capturedBaseKey) queryClient.setQueryData(ctx.capturedBaseKey, ctx.prevBase);
       showToast(err instanceof Error ? err.message : 'Delete failed', 'error');
     },
     onSuccess: (_res, videoId) => {
@@ -423,9 +502,9 @@ export const App: React.FC = () => {
     }
   }, []);
 
-  // SSE Live Transfers (enabled once signed in)
+  // SSE Live Transfers (enabled once signed in, skipped on /admin)
   const { transfers, isLive, clearFinished, refresh: refreshTransfers } = useTransfersSSE({
-    enabled: Boolean(user),
+    enabled: Boolean(user) && !isAdminRoute,
     includeHidden: isVaultRoute,
     onTransferReady: useCallback(
       (title: string) => {
@@ -435,6 +514,33 @@ export const App: React.FC = () => {
       [showToast, loadLibrary]
     ),
   });
+
+  const clearClientSessionState = useCallback(
+    (expiredMessage?: string) => {
+      playSeqRef.current += 1;
+      prewarmedRef.current = null;
+      dragDepthRef.current = 0;
+      setDraggingFiles(false);
+      setUser(null);
+      if (expiredMessage) setAuthMessage(expiredMessage);
+      setContinueWatching([]);
+      setLocalTransfers([]);
+      setActivePlayerVideo(null);
+      setInspectedVideo(null);
+      setInspectedSeriesKey(null);
+      setIsDriveOpen(false);
+      setIsSourcesOpen(false);
+      setIsTransfersOpen(false);
+      setIsPlaylistModalOpen(false);
+      setPendingPlaylistVideoIds([]);
+      setIsCmdOpen(false);
+      setDevicesModalOpen(false);
+      setSelectedIds(new Set());
+      setBulkMode(false);
+      queryClient.clear();
+    },
+    [queryClient]
+  );
 
   // Auth Bootstrap
   useEffect(() => {
@@ -470,17 +576,31 @@ export const App: React.FC = () => {
     boot();
 
     const onUnauth = () => {
-      setUser((prev) => {
-        if (prev) setAuthMessage('Your session expired. Please sign in again.');
-        return null;
-      });
+      const hadUser = Boolean(userRef.current);
+      clearClientSessionState(hadUser ? 'Your session expired. Please sign in again.' : undefined);
     };
     window.addEventListener('dc-unauthorized', onUnauth);
     return () => {
       active = false;
       window.removeEventListener('dc-unauthorized', onUnauth);
     };
-  }, []);
+  }, [clearClientSessionState]);
+
+  // Reset open overlays & drag state when navigating routes
+  useEffect(() => {
+    playSeqRef.current += 1;
+    dragDepthRef.current = 0;
+    setDraggingFiles(false);
+    setIsCmdOpen(false);
+    setIsDriveOpen(false);
+    setIsSourcesOpen(false);
+    setIsPlaylistModalOpen(false);
+    setPendingPlaylistVideoIds([]);
+    setInspectedVideo(null);
+    setInspectedSeriesKey(null);
+    setDevicesModalOpen(false);
+    setActivePlayerVideo(null);
+  }, [routePath]);
 
   // Initial session registration once signed in
   useEffect(() => {
@@ -488,34 +608,80 @@ export const App: React.FC = () => {
     initSession();
   }, [user, initSession]);
 
-  // Global keyboard shortcuts (Ctrl+K, /)
+  // Global keyboard shortcuts (Ctrl+K, /, Escape priority stack)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      const target = document.activeElement as HTMLElement | null;
+      const tag = (target?.tagName || '').toUpperCase();
+      const isEditable =
+        Boolean(target?.isContentEditable) || tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+
+      if (
+        (e.ctrlKey || e.metaKey) &&
+        e.key.toLowerCase() === 'k' &&
+        !isAdminRoute &&
+        !isVaultRoute &&
+        !activePlayerVideo &&
+        !confirmState.isOpen &&
+        !devicesModalOpen
+      ) {
         e.preventDefault();
         setIsCmdOpen((o) => !o);
         return;
       }
-      const tag = (document.activeElement?.tagName || '').toUpperCase();
-      if (e.key === '/' && tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT') {
+      if (
+        e.key === '/' &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        !isEditable &&
+        !isAdminRoute &&
+        !isVaultRoute &&
+        !activePlayerVideo &&
+        !confirmState.isOpen &&
+        !devicesModalOpen
+      ) {
         e.preventDefault();
         setIsCmdOpen(true);
-      } else if (e.key === 'Escape') {
-        setIsCmdOpen(false);
-        setIsDriveOpen(false);
-        setIsSourcesOpen(false);
-        setIsPlaylistModalOpen(false);
+        return;
+      }
+      if (e.key === 'Escape') {
+        if (activePlayerVideo || confirmState.isOpen) return;
+        if (isCmdOpen) setIsCmdOpen(false);
+        else if (devicesModalOpen) setDevicesModalOpen(false);
+        else if (isPlaylistModalOpen) {
+          setIsPlaylistModalOpen(false);
+          setPendingPlaylistVideoIds([]);
+        } else if (isSourcesOpen) setIsSourcesOpen(false);
+        else if (isDriveOpen) setIsDriveOpen(false);
+        else if (isTransfersOpen) setIsTransfersOpen(false);
+        else if (inspectedSeriesKey) setInspectedSeriesKey(null);
+        else if (inspectedVideo) setInspectedVideo(null);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, []);
+  }, [
+    isAdminRoute,
+    isVaultRoute,
+    activePlayerVideo,
+    confirmState.isOpen,
+    devicesModalOpen,
+    isCmdOpen,
+    isPlaylistModalOpen,
+    isSourcesOpen,
+    isDriveOpen,
+    isTransfersOpen,
+    inspectedSeriesKey,
+    inspectedVideo,
+  ]);
 
   // Direct Upload Handler (multi-file XHR + local transfer progress)
   const handleUploadFiles = useCallback(
     async (fileList: FileList | File[]) => {
       const files = Array.from(fileList || []);
       if (files.length === 0) return;
+      const uploadFolder = currentFolder === '__ROOT__' ? '' : currentFolder;
       setIsTransfersOpen(true);
 
       for (const file of files) {
@@ -535,7 +701,7 @@ export const App: React.FC = () => {
         ]);
 
         try {
-          await api.uploadFile(file, currentFolder, ({ loaded, total, speedBps }) => {
+          await api.uploadFile(file, uploadFolder, ({ loaded, total, speedBps }) => {
             const pct = total > 0 ? Math.min(100, (loaded / total) * 100) : 0;
             const eta = speedBps > 0 && total > loaded ? Math.ceil((total - loaded) / speedBps) : 0;
             setLocalTransfers((prev) =>
@@ -573,9 +739,13 @@ export const App: React.FC = () => {
     [currentFolder, showToast, loadLibrary, refreshTransfers]
   );
 
-  // Global Window Drag-and-Drop Overlay
+  // Global Window Drag-and-Drop Overlay (disabled on admin, vault, or open upload modals)
   useEffect(() => {
-    if (!user) return;
+    if (!user || isAdminRoute || isVaultRoute || isSourcesOpen || isDriveOpen || Boolean(activePlayerVideo)) {
+      dragDepthRef.current = 0;
+      setDraggingFiles(false);
+      return;
+    }
     const onEnter = (e: DragEvent) => {
       if (e.dataTransfer?.types?.includes('Files')) {
         e.preventDefault();
@@ -611,20 +781,22 @@ export const App: React.FC = () => {
       window.removeEventListener('dragover', onOver);
       window.removeEventListener('drop', onDrop);
     };
-  }, [user, handleUploadFiles]);
+  }, [user, isAdminRoute, isVaultRoute, isSourcesOpen, isDriveOpen, activePlayerVideo, handleUploadFiles]);
 
   // Client-Side Filtering + Sorting
   const filteredVideos = useMemo(() => {
     let list = [...allVideos];
-    if (statusFilter === 'favorites') list = list.filter((v) => v.is_favorite);
+    if (!isVaultRoute && statusFilter === 'favorites') list = list.filter((v) => v.is_favorite);
 
-    if (activePlaylistId) {
+    if (!isVaultRoute && activePlaylistId) {
       const pl = playlists.find((p) => p.playlist_id === activePlaylistId);
       const idSet = new Set(pl?.video_ids || []);
       list = list.filter((v) => idSet.has(v.video_id));
     }
 
-    if (currentFolder) {
+    if (!isVaultRoute && currentFolder === '__ROOT__') {
+      list = list.filter((v) => !isCloudVideo(v) && !(v.folder_path || '').trim());
+    } else if (!isVaultRoute && currentFolder) {
       list = list.filter((v) => {
         const fp = (v.folder_path || '').trim();
         return fp === currentFolder || fp.startsWith(`${currentFolder}/`);
@@ -637,9 +809,9 @@ export const App: React.FC = () => {
       list.sort((a, b) => Number(b.file_size_bytes || 0) - Number(a.file_size_bytes || 0));
     }
     return list;
-  }, [allVideos, statusFilter, activePlaylistId, playlists, currentFolder, sortBy]);
+  }, [allVideos, isVaultRoute, statusFilter, activePlaylistId, playlists, currentFolder, sortBy]);
 
-  const smartShelves = useMemo(() => buildSmartShelves(allVideos), [allVideos]);
+  const smartShelves = useMemo(() => buildSmartShelves(allMainVideos), [allMainVideos]);
 
   // Sub-second startup pre-warming on top Continue Watching video
   useEffect(() => {
@@ -653,6 +825,7 @@ export const App: React.FC = () => {
   const resetFiltersForAllMedia = useCallback(() => {
     setStatusFilter('all');
     setSearchQuery('');
+    setDebouncedSearch('');
     setActivePlaylistId(null);
     setCurrentFolder('');
     setPage(1);
@@ -664,11 +837,14 @@ export const App: React.FC = () => {
 
   // Actions
   const handlePlay = async (video: VideoItem, explicitResume = 0) => {
+    const seq = ++playSeqRef.current;
     try {
       const fresh = await api.getMedia(video.video_id);
+      if (playSeqRef.current !== seq) return;
       setActiveResumeSeconds(explicitResume || Number(fresh.last_position_seconds || 0));
       setActivePlayerVideo(fresh);
     } catch {
+      if (playSeqRef.current !== seq) return;
       setActiveResumeSeconds(explicitResume || Number(video.last_position_seconds || 0));
       setActivePlayerVideo(video);
     }
@@ -784,16 +960,21 @@ export const App: React.FC = () => {
 
   const handleSavePlaylist = async (name: string) => {
     const ids = pendingPlaylistVideoIds;
-    const existing = playlists.find((p) => p.name.toLowerCase() === name.toLowerCase());
-    if (existing && ids.length > 0) {
-      await api.updatePlaylistItems(existing.playlist_id, ids, 'add');
-      showToast(`Added ${ids.length} items to "${existing.name}"`, 'success');
-    } else {
-      await api.createPlaylist(name, ids);
-      showToast(`Saved playlist "${name}"`, 'success');
+    try {
+      const existing = playlists.find((p) => p.name.toLowerCase() === name.toLowerCase());
+      if (existing && ids.length > 0) {
+        await api.updatePlaylistItems(existing.playlist_id, ids, 'add');
+        showToast(`Added ${ids.length} items to "${existing.name}"`, 'success');
+      } else {
+        await api.createPlaylist(name, ids);
+        showToast(`Saved playlist "${name}"`, 'success');
+      }
+      setPendingPlaylistVideoIds([]);
+      loadPlaylists();
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Failed to save playlist', 'error');
+      throw err;
     }
-    setPendingPlaylistVideoIds([]);
-    loadPlaylists();
   };
 
   const activeTransferSummary = useMemo(() => {
@@ -816,33 +997,47 @@ export const App: React.FC = () => {
 
   const dedupedContinueWatching = useMemo(() => {
     const seen = new Set<string>();
-    const playableSet = new Set(allVideos.filter((v) => isPlayableVideo(v)).map((v) => v.video_id));
-    const nonPlayableSet = new Set(allVideos.filter((v) => !isPlayableVideo(v)).map((v) => v.video_id));
+    const playableSet = new Set(allMainVideos.filter((v) => isPlayableVideo(v)).map((v) => v.video_id));
+    const nonPlayableSet = new Set(allMainVideos.filter((v) => !isPlayableVideo(v)).map((v) => v.video_id));
+    const matchById = new Map(allMainVideos.map((v) => [v.video_id, v]));
     const out: ContinueWatchingItem[] = [];
     for (const item of continueWatching) {
       if (nonPlayableSet.has(item.item_id) && !playableSet.has(item.item_id)) continue;
-      const match = allVideos.find((v) => v.video_id === item.item_id);
+      const match = matchById.get(item.item_id);
       const rawShow = match
         ? inferSeriesName(match)
-        : (item.title || '').match(/^(.+?)[.\s_-]+S\d{1,2}E\d{1,3}\b/i)?.[1]?.replace(/[._]+/g, ' ').trim() || '';
+        : (item.title || '').match(/^(.+?)[.\s_-]+S\d{1,2}[\s._-]*E\d{1,3}\b/i)?.[1]?.replace(/[._]+/g, ' ').trim() || '';
       const key = rawShow ? `series:${rawShow.toLowerCase()}` : `item:${item.item_id}`;
       if (seen.has(key)) continue;
       seen.add(key);
       out.push(item);
     }
     return out;
-  }, [continueWatching, allVideos]);
+  }, [continueWatching, allMainVideos]);
+
+  const inspectedSeries = useMemo(() => {
+    if (!inspectedSeriesKey) return null;
+    return groupSeriesFromVideos(allMainVideos).find((s) => s.key === inspectedSeriesKey) || null;
+  }, [inspectedSeriesKey, allMainVideos]);
 
   const syncedInspectedVideo = useMemo(() => {
     if (!inspectedVideo) return null;
-    return allVideos.find((v) => v.video_id === inspectedVideo.video_id) || inspectedVideo;
-  }, [inspectedVideo, allVideos]);
+    return (
+      allVideos.find((v) => v.video_id === inspectedVideo.video_id) ||
+      allMainVideos.find((v) => v.video_id === inspectedVideo.video_id) ||
+      inspectedVideo
+    );
+  }, [inspectedVideo, allVideos, allMainVideos]);
+
+  const nextEpisode = useMemo(() => {
+    if (!activePlayerVideo) return null;
+    return findNextEpisode(activePlayerVideo, allMainVideos);
+  }, [activePlayerVideo, allMainVideos]);
 
   if (!bootChecked) {
-    return <div className="min-h-screen bg-[#09090b]" />;
+    return <div className="min-h-screen" />;
   }
 
-  const isAdminRoute = routePath.startsWith('/admin');
   const isAdmin = Boolean(user && user.role === 'admin');
   const combinedTransferCount = countActiveTransferEntries([...localTransfers, ...transfers]);
 
@@ -910,29 +1105,30 @@ export const App: React.FC = () => {
 
   if (isVaultRoute) {
     return (
-      <div className="min-h-screen bg-[#09090b] text-neutral-100 flex flex-col">
+      <div className="min-h-screen flex flex-col">
         <header className="sticky top-0 z-30 border-b border-white/10 bg-[#09090b]/90 backdrop-blur-md">
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-3 min-w-0">
+          <div className="max-w-7xl mx-auto px-3 sm:px-6 h-16 flex items-center justify-between gap-2 sm:gap-3">
+            <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
               <div className="w-9 h-9 rounded-xl bg-violet-500/15 border border-violet-400/30 flex items-center justify-center shrink-0">
-                <Lock className="w-4 h-4 text-violet-300" />
+                <Lock className="w-4 h-4 text-violet-400" />
               </div>
               <div className="min-w-0">
-                <h1 className="text-base font-extrabold tracking-tight truncate">Private Vault</h1>
+                <h1 className="text-sm sm:text-base font-extrabold tracking-tight truncate">Private Vault</h1>
                 <p className="text-[11px] text-neutral-400">
                   {filteredVideos.length} {filteredVideos.length === 1 ? 'item' : 'items'}
                 </p>
               </div>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
               <button
                 type="button"
+                aria-label="Refresh vault"
                 onClick={() => {
                   loadLibrary();
                   refreshTransfers();
                 }}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-medium text-neutral-200 transition"
+                className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-medium text-neutral-200 transition"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
                 <span className="hidden sm:inline">Refresh</span>
@@ -940,11 +1136,11 @@ export const App: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setIsTransfersOpen(true)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-medium text-neutral-200 transition"
+                className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-medium text-neutral-200 transition"
               >
                 <span>Transfers</span>
                 {combinedTransferCount > 0 && (
-                  <span className="px-1.5 py-0.5 rounded-full bg-violet-500 text-white text-[10px] font-bold">
+                  <span className="px-1.5 py-0.5 rounded-full bg-violet-500 dc-on-dark text-white text-[10px] font-bold">
                     {combinedTransferCount}
                   </span>
                 )}
@@ -952,26 +1148,40 @@ export const App: React.FC = () => {
               <button
                 type="button"
                 onClick={() => navigateTo('/')}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-semibold text-white transition"
+                className="btn-accent inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-semibold transition"
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
-                <span>Back to Library</span>
+                <span className="hidden sm:inline">Back to Library</span>
+                <span className="sm:hidden">Back</span>
               </button>
             </div>
           </div>
         </header>
 
-        <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 space-y-5">
+        <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 py-5 sm:py-6 space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="relative flex-1 min-w-[220px] max-w-md">
+            <div className="relative flex-1 min-w-[200px] max-w-md">
               <Search className="w-4 h-4 text-neutral-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
+                value={vaultSearch}
+                onChange={(e) => setVaultSearch(e.target.value)}
                 placeholder="Search private vault..."
-                className="w-full pl-10 pr-4 py-2 rounded-xl bg-white/5 border border-white/10 text-sm text-neutral-100 placeholder:text-neutral-500 focus:outline-none focus:border-violet-400/50"
+                className="dc-surface w-full pl-10 pr-9 py-2 rounded-xl bg-white/5 border border-white/10 text-sm text-neutral-100 placeholder:text-neutral-500 focus:outline-none focus:border-violet-400/50"
               />
+              {vaultSearch && (
+                <button
+                  type="button"
+                  aria-label="Clear vault search"
+                  onClick={() => {
+                    setVaultSearch('');
+                    setDebouncedVaultSearch('');
+                  }}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-md text-neutral-400 hover:text-white"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
@@ -1036,7 +1246,7 @@ export const App: React.FC = () => {
                 }}
                 className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-semibold text-neutral-200 transition disabled:opacity-50"
               >
-                <Sparkles className="w-3.5 h-3.5 text-violet-300" />
+                <Sparkles className="w-3.5 h-3.5 text-violet-400" />
                 <span>{dedupingVault ? 'Deduplicating...' : 'Dedupe'}</span>
               </button>
             </div>
@@ -1044,16 +1254,48 @@ export const App: React.FC = () => {
 
           {loadingLibrary && filteredVideos.length === 0 ? (
             <div className="py-16 text-center text-sm text-neutral-400">Loading private vault...</div>
+          ) : mediaError && filteredVideos.length === 0 ? (
+            <div className="rounded-2xl border border-rose-500/25 bg-rose-500/5 p-8 text-center space-y-3">
+              <p className="text-sm font-semibold text-white">Failed to load Private Vault</p>
+              <button
+                type="button"
+                onClick={() => refetchMedia()}
+                className="btn-accent px-4 py-2 rounded-xl text-xs font-semibold"
+              >
+                Retry
+              </button>
+            </div>
           ) : filteredVideos.length === 0 ? (
-            <div className="rounded-2xl border border-white/10 bg-white/[0.02] p-10 text-center space-y-2">
-              <p className="text-sm font-semibold text-neutral-200">No private videos saved yet</p>
-              <p className="text-xs text-neutral-400">
-                Videos saved to Cloud from the mobile browser appear here and stay hidden from the main library.
-              </p>
+            <div className="rounded-2xl border border-white/10 bg-white/[0.02] p-10 text-center space-y-2.5">
+              {debouncedVaultSearch ? (
+                <>
+                  <p className="text-sm font-semibold text-neutral-200">
+                    No private videos match &ldquo;{debouncedVaultSearch}&rdquo;
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setVaultSearch('');
+                      setDebouncedVaultSearch('');
+                    }}
+                    className="btn-accent px-4 py-2 rounded-xl text-xs font-semibold"
+                  >
+                    Clear Search
+                  </button>
+                </>
+              ) : (
+                <>
+                  <p className="text-sm font-semibold text-neutral-200">No private videos saved yet</p>
+                  <p className="text-xs text-neutral-400">
+                    Videos saved to Cloud from the mobile browser appear here and stay hidden from the main library.
+                  </p>
+                </>
+              )}
             </div>
           ) : vaultViewMode === 'reels' ? (
             <VaultReelsView
               videos={filteredVideos}
+              suspended={Boolean(activePlayerVideo)}
               onPlay={(item) => handlePlay(item)}
               onDownloadDevice={handleDownloadToDevice}
               onDelete={handleDeleteVideo}
@@ -1061,6 +1303,7 @@ export const App: React.FC = () => {
           ) : vaultViewMode === 'wall' ? (
             <VaultSplitWallView
               videos={filteredVideos}
+              suspended={Boolean(activePlayerVideo)}
               onPlay={(item) => handlePlay(item)}
             />
           ) : (
@@ -1107,10 +1350,12 @@ export const App: React.FC = () => {
           transfers={transfers}
           localTransfers={localTransfers}
           isLive={isLive}
+          compactBottom
           onClearFinished={async () => {
             setLocalTransfers((prev) => prev.filter((t) => t.status === 'DOWNLOADING'));
             await clearFinished();
           }}
+          onDismissLocal={(vid) => setLocalTransfers((prev) => prev.filter((t) => t.video_id !== vid))}
           onPause={async (vid) => {
             await api.pauseTransfer(vid).catch(() => {});
             refreshTransfers();
@@ -1140,15 +1385,17 @@ export const App: React.FC = () => {
         {activePlayerVideo && (
           <Suspense fallback={null}>
             <VideoPlayerModal
+              key={activePlayerVideo.video_id}
               video={activePlayerVideo}
               resumeSeconds={activeResumeSeconds}
               nextEpisode={null}
               onClose={() => {
+                playSeqRef.current += 1;
                 setActivePlayerVideo(null);
                 loadLibrary();
               }}
               onVideoUpdated={(updated) => {
-                queryClient.setQueryData<InfiniteData<MediaPage>>(mediaQueryKey, (prev) =>
+                queryClient.setQueriesData<InfiniteData<MediaPage>>({ queryKey: ['media'] }, (prev) =>
                   prev
                     ? {
                         ...prev,
@@ -1169,7 +1416,7 @@ export const App: React.FC = () => {
 
         <MediaDetailModal
           video={syncedInspectedVideo}
-          allVideos={allVideos}
+          allVideos={allMainVideos}
           isAdmin={isAdmin}
           onClose={() => setInspectedVideo(null)}
           onPlay={(v, sec) => handlePlay(v, sec)}
@@ -1223,6 +1470,7 @@ export const App: React.FC = () => {
         }}
         activeTransfersCount={combinedTransferCount}
         isTransfersLive={isLive}
+        isTransfersOpen={isTransfersOpen}
         activeTransferSummary={activeTransferSummary}
         onOpenSearch={() => setIsCmdOpen(true)}
         onToggleTheme={toggleTheme}
@@ -1241,9 +1489,7 @@ export const App: React.FC = () => {
         onNavigateAdmin={() => navigateTo('/admin')}
         onLogout={async () => {
           await api.logout();
-          setUser(null);
-          setContinueWatching([]);
-          queryClient.clear();
+          clearClientSessionState();
         }}
       />
 
@@ -1254,9 +1500,9 @@ export const App: React.FC = () => {
           <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-6 space-y-8 sm:space-y-10">
             <ContinueWatching
               items={dedupedContinueWatching}
-              libraryVideos={allVideos}
+              libraryVideos={allMainVideos}
               onResume={(item) => {
-                const match = allVideos.find((v) => v.video_id === item.item_id);
+                const match = allMainVideos.find((v) => v.video_id === item.item_id);
                 if (match) {
                   handlePlay(match, item.position_seconds);
                 } else {
@@ -1285,7 +1531,7 @@ export const App: React.FC = () => {
               }}
             />
 
-            {loadingLibrary && allVideos.length === 0 ? (
+            {loadingLibrary && allMainVideos.length === 0 ? (
               <section className="space-y-4">
                 <div className="flex items-center justify-between gap-2">
                   <h2 className="text-base sm:text-lg font-bold text-white tracking-tight inline-flex items-center gap-2">
@@ -1302,6 +1548,17 @@ export const App: React.FC = () => {
                     </div>
                   ))}
                 </div>
+              </section>
+            ) : mediaError && allMainVideos.length === 0 ? (
+              <section className="rounded-2xl border border-rose-500/25 bg-rose-500/5 p-8 text-center space-y-3">
+                <p className="text-sm font-semibold text-white">Could not load your media library.</p>
+                <button
+                  type="button"
+                  onClick={() => refetchMedia()}
+                  className="btn-accent px-4 py-2 rounded-xl text-xs font-semibold"
+                >
+                  Retry
+                </button>
               </section>
             ) : smartShelves.length === 0 ? (
               <section className="rounded-2xl border border-dashed border-white/15 bg-white/[0.02] p-8 text-center">
@@ -1339,7 +1596,7 @@ export const App: React.FC = () => {
                             <button
                               key={`${shelf.id}-s-${entry.series.key}`}
                               type="button"
-                              onClick={() => setInspectedSeries(entry.series)}
+                              onClick={() => setInspectedSeriesKey(entry.series.key)}
                               className="group text-left space-y-2 focus:outline-none"
                             >
                               <div className="relative aspect-[2/3] w-full rounded-2xl bg-neutral-900 overflow-hidden border border-white/10 group-hover:border-white/35 shadow-lg flex items-center justify-center">
@@ -1525,7 +1782,7 @@ export const App: React.FC = () => {
                 }}
                 onNotify={showToast}
                 user={user}
-                libraryVideos={allVideos}
+                libraryVideos={allMainVideos}
                 onPlayLibraryVideo={(v) => handlePlay(v)}
               />
             </Suspense>
@@ -1654,6 +1911,7 @@ export const App: React.FC = () => {
           setLocalTransfers((prev) => prev.filter((t) => t.status === 'DOWNLOADING'));
           await clearFinished();
         }}
+        onDismissLocal={(vid) => setLocalTransfers((prev) => prev.filter((t) => t.video_id !== vid))}
         onPause={async (vid) => {
           await api.pauseTransfer(vid).catch(() => {});
           refreshTransfers();
@@ -1683,17 +1941,19 @@ export const App: React.FC = () => {
       {activePlayerVideo && (
         <Suspense fallback={null}>
           <VideoPlayerModal
+            key={activePlayerVideo.video_id}
             video={activePlayerVideo}
             resumeSeconds={activeResumeSeconds}
-            nextEpisode={findNextEpisode(activePlayerVideo, allVideos)}
+            nextEpisode={nextEpisode}
             onPlayNext={(nextVid) => handlePlay(nextVid, 0)}
             onClose={() => {
+              playSeqRef.current += 1;
               setActivePlayerVideo(null);
               api.getContinueWatching().then(setContinueWatching).catch(() => {});
               loadLibrary();
             }}
             onVideoUpdated={(updated) => {
-              queryClient.setQueryData<InfiniteData<MediaPage>>(mediaQueryKey, (prev) =>
+              queryClient.setQueriesData<InfiniteData<MediaPage>>({ queryKey: ['media'] }, (prev) =>
                 prev
                   ? {
                       ...prev,
@@ -1724,7 +1984,7 @@ export const App: React.FC = () => {
 
       <CommandPalette
         isOpen={isCmdOpen}
-        videos={allVideos}
+        videos={allMainVideos}
         catalogItems={heroCatalogMovies}
         onClose={() => setIsCmdOpen(false)}
         onPlayVideo={(v) => handlePlay(v)}
@@ -1747,14 +2007,14 @@ export const App: React.FC = () => {
 
       <MediaDetailModal
         video={syncedInspectedVideo}
-        allVideos={allVideos}
+        allVideos={allMainVideos}
         isAdmin={isAdmin}
         onClose={() => setInspectedVideo(null)}
         onPlay={(v, sec) => handlePlay(v, sec)}
         onSelectVideo={(v) => setInspectedVideo(v)}
         onVideoUpdated={(updated) => {
           setInspectedVideo(updated);
-          queryClient.setQueryData<InfiniteData<MediaPage>>(mediaQueryKey, (prev) =>
+          queryClient.setQueriesData<InfiniteData<MediaPage>>({ queryKey: ['media'] }, (prev) =>
             prev
               ? {
                   ...prev,
@@ -1777,9 +2037,9 @@ export const App: React.FC = () => {
 
       <SeriesDetailModal
         series={inspectedSeries}
-        onClose={() => setInspectedSeries(null)}
+        onClose={() => setInspectedSeriesKey(null)}
         onPlay={(ep, sec) => {
-          setInspectedSeries(null);
+          setInspectedSeriesKey(null);
           handlePlay(ep, sec);
         }}
         onDelete={handleDeleteVideo}
@@ -1792,9 +2052,7 @@ export const App: React.FC = () => {
         onCurrentDeviceSignedOut={async () => {
           setDevicesModalOpen(false);
           await api.logout();
-          setUser(null);
-          setContinueWatching([]);
-          queryClient.clear();
+          clearClientSessionState();
         }}
       />
 

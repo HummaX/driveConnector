@@ -39,7 +39,7 @@ interface MediaCardProps {
   onDelete: (videoId: string, title: string) => void;
 }
 
-export const MediaCard: React.FC<MediaCardProps> = ({
+export const MediaCard: React.FC<MediaCardProps> = React.memo(({
   video,
   isAdmin = false,
   viewMode,
@@ -101,6 +101,8 @@ export const MediaCard: React.FC<MediaCardProps> = ({
           )}
 
           <div
+            role="button"
+            tabIndex={0}
             onClick={() => {
               if (bulkMode) {
                 onToggleSelect(video.video_id);
@@ -108,6 +110,19 @@ export const MediaCard: React.FC<MediaCardProps> = ({
                 onInspect(video);
               } else if (isPlayable) {
                 onPlay(video);
+              }
+            }}
+            onKeyDown={(e) => {
+              if (e.target !== e.currentTarget) return;
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                if (bulkMode) {
+                  onToggleSelect(video.video_id);
+                } else if (!isPlayable && onInspect) {
+                  onInspect(video);
+                } else if (isPlayable) {
+                  onPlay(video);
+                }
               }
             }}
             className="flex items-center gap-3 min-w-0 flex-1 cursor-pointer"
@@ -277,6 +292,7 @@ export const MediaCard: React.FC<MediaCardProps> = ({
   return (
     <article
       style={{ animationDelay: `${delayMs}ms` }}
+      tabIndex={0}
       onClick={() => {
         if (bulkMode) {
           onToggleSelect(video.video_id);
@@ -284,6 +300,19 @@ export const MediaCard: React.FC<MediaCardProps> = ({
           onInspect(video);
         } else {
           onPlay(video);
+        }
+      }}
+      onKeyDown={(e) => {
+        if (e.target !== e.currentTarget) return;
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          if (bulkMode) {
+            onToggleSelect(video.video_id);
+          } else if (onInspect) {
+            onInspect(video);
+          } else {
+            onPlay(video);
+          }
         }
       }}
       className="cinema-card dc-card-enter group flex flex-col cursor-pointer select-none"
@@ -413,4 +442,4 @@ export const MediaCard: React.FC<MediaCardProps> = ({
       </div>
     </article>
   );
-};
+});

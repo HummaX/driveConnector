@@ -126,10 +126,14 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
   const [spriteCues, setSpriteCues] = useState<VttSpriteCue[]>([]);
   const [spriteReady, setSpriteReady] = useState(false);
   const [hoverPreview, setHoverPreview] = useState<{ sec: number; leftPx: number } | null>(null);
+  const [retryNonce, setRetryNonce] = useState(0);
 
   const resumeAppliedRef = useRef(false);
   const lastTapRef = useRef<{ time: number; side: 'left' | 'right' | 'center' }>({ time: 0, side: 'center' });
+  const tapTimerRef = useRef<number | null>(null);
+  const skipFeedbackTimerRef = useRef<number | null>(null);
   const hudTimerRef = useRef<number | null>(null);
+  const draggingSeekRef = useRef(false);
 
   const [hudVisible, setHudVisible] = useState(true);
   const [skipFeedback, setSkipFeedback] = useState<'left' | 'right' | null>(null);
@@ -144,6 +148,16 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
   isMutedRef.current = isMuted;
   const volumeRef = useRef(volume);
   volumeRef.current = volume;
+  const playbackRateRef = useRef(playbackRate);
+  playbackRateRef.current = playbackRate;
+  const progressStateRef = useRef({
+    videoId: video.video_id,
+    title: video.title,
+    posterUrl: video.poster_url || null,
+    isHidden: Boolean(video.is_hidden),
+    pos: 0,
+    dur: Number(video.duration_seconds || 0),
+  });
 
   useEffect(() => {
     playStartRef.current = Date.now();
@@ -188,30 +202,34 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
 
   const persistProgress = useCallback(async () => {
     const vid = videoRef.current;
-    if (!vid || !activeVideo) return;
-    const pos = Math.floor(vid.currentTime || 0);
-    const dur = Math.floor(vid.duration || activeVideo.duration_seconds || 0);
-    if (pos <= 0) return;
+    const snap = progressStateRef.current;
+    const pos = vid
+      ? Math.floor(vid.currentTime || snap.pos || 0)
+      : Math.floor(snap.pos || 0);
+    const dur = vid
+      ? Math.floor(vid.duration || snap.dur || 0)
+      : Math.floor(snap.dur || 0);
+    if (!snap.videoId || pos <= 0) return;
     try {
-      await api.saveProgress(activeVideo.video_id, {
+      await api.saveProgress(snap.videoId, {
         positionSeconds: pos,
         durationSeconds: dur || null,
         watched: dur > 0 ? pos / dur >= 0.9 : null,
       });
-      if (!activeVideo.is_hidden) {
+      if (!snap.isHidden) {
         await api.saveContinueWatching({
-          item_id: activeVideo.video_id,
-          title: activeVideo.title,
+          item_id: snap.videoId,
+          title: snap.title,
           position_seconds: pos,
           duration_seconds: dur,
-          poster_url: activeVideo.poster_url || null,
+          poster_url: snap.posterUrl,
           source_type: 'library',
         });
       }
     } catch {
       // ignore background save failure
     }
-  }, [activeVideo]);
+  }, []);
 
   const wakeHud = useCallback(() => {
     setHudVisible(true);
@@ -233,6 +251,23 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
     };
   }, [isPlaying, settingsOpen, wakeHud]);
 
+  useEffect(() => {
+    const onFullscreen = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement));
+    };
+    document.addEventListener('fullscreenchange', onFullscreen);
+    const vid = videoRef.current;
+    const onWebkitBegin = () => setIsFullscreen(true);
+    const onWebkitEnd = () => setIsFullscreen(false);
+    vid?.addEventListener('webkitbeginfullscreen', onWebkitBegin);
+    vid?.addEventListener('webkitendfullscreen', onWebkitEnd);
+    return () => {
+      document.removeEventListener('fullscreenchange', onFullscreen);
+      vid?.removeEventListener('webkitbeginfullscreen', onWebkitBegin);
+      vid?.removeEventListener('webkitendfullscreen', onWebkitEnd);
+    };
+  }, []);
+
   // Close track settings popover when clicking outside
   useEffect(() => {
     if (!settingsOpen) return;
@@ -248,11 +283,25 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
 
   useEffect(() => {
     setActiveVideo(video);
+    progressStateRef.current = {
+      videoId: video.video_id,
+      title: video.title,
+      posterUrl: video.poster_url || null,
+      isHidden: Boolean(video.is_hidden),
+      pos: 0,
+      dur: Number(video.duration_seconds || 0),
+    };
     resumeAppliedRef.current = false;
     setSignedReady(false);
     setSignedUrls(null);
     setPlaybackError(null);
+    setIsPlaying(false);
     setIsBuffering(true);
+    setCurrentTime(0);
+    setDuration(Number(video.duration_seconds || 0));
+    setBufferedPct(0);
+    setHoverPreview(null);
+    setSkipFeedback(null);
     setSpriteCues([]);
     setSpriteReady(false);
     setSettingsOpen(false);
@@ -266,6 +315,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
     if (videoRef.current) {
       videoRef.current.muted = isMutedRef.current;
       videoRef.current.volume = isMutedRef.current ? 0 : volumeRef.current;
+      videoRef.current.playbackRate = playbackRateRef.current;
     }
 
     let active = true;
@@ -300,7 +350,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
     return () => {
       active = false;
     };
-  }, [video]);
+  }, [video, retryNonce]);
 
   useEffect(() => {
     if (spriteCues.length === 0) {
@@ -325,9 +375,25 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
   }, [spriteCues]);
 
   useEffect(() => {
-    const timer = window.setInterval(persistProgress, 10000);
+    if (!isPlaying) return;
+    const timer = window.setInterval(persistProgress, 10_000);
+    return () => window.clearInterval(timer);
+  }, [isPlaying, persistProgress]);
+
+  useEffect(() => {
+    const onPageHide = () => {
+      persistProgress();
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') persistProgress();
+    };
+    window.addEventListener('pagehide', onPageHide);
+    document.addEventListener('visibilitychange', onVisibility);
     return () => {
-      window.clearInterval(timer);
+      window.removeEventListener('pagehide', onPageHide);
+      document.removeEventListener('visibilitychange', onVisibility);
+      if (tapTimerRef.current) window.clearTimeout(tapTimerRef.current);
+      if (skipFeedbackTimerRef.current) window.clearTimeout(skipFeedbackTimerRef.current);
       persistProgress();
     };
   }, [persistProgress]);
@@ -400,6 +466,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
       if (!vid) return;
       const clamped = Math.max(0, Math.min(vid.duration || duration || sec, sec));
       vid.currentTime = clamped;
+      progressStateRef.current.pos = clamped;
       setCurrentTime(clamped);
       if (audioRef.current && activeAudioTrack >= 0) {
         try {
@@ -412,15 +479,24 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
     [activeAudioTrack, duration]
   );
 
-  const toggleFullscreen = () => {
+  const toggleFullscreen = useCallback(() => {
     if (document.fullscreenElement) {
       document.exitFullscreen().catch(() => {});
-      setIsFullscreen(false);
-    } else {
-      containerRef.current?.requestFullscreen?.().catch(() => {});
-      setIsFullscreen(true);
+      return;
     }
-  };
+    if (containerRef.current?.requestFullscreen) {
+      containerRef.current.requestFullscreen().catch(() => {});
+      return;
+    }
+    const vid = videoRef.current as (HTMLVideoElement & { webkitEnterFullscreen?: () => void }) | null;
+    if (typeof vid?.webkitEnterFullscreen === 'function') {
+      try {
+        vid.webkitEnterFullscreen();
+      } catch {
+        // ignore iOS fullscreen fallback errors
+      }
+    }
+  }, []);
 
   const togglePictureInPicture = async () => {
     const vid = videoRef.current;
@@ -472,17 +548,32 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
     const side: 'left' | 'right' | 'center' = xRatio < 0.35 ? 'left' : xRatio > 0.65 ? 'right' : 'center';
     const now = Date.now();
 
-    if (side !== 'center' && now - lastTapRef.current.time < 320 && lastTapRef.current.side === side) {
+    if (tapTimerRef.current) {
+      window.clearTimeout(tapTimerRef.current);
+      tapTimerRef.current = null;
+    }
+
+    if (side !== 'center' && now - lastTapRef.current.time < 300 && lastTapRef.current.side === side) {
       lastTapRef.current = { time: 0, side: 'center' };
       const delta = side === 'left' ? -10 : 10;
       seekTo((vid.currentTime || 0) + delta);
       setSkipFeedback(side);
-      window.setTimeout(() => setSkipFeedback(null), 650);
+      if (skipFeedbackTimerRef.current) window.clearTimeout(skipFeedbackTimerRef.current);
+      skipFeedbackTimerRef.current = window.setTimeout(() => setSkipFeedback(null), 650);
       return;
     }
 
     lastTapRef.current = { time: now, side };
-    vid.paused ? vid.play().catch(() => {}) : vid.pause();
+    if (side === 'center') {
+      vid.paused ? vid.play().catch(() => {}) : vid.pause();
+    } else {
+      tapTimerRef.current = window.setTimeout(() => {
+        tapTimerRef.current = null;
+        const targetVid = videoRef.current;
+        if (!targetVid) return;
+        targetVid.paused ? targetVid.play().catch(() => {}) : targetVid.pause();
+      }, 240);
+    }
   };
 
   useEffect(() => {
@@ -495,8 +586,10 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
         }
         return;
       }
-      const tag = (document.activeElement?.tagName || '').toUpperCase();
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const activeEl = document.activeElement as HTMLElement | null;
+      const tag = (activeEl?.tagName || '').toUpperCase();
+      if (activeEl?.isContentEditable || tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
       const vid = videoRef.current;
       if (!vid) return;
       const k = e.key.toLowerCase();
@@ -525,7 +618,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [seekTo, volume, isMuted, settingsOpen, onClose]);
+  }, [seekTo, toggleFullscreen, volume, isMuted, settingsOpen, onClose]);
 
   const activeTrackUrl = React.useMemo(() => {
     if (activeSubVal === 'off') return null;
@@ -581,15 +674,19 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
         onLoadedMetadata={() => {
           const vid = videoRef.current;
           if (!vid) return;
+          vid.playbackRate = playbackRateRef.current;
           if (vid.duration && !Number.isNaN(vid.duration)) {
             setDuration(vid.duration);
+            progressStateRef.current.dur = vid.duration;
           }
           if (!resumeAppliedRef.current && startOffset > 5 && vid.duration && startOffset < vid.duration - 5) {
             resumeAppliedRef.current = true;
             vid.currentTime = startOffset;
+            progressStateRef.current.pos = startOffset;
           }
         }}
         onPlay={() => {
+          if (videoRef.current) videoRef.current.playbackRate = playbackRateRef.current;
           setIsPlaying(true);
           syncCompanionAudio();
         }}
@@ -635,8 +732,13 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
         onTimeUpdate={() => {
           const vid = videoRef.current;
           if (!vid) return;
-          setCurrentTime(vid.currentTime || 0);
-          if (vid.duration && !Number.isNaN(vid.duration)) setDuration(vid.duration);
+          const t = vid.currentTime || 0;
+          progressStateRef.current.pos = t;
+          setCurrentTime(t);
+          if (vid.duration && !Number.isNaN(vid.duration)) {
+            setDuration(vid.duration);
+            progressStateRef.current.dur = vid.duration;
+          }
           if (vid.buffered && vid.buffered.length > 0 && vid.duration > 0) {
             const end = vid.buffered.end(vid.buffered.length - 1);
             setBufferedPct(Math.min(100, (end / vid.duration) * 100));
@@ -644,7 +746,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
           syncCompanionAudio(0.45);
         }}
       >
-        {activeTrackUrl && <track kind="subtitles" src={activeTrackUrl} default />}
+        {activeTrackUrl && <track key={activeTrackUrl} kind="subtitles" src={activeTrackUrl} default />}
       </video>
 
       <audio ref={audioRef} className="hidden" preload="none" />
@@ -731,13 +833,26 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
               <h3 className="text-sm font-bold text-white">Playback Unavailable</h3>
               <p className="text-xs text-neutral-300 leading-relaxed">{playbackError}</p>
             </div>
-            <button
-              type="button"
-              onClick={onClose}
-              className="btn-accent px-4 py-2 rounded-xl text-xs font-semibold"
-            >
-              Close Player
-            </button>
+            <div className="flex items-center justify-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setPlaybackError(null);
+                  setIsBuffering(true);
+                  setRetryNonce((n) => n + 1);
+                }}
+                className="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-semibold border border-white/15"
+              >
+                Retry
+              </button>
+              <button
+                type="button"
+                onClick={onClose}
+                className="btn-accent px-4 py-2 rounded-xl text-xs font-semibold"
+              >
+                Close Player
+              </button>
+            </div>
           </div>
         </div>
       ) : (
@@ -793,22 +908,54 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
 
           <div
             ref={seekbarRef}
-            onMouseMove={(e) => {
+            role="slider"
+            aria-label="Seek position"
+            aria-valuemin={0}
+            aria-valuemax={Math.round(duration || 0)}
+            aria-valuenow={Math.round(currentTime || 0)}
+            tabIndex={0}
+            onPointerDown={(e) => {
+              if (!duration || !seekbarRef.current) return;
+              draggingSeekRef.current = true;
+              try {
+                e.currentTarget.setPointerCapture(e.pointerId);
+              } catch {
+                // ignore pointer capture unsupported
+              }
+              const rect = seekbarRef.current.getBoundingClientRect();
+              const x = Math.max(0, Math.min(rect.width, e.clientX - rect.left));
+              const ratio = rect.width > 0 ? x / rect.width : 0;
+              const clampedLeft = Math.max(48, Math.min(rect.width - 48, x));
+              setHoverPreview({ sec: ratio * duration, leftPx: clampedLeft });
+              seekTo(ratio * duration);
+            }}
+            onPointerMove={(e) => {
               if (!duration || !seekbarRef.current) return;
               const rect = seekbarRef.current.getBoundingClientRect();
               const x = Math.max(0, Math.min(rect.width, e.clientX - rect.left));
               const ratio = rect.width > 0 ? x / rect.width : 0;
               const clampedLeft = Math.max(48, Math.min(rect.width - 48, x));
               setHoverPreview({ sec: ratio * duration, leftPx: clampedLeft });
+              if (draggingSeekRef.current) seekTo(ratio * duration);
             }}
-            onMouseLeave={() => setHoverPreview(null)}
-            onClick={(e) => {
-              if (!duration) return;
-              const rect = e.currentTarget.getBoundingClientRect();
-              const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-              seekTo(ratio * duration);
+            onPointerUp={(e) => {
+              if (draggingSeekRef.current) {
+                draggingSeekRef.current = false;
+                try {
+                  e.currentTarget.releasePointerCapture(e.pointerId);
+                } catch {
+                  // ignore
+                }
+              }
             }}
-            className="relative h-2 rounded-full bg-white/20 cursor-pointer overflow-hidden hover:h-2.5 transition-all"
+            onPointerCancel={() => {
+              draggingSeekRef.current = false;
+              setHoverPreview(null);
+            }}
+            onMouseLeave={() => {
+              if (!draggingSeekRef.current) setHoverPreview(null);
+            }}
+            className="relative h-2 rounded-full bg-white/20 cursor-pointer overflow-hidden hover:h-2.5 transition-all touch-none"
           >
             <div
               className="absolute inset-y-0 left-0 bg-white/40 pointer-events-none"
@@ -849,6 +996,8 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
               value={isMuted ? 0 : volume}
               aria-label="Volume"
               onChange={(e) => applyVolume(Number(e.target.value), false)}
+              onMouseUp={(e) => e.currentTarget.blur()}
+              onTouchEnd={(e) => e.currentTarget.blur()}
               className="hidden sm:block w-16 sm:w-20 accent-white cursor-pointer"
             />
             <span className="text-[11px] font-mono text-neutral-300 ml-0.5 whitespace-nowrap truncate">

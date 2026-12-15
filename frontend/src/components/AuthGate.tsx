@@ -1,9 +1,9 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Download, KeyRound, Shield, Smartphone } from 'lucide-react';
 import { api } from '../api/client';
 import { UserSession } from '../types';
 import { BrandLogo } from './BrandLogo';
-import { ANDROID_APK_DOWNLOAD_URL, isMobileBrowser } from './MobileAppBanner';
+import { ANDROID_APK_DOWNLOAD_URL, isAndroidBrowser } from './MobileAppBanner';
 
 interface AuthGateProps {
   mode: 'code' | 'admin';
@@ -25,6 +25,23 @@ export const AuthGate: React.FC<AuthGateProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(initialError);
   const digitRefs = useRef<Array<HTMLInputElement | null>>([]);
 
+  useEffect(() => {
+    setErrorMsg(initialError);
+  }, [initialError, mode]);
+
+  const applyPastedCode = (clean: string) => {
+    const chars = clean.slice(0, 6).split('');
+    setCodeDigits((prev) => {
+      const next = [...prev];
+      chars.forEach((ch, offset) => {
+        next[offset] = ch;
+      });
+      return next;
+    });
+    const focusTarget = Math.min(5, chars.length);
+    digitRefs.current[focusTarget]?.focus();
+  };
+
   const handleDigitChange = (idx: number, raw: string) => {
     const clean = raw.replace(/\D/g, '');
     if (!clean) {
@@ -33,6 +50,24 @@ export const AuthGate: React.FC<AuthGateProps> = ({
         next[idx] = '';
         return next;
       });
+      return;
+    }
+
+    if (clean.length >= 6) {
+      applyPastedCode(clean);
+      return;
+    }
+
+    if (clean.length === 2 && codeDigits[idx]) {
+      const nextChar = clean.charAt(0) === codeDigits[idx] ? clean.charAt(1) : clean.charAt(0);
+      setCodeDigits((prev) => {
+        const next = [...prev];
+        next[idx] = nextChar;
+        return next;
+      });
+      if (idx < 5) {
+        digitRefs.current[idx + 1]?.focus();
+      }
       return;
     }
 
@@ -60,9 +95,30 @@ export const AuthGate: React.FC<AuthGateProps> = ({
     }
   };
 
+  const handleDigitPaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
+    const pasted = e.clipboardData?.getData('text') || '';
+    const clean = pasted.replace(/\D/g, '');
+    if (clean.length > 1) {
+      e.preventDefault();
+      applyPastedCode(clean);
+    }
+  };
+
   const handleDigitKeyDown = (idx: number, e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Backspace' && !codeDigits[idx] && idx > 0) {
+      e.preventDefault();
+      setCodeDigits((prev) => {
+        const next = [...prev];
+        next[idx - 1] = '';
+        return next;
+      });
       digitRefs.current[idx - 1]?.focus();
+    } else if (e.key === 'ArrowLeft' && idx > 0) {
+      e.preventDefault();
+      digitRefs.current[idx - 1]?.focus();
+    } else if (e.key === 'ArrowRight' && idx < 5) {
+      e.preventDefault();
+      digitRefs.current[idx + 1]?.focus();
     }
   };
 
@@ -156,6 +212,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                     value={digit}
                     autoFocus={idx === 0}
                     onChange={(e) => handleDigitChange(idx, e.target.value)}
+                    onPaste={handleDigitPaste}
                     onKeyDown={(e) => handleDigitKeyDown(idx, e)}
                     aria-label={`Code digit ${idx + 1}`}
                     className="h-12 text-center text-lg font-mono font-bold rounded-xl bg-black/45 border border-white/15 text-white focus:outline-none focus:border-white/60 transition"
@@ -176,7 +233,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
               {isLoading ? 'Verifying Code...' : 'Unlock Website'}
             </button>
 
-            {isMobileBrowser() && (
+            {isAndroidBrowser() && (
               <div className="pt-4 border-t border-white/10 space-y-2 text-center">
                 <p className="text-[11px] text-neutral-400 flex items-center justify-center gap-1.5">
                   <Smartphone className="w-3.5 h-3.5 text-neutral-400" />

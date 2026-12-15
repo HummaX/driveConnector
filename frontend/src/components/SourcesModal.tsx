@@ -187,11 +187,16 @@ export const SourcesModal: React.FC<SourcesModalProps> = ({
             <div
               onDragOver={(e) => {
                 e.preventDefault();
+                e.stopPropagation();
                 setDragActive(true);
               }}
-              onDragLeave={() => setDragActive(false)}
+              onDragLeave={(e) => {
+                e.stopPropagation();
+                setDragActive(false);
+              }}
               onDrop={(e) => {
                 e.preventDefault();
+                e.stopPropagation();
                 setDragActive(false);
                 if (e.dataTransfer.files?.length) {
                   onFilesSelected(e.dataTransfer.files);

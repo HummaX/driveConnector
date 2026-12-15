@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { AlertCircle, AlertTriangle, CheckCircle2, Command, Compass, Film, Info, ListPlus, X } from 'lucide-react';
 import { CatalogItem, ToastMessage, VideoItem } from '../types';
@@ -13,7 +13,11 @@ export const ToastContainer: React.FC<{
   onDismiss: (id: string) => void;
 }> = ({ toasts, onDismiss }) => {
   return (
-    <div className="fixed top-16 sm:top-[68px] left-1/2 -translate-x-1/2 z-[95] flex flex-col items-center gap-2 w-full max-w-sm px-4 pointer-events-none">
+    <div
+      role="status"
+      aria-live="polite"
+      className="fixed top-16 sm:top-[68px] left-1/2 -translate-x-1/2 z-[95] flex flex-col items-center gap-2 w-full max-w-sm px-4 pointer-events-none"
+    >
       <AnimatePresence>
         {toasts.map((t) => (
           <motion.div
@@ -30,15 +34,15 @@ export const ToastContainer: React.FC<{
                 : 'border-white/20 bg-[#111114]/95 text-neutral-100'
             }`}
           >
-            <div className="flex items-center gap-2 min-w-0">
+            <div className="flex items-start gap-2 min-w-0">
               {t.type === 'error' ? (
-                <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
               ) : t.type === 'success' ? (
-                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                <CheckCircle2 className="w-3.5 h-3.5 shrink-0 mt-0.5" />
               ) : (
-                <Info className="w-3.5 h-3.5 shrink-0" />
+                <Info className="w-3.5 h-3.5 shrink-0 mt-0.5" />
               )}
-              <span className="leading-snug truncate">{t.message}</span>
+              <span className="leading-snug line-clamp-2 break-words">{t.message}</span>
             </div>
             <button
               type="button"
@@ -72,6 +76,18 @@ export const ConfirmModal: React.FC<{
   onConfirm,
   onCancel,
 }) => {
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onCancel();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen, onCancel]);
+
   return (
     <AnimatePresence>
       {isOpen && (
@@ -134,15 +150,26 @@ export const PlaylistModal: React.FC<{
 }> = ({ isOpen, selectedCount, onClose, onSave }) => {
   const [name, setName] = useState('');
   const [saving, setSaving] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) {
+      setName('');
+      setErrorMsg(null);
+    }
+  }, [isOpen]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
     setSaving(true);
+    setErrorMsg(null);
     try {
       await onSave(name.trim());
       setName('');
       onClose();
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to save playlist');
     } finally {
       setSaving(false);
     }
@@ -201,6 +228,11 @@ export const PlaylistModal: React.FC<{
                   className="w-full px-3 py-2 rounded-xl bg-black/40 border border-white/10 text-xs text-white placeholder-neutral-500 focus:outline-none focus:border-white/50"
                 />
               </div>
+              {errorMsg && (
+                <p className="text-[11px] text-rose-300 bg-rose-500/10 border border-rose-400/25 rounded-lg px-3 py-2">
+                  {errorMsg}
+                </p>
+              )}
               <div className="flex justify-end gap-2 pt-1">
                 <button
                   type="button"
@@ -254,6 +286,13 @@ export const CommandPalette: React.FC<{
   const [remoteCatalog, setRemoteCatalog] = useState<CatalogItem[]>([]);
   const [brokenImgs, setBrokenImgs] = useState<Record<string, boolean>>({});
 
+  useEffect(() => {
+    if (!isOpen) {
+      setQuery('');
+      setRemoteCatalog([]);
+    }
+  }, [isOpen]);
+
   const term = query.trim().toLowerCase();
 
   useEffect(() => {
@@ -294,14 +333,27 @@ export const CommandPalette: React.FC<{
     { label: 'Open Active Transfers', hint: 'Activity', fn: onOpenTransfers },
   ].filter((a) => !term || a.label.toLowerCase().includes(term));
 
+  const playableLookups = useMemo(() => {
+    const byImdb = new Map<string, VideoItem>();
+    const bySeries = new Map<string, VideoItem>();
+    const byTitle = new Map<string, VideoItem>();
+    for (const v of videos) {
+      if (!isPlayableVideo(v)) continue;
+      if (v.imdb_id && !byImdb.has(v.imdb_id)) byImdb.set(v.imdb_id, v);
+      const sn = (v.series_name || '').trim().toLowerCase();
+      if (sn && !bySeries.has(sn)) bySeries.set(sn, v);
+      const dt = formatDisplayTitle(v.title).trim().toLowerCase();
+      if (dt && !byTitle.has(dt)) byTitle.set(dt, v);
+    }
+    return { byImdb, bySeries, byTitle };
+  }, [videos]);
+
   const findMatchingLibraryVideo = (c: CatalogItem): VideoItem | undefined => {
     const cname = (c.name || '').trim().toLowerCase();
-    return videos.find(
-      (v) =>
-        isPlayableVideo(v) &&
-        ((v.imdb_id && v.imdb_id === c.id) ||
-          (v.series_name && v.series_name.trim().toLowerCase() === cname) ||
-          formatDisplayTitle(v.title).trim().toLowerCase() === cname)
+    return (
+      playableLookups.byImdb.get(c.id) ||
+      playableLookups.bySeries.get(cname) ||
+      playableLookups.byTitle.get(cname)
     );
   };
 
@@ -315,10 +367,14 @@ export const CommandPalette: React.FC<{
     .slice(0, 8);
 
   const firstPlayableVideo = matchedVideos.find((v) => isPlayableVideo(v));
+  const firstCatalogItem = localCatalogMatches[0];
+  const firstCatalogExisting = firstCatalogItem ? findMatchingLibraryVideo(firstCatalogItem) : undefined;
   const firstEntry: (() => void) | null = firstPlayableVideo
     ? () => onPlayVideo(firstPlayableVideo)
-    : localCatalogMatches[0] && onSelectCatalog
-    ? () => onSelectCatalog(localCatalogMatches[0])
+    : firstCatalogExisting
+    ? () => onPlayVideo(firstCatalogExisting)
+    : firstCatalogItem && onSelectCatalog
+    ? () => onSelectCatalog(firstCatalogItem)
     : actions[0]?.fn || null;
 
   return (
@@ -428,7 +484,7 @@ export const CommandPalette: React.FC<{
                     const existing = findMatchingLibraryVideo(c);
                     return (
                       <button
-                        key={c.id}
+                        key={`${c.type}:${c.id}`}
                         type="button"
                         onClick={() => {
                           onClose();

@@ -26,7 +26,7 @@ interface CompiledTransferEntry {
 }
 
 const ACTIVE_STATUSES = new Set(['DOWNLOADING', 'PROCESSING', 'UPLOADING', 'PAUSED']);
-const EP_TAG_RE = /^(.+?)\s+S(\d{1,2})E\d{1,3}\b/i;
+const EP_TAG_RE = /^(.+?)[.\s_-]+S(\d{1,2})[\s._-]*E\d{1,3}\b/i;
 
 export function getTransferPackKey(t: TransferItem): { key: string | null; title: string | null } {
   if (t.pack_id) {
@@ -44,12 +44,14 @@ export function getTransferPackKey(t: TransferItem): { key: string | null; title
   }
   const match = (t.title || '').match(EP_TAG_RE);
   if (match) {
-    const show = match[1].trim();
+    const show = match[1].replace(/[._]+/g, ' ').trim();
     const season = Number(match[2]);
-    return {
-      key: `season:${show.toLowerCase()}:s${season}`,
-      title: `${show} · Season ${season}`,
-    };
+    if (show) {
+      return {
+        key: `season:${show.toLowerCase()}:s${season}`,
+        title: `${show} · Season ${season}`,
+      };
+    }
   }
   return { key: null, title: null };
 }
