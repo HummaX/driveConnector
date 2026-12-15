@@ -85,6 +85,14 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = ({
   const catalogReqIdRef = useRef(0);
   const streamsReqIdRef = useRef(0);
   const openTitleReqIdRef = useRef(0);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const filteredItems = useMemo(() => {
     if (typeFilter === 'all') return items;
@@ -308,6 +316,7 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = ({
         network: selectedTitle?.network || undefined,
         sources: Array.isArray(s.sources) ? s.sources : [],
       });
+      if (!mountedRef.current) return;
       if (res.already_ready || res.already_queued || res.duplicate) {
         onNotify(res.message || 'Already in your library');
         return;
@@ -315,9 +324,11 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = ({
       setSelectedTitle(null);
       onQueued(title);
     } catch (err: unknown) {
-      onNotify(err instanceof Error ? err.message : 'Download failed');
+      if (mountedRef.current) {
+        onNotify(err instanceof Error ? err.message : 'Download failed');
+      }
     } finally {
-      setQueuingHash(null);
+      if (mountedRef.current) setQueuingHash(null);
     }
   };
 
@@ -494,10 +505,10 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = ({
                     <Check size={12} color="#4ade80" />
                     <Text style={styles.inLibText}>In Library</Text>
                     {onPlayLibraryVideo && (
-                      <>
-                        <Play size={11} color="#09090b" />
+                      <View style={styles.inLibPlayChip}>
+                        <Play size={10} color="#09090b" fill="#09090b" />
                         <Text style={styles.inLibPlayText}>Play Now</Text>
-                      </>
+                      </View>
                     )}
                   </TouchableOpacity>
                 )}
@@ -648,6 +659,16 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = ({
                   data={filteredStreams}
                   keyExtractor={(_, idx) => String(idx)}
                   contentContainerStyle={{ gap: 8, paddingBottom: 8 }}
+                  ListEmptyComponent={
+                    <View style={{ paddingVertical: 20, alignItems: 'center', gap: 4 }}>
+                      <Text style={styles.cardTitle}>No matching sources</Text>
+                      <Text style={styles.cardMeta}>
+                        {streams.length > 0
+                          ? 'Try switching the filter back to All Sources.'
+                          : 'No playable torrent streams returned for this title.'}
+                      </Text>
+                    </View>
+                  }
                   ListFooterComponent={
                     similarItems.length > 0 ? (
                       <View style={{ marginTop: 10, gap: 8 }}>
@@ -926,15 +947,19 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(34,197,94,0.35)',
   },
   inLibText: { color: '#4ade80', fontSize: 11, fontWeight: '700' },
+  inLibPlayChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    backgroundColor: '#fafafa',
+    paddingHorizontal: 7,
+    paddingVertical: 2.5,
+    borderRadius: 6,
+  },
   inLibPlayText: {
     color: '#09090b',
-    backgroundColor: '#fafafa',
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 6,
     fontSize: 10,
     fontWeight: '800',
-    overflow: 'hidden',
   },
   trailerBtn: {
     flexDirection: 'row',

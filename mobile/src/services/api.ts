@@ -47,7 +47,23 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   if (options.body && !headers['Content-Type']) {
     headers['Content-Type'] = 'application/json';
   }
-  const resp = await fetch(url, { ...options, headers });
+  const controller = new AbortController();
+  const extSignal = options.signal;
+  const onExtAbort = () => controller.abort();
+  if (extSignal) {
+    if (extSignal.aborted) controller.abort();
+    else extSignal.addEventListener('abort', onExtAbort, { once: true });
+  }
+  const timer = setTimeout(() => controller.abort(), 25000);
+  let resp: Response;
+  try {
+    resp = await fetch(url, { ...options, headers, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+    if (extSignal) {
+      extSignal.removeEventListener('abort', onExtAbort);
+    }
+  }
   if (resp.status === 401 && !path.includes('/api/auth/token')) {
     await clearAuthSession();
     if (_onUnauthorized) _onUnauthorized();

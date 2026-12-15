@@ -17,11 +17,13 @@ const MAX_STALL_RETRIES = 4;
 class DownloadManager {
   private items: LocalDownloadItem[] = [];
   private activeResumables = new Map<string, FileSystem.DownloadResumable>();
+  private resume200Retried = new Set<string>();
   private speedTrack = new Map<string, { lastBytes: number; lastTime: number; lastProgressAt: number }>();
   private stallRetries = new Map<string, number>();
   private listeners = new Set<(items: LocalDownloadItem[]) => void>();
   private nativePollTimer: ReturnType<typeof setInterval> | null = null;
   private watchdogTimer: ReturnType<typeof setInterval> | null = null;
+  private persistTimer: ReturnType<typeof setTimeout> | null = null;
   private initialized = false;
 
   async init(): Promise<void> {
@@ -49,7 +51,7 @@ class DownloadManager {
             }
             return it;
           });
-          this.emit();
+          this.emit(true);
         }
       }
       if (this.items.some((it) => it.nativeDownloadId && it.status === 'downloading')) {
@@ -81,23 +83,42 @@ class DownloadManager {
     return [...this.items];
   }
 
-  private emit(): void {
+  private schedulePersist(immediate = false): void {
+    const flush = () => {
+      this.persistTimer = null;
+      const persistable = this.items.map((item) => {
+        if (!item.headers) return item;
+        const safeHeaders: Record<string, string> = {};
+        for (const [k, v] of Object.entries(item.headers)) {
+          const lower = k.toLowerCase();
+          if (lower === 'authorization' || lower === 'cookie') continue;
+          safeHeaders[k] = v;
+        }
+        return {
+          ...item,
+          headers: Object.keys(safeHeaders).length > 0 ? safeHeaders : undefined,
+        };
+      });
+      AsyncStorage.setItem(DOWNLOADS_STORAGE_KEY, JSON.stringify(persistable)).catch(() => {});
+    };
+
+    if (immediate) {
+      if (this.persistTimer) {
+        clearTimeout(this.persistTimer);
+        this.persistTimer = null;
+      }
+      flush();
+      return;
+    }
+
+    if (this.persistTimer) return;
+    this.persistTimer = setTimeout(flush, 1500);
+  }
+
+  private emit(immediate = false): void {
     const snap = [...this.items];
     this.listeners.forEach((fn) => fn(snap));
-    const persistable = snap.map((item) => {
-      if (!item.headers) return item;
-      const safeHeaders: Record<string, string> = {};
-      for (const [k, v] of Object.entries(item.headers)) {
-        const lower = k.toLowerCase();
-        if (lower === 'authorization' || lower === 'cookie') continue;
-        safeHeaders[k] = v;
-      }
-      return {
-        ...item,
-        headers: Object.keys(safeHeaders).length > 0 ? safeHeaders : undefined,
-      };
-    });
-    AsyncStorage.setItem(DOWNLOADS_STORAGE_KEY, JSON.stringify(persistable)).catch(() => {});
+    this.schedulePersist(immediate);
   }
 
   private sanitizeFilename(title: string, url: string): string {
@@ -136,6 +157,8 @@ class DownloadManager {
       try {
         const sample = await FileSystem.readAsStringAsync(fileUri, {
           encoding: FileSystem.EncodingType.UTF8,
+          length: 512,
+          position: 0,
         });
         if (looksLikeHtmlOrPlaylistPayload(sample.slice(0, 512))) {
           return errMsg;
@@ -381,6 +404,7 @@ class DownloadManager {
         if (retries >= MAX_STALL_RETRIES) continue;
         this.stallRetries.set(item.id, retries + 1);
         const res = this.activeResumables.get(item.id);
+        this.activeResumables.delete(item.id);
         let resumeSnapshot: string | undefined = item.resumeData;
         if (res) {
           try {
@@ -389,9 +413,16 @@ class DownloadManager {
           } catch {
             // ignore pause error on dead socket
           }
-          this.activeResumables.delete(item.id);
         }
-        this.runFallbackDownload(item.id, item.url, item.fileUri, resumeSnapshot, item.headers);
+        const refreshedHeaders = await this.buildRequestHeaders(item.url, item.headers);
+        const latest = this.items.find((x) => x.id === item.id);
+        if (!latest || latest.status !== 'downloading') continue;
+        this.items = this.items.map((x) =>
+          x.id === item.id
+            ? { ...x, headers: Object.keys(refreshedHeaders).length > 0 ? refreshedHeaders : x.headers }
+            : x
+        );
+        this.runFallbackDownload(item.id, latest.url, latest.fileUri, resumeSnapshot, refreshedHeaders);
       }
     }
   }
@@ -421,7 +452,7 @@ class DownloadManager {
       createdAt: Date.now(),
     };
     this.items = [item, ...this.items];
-    this.emit();
+    this.emit(true);
 
     await this.dispatchDownload(item, filename, reqHeaders);
     return item;
@@ -476,6 +507,7 @@ class DownloadManager {
       fileUri,
       Object.keys(reqHeaders).length > 0 ? { headers: reqHeaders } : {},
       (prog) => {
+        if (this.activeResumables.get(id) !== resumable) return;
         const now = Date.now();
         const tracker = this.speedTrack.get(id) || {
           lastBytes: 0,
@@ -486,6 +518,10 @@ class DownloadManager {
         let speedBps = 0;
         let etaSeconds = 0;
         const hasNewBytes = prog.totalBytesWritten > tracker.lastBytes;
+        const expectedTotal =
+          typeof prog.totalBytesExpectedToWrite === 'number' && prog.totalBytesExpectedToWrite > 0
+            ? prog.totalBytesExpectedToWrite
+            : 0;
         if (dt >= 0.35) {
           const delta = Math.max(0, prog.totalBytesWritten - tracker.lastBytes);
           speedBps = delta / dt;
@@ -497,10 +533,8 @@ class DownloadManager {
           if (hasNewBytes) {
             this.stallRetries.delete(id);
           }
-          if (speedBps > 0 && prog.totalBytesExpectedToWrite > prog.totalBytesWritten) {
-            etaSeconds = Math.ceil(
-              (prog.totalBytesExpectedToWrite - prog.totalBytesWritten) / speedBps
-            );
+          if (speedBps > 0 && expectedTotal > prog.totalBytesWritten) {
+            etaSeconds = Math.ceil((expectedTotal - prog.totalBytesWritten) / speedBps);
           }
         } else {
           const cur = this.items.find((x) => x.id === id);
@@ -516,7 +550,7 @@ class DownloadManager {
             ? {
                 ...it,
                 downloadedBytes: prog.totalBytesWritten,
-                totalBytes: Math.max(0, prog.totalBytesExpectedToWrite),
+                totalBytes: expectedTotal > 0 ? expectedTotal : it.totalBytes,
                 speedBps,
                 etaSeconds,
               }
@@ -547,7 +581,7 @@ class DownloadManager {
               ? { ...it, status: 'failed', speedBps: 0, etaSeconds: 0, error: `HTTP ${status}` }
               : it
           );
-          this.emit();
+          this.emit(true);
           return;
         }
         if (result && result.uri) {
@@ -559,6 +593,35 @@ class DownloadManager {
             }
           } catch {
             // ignore stat error
+          }
+          if (
+            Boolean(resumeData) &&
+            startOffset > 0 &&
+            status === 200 &&
+            cur.totalBytes > 0 &&
+            finalSize > cur.totalBytes + 4096
+          ) {
+            await FileSystem.deleteAsync(result.uri, { idempotent: true }).catch(() => {});
+            if (!this.resume200Retried.has(id)) {
+              this.resume200Retried.add(id);
+              this.retryDownload(id).catch(() => {});
+              return;
+            }
+            this.items = this.items.map((it) =>
+              it.id === id
+                ? {
+                    ...it,
+                    status: 'failed',
+                    speedBps: 0,
+                    etaSeconds: 0,
+                    downloadedBytes: 0,
+                    resumeData: undefined,
+                    error: 'Server does not support byte-range resume',
+                  }
+                : it
+            );
+            this.emit(true);
+            return;
           }
           const respCt =
             result.headers?.['content-type'] || result.headers?.['Content-Type'];
@@ -581,10 +644,11 @@ class DownloadManager {
                   }
                 : it
             );
-            this.emit();
+            this.emit(true);
             return;
           }
           const resolvedTotal = Math.max(cur.totalBytes, finalSize);
+          this.resume200Retried.delete(id);
           this.items = this.items.map((it) =>
             it.id === id
               ? {
@@ -599,7 +663,7 @@ class DownloadManager {
                 }
               : it
           );
-          this.emit();
+          this.emit(true);
         }
       })
       .catch((err: unknown) => {
@@ -619,18 +683,19 @@ class DownloadManager {
               }
             : it
         );
-        this.emit();
+        this.emit(true);
       });
   }
 
   async pauseDownload(id: string): Promise<void> {
     const target = this.items.find((x) => x.id === id);
     const res = this.activeResumables.get(id);
+    if (res) this.activeResumables.delete(id);
     this.stallRetries.delete(id);
     this.items = this.items.map((it) =>
       it.id === id ? { ...it, status: 'paused', speedBps: 0, etaSeconds: 0 } : it
     );
-    this.emit();
+    this.emit(true);
     if (target?.nativeDownloadId) {
       await nativeBrowserBridge.cancelNativeDownload(target.nativeDownloadId);
     }
@@ -644,7 +709,6 @@ class DownloadManager {
       } catch {
         // ignore pause errors on already closed socket
       }
-      this.activeResumables.delete(id);
     }
     let diskBytes = target?.downloadedBytes || 0;
     if (target?.fileUri) {
@@ -657,6 +721,8 @@ class DownloadManager {
         // ignore stat errors
       }
     }
+    const latest = this.items.find((x) => x.id === id);
+    if (!latest || latest.status !== 'paused') return;
     const resumeOffset =
       diskBytes > 0 ? String(diskBytes) : snapshotData && /^\d+$/.test(snapshotData) ? snapshotData : snapshotData;
     this.items = this.items.map((it) =>
@@ -672,7 +738,7 @@ class DownloadManager {
           }
         : it
     );
-    this.emit();
+    this.emit(true);
   }
 
   async resumeDownload(id: string): Promise<void> {
@@ -707,7 +773,7 @@ class DownloadManager {
             }
           : it
       );
-      this.emit();
+      this.emit(true);
       return;
     }
 
@@ -724,8 +790,9 @@ class DownloadManager {
       error: undefined,
       headers: Object.keys(reqHeaders).length > 0 ? reqHeaders : cur.headers,
     };
+    if (!this.items.some((x) => x.id === id)) return;
     this.items = this.items.map((it) => (it.id === id ? updatedItem : it));
-    this.emit();
+    this.emit(true);
 
     const filename = this.sanitizeFilename(cur.title, cur.url);
     await this.dispatchDownload(
@@ -743,8 +810,8 @@ class DownloadManager {
     this.stallRetries.delete(id);
     const active = this.activeResumables.get(id);
     if (active) {
-      await active.pauseAsync().catch(() => {});
       this.activeResumables.delete(id);
+      await active.pauseAsync().catch(() => {});
     }
     if (cur.nativeDownloadId) {
       await nativeBrowserBridge.cancelNativeDownload(cur.nativeDownloadId);
@@ -753,6 +820,7 @@ class DownloadManager {
       await FileSystem.deleteAsync(cur.fileUri, { idempotent: true }).catch(() => {});
     }
     const reqHeaders = await this.buildRequestHeaders(cur.url, cur.headers);
+    if (!this.items.some((x) => x.id === id)) return;
     const filename = this.sanitizeFilename(cur.title, cur.url);
     const fileUri = `${DOWNLOAD_DIR}${filename}`;
     const updatedItem: LocalDownloadItem = {
@@ -768,24 +836,27 @@ class DownloadManager {
       headers: Object.keys(reqHeaders).length > 0 ? reqHeaders : cur.headers,
     };
     this.items = this.items.map((it) => (it.id === id ? updatedItem : it));
-    this.emit();
+    this.emit(true);
     await this.dispatchDownload(updatedItem, filename, reqHeaders);
   }
 
   async deleteDownload(id: string): Promise<void> {
+    const target = this.items.find((x) => x.id === id);
     const res = this.activeResumables.get(id);
     if (res) {
-      await res.pauseAsync().catch(() => {});
       this.activeResumables.delete(id);
-    }
-    const target = this.items.find((x) => x.id === id);
-    if (target?.nativeDownloadId) {
-      await nativeBrowserBridge.cancelNativeDownload(target.nativeDownloadId);
     }
     this.speedTrack.delete(id);
     this.stallRetries.delete(id);
+    this.resume200Retried.delete(id);
     this.items = this.items.filter((x) => x.id !== id);
-    this.emit();
+    this.emit(true);
+    if (res) {
+      await res.pauseAsync().catch(() => {});
+    }
+    if (target?.nativeDownloadId) {
+      await nativeBrowserBridge.cancelNativeDownload(target.nativeDownloadId);
+    }
     if (target?.fileUri) {
       await FileSystem.deleteAsync(target.fileUri, { idempotent: true }).catch(() => {});
     }

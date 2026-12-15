@@ -2,8 +2,11 @@ import React, { useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
+  ScrollView,
   Share,
   StyleSheet,
   Switch,
@@ -651,14 +654,19 @@ export const BrowserModals: React.FC<BrowserModalsProps> = ({
 
                       <TouchableOpacity
                         style={styles.mediaSecondaryBtn}
-                        onPress={() => {
+                        onPress={async () => {
+                          const cookieStr = await nativeBrowserBridge
+                            .getCookiesForUrl(item.pageUrl || item.url)
+                            .catch(() => '');
+                          const headers: Record<string, string> = { ...(item.headers || {}) };
+                          if (cookieStr) headers.Cookie = cookieStr;
                           onCloseMediaSheet();
                           onLaunchPlayer({
                             uri: item.url,
                             title: item.title || 'Web Stream',
                             subtitle: item.qualityLabel || item.kind.toUpperCase(),
                             downloadUrl: item.url,
-                            headers: item.headers,
+                            headers,
                           });
                         }}
                       >
@@ -736,87 +744,94 @@ export const BrowserModals: React.FC<BrowserModalsProps> = ({
         onRequestClose={onCloseAddDial}
       >
         <Pressable style={styles.modalBackdrop} onPress={onCloseAddDial}>
-          <Pressable style={styles.sheetCard} onPress={(e) => e.stopPropagation()}>
-            <View style={styles.sheetHeader}>
-              <Text style={styles.sheetTitle}>Add Speed Dial Site</Text>
-              <TouchableOpacity onPress={onCloseAddDial} style={styles.closeIconBtn}>
-                <X size={18} color="#a1a1aa" />
-              </TouchableOpacity>
-            </View>
+          <KeyboardAvoidingView
+            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+            style={{ width: '100%' }}
+          >
+            <Pressable style={styles.sheetCard} onPress={(e) => e.stopPropagation()}>
+              <ScrollView bounces={false} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+                <View style={styles.sheetHeader}>
+                  <Text style={styles.sheetTitle}>Add Speed Dial Site</Text>
+                  <TouchableOpacity onPress={onCloseAddDial} hitSlop={10} style={styles.closeIconBtn}>
+                    <X size={18} color="#a1a1aa" />
+                  </TouchableOpacity>
+                </View>
 
-            <View style={styles.dialFormField}>
-              <Text style={styles.dialFormLabel}>Site Name</Text>
-              <TextInput
-                value={dialLabel}
-                onChangeText={setDialLabel}
-                placeholder="e.g. XHamster"
-                placeholderTextColor="#71717a"
-                style={styles.dialInput}
-              />
-            </View>
+                <View style={styles.dialFormField}>
+                  <Text style={styles.dialFormLabel}>Site Name</Text>
+                  <TextInput
+                    value={dialLabel}
+                    onChangeText={setDialLabel}
+                    placeholder="e.g. XHamster"
+                    placeholderTextColor="#71717a"
+                    style={styles.dialInput}
+                  />
+                </View>
 
-            <View style={styles.dialFormField}>
-              <Text style={styles.dialFormLabel}>Website URL</Text>
-              <TextInput
-                value={dialUrl}
-                onChangeText={setDialUrl}
-                placeholder="https://example.com"
-                placeholderTextColor="#71717a"
-                autoCapitalize="none"
-                autoCorrect={false}
-                keyboardType="url"
-                style={styles.dialInput}
-              />
-            </View>
+                <View style={styles.dialFormField}>
+                  <Text style={styles.dialFormLabel}>Website URL</Text>
+                  <TextInput
+                    value={dialUrl}
+                    onChangeText={setDialUrl}
+                    placeholder="https://example.com"
+                    placeholderTextColor="#71717a"
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    keyboardType="url"
+                    style={styles.dialInput}
+                  />
+                </View>
 
-            <View style={styles.dialFormField}>
-              <Text style={styles.dialFormLabel}>Folder</Text>
-              <TextInput
-                value={dialFolder}
-                onChangeText={setDialFolder}
-                placeholder="Videos or General"
-                placeholderTextColor="#71717a"
-                style={styles.dialInput}
-              />
-            </View>
+                <View style={styles.dialFormField}>
+                  <Text style={styles.dialFormLabel}>Folder</Text>
+                  <TextInput
+                    value={dialFolder}
+                    onChangeText={setDialFolder}
+                    placeholder="Videos or General"
+                    placeholderTextColor="#71717a"
+                    style={styles.dialInput}
+                  />
+                </View>
 
-            <View style={styles.colorRow}>
-              {DIAL_COLORS.map((c) => (
+                <View style={styles.colorRow}>
+                  {DIAL_COLORS.map((c) => (
+                    <TouchableOpacity
+                      key={c}
+                      onPress={() => setDialColor(c)}
+                      style={[
+                        styles.colorSwatch,
+                        { backgroundColor: c },
+                        dialColor === c && styles.colorSwatchActive,
+                      ]}
+                    />
+                  ))}
+                </View>
+
                 <TouchableOpacity
-                  key={c}
-                  onPress={() => setDialColor(c)}
-                  style={[
-                    styles.colorSwatch,
-                    { backgroundColor: c },
-                    dialColor === c && styles.colorSwatchActive,
-                  ]}
-                />
-              ))}
-            </View>
-
-            <TouchableOpacity
-              onPress={() => {
-                const normUrl = normalizeSpeedDialUrl(dialUrl);
-                if (!normUrl || !dialUrl.trim().includes('.')) {
-                  onNotify('Enter a valid website URL');
-                  return;
-                }
-                const label = dialLabel.trim() || getHostLabel(normUrl);
-                onAddSpeedDial({
-                  label,
-                  url: normUrl,
-                  color: dialColor,
-                  folder: dialFolder.trim() || 'Videos',
-                });
-                setDialLabel('');
-                setDialUrl('');
-                onCloseAddDial();
-              }}
-              style={styles.dialSaveBtn}
-            >
-              <Text style={styles.dialSaveBtnText}>Save Speed Dial</Text>
-            </TouchableOpacity>
-          </Pressable>
+                  onPress={() => {
+                    const normUrl = normalizeSpeedDialUrl(dialUrl);
+                    if (!normUrl || !dialUrl.trim().includes('.')) {
+                      onNotify('Enter a valid website URL');
+                      return;
+                    }
+                    const label = dialLabel.trim() || getHostLabel(normUrl);
+                    onAddSpeedDial({
+                      label,
+                      url: normUrl,
+                      color: dialColor,
+                      folder: dialFolder.trim() || 'Videos',
+                    });
+                    setDialLabel('');
+                    setDialUrl('');
+                    onCloseAddDial();
+                  }}
+                  style={[styles.dialSaveBtn, { marginTop: 10 }]}
+                >
+                  <Text style={styles.dialSaveBtnText}>Save Speed Dial</Text>
+                </TouchableOpacity>
+              </ScrollView>
+            </Pressable>
+          </KeyboardAvoidingView>
         </Pressable>
       </Modal>
     </>

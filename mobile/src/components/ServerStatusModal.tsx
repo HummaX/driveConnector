@@ -228,13 +228,19 @@ export const ServerStatusModal: React.FC<ServerStatusModalProps> = ({
                 <View style={styles.kvCell}>
                   <Text style={styles.kvLabel}>CPU</Text>
                   <Text style={styles.kvVal}>
-                    {health?.system ? `${health.system.cpu_percent.toFixed(0)}%` : '—'}
+                    {typeof health?.system?.cpu_percent === 'number' && Number.isFinite(health.system.cpu_percent)
+                      ? `${health.system.cpu_percent.toFixed(0)}%`
+                      : '—'}
                   </Text>
                 </View>
                 <View style={styles.kvCell}>
                   <Text style={styles.kvLabel}>RAM</Text>
                   <Text style={styles.kvVal}>
-                    {health?.system && health.system.ram_total_gb > 0
+                    {typeof health?.system?.ram_used_gb === 'number' &&
+                    typeof health?.system?.ram_total_gb === 'number' &&
+                    Number.isFinite(health.system.ram_used_gb) &&
+                    Number.isFinite(health.system.ram_total_gb) &&
+                    health.system.ram_total_gb > 0
                       ? `${health.system.ram_used_gb.toFixed(1)} / ${health.system.ram_total_gb.toFixed(0)} GB`
                       : '—'}
                   </Text>

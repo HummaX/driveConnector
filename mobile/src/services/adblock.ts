@@ -538,6 +538,18 @@ export function buildAdblockAndSnifferScript(input: boolean | AdblockScriptOptio
   var STRICT_POPUP_LOCK = ${strictPopupLock ? 'true' : 'false'};
   var AD_HOSTS = new Set(${adDomainsJson});
   var seenMedia = new Set();
+  var lastHrefBase = (location.href || '').split('#')[0];
+  var lastPerfIdx = 0;
+
+  function checkSpaNavigation() {
+    var curBase = (location.href || '').split('#')[0];
+    if (curBase && curBase !== lastHrefBase) {
+      lastHrefBase = curBase;
+      seenMedia.clear();
+      fetchedMeta.clear();
+      lastPerfIdx = 0;
+    }
+  }
 
   function post(payload) {
     try {
@@ -754,7 +766,7 @@ export function buildAdblockAndSnifferScript(input: boolean | AdblockScriptOptio
       (document.head || document.documentElement).appendChild(style);
     } catch (e) {}
 
-    var AD_BOX_SEL = '[class*="ad-"], [class*="ad_"], [id*="ad-"], [class*="trafficjunky"], [id*="trafficjunky"], [class*="preroll"], [class*="mgp_ad"], [class*="banner"], [class*="promo"], .ads-box, .adContainer, .underplayerAd, .abovePlayer';
+    var AD_BOX_SEL = '[class^="ad-"], [class*=" ad-"], [class^="ad_"], [class*=" ad_"], [id^="ad-"], [id^="ad_"], [class*="trafficjunky"], [id*="trafficjunky"], [class*="preroll"], [class*="mgp_ad"], [class*="ad-banner"], [class*="ad_banner"], .promo-banner, .ads-box, .adContainer, .underplayerAd, .abovePlayer';
 
     function purgeAdDomNodes() {
       try {
@@ -780,7 +792,8 @@ export function buildAdblockAndSnifferScript(input: boolean | AdblockScriptOptio
         for (var vi = 0; vi < vids.length; vi++) {
           var v = vids[vi];
           var vsrc = v.currentSrc || v.src || '';
-          if ((vsrc && isAdUrl(vsrc)) || (v.closest && (v.closest('a[href]') || v.closest(AD_BOX_SEL)))) {
+          var isLargePrimary = (v.clientWidth >= 260 && v.clientHeight >= 180) && !(vsrc && isAdUrl(vsrc));
+          if ((vsrc && isAdUrl(vsrc)) || (!isLargePrimary && v.closest && (v.closest('a[href]') || v.closest(AD_BOX_SEL)))) {
             try { v.pause(); } catch (e) {}
             if (vsrc && isAdUrl(vsrc)) post({ type: 'BLOCKED', url: vsrc });
             if (v.parentNode) v.parentNode.removeChild(v);
@@ -899,9 +912,15 @@ export function buildAdblockAndSnifferScript(input: boolean | AdblockScriptOptio
         muteMediaOnce(this);
         return origMediaPlay.apply(this, arguments);
       };
+      var muteQueued = false;
       var muteObserver = new MutationObserver(function() {
-        var nodes = document.querySelectorAll('video, audio');
-        for (var i = 0; i < nodes.length; i++) muteMediaOnce(nodes[i]);
+        if (muteQueued) return;
+        muteQueued = true;
+        setTimeout(function() {
+          muteQueued = false;
+          var nodes = document.querySelectorAll('video, audio');
+          for (var i = 0; i < nodes.length; i++) muteMediaOnce(nodes[i]);
+        }, 150);
       });
       var mRoot = document.documentElement || document.body;
       if (mRoot) muteObserver.observe(mRoot, { childList: true, subtree: true });
@@ -1026,10 +1045,12 @@ export function buildAdblockAndSnifferScript(input: boolean | AdblockScriptOptio
     return n >= 240 && n <= 4320 ? n : 0;
   }
 
-  var AD_CONTAINER_SEL = '[class*="ad-"], [class*="ad_"], [id*="ad-"], [class*="trafficjunky"], [id*="trafficjunky"], [class*="preroll"], [class*="mgp_ad"], [class*="banner"], [class*="promo"], .ads-box, .adContainer, .underplayerAd, .abovePlayer';
+  var AD_CONTAINER_SEL = '[class^="ad-"], [class*=" ad-"], [class^="ad_"], [class*=" ad_"], [id^="ad-"], [id^="ad_"], [class*="trafficjunky"], [id*="trafficjunky"], [class*="preroll"], [class*="mgp_ad"], [class*="ad-banner"], [class*="ad_banner"], .ads-box, .adContainer, .underplayerAd, .abovePlayer';
 
   // 4. Scan <video>, <source>, player globals, inline scripts, and Performance resources
   function scanVideos() {
+    if (document.hidden) return;
+    checkSpaNavigation();
     try {
       var nodes = document.querySelectorAll('video, video source');
       for (var i = 0; i < nodes.length; i++) {
@@ -1212,13 +1233,15 @@ export function buildAdblockAndSnifferScript(input: boolean | AdblockScriptOptio
       }
     } catch (e) {}
 
-    // Extract Resource Timing entries loaded natively by <video> or player scripts
+    // Extract incremental Resource Timing entries loaded natively by <video> or player scripts
     try {
       if (window.performance && typeof window.performance.getEntriesByType === 'function') {
         var res = window.performance.getEntriesByType('resource') || [];
-        for (var r = 0; r < res.length; r++) {
+        if (lastPerfIdx > res.length) lastPerfIdx = 0;
+        for (var r = lastPerfIdx; r < res.length; r++) {
           if (res[r] && res[r].name) sniffUrl(res[r].name);
         }
+        lastPerfIdx = res.length;
       }
     } catch (e) {}
   }

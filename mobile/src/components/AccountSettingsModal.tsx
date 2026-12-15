@@ -199,13 +199,22 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
 
   const cleanServerHost = getServerUrl().replace(/^https?:\/\//i, '').replace(/\/+$/, '');
   const totalStorage = storageUsage?.totalBytes || 0;
-  const dlPct = totalStorage > 0 ? Math.max(4, Math.round(((storageUsage?.downloadsBytes || 0) / totalStorage) * 100)) : 0;
-  const packPct = totalStorage > 0 && (storageUsage?.travelPackBytes || 0) > 0
-    ? Math.max(4, Math.round(((storageUsage?.travelPackBytes || 0) / totalStorage) * 100))
-    : 0;
-  const cachePct = totalStorage > 0 && (storageUsage?.cacheBytes || 0) > 0
-    ? Math.max(4, 100 - dlPct - packPct)
-    : 0;
+  const dlBytes = storageUsage?.downloadsBytes || 0;
+  const packBytes = storageUsage?.travelPackBytes || 0;
+  const cacheBytes = storageUsage?.cacheBytes || 0;
+  let dlPct = totalStorage > 0 && dlBytes > 0 ? Math.max(4, Math.round((dlBytes / totalStorage) * 100)) : 0;
+  let packPct = totalStorage > 0 && packBytes > 0 ? Math.max(4, Math.round((packBytes / totalStorage) * 100)) : 0;
+  let cachePct = totalStorage > 0 && cacheBytes > 0 ? Math.max(4, Math.round((cacheBytes / totalStorage) * 100)) : 0;
+  const pctSum = dlPct + packPct + cachePct;
+  if (pctSum > 100) {
+    if (cachePct >= pctSum - 100) {
+      cachePct = Math.max(0, 100 - dlPct - packPct);
+    } else if (packPct >= pctSum - 100) {
+      packPct = Math.max(0, 100 - dlPct - cachePct);
+    } else {
+      dlPct = Math.max(0, 100 - packPct - cachePct);
+    }
+  }
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>

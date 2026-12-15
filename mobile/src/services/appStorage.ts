@@ -17,7 +17,8 @@ function ensureTrailingSlash(uri: string): string {
 
 async function measureDirectory(
   dirUri: string | null | undefined,
-  maxDepth = 4
+  maxDepth = 4,
+  excludeCountPattern?: RegExp
 ): Promise<{ bytes: number; fileCount: number }> {
   if (!dirUri || maxDepth < 0) return { bytes: 0, fileCount: 0 };
   const base = ensureTrailingSlash(dirUri);
@@ -32,21 +33,32 @@ async function measureDirectory(
 
   let bytes = 0;
   let fileCount = 0;
-  for (const name of entries) {
-    const entryUri = `${base}${name}`;
-    try {
-      const info = await FileSystem.getInfoAsync(entryUri);
-      if (!info.exists) continue;
+  const CHUNK = 12;
+  for (let i = 0; i < entries.length; i += CHUNK) {
+    const slice = entries.slice(i, i + CHUNK);
+    const infos = await Promise.all(
+      slice.map(async (name) => {
+        const entryUri = `${base}${name}`;
+        try {
+          const info = await FileSystem.getInfoAsync(entryUri);
+          return { name, entryUri, info };
+        } catch {
+          return { name, entryUri, info: null };
+        }
+      })
+    );
+    for (const { name, entryUri, info } of infos) {
+      if (!info || !info.exists) continue;
       if (info.isDirectory) {
-        const sub = await measureDirectory(entryUri, maxDepth - 1);
+        const sub = await measureDirectory(entryUri, maxDepth - 1, excludeCountPattern);
         bytes += sub.bytes;
         fileCount += sub.fileCount;
       } else if (name !== '.nomedia') {
         bytes += typeof info.size === 'number' && info.size > 0 ? info.size : 0;
-        fileCount += 1;
+        if (!excludeCountPattern || !excludeCountPattern.test(name)) {
+          fileCount += 1;
+        }
       }
-    } catch {
-      // skip unreadable entry
     }
   }
   return { bytes, fileCount };
@@ -59,7 +71,7 @@ export async function getAppStorageUsage(): Promise<AppStorageUsage> {
 
   const [downloadsStats, travelPackStats, cacheStats, deviceFreeBytes] = await Promise.all([
     measureDirectory(downloadsUri),
-    measureDirectory(travelPackUri),
+    measureDirectory(travelPackUri, 4, /\.(?:jpg|jpeg|png|webp)$/i),
     measureDirectory(FileSystem.cacheDirectory),
     FileSystem.getFreeDiskStorageAsync().catch(() => null),
   ]);

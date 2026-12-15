@@ -1,5 +1,6 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Alert,
   FlatList,
   StyleSheet,
   Text,
@@ -28,6 +29,7 @@ import { formatBytes, formatDisplayTitle, formatEta, formatSpeed, parseMagnetLin
 import { compileTransferPacks } from '../utils/transferGrouping';
 
 interface DownloadsScreenProps {
+  initialSubTab?: { subTab: 'phone' | 'server'; nonce: number } | null;
   onLaunchPlayer: (req: PlayerLaunchRequest) => void;
   onNotify: (msg: string) => void;
 }
@@ -41,10 +43,20 @@ function sanitizeStageText(raw?: string): string {
     .trim();
 }
 
-export const DownloadsScreen: React.FC<DownloadsScreenProps> = ({ onLaunchPlayer, onNotify }) => {
-  const [subTab, setSubTab] = useState<'phone' | 'server'>('phone');
+export const DownloadsScreen: React.FC<DownloadsScreenProps> = ({
+  initialSubTab = null,
+  onLaunchPlayer,
+  onNotify,
+}) => {
+  const [subTab, setSubTab] = useState<'phone' | 'server'>(initialSubTab?.subTab || 'phone');
   const [pasteUrl, setPasteUrl] = useState('');
   const [expandedPacks, setExpandedPacks] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    if (initialSubTab) {
+      setSubTab(initialSubTab.subTab);
+    }
+  }, [initialSubTab?.nonce, initialSubTab]);
   const {
     transfers: serverTransfers,
     connectionState,
@@ -311,7 +323,15 @@ export const DownloadsScreen: React.FC<DownloadsScreenProps> = ({ onLaunchPlayer
                       <Text style={styles.primaryPillText}>Retry</Text>
                     </TouchableOpacity>
                   )}
-                  <TouchableOpacity onPress={() => deleteDownload(item.id)} style={styles.secondaryPill}>
+                  <TouchableOpacity
+                    onPress={() =>
+                      Alert.alert('Delete Offline Download', `Remove "${item.title}" from phone storage?`, [
+                        { text: 'Cancel', style: 'cancel' },
+                        { text: 'Delete', style: 'destructive', onPress: () => deleteDownload(item.id) },
+                      ])
+                    }
+                    style={styles.secondaryPill}
+                  >
                     <Trash2 size={13} color="#f87171" />
                     <Text style={[styles.secondaryPillText, { color: '#f87171' }]}>Delete</Text>
                   </TouchableOpacity>
@@ -425,6 +445,36 @@ export const DownloadsScreen: React.FC<DownloadsScreenProps> = ({ onLaunchPlayer
                   </View>
                 )}
 
+                {item.status === 'LOCAL_READY' && item.videoIds[0] && (
+                  <View style={styles.actionRow}>
+                    <TouchableOpacity
+                      onPress={async () => {
+                        const vid = item.videoIds[0];
+                        if (!vid) return;
+                        const media = await api.getMediaItem(vid).catch(() => null);
+                        onLaunchPlayer({
+                          uri: api.getStreamUrl(vid),
+                          title: formatDisplayTitle(media?.title || item.title || vid),
+                          subtitle: media
+                            ? `${media.resolution_tag || 'HD'} · ${formatBytes(media.file_size_bytes)}`
+                            : formatBytes(item.total_bytes),
+                          videoId: vid,
+                          resumeSeconds: media ? Number(media.last_position_seconds || 0) : 0,
+                          isCloudStream: false,
+                          fileSizeBytes: Number(media?.file_size_bytes || item.total_bytes || 0),
+                          downloadUrl: api.getDeviceDownloadUrl(vid),
+                          audioTracks: media?.audio_tracks || [],
+                          subtitleTracks: media?.subtitle_tracks || [],
+                        });
+                      }}
+                      style={styles.primaryPill}
+                    >
+                      <Play size={12} color="#09090b" />
+                      <Text style={styles.primaryPillText}>Watch Now</Text>
+                    </TouchableOpacity>
+                  </View>
+                )}
+
                 {item.status !== 'LOCAL_READY' && targetIds.length > 0 && (
                   <View style={styles.actionRow}>
                     {isTorrent && item.status === 'PAUSED' && activeIds.length > 0 && (
@@ -452,10 +502,23 @@ export const DownloadsScreen: React.FC<DownloadsScreenProps> = ({ onLaunchPlayer
                       </TouchableOpacity>
                     )}
                     <TouchableOpacity
-                      onPress={async () => {
-                        await Promise.all(targetIds.map((vid) => api.cancelTransfer(vid).catch(() => {})));
-                        loadServerTransfers();
-                      }}
+                      onPress={() =>
+                        Alert.alert(
+                          'Cancel Server Transfer',
+                          `Cancel transfer for "${formatDisplayTitle(item.title || item.id)}"?`,
+                          [
+                            { text: 'Keep', style: 'cancel' },
+                            {
+                              text: 'Cancel Transfer',
+                              style: 'destructive',
+                              onPress: async () => {
+                                await Promise.all(targetIds.map((vid) => api.cancelTransfer(vid).catch(() => {})));
+                                loadServerTransfers();
+                              },
+                            },
+                          ]
+                        )
+                      }
                       style={styles.secondaryPill}
                     >
                       <Trash2 size={12} color="#f87171" />

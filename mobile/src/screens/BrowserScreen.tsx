@@ -169,6 +169,9 @@ export function BrowserScreen({
   const lastIntentionalNavRef = useRef<number>(0);
   const allowOnceUrlRef = useRef<string | null>(null);
   const redirectBannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const blockedSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lifetimeBlockedRef = useRef(0);
+  lifetimeBlockedRef.current = lifetimeBlocked;
   const activeTabRef = useRef(activeTab);
   activeTabRef.current = activeTab;
   const onStartDownloadRef = useRef(onStartDownload);
@@ -212,7 +215,10 @@ export function BrowserScreen({
 
   useEffect(() => {
     if (!storageHydratedRef.current) return;
-    AsyncStorage.setItem(BLOCKED_TOTAL_KEY, String(lifetimeBlocked)).catch(() => {});
+    if (blockedSaveTimerRef.current) clearTimeout(blockedSaveTimerRef.current);
+    blockedSaveTimerRef.current = setTimeout(() => {
+      AsyncStorage.setItem(BLOCKED_TOTAL_KEY, String(lifetimeBlockedRef.current)).catch(() => {});
+    }, 2500);
   }, [lifetimeBlocked]);
 
   useEffect(() => {
@@ -261,16 +267,35 @@ export function BrowserScreen({
   }, [isActive]);
 
   useEffect(() => {
+    Object.entries(webViewRefs.current).forEach(([tabId, wv]) => {
+      if (!wv) return;
+      if (!isActive || tabId !== activeTab?.id) {
+        try {
+          wv.injectJavaScript(
+            'try{document.querySelectorAll("video,audio").forEach(function(e){e.pause();});}catch(e){};true;'
+          );
+          playingByTabRef.current[tabId] = false;
+        } catch {
+          // ignore unmounted WebView
+        }
+      }
+    });
     syncScreenAwake();
     return () => {
       nativeBrowserBridge.setKeepScreenOn(false);
     };
-  }, [syncScreenAwake, activeTab?.id, activeTab?.url]);
+  }, [syncScreenAwake, isActive, activeTab?.id, activeTab?.url]);
 
   useEffect(() => {
     return () => {
       if (redirectBannerTimerRef.current) clearTimeout(redirectBannerTimerRef.current);
       if (omniboxBlurTimerRef.current) clearTimeout(omniboxBlurTimerRef.current);
+      if (blockedSaveTimerRef.current) {
+        clearTimeout(blockedSaveTimerRef.current);
+        if (storageHydratedRef.current) {
+          AsyncStorage.setItem(BLOCKED_TOTAL_KEY, String(lifetimeBlockedRef.current)).catch(() => {});
+        }
+      }
     };
   }, []);
 
@@ -286,6 +311,7 @@ export function BrowserScreen({
       }
     });
     playingByTabRef.current = {};
+    pageBaseByTabRef.current = {};
     nativeBrowserBridge.setKeepScreenOn(false);
     setMediaSheetOpen(false);
     setShieldsOpen(false);
@@ -295,18 +321,20 @@ export function BrowserScreen({
     setHistoryOpen(false);
     setAddDialOpen(false);
     setFindOpen(false);
-    const cur = activeTabRef.current;
-    if (cur && !isNewTabUrl(cur.url)) {
-      updateTab(cur.id, {
+    setSniffedByTab({});
+    setTabs((prev) =>
+      prev.map((t) => ({
+        ...t,
         url: NEWTAB_URL,
         initialUrl: NEWTAB_URL,
-        title: cur.isPrivate ? 'Private Tab' : 'New Tab',
+        title: t.isPrivate ? 'Private Tab' : 'New Tab',
         loading: false,
         error: null,
         canGoBack: false,
-      });
-    }
-  }, [panicNonce, updateTab]);
+        canGoForward: false,
+      }))
+    );
+  }, [panicNonce]);
 
   const navigateTabRef = useRef<(tabId: string, rawTarget: string, siteHost?: string) => void>(null as never);
   const lastExtNavNonceRef = useRef(0);
@@ -459,22 +487,43 @@ export function BrowserScreen({
       lastIntentionalNavRef.current = Date.now();
       playingByTabRef.current[tabId] = false;
       setBottomBarHidden(false);
+      const currentTab = tabsRef.current.find((t) => t.id === tabId);
+      const isPrivateTab = Boolean(currentTab?.isPrivate);
       const target = buildSearchUrl(rawTarget, browserPrefsRef.current.searchEngine, siteHost);
       if (isNewTabUrl(target)) {
         updateTab(tabId, {
           url: NEWTAB_URL,
           initialUrl: NEWTAB_URL,
-          title: activeTab?.isPrivate ? 'Private Tab' : 'New Tab',
+          title: isPrivateTab ? 'Private Tab' : 'New Tab',
           loading: false,
           error: null,
           canGoBack: false,
+          canGoForward: false,
         });
         setSniffedByTab((prev) => ({ ...prev, [tabId]: [] }));
         syncScreenAwake();
         return;
       }
       setSniffedByTab((prev) => ({ ...prev, [tabId]: [] }));
-      const currentTab = tabsRef.current.find((t) => t.id === tabId);
+      const existingWv = currentTab && !isNewTabUrl(currentTab.url) ? webViewRefs.current[tabId] : null;
+      if (existingWv) {
+        updateTab(tabId, {
+          url: target,
+          title: getHostLabel(target),
+          error: null,
+          loading: true,
+          progress: 0.15,
+        });
+        try {
+          existingWv.injectJavaScript(`window.location.assign(${JSON.stringify(target)});true;`);
+        } catch {
+          updateTab(tabId, {
+            initialUrl: target,
+            reloadNonce: (currentTab?.reloadNonce || 0) + 1,
+          });
+        }
+        return;
+      }
       updateTab(tabId, {
         initialUrl: target,
         url: target,
@@ -482,10 +531,9 @@ export function BrowserScreen({
         error: null,
         loading: true,
         progress: 0.15,
-        reloadNonce: (currentTab?.reloadNonce || 0) + 1,
       });
     },
-    [activeTab?.isPrivate, syncScreenAwake, updateTab]
+    [syncScreenAwake, updateTab]
   );
 
   navigateTabRef.current = navigateTab;
@@ -501,6 +549,9 @@ export function BrowserScreen({
 
   const closeTab = useCallback(
     (id: string) => {
+      delete webViewRefs.current[id];
+      delete pageBaseByTabRef.current[id];
+      delete playingByTabRef.current[id];
       setSniffedByTab((prev) => {
         const copy = { ...prev };
         delete copy[id];
@@ -813,6 +864,28 @@ export function BrowserScreen({
       );
     },
     [activeTab, findQuery]
+  );
+
+  const injectedScriptOn = useMemo(
+    () =>
+      buildAdblockAndSnifferScript({
+        adblockEnabled: true,
+        autoMute: browserPrefs.autoMute,
+        autoSkipGates: browserPrefs.autoSkipGates,
+        strictPopupLock: browserPrefs.strictPopupLock,
+      }),
+    [browserPrefs.autoMute, browserPrefs.autoSkipGates, browserPrefs.strictPopupLock]
+  );
+
+  const injectedScriptOff = useMemo(
+    () =>
+      buildAdblockAndSnifferScript({
+        adblockEnabled: false,
+        autoMute: browserPrefs.autoMute,
+        autoSkipGates: browserPrefs.autoSkipGates,
+        strictPopupLock: browserPrefs.strictPopupLock,
+      }),
+    [browserPrefs.autoMute, browserPrefs.autoSkipGates, browserPrefs.strictPopupLock]
   );
 
   const isHttps = Boolean(activeTab && /^https:\/\//i.test(activeTab.url));
@@ -1184,18 +1257,20 @@ export function BrowserScreen({
                     </View>
                   ))}
 
-                  <TouchableOpacity
-                    style={[styles.dialTileWrap, styles.dialTile, styles.dialAddTile]}
-                    onPress={() => setAddDialOpen(true)}
-                    activeOpacity={0.8}
-                  >
-                    <View style={[styles.dialAvatar, styles.dialAddAvatar]}>
-                      <Plus size={20} color="#c4b5fd" />
-                    </View>
-                    <Text style={[styles.dialLabel, { color: '#c4b5fd' }]} numberOfLines={1}>
-                      Add Site
-                    </Text>
-                  </TouchableOpacity>
+                  <View style={styles.dialTileWrap}>
+                    <TouchableOpacity
+                      style={[styles.dialTile, styles.dialAddTile]}
+                      onPress={() => setAddDialOpen(true)}
+                      activeOpacity={0.8}
+                    >
+                      <View style={[styles.dialAvatar, styles.dialAddAvatar]}>
+                        <Plus size={20} color="#c4b5fd" />
+                      </View>
+                      <Text style={[styles.dialLabel, { color: '#c4b5fd' }]} numberOfLines={1}>
+                        Add Site
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
                 </View>
 
                 {/* Saved Bookmarks */}
@@ -1204,19 +1279,20 @@ export function BrowserScreen({
                     <Text style={styles.ntpSectionTitle}>Bookmarks</Text>
                     <View style={styles.dialGrid}>
                       {bookmarks.slice(0, 8).map((bm) => (
-                        <TouchableOpacity
-                          key={bm.id}
-                          style={styles.dialTile}
-                          onPress={() => navigateTab(tab.id, bm.url)}
-                          activeOpacity={0.8}
-                        >
-                          <View style={[styles.dialAvatar, { backgroundColor: '#27273a' }]}>
-                            <Bookmark size={18} color="#a78bfa" />
-                          </View>
-                          <Text style={styles.dialLabel} numberOfLines={1}>
-                            {bm.title}
-                          </Text>
-                        </TouchableOpacity>
+                        <View key={bm.id} style={styles.dialTileWrap}>
+                          <TouchableOpacity
+                            style={styles.dialTile}
+                            onPress={() => navigateTab(tab.id, bm.url)}
+                            activeOpacity={0.8}
+                          >
+                            <View style={[styles.dialAvatar, { backgroundColor: '#27273a' }]}>
+                              <Bookmark size={18} color="#a78bfa" />
+                            </View>
+                            <Text style={styles.dialLabel} numberOfLines={1}>
+                              {bm.title}
+                            </Text>
+                          </TouchableOpacity>
+                        </View>
                       ))}
                     </View>
                   </>
@@ -1245,12 +1321,9 @@ export function BrowserScreen({
                 mediaPlaybackRequiresUserAction={false}
                 mixedContentMode="compatibility"
                 setSupportMultipleWindows={false}
-                injectedJavaScriptBeforeContentLoaded={buildAdblockAndSnifferScript({
-                  adblockEnabled: tab.adblockEnabled,
-                  autoMute: browserPrefs.autoMute,
-                  autoSkipGates: browserPrefs.autoSkipGates,
-                  strictPopupLock: browserPrefs.strictPopupLock,
-                })}
+                injectedJavaScriptBeforeContentLoaded={
+                  tab.adblockEnabled ? injectedScriptOn : injectedScriptOff
+                }
                 injectedJavaScriptBeforeContentLoadedForMainFrameOnly={false}
                 injectedJavaScriptForMainFrameOnly={false}
                 onLoadStart={() => updateTab(tab.id, { loading: true, error: null, progress: 0.15 })}
@@ -1362,7 +1435,12 @@ export function BrowserScreen({
 
         {/* Blocked Cross-Domain Redirect Banner */}
         {blockedRedirect && (
-          <View style={styles.redirectBanner}>
+          <View
+            style={[
+              styles.redirectBanner,
+              rankedSniffed.length > 0 && { bottom: 68, right: 12 },
+            ]}
+          >
             <Lock size={14} color="#c4b5fd" />
             <Text style={styles.redirectBannerText} numberOfLines={1}>
               Blocked redirect to {blockedRedirect.host}
@@ -1433,7 +1511,7 @@ export function BrowserScreen({
         <View style={[styles.bottomBar, activeTab?.isPrivate && styles.bottomBarPrivate]}>
           <TouchableOpacity
             style={styles.bottomBtn}
-            disabled={!activeTab?.canGoBack && !isNtp}
+            disabled={!activeTab?.canGoBack}
             onPress={() => {
               if (activeTab?.canGoBack) webViewRefs.current[activeTab.id]?.goBack();
             }}

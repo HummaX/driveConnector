@@ -78,6 +78,8 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess }) => {
                 onBlur={() => setFocusedField((prev) => (prev === 'username' ? null : prev))}
                 autoCapitalize="none"
                 autoCorrect={false}
+                textContentType="username"
+                autoComplete="username"
                 placeholder="Enter your username"
                 placeholderTextColor="#52525b"
                 style={styles.input}
@@ -99,6 +101,9 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess }) => {
                 onBlur={() => setFocusedField((prev) => (prev === 'password' ? null : prev))}
                 secureTextEntry={!showPassword}
                 autoCapitalize="none"
+                autoCorrect={false}
+                textContentType="password"
+                autoComplete="password"
                 placeholder="Enter your password"
                 placeholderTextColor="#52525b"
                 style={styles.input}

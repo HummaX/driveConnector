@@ -45,14 +45,29 @@ export function parseWebVttCues(rawText: string): VttCaptionCue[] {
 
     cues.push({ start, end, text });
   }
+  cues.sort((a, b) => a.start - b.start);
   return cues;
 }
 
 export function findActiveCueText(cues: VttCaptionCue[], seconds: number): string | null {
   if (!cues || cues.length === 0 || !Number.isFinite(seconds)) return null;
-  for (let i = 0; i < cues.length; i++) {
-    const c = cues[i];
-    if (seconds >= c.start && seconds <= c.end) return c.text;
+  let lo = 0;
+  let hi = cues.length - 1;
+  let idx = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (cues[mid].start <= seconds) {
+      idx = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  if (idx < 0) return null;
+  if (seconds <= cues[idx].end) return cues[idx].text;
+  // Handle rare overlapping cues where an earlier long cue spans past a shorter subsequent cue
+  for (let i = idx - 1; i >= 0 && seconds - cues[i].start < 30; i--) {
+    if (seconds >= cues[i].start && seconds <= cues[i].end) return cues[i].text;
   }
   return null;
 }

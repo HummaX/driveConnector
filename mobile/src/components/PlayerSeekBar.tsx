@@ -13,6 +13,7 @@ interface PlayerSeekBarProps {
   spriteHeaders?: Record<string, string>;
   onScrubStart?: () => void;
   onScrubEnd: (targetSeconds: number) => void;
+  onScrubCancel?: () => void;
 }
 
 const SPRITE_CARD_W = 160;
@@ -26,6 +27,7 @@ const PlayerSeekBarInner: React.FC<PlayerSeekBarProps> = ({
   spriteHeaders,
   onScrubStart,
   onScrubEnd,
+  onScrubCancel,
 }) => {
   const trackWrapRef = useRef<View>(null);
   const [barWidth, setBarWidth] = useState(260);
@@ -48,6 +50,8 @@ const PlayerSeekBarInner: React.FC<PlayerSeekBarProps> = ({
   onScrubStartRef.current = onScrubStart;
   const onScrubEndRef = useRef(onScrubEnd);
   onScrubEndRef.current = onScrubEnd;
+  const onScrubCancelRef = useRef(onScrubCancel);
+  onScrubCancelRef.current = onScrubCancel;
 
   const progressAnim = useRef(new Animated.Value(0)).current;
   const thumbScaleAnim = useRef(new Animated.Value(1)).current;
@@ -169,6 +173,7 @@ const PlayerSeekBarInner: React.FC<PlayerSeekBarProps> = ({
           tension: 180,
           friction: 16,
         }).start();
+        onScrubCancelRef.current?.();
       },
     })
   ).current;

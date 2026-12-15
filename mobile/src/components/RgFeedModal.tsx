@@ -35,6 +35,7 @@ import {
   X,
 } from 'lucide-react-native';
 import { formatDuration } from '../utils/format';
+import { nativeBrowserBridge } from '../services/nativeBrowserBridge';
 import { buildFindFullSceneTargets } from '../utils/browserConfig';
 import {
   formatCompactCount,
@@ -64,12 +65,18 @@ interface RgFeedModalProps {
   onEndReached?: () => void;
 }
 
+function headersForMediaUrl(url?: string): Record<string, string> | undefined {
+  if (!url || !url.toLowerCase().includes('redgifs.com')) return undefined;
+  return getRgMediaHeaders();
+}
+
 interface ActiveVideoProps {
   streamUrl: string;
   fallbackUrl: string;
   posterUrl: string;
   isActive: boolean;
   muted: boolean;
+  hasAudio?: boolean;
   fallbackDuration: number;
   bottomSafe: number;
   onToggleMute: () => void;
@@ -81,6 +88,7 @@ const RgActiveVideo: React.FC<ActiveVideoProps> = ({
   posterUrl,
   isActive,
   muted,
+  hasAudio = true,
   fallbackDuration,
   bottomSafe,
   onToggleMute,
@@ -110,24 +118,33 @@ const RgActiveVideo: React.FC<ActiveVideoProps> = ({
   activeUrlRef.current = activeUrl;
   const fallbackUrlRef = useRef(fallbackUrl);
   fallbackUrlRef.current = fallbackUrl;
+  const currentTimeRef = useRef(0);
+  currentTimeRef.current = currentTime;
+  const pendingResumeTimeRef = useRef<number | null>(null);
+  const prevStreamUrlRef = useRef(streamUrl);
 
   useEffect(() => {
+    const isQualitySwitch = prevStreamUrlRef.current && prevStreamUrlRef.current !== streamUrl;
+    prevStreamUrlRef.current = streamUrl;
+    if (isQualitySwitch && currentTimeRef.current > 0.5) {
+      pendingResumeTimeRef.current = currentTimeRef.current;
+    } else {
+      pendingResumeTimeRef.current = null;
+      setCurrentTime(0);
+      setBufferedTime(0);
+    }
     triedFallbackRef.current = false;
     setActiveUrl(streamUrl);
     setHasStarted(false);
     setPlaybackError(null);
-    setIsBuffering(true);
-    setCurrentTime(0);
-    setBufferedTime(0);
+    setIsBuffering(!userPausedRef.current);
   }, [streamUrl]);
 
   const videoSource: VideoSource = useMemo(() => {
     if (!activeUrl) return null;
     if (activeUrl.startsWith('file://')) return activeUrl;
-    return {
-      uri: activeUrl,
-      headers: getRgMediaHeaders(),
-    };
+    const headers = headersForMediaUrl(activeUrl);
+    return headers ? { uri: activeUrl, headers } : activeUrl;
   }, [activeUrl]);
 
   const player = useVideoPlayer(videoSource, (p) => {
@@ -144,7 +161,7 @@ const RgActiveVideo: React.FC<ActiveVideoProps> = ({
     } catch {
       // ignore on platforms without bufferOptions
     }
-    if (isActiveRef.current) {
+    if (isActiveRef.current && !userPausedRef.current) {
       p.play();
     }
   });
@@ -196,12 +213,26 @@ const RgActiveVideo: React.FC<ActiveVideoProps> = ({
         setIsBuffering(false);
         setPlaybackError(null);
         if (player.duration > 0) setDuration(player.duration);
+        if (pendingResumeTimeRef.current !== null && pendingResumeTimeRef.current > 0) {
+          const target = pendingResumeTimeRef.current;
+          pendingResumeTimeRef.current = null;
+          try {
+            player.currentTime = target;
+            setCurrentTime(target);
+          } catch {
+            // ignore seek race
+          }
+        }
         if (isActiveRef.current && !userPausedRef.current) {
           try {
             player.play();
           } catch {
             // ignore play race
           }
+        } else if (userPausedRef.current) {
+          try {
+            player.pause();
+          } catch {}
         }
       } else if (ev.status === 'error') {
         const fb = fallbackUrlRef.current;
@@ -296,9 +327,9 @@ const RgActiveVideo: React.FC<ActiveVideoProps> = ({
         <View style={StyleSheet.absoluteFill} pointerEvents="none">
           <Image
             source={
-              posterUrl.startsWith('file://')
+              posterUrl.startsWith('file://') || !headersForMediaUrl(posterUrl)
                 ? { uri: posterUrl }
-                : { uri: posterUrl, headers: getRgMediaHeaders() }
+                : { uri: posterUrl, headers: headersForMediaUrl(posterUrl) }
             }
             style={StyleSheet.absoluteFill}
             resizeMode="contain"
@@ -358,14 +389,21 @@ const RgActiveVideo: React.FC<ActiveVideoProps> = ({
               <Text style={styles.progressTimeText}>
                 {formatDuration(currentTime) || '0:00'} / {formatDuration(effectiveDuration) || '0:00'}
               </Text>
-              <TouchableOpacity onPress={onToggleMute} style={styles.muteStatusChip} hitSlop={8}>
-                {muted ? (
-                  <VolumeX size={11} color="#fda4af" />
-                ) : (
-                  <Volume2 size={11} color="#e4e4e7" />
-                )}
-                <Text style={styles.muteStatusText}>{muted ? 'Muted · Tap to unmute' : 'Sound on'}</Text>
-              </TouchableOpacity>
+              {!hasAudio ? (
+                <View style={styles.muteStatusChip}>
+                  <VolumeX size={11} color="#a1a1aa" />
+                  <Text style={styles.muteStatusText}>Silent clip</Text>
+                </View>
+              ) : (
+                <TouchableOpacity onPress={onToggleMute} style={styles.muteStatusChip} hitSlop={8}>
+                  {muted ? (
+                    <VolumeX size={11} color="#fda4af" />
+                  ) : (
+                    <Volume2 size={11} color="#e4e4e7" />
+                  )}
+                  <Text style={styles.muteStatusText}>{muted ? 'Muted · Tap to unmute' : 'Sound on'}</Text>
+                </TouchableOpacity>
+              )}
             </View>
           </View>
         </>
@@ -449,12 +487,21 @@ const RgSlide: React.FC<SlideProps> = React.memo(
             posterUrl={poster}
             isActive={isActive}
             muted={muted}
+            hasAudio={item.hasAudio}
             fallbackDuration={item.duration}
             bottomSafe={bottomSafe}
             onToggleMute={onToggleMute}
           />
         ) : poster ? (
-          <Image source={{ uri: poster, headers: getRgMediaHeaders() }} style={StyleSheet.absoluteFill} resizeMode="contain" />
+          <Image
+            source={
+              headersForMediaUrl(poster)
+                ? { uri: poster, headers: headersForMediaUrl(poster) }
+                : { uri: poster }
+            }
+            style={StyleSheet.absoluteFill}
+            resizeMode="contain"
+          />
         ) : null}
 
         {/* Top Bar */}
@@ -630,6 +677,8 @@ export const RgFeedModal: React.FC<RgFeedModalProps> = ({
   const didInitialAlignRef = useRef(false);
   const alignGuardUntilRef = useRef(0);
   const expectedInitialIdxRef = useRef(safeInitialIndex);
+  const activeIndexRef = useRef(activeIndex);
+  activeIndexRef.current = activeIndex;
   const viewabilityConfig = useRef({ itemVisiblePercentThreshold: 60 }).current;
 
   const flashNotice = useCallback((msg: string) => {
@@ -659,18 +708,24 @@ export const RgFeedModal: React.FC<RgFeedModalProps> = ({
     };
   }, [visible, safeInitialIndex, initialLoungeMode]);
 
+  useEffect(() => {
+    nativeBrowserBridge.setKeepScreenOn(visible);
+    return () => {
+      if (visible) nativeBrowserBridge.setKeepScreenOn(false);
+    };
+  }, [visible]);
+
   // Auto-Shuffle Lounge timer: advances smoothly every 12s when Lounge mode is active
   useEffect(() => {
     if (!visible || !loungeMode || findFullItem || items.length <= 1 || containerHeight <= 0) return;
     const timer = setInterval(() => {
-      setActiveIndex((cur) => {
-        const nextIdx = items.length > 2
-          ? Math.floor(Math.random() * items.length)
-          : (cur + 1) % items.length;
-        const resolved = nextIdx === cur ? (cur + 1) % items.length : nextIdx;
-        flatListRef.current?.scrollToOffset({ offset: resolved * containerHeight, animated: true });
-        return resolved;
-      });
+      const cur = activeIndexRef.current;
+      const nextIdx = items.length > 2
+        ? Math.floor(Math.random() * items.length)
+        : (cur + 1) % items.length;
+      const resolved = nextIdx === cur ? (cur + 1) % items.length : nextIdx;
+      setActiveIndex(resolved);
+      flatListRef.current?.scrollToOffset({ offset: resolved * containerHeight, animated: true });
     }, 12_000);
     return () => clearInterval(timer);
   }, [visible, loungeMode, findFullItem, items.length, containerHeight]);
@@ -761,7 +816,7 @@ export const RgFeedModal: React.FC<RgFeedModalProps> = ({
     (item: RgGifItem) => {
       const dlUrl = quality === 'hd' ? item.hdUrl || item.sdUrl : item.sdUrl || item.hdUrl;
       const cleanTitle = `${item.userName}_${item.id}.mp4`;
-      onStartDownload(dlUrl, cleanTitle, getRgMediaHeaders());
+      onStartDownload(dlUrl, cleanTitle, headersForMediaUrl(dlUrl));
       flashNotice('Added to Downloads');
     },
     [quality, onStartDownload, flashNotice]
@@ -797,7 +852,13 @@ export const RgFeedModal: React.FC<RgFeedModalProps> = ({
       animationType="fade"
       presentationStyle="fullScreen"
       statusBarTranslucent
-      onRequestClose={onClose}
+      onRequestClose={() => {
+        if (findFullItem) {
+          setFindFullItem(null);
+        } else {
+          onClose();
+        }
+      }}
     >
       <StatusBar hidden />
       <View
@@ -811,7 +872,11 @@ export const RgFeedModal: React.FC<RgFeedModalProps> = ({
           <View style={[styles.slide, { flex: 1 }]}>
             {initialPoster ? (
               <Image
-                source={{ uri: initialPoster, headers: getRgMediaHeaders() }}
+                source={
+                  headersForMediaUrl(initialPoster)
+                    ? { uri: initialPoster, headers: headersForMediaUrl(initialPoster) }
+                    : { uri: initialPoster }
+                }
                 style={StyleSheet.absoluteFill}
                 resizeMode="contain"
               />

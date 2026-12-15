@@ -401,6 +401,14 @@ class CCBrowserBridgeModule(private val reactContext: ReactApplicationContext) :
 
     override fun getName(): String = "CCBrowserBridge"
 
+    override fun invalidate() {
+        try {
+            CCAdBlockEngine.setMediaListener(null)
+        } catch (_: Throwable) {
+        }
+        super.invalidate()
+    }
+
     @ReactMethod
     fun setAdblockEnabled(enabled: Boolean) {
         CCAdBlockEngine.setEnabled(enabled)
@@ -573,19 +581,22 @@ class CCBrowserBridgeModule(private val reactContext: ReactApplicationContext) :
                 return
             }
 
-            val parsedPath = if (fileUri.startsWith("file://")) Uri.parse(fileUri).path else fileUri
-            if (parsedPath.isNullOrBlank()) {
-                promise.reject("INSTALL_ERR", "Invalid APK file path")
-                return
+            val contentUri = if (fileUri.startsWith("content://")) {
+                Uri.parse(fileUri)
+            } else {
+                val parsedPath = if (fileUri.startsWith("file://")) Uri.parse(fileUri).path else fileUri
+                if (parsedPath.isNullOrBlank()) {
+                    promise.reject("INSTALL_ERR", "Invalid APK file path")
+                    return
+                }
+                val apkFile = File(parsedPath)
+                if (!apkFile.exists()) {
+                    promise.reject("INSTALL_ERR", "APK file not found on device")
+                    return
+                }
+                val authority = reactContext.packageName + ".ccapkprovider"
+                FileProvider.getUriForFile(reactContext, authority, apkFile)
             }
-            val apkFile = File(parsedPath)
-            if (!apkFile.exists()) {
-                promise.reject("INSTALL_ERR", "APK file not found on device")
-                return
-            }
-
-            val authority = reactContext.packageName + ".ccapkprovider"
-            val contentUri = FileProvider.getUriForFile(reactContext, authority, apkFile)
             val installIntent = Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(contentUri, "application/vnd.android.package-archive")
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -685,13 +696,26 @@ class CCBrowserBridgeModule(private val reactContext: ReactApplicationContext) :
                 promise.resolve(false)
                 return
             }
-            val pm = reactContext.packageManager
-            val hasBioHw = pm.hasSystemFeature(android.content.pm.PackageManager.FEATURE_FINGERPRINT) ||
-                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
-                    (pm.hasSystemFeature("android.hardware.biometrics.face") ||
-                        pm.hasSystemFeature("android.hardware.biometrics.iris")))
             val km = reactContext.getSystemService(android.content.Context.KEYGUARD_SERVICE) as? android.app.KeyguardManager
             val isSecure = km?.isDeviceSecure == true
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val bm = reactContext.getSystemService(android.hardware.biometrics.BiometricManager::class.java)
+                val status = bm?.canAuthenticate(
+                    android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_WEAK or
+                        android.hardware.biometrics.BiometricManager.Authenticators.DEVICE_CREDENTIAL
+                )
+                promise.resolve(status == android.hardware.biometrics.BiometricManager.BIOMETRIC_SUCCESS)
+                return
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val bm = reactContext.getSystemService(android.hardware.biometrics.BiometricManager::class.java)
+                @Suppress("DEPRECATION")
+                val status = bm?.canAuthenticate()
+                promise.resolve(status == android.hardware.biometrics.BiometricManager.BIOMETRIC_SUCCESS || isSecure)
+                return
+            }
+            val pm = reactContext.packageManager
+            val hasBioHw = pm.hasSystemFeature(android.content.pm.PackageManager.FEATURE_FINGERPRINT)
             promise.resolve(hasBioHw || isSecure)
         } catch (_: Throwable) {
             promise.resolve(false)

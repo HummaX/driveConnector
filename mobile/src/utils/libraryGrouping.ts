@@ -111,9 +111,20 @@ export function findNextEpisode(current: VideoItem, allVideos: VideoItem[]): Vid
 
 function canonicalTitleKey(video: VideoItem): string {
   const sName = inferSeriesName(video);
-  const season = video.season_number != null ? Number(video.season_number) : null;
-  const ep = video.episode_number != null ? Number(video.episode_number) : null;
+  let season = video.season_number != null ? Number(video.season_number) : null;
+  let ep = video.episode_number != null ? Number(video.episode_number) : null;
+  if (season == null || ep == null) {
+    const titleMatch = (video.title || '').match(/\bS(\d{1,2})\s*E(\d{1,3})\b/i);
+    if (titleMatch) {
+      if (season == null) season = Number(titleMatch[1]);
+      if (ep == null) ep = Number(titleMatch[2]);
+    }
+  }
   const epSuffix = season != null && ep != null ? `|s${season}e${ep}` : '';
+
+  if (sName && epSuffix === '') {
+    return video.video_id;
+  }
 
   if (video.imdb_id) {
     return `${video.imdb_id.split(':')[0].toLowerCase()}${epSuffix}`;

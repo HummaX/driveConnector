@@ -168,6 +168,14 @@ class TransferStreamManager {
 
       xhr.onprogress = () => {
         if (this.xhr !== xhr) return;
+        const status = Number(xhr.status || 0);
+        if (status === 401 || status === 403 || status >= 400) {
+          handleDisconnect();
+          return;
+        }
+        if (status !== 0 && (status < 200 || status >= 300)) {
+          return;
+        }
         const text = typeof xhr.responseText === 'string' ? xhr.responseText : '';
         if (text.length > lastOffset) {
           const delta = text.slice(lastOffset);
@@ -186,7 +194,7 @@ class TransferStreamManager {
             }
           }
 
-          if (this.connectionState !== 'live' || updated) {
+          if (status >= 200 && status < 300 && (this.connectionState !== 'live' || updated)) {
             this.consecutiveErrors = 0;
             if (this.pollTimer) {
               clearInterval(this.pollTimer);

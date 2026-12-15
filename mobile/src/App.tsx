@@ -16,7 +16,7 @@ import {
   initNotifications,
   notifyDownloadComplete,
 } from './services/notifications';
-import { formatBytes, formatDisplayTitle, resolveAbsoluteUrl } from './utils/format';
+import { formatBytes, formatDisplayTitle, formatDuration, resolveAbsoluteUrl } from './utils/format';
 import { findNextEpisode } from './utils/libraryGrouping';
 import { compileTransferPacks } from './utils/transferGrouping';
 import { nativeBrowserBridge } from './services/nativeBrowserBridge';
@@ -68,6 +68,17 @@ export default function App() {
   const [introDone, setIntroDone] = useState(false);
   const [user, setUser] = useState<UserSession | null>(null);
   const [activeTab, setActiveTab] = useState<AppTab>('cinema');
+  const [visitedTabs, setVisitedTabs] = useState<Record<AppTab, boolean>>({
+    cinema: true,
+    discover: false,
+    rg: false,
+    browser: false,
+    downloads: false,
+  });
+  const [downloadsNavRequest, setDownloadsNavRequest] = useState<{
+    subTab: 'phone' | 'server';
+    nonce: number;
+  } | null>(null);
   const [accountOpen, setAccountOpen] = useState(false);
   const [playerRequest, setPlayerRequest] = useState<PlayerLaunchRequest | null>(null);
   const [minimizedPlayer, setMinimizedPlayer] = useState<PlayerLaunchRequest | null>(null);
@@ -88,6 +99,17 @@ export default function App() {
   const lastHomeTapRef = useRef<number>(0);
   const privacyPrefsRef = useRef(privacyPrefs);
   privacyPrefsRef.current = privacyPrefs;
+  const userRef = useRef(user);
+  userRef.current = user;
+  const isLockedRef = useRef(isLocked);
+  isLockedRef.current = isLocked;
+  const localPrivacyDirtyRef = useRef(false);
+  const pendingNotificationVideoRef = useRef<{ videoId: string; title?: string } | null>(null);
+
+  const switchTab = useCallback((tab: AppTab) => {
+    setActiveTab(tab);
+    setVisitedTabs((prev) => (prev[tab] ? prev : { ...prev, [tab]: true }));
+  }, []);
 
   const notify = useCallback((msg: string) => {
     setToast(msg);
@@ -100,6 +122,12 @@ export default function App() {
     setApiUnauthorizedHandler(() => {
       setUser(null);
       setAccountOpen(false);
+      setPlayerRequest(null);
+      setMinimizedPlayer(null);
+      setReadyBanner(null);
+      setUpdateModalOpen(false);
+      setPinSetupOpen(false);
+      setIsLocked(false);
     });
     return () => setApiUnauthorizedHandler(null);
   }, []);
@@ -159,6 +187,10 @@ export default function App() {
     initNotifications();
     const unsub = addNotificationTapListener((videoId, title) => {
       setReadyBanner(null);
+      if (!userRef.current || isLockedRef.current) {
+        pendingNotificationVideoRef.current = { videoId, title };
+        return;
+      }
       launchVideoById(videoId, title);
     });
     return unsub;
@@ -177,6 +209,7 @@ export default function App() {
           nativeBrowserBridge.setSecureWindow(Boolean(merged.recentsBlackout));
           if (merged.lockEnabled && merged.pinHash) {
             setIsLocked(true);
+            setPinSetupOpen(false);
           }
         } catch {
           // ignore corrupted privacy prefs
@@ -192,7 +225,7 @@ export default function App() {
           const freshUser = await api.getMe();
           setUser(freshUser);
           const remotePriv = await api.getPrivacyPrefs().catch(() => null);
-          if (remotePriv) {
+          if (remotePriv && !localPrivacyDirtyRef.current) {
             const nextPriv: PrivacyLockPrefs = {
               lockEnabled: Boolean(remotePriv.lock_enabled),
               pinHash: String(remotePriv.pin_hash || ''),
@@ -205,6 +238,7 @@ export default function App() {
             AsyncStorage.setItem(PRIVACY_PREFS_KEY, JSON.stringify(nextPriv)).catch(() => {});
             if (nextPriv.lockEnabled && nextPriv.pinHash && !rawPriv) {
               setIsLocked(true);
+              setPinSetupOpen(false);
             }
           }
         } catch {
@@ -335,7 +369,9 @@ export default function App() {
   useEffect(() => {
     const sub = AppState.addEventListener('change', (nextState: AppStateStatus) => {
       if (nextState === 'background' || nextState === 'inactive') {
-        backgroundedAtRef.current = Date.now();
+        if (backgroundedAtRef.current === null) {
+          backgroundedAtRef.current = Date.now();
+        }
       } else if (nextState === 'active') {
         const cur = privacyPrefsRef.current;
         if (
@@ -344,6 +380,7 @@ export default function App() {
           shouldRelockOnResume(backgroundedAtRef.current, Date.now(), 3000)
         ) {
           setIsLocked(true);
+          setPinSetupOpen(false);
         }
         backgroundedAtRef.current = null;
       }
@@ -353,6 +390,7 @@ export default function App() {
 
   const updatePrivacyPrefs = useCallback(
     (patch: Partial<PrivacyLockPrefs>) => {
+      localPrivacyDirtyRef.current = true;
       const next: PrivacyLockPrefs = { ...privacyPrefsRef.current, ...patch };
       setPrivacyPrefs(next);
       nativeBrowserBridge.setSecureWindow(Boolean(next.recentsBlackout));
@@ -375,9 +413,9 @@ export default function App() {
     setPlayerRequest(null);
     setMinimizedPlayer(null);
     setAccountOpen(false);
-    setActiveTab('cinema');
+    switchTab('cinema');
     nativeBrowserBridge.setKeepScreenOn(false);
-  }, []);
+  }, [switchTab]);
 
   const handleDismissUpdateModal = useCallback(() => {
     setUpdateModalOpen(false);
@@ -389,6 +427,12 @@ export default function App() {
 
   const handleLogout = useCallback(async () => {
     setAccountOpen(false);
+    setPlayerRequest(null);
+    setMinimizedPlayer(null);
+    setReadyBanner(null);
+    setUpdateModalOpen(false);
+    setPinSetupOpen(false);
+    setIsLocked(false);
     await api.logout();
     setUser(null);
     notify('Signed out');
@@ -405,13 +449,14 @@ export default function App() {
         await downloadManager.startDownload(url, title, headers);
         notify(`Downloading "${title}"`);
         if (opts?.switchToDownloads === true) {
-          setActiveTab('downloads');
+          setDownloadsNavRequest({ subTab: 'phone', nonce: Date.now() });
+          switchTab('downloads');
         }
       } catch (err: unknown) {
         notify(err instanceof Error ? err.message : 'Download failed to start');
       }
     },
-    [notify]
+    [notify, switchTab]
   );
 
   return (
@@ -430,43 +475,51 @@ export default function App() {
         ) : (
           <>
             <View style={styles.content}>
-              {activeTab === 'cinema' && (
-                <CinemaScreen
-                  hasAppUpdate={Boolean(appUpdate?.updateAvailable)}
-                  onOpenAccount={() => setAccountOpen(true)}
-                  onOpenDiscover={() => setActiveTab('discover')}
-                  onLaunchPlayer={launchPlayerClean}
-                  onStartDownload={handleStartPhoneDownload}
-                  onNotify={notify}
-                />
+              {visitedTabs.cinema && (
+                <View style={activeTab === 'cinema' ? { flex: 1 } : { display: 'none' }}>
+                  <CinemaScreen
+                    isActive={activeTab === 'cinema' && !isLocked && !playerRequest}
+                    hasAppUpdate={Boolean(appUpdate?.updateAvailable)}
+                    onOpenAccount={() => setAccountOpen(true)}
+                    onOpenDiscover={() => switchTab('discover')}
+                    onLaunchPlayer={launchPlayerClean}
+                    onStartDownload={handleStartPhoneDownload}
+                    onNotify={notify}
+                  />
+                </View>
               )}
-              {activeTab === 'discover' && (
-                <DiscoverScreen
-                  onPlayLibraryVideo={(v: VideoItem) => launchVideoById(v.video_id, v.title)}
-                  onQueued={(title) => {
-                    notify(`Queued "${title}"`);
-                    setActiveTab('downloads');
-                  }}
-                  onNotify={notify}
-                />
+              {visitedTabs.discover && (
+                <View style={activeTab === 'discover' ? { flex: 1 } : { display: 'none' }}>
+                  <DiscoverScreen
+                    onPlayLibraryVideo={(v: VideoItem) => launchVideoById(v.video_id, v.title)}
+                    onQueued={(title) => {
+                      notify(`Queued "${title}"`);
+                      setDownloadsNavRequest({ subTab: 'server', nonce: Date.now() });
+                      switchTab('downloads');
+                    }}
+                    onNotify={notify}
+                  />
+                </View>
               )}
-              {activeTab === 'rg' && (
-                <RGScreen
-                  panicNonce={panicNonce}
-                  panicEnabled={privacyPrefs.panicEnabled}
-                  onPanic={triggerPanic}
-                  onOpenBrowserUrl={(url) => {
-                    setExternalBrowserNav({ url, nonce: Date.now() });
-                    setActiveTab('browser');
-                  }}
-                  onLaunchPlayer={launchPlayerClean}
-                  onStartDownload={handleStartPhoneDownload}
-                  onNotify={notify}
-                />
+              {visitedTabs.rg && (
+                <View style={activeTab === 'rg' ? { flex: 1 } : { display: 'none' }}>
+                  <RGScreen
+                    panicNonce={panicNonce}
+                    panicEnabled={privacyPrefs.panicEnabled}
+                    onPanic={triggerPanic}
+                    onOpenBrowserUrl={(url) => {
+                      setExternalBrowserNav({ url, nonce: Date.now() });
+                      switchTab('browser');
+                    }}
+                    onLaunchPlayer={launchPlayerClean}
+                    onStartDownload={handleStartPhoneDownload}
+                    onNotify={notify}
+                  />
+                </View>
               )}
               <View style={activeTab === 'browser' ? { flex: 1 } : { display: 'none' }}>
                 <BrowserScreen
-                  isActive={activeTab === 'browser'}
+                  isActive={activeTab === 'browser' && !isLocked && !pinSetupOpen && !playerRequest}
                   externalNavRequest={externalBrowserNav}
                   panicNonce={panicNonce}
                   panicEnabled={privacyPrefs.panicEnabled}
@@ -476,8 +529,14 @@ export default function App() {
                   onNotify={notify}
                 />
               </View>
-              {activeTab === 'downloads' && (
-                <DownloadsScreen onLaunchPlayer={launchPlayerClean} onNotify={notify} />
+              {visitedTabs.downloads && (
+                <View style={activeTab === 'downloads' ? { flex: 1 } : { display: 'none' }}>
+                  <DownloadsScreen
+                    initialSubTab={downloadsNavRequest}
+                    onLaunchPlayer={launchPlayerClean}
+                    onNotify={notify}
+                  />
+                </View>
               )}
             </View>
 
@@ -508,7 +567,9 @@ export default function App() {
                       {minimizedPlayer.title}
                     </Text>
                     <Text numberOfLines={1} style={styles.miniSub}>
-                      {minimizedPlayer.subtitle || 'Tap to resume playback'}
+                      {(minimizedPlayer.resumeSeconds || 0) > 0
+                        ? `Paused at ${formatDuration(minimizedPlayer.resumeSeconds || 0)} · Tap to resume`
+                        : minimizedPlayer.subtitle || 'Tap to resume playback'}
                     </Text>
                   </View>
                   <View style={styles.miniResumeBtn}>
@@ -517,7 +578,7 @@ export default function App() {
                 </TouchableOpacity>
                 <TouchableOpacity
                   onPress={() => setMinimizedPlayer(null)}
-                  hitSlop={8}
+                  hitSlop={10}
                   style={styles.readyDismissBtn}
                   accessibilityLabel="Dismiss mini player"
                 >
@@ -526,19 +587,23 @@ export default function App() {
               </View>
             )}
 
-            {/* Upgraded Floating 4-Tab Bottom Dock */}
+            {/* Upgraded Floating 5-Tab Bottom Dock */}
             <View style={styles.tabBarOuter}>
               <View style={styles.tabBar}>
                 <TouchableOpacity
                   onPress={() => {
                     const now = Date.now();
-                    if (privacyPrefs.panicEnabled && now - lastHomeTapRef.current <= 400) {
+                    if (
+                      privacyPrefs.panicEnabled &&
+                      activeTab !== 'cinema' &&
+                      now - lastHomeTapRef.current <= 400
+                    ) {
                       lastHomeTapRef.current = 0;
                       triggerPanic();
                       return;
                     }
                     lastHomeTapRef.current = now;
-                    setActiveTab('cinema');
+                    switchTab('cinema');
                   }}
                   style={styles.tabBtn}
                   activeOpacity={0.75}
@@ -546,32 +611,62 @@ export default function App() {
                   <View style={[styles.tabIconWrap, activeTab === 'cinema' && styles.tabWrapHome]}>
                     <House size={19} color={activeTab === 'cinema' ? '#c4b5fd' : '#71717a'} />
                   </View>
-                  <Text style={[styles.tabLabel, activeTab === 'cinema' && styles.tabLabelHome]}>Home</Text>
+                  <Text
+                    numberOfLines={1}
+                    maxFontSizeMultiplier={1.15}
+                    style={[styles.tabLabel, activeTab === 'cinema' && styles.tabLabelHome]}
+                  >
+                    Home
+                  </Text>
                 </TouchableOpacity>
-                <TouchableOpacity onPress={() => setActiveTab('discover')} style={styles.tabBtn} activeOpacity={0.75}>
+                <TouchableOpacity onPress={() => switchTab('discover')} style={styles.tabBtn} activeOpacity={0.75}>
                   <View style={[styles.tabIconWrap, activeTab === 'discover' && styles.tabWrapDiscover]}>
                     <Compass size={19} color={activeTab === 'discover' ? '#fdba74' : '#71717a'} />
                   </View>
-                  <Text style={[styles.tabLabel, activeTab === 'discover' && styles.tabLabelDiscover]}>Discover</Text>
+                  <Text
+                    numberOfLines={1}
+                    maxFontSizeMultiplier={1.15}
+                    style={[styles.tabLabel, activeTab === 'discover' && styles.tabLabelDiscover]}
+                  >
+                    Discover
+                  </Text>
                 </TouchableOpacity>
-                <TouchableOpacity onPress={() => setActiveTab('rg')} style={styles.tabBtn} activeOpacity={0.75}>
+                <TouchableOpacity onPress={() => switchTab('rg')} style={styles.tabBtn} activeOpacity={0.75}>
                   <View style={[styles.tabIconWrap, activeTab === 'rg' && styles.tabWrapRg]}>
                     <Flame size={19} color={activeTab === 'rg' ? '#fb7185' : '#71717a'} />
                   </View>
-                  <Text style={[styles.tabLabel, activeTab === 'rg' && styles.tabLabelRg]}>RG</Text>
+                  <Text
+                    numberOfLines={1}
+                    maxFontSizeMultiplier={1.15}
+                    style={[styles.tabLabel, activeTab === 'rg' && styles.tabLabelRg]}
+                  >
+                    RG
+                  </Text>
                 </TouchableOpacity>
-                <TouchableOpacity onPress={() => setActiveTab('browser')} style={styles.tabBtn} activeOpacity={0.75}>
+                <TouchableOpacity onPress={() => switchTab('browser')} style={styles.tabBtn} activeOpacity={0.75}>
                   <View style={[styles.tabIconWrap, activeTab === 'browser' && styles.tabWrapBrowser]}>
                     <Globe size={19} color={activeTab === 'browser' ? '#7dd3fc' : '#71717a'} />
                   </View>
-                  <Text style={[styles.tabLabel, activeTab === 'browser' && styles.tabLabelBrowser]}>Browser</Text>
+                  <Text
+                    numberOfLines={1}
+                    maxFontSizeMultiplier={1.15}
+                    style={[styles.tabLabel, activeTab === 'browser' && styles.tabLabelBrowser]}
+                  >
+                    Browser
+                  </Text>
                 </TouchableOpacity>
-                <TouchableOpacity onPress={() => setActiveTab('downloads')} style={styles.tabBtn} activeOpacity={0.75}>
+                <TouchableOpacity onPress={() => switchTab('downloads')} style={styles.tabBtn} activeOpacity={0.75}>
                   <View style={[styles.tabIconWrap, activeTab === 'downloads' && styles.tabWrapDownloads]}>
                     <ArrowDownToLine size={19} color={activeTab === 'downloads' ? '#6ee7b7' : '#71717a'} />
                     <DownloadsTabBadge enabled={Boolean(user)} />
                   </View>
-                  <Text style={[styles.tabLabel, activeTab === 'downloads' && styles.tabLabelDownloads]}>Downloads</Text>
+                  <Text
+                    numberOfLines={1}
+                    maxFontSizeMultiplier={1.15}
+                    style={[styles.tabLabel, activeTab === 'downloads' && styles.tabLabelDownloads]}
+                  >
+                    Downloads
+                  </Text>
                 </TouchableOpacity>
               </View>
             </View>
@@ -613,7 +708,13 @@ export default function App() {
 
         {/* Subtle Floating Toast */}
         {toast && (
-          <View style={styles.toast} pointerEvents="none">
+          <View
+            style={[
+              styles.toast,
+              minimizedPlayer && !playerRequest && { bottom: 148 },
+            ]}
+            pointerEvents="none"
+          >
             <Text style={styles.toastText}>{toast}</Text>
           </View>
         )}
@@ -643,29 +744,38 @@ export default function App() {
           onNotify={notify}
         />
 
-        {/* Video Player Modal */}
-        <CinemaVideoPlayer
-          request={playerRequest}
-          onClose={() => setPlayerRequest(null)}
-          onMinimize={(curPos) => {
-            if (playerRequest) {
-              setMinimizedPlayer({
-                ...playerRequest,
-                resumeSeconds: curPos > 5 ? curPos : playerRequest.resumeSeconds,
-              });
-            }
-            setPlayerRequest(null);
-          }}
-          onStartDownload={handleStartPhoneDownload}
-        />
+        {/* Video Player Modal (mounted only while playing so ExoPlayer resets cleanly) */}
+        {playerRequest ? (
+          <CinemaVideoPlayer
+            request={playerRequest}
+            onClose={() => setPlayerRequest(null)}
+            onMinimize={(curPos) => {
+              if (playerRequest) {
+                setMinimizedPlayer({
+                  ...playerRequest,
+                  resumeSeconds: Math.max(0, Math.floor(curPos)),
+                });
+              }
+              setPlayerRequest(null);
+            }}
+            onStartDownload={handleStartPhoneDownload}
+          />
+        ) : null}
 
         {/* App PIN / Biometric Lock Overlay */}
         <AppLockOverlay
           visible={booted && (isLocked || pinSetupOpen)}
-          mode={pinSetupOpen ? 'setup' : 'unlock'}
+          mode={isLocked ? 'unlock' : 'setup'}
           expectedPinHash={privacyPrefs.pinHash}
           biometricEnabled={privacyPrefs.biometricEnabled}
-          onUnlocked={() => setIsLocked(false)}
+          onUnlocked={() => {
+            setIsLocked(false);
+            if (pendingNotificationVideoRef.current) {
+              const pend = pendingNotificationVideoRef.current;
+              pendingNotificationVideoRef.current = null;
+              launchVideoById(pend.videoId, pend.title);
+            }
+          }}
           onPinCreated={(pinHash) => {
             setPinSetupOpen(false);
             updatePrivacyPrefs({ lockEnabled: true, pinHash });
@@ -675,7 +785,9 @@ export default function App() {
         />
 
         {/* Startup Splash Reveal */}
-        {!introDone && <AppSplashIntro ready={booted} onFinish={() => setIntroDone(true)} />}
+        {!introDone && !(booted && isLocked) && (
+          <AppSplashIntro ready={booted} onFinish={() => setIntroDone(true)} />
+        )}
       </SafeAreaView>
     </SafeAreaProvider>
   );

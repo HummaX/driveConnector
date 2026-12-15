@@ -404,9 +404,21 @@ export const RGScreen: React.FC<RGScreenProps> = ({
           if (seq !== feedSeqRef.current) return;
           setPage(eRes.page || targetPage);
           setTotalPages(eRes.total_pages || 1);
-          setEpornerItems((prev) =>
-            opts?.append ? [...prev, ...(eRes.items || [])] : (eRes.items || [])
-          );
+          if (!opts?.append) {
+            setEpornerItems(eRes.items || []);
+          } else {
+            setEpornerItems((prev) => {
+              const seen = new Set(prev.map((x) => x.id));
+              const merged = [...prev];
+              (eRes.items || []).forEach((it) => {
+                if (!seen.has(it.id)) {
+                  seen.add(it.id);
+                  merged.push(it);
+                }
+              });
+              return merged;
+            });
+          }
           return;
         }
         if (mode === 'following') {
@@ -500,18 +512,12 @@ export const RGScreen: React.FC<RGScreenProps> = ({
   );
 
   useEffect(() => {
-    if (mode === 'following') {
-      loadFeed(1);
-    }
-  }, [followedHandles, mode, loadFeed]);
-
-  useEffect(() => {
     if (mode !== 'saved') {
       loadFeed(1);
     } else {
       setLoading(false);
     }
-  }, [mode, redditSub, activeSearch, activeCreator, activeNiche, activeTags, activePresetId, transFocus, loadFeed]);
+  }, [mode, redditSub, followedHandles, activeSearch, activeCreator, activeNiche, activeTags, activePresetId, transFocus, loadFeed]);
 
   const handleToggleTransFocus = useCallback(() => {
     userInteractedRef.current = true;
@@ -537,7 +543,7 @@ export const RGScreen: React.FC<RGScreenProps> = ({
     setActiveNiche(null);
     setActiveTags(null);
     setShowSuggestions(false);
-    if (mode === 'saved') setMode('trending');
+    if (mode === 'saved' || mode === 'following' || mode === 'reddit' || mode === 'eporner') setMode('trending');
   }, [mode]);
 
   const handleSubmitSearch = useCallback(() => {
@@ -554,7 +560,7 @@ export const RGScreen: React.FC<RGScreenProps> = ({
       setActivePresetId(null);
       setActiveSearch(trimmed);
     }
-    if (mode === 'saved') setMode('trending');
+    if (mode === 'saved' || mode === 'following' || mode === 'reddit') setMode('trending');
   }, [searchInput, transFocus, mode]);
 
   const handleSelectTagFilter = useCallback(
@@ -581,7 +587,7 @@ export const RGScreen: React.FC<RGScreenProps> = ({
       setSearchInput(tag);
       setActiveTags(nextTags);
       setShowSuggestions(false);
-      if (mode === 'saved') setMode('trending');
+      if (mode === 'saved' || mode === 'following' || mode === 'reddit' || mode === 'eporner') setMode('trending');
     },
     [activeTags, transFocus, mode]
   );
@@ -596,7 +602,7 @@ export const RGScreen: React.FC<RGScreenProps> = ({
       setSearchInput(niche.name);
       setActiveNiche({ id: niche.id, name: niche.name });
       setShowSuggestions(false);
-      if (mode === 'saved') setMode('trending');
+      if (mode === 'saved' || mode === 'following' || mode === 'reddit' || mode === 'eporner') setMode('trending');
     },
     [mode]
   );
@@ -688,7 +694,7 @@ export const RGScreen: React.FC<RGScreenProps> = ({
     (creatorName: string) => {
       setActiveCreator(creatorName);
       setActiveNiche(null);
-      if (mode === 'saved') setMode('trending');
+      if (mode === 'saved' || mode === 'following' || mode === 'reddit' || mode === 'eporner') setMode('trending');
     },
     [mode]
   );
@@ -948,7 +954,10 @@ export const RGScreen: React.FC<RGScreenProps> = ({
                 <TouchableOpacity
                   key={c.handle}
                   onPress={() => handleCardCreator(c.handle)}
-                  onLongPress={() => toggleFollowCreator(c.handle)}
+                  onLongPress={() => {
+                    toggleFollowCreator(c.handle);
+                    onNotify(`Unfollowed @${c.handle}`);
+                  }}
                   style={styles.presetPill}
                 >
                   <Text style={styles.presetPillText}>@{c.handle}</Text>
@@ -1154,13 +1163,19 @@ export const RGScreen: React.FC<RGScreenProps> = ({
               tintColor="#fb7185"
             />
           }
+          ListEmptyComponent={
+            <View style={styles.emptyCard}>
+              <Text style={styles.emptyTitle}>No Reddit clips found</Text>
+              <Text style={styles.emptySub}>Pull down to refresh or pick another subreddit above.</Text>
+            </View>
+          }
           renderItem={({ item }) => (
             <TouchableOpacity
               activeOpacity={0.86}
               onPress={() => handleOpenRedditItem(item)}
-              style={styles.card}
+              style={[styles.card, { width: cardWidth }]}
             >
-              <View style={styles.posterBox}>
+              <View style={[styles.posterBox, { height: posterHeight }]}>
                 {item.poster_url ? (
                   <Image
                     source={{ uri: item.poster_url }}
@@ -1198,6 +1213,19 @@ export const RGScreen: React.FC<RGScreenProps> = ({
           contentContainerStyle={styles.gridContent}
           onEndReached={handleLoadMore}
           onEndReachedThreshold={0.45}
+          ListEmptyComponent={
+            <View style={styles.emptyCard}>
+              <Text style={styles.emptyTitle}>No Eporner HD videos found</Text>
+              <Text style={styles.emptySub}>Try another search term or pull down to refresh.</Text>
+            </View>
+          }
+          ListFooterComponent={
+            loadingMore ? (
+              <View style={{ paddingVertical: 16 }}>
+                <ActivityIndicator size="small" color="#fb7185" />
+              </View>
+            ) : null
+          }
           refreshControl={
             <RefreshControl
               refreshing={refreshing}
@@ -1209,9 +1237,9 @@ export const RGScreen: React.FC<RGScreenProps> = ({
             <TouchableOpacity
               activeOpacity={0.86}
               onPress={() => onOpenBrowserUrl?.(item.url)}
-              style={styles.card}
+              style={[styles.card, { width: cardWidth }]}
             >
-              <View style={styles.posterBox}>
+              <View style={[styles.posterBox, { height: posterHeight }]}>
                 {item.poster ? (
                   <Image
                     source={{ uri: item.poster }}

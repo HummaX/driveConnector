@@ -43,7 +43,7 @@ export async function notifyDownloadComplete(videoId: string, title: string): Pr
         data: { videoId, title },
         sound: true,
       },
-      trigger: null,
+      trigger: Platform.OS === 'android' ? ({ channelId: 'downloads' } as Notifications.NotificationTriggerInput) : null,
     });
   } catch {
     // Ignore local notification scheduling failures

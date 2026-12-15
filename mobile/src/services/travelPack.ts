@@ -42,6 +42,7 @@ class TravelPackManager {
   private listeners = new Set<(s: TravelPackState) => void>();
   private initialized = false;
   private cancelFlag = false;
+  private buildGeneration = 0;
 
   async ensureHiddenVaultDir(): Promise<void> {
     if (!FileSystem.documentDirectory) return;
@@ -170,6 +171,7 @@ class TravelPackManager {
     if (this.state.status === 'caching') return this.state.entries;
     await this.ensureHiddenVaultDir();
 
+    const gen = ++this.buildGeneration;
     this.cancelFlag = false;
     this.state = { ...this.state, status: 'caching', completed: 0, total: limit, lastError: null };
     this.emit();
@@ -181,6 +183,7 @@ class TravelPackManager {
     } catch {
       // Offline / unreachable server: fall back cleanly to local Rg items
     }
+    if (gen !== this.buildGeneration) return this.state.entries;
 
     const candidates = selectTravelPackCandidates(serverItems, fallbackRgItems, limit);
     if (candidates.length === 0) {
@@ -205,6 +208,7 @@ class TravelPackManager {
         existingMap.set(`${e.source}:${e.id}`, e);
       }
     }
+    if (gen !== this.buildGeneration) return this.state.entries;
 
     const nextEntries: TravelPackEntry[] = [];
     let cursor = 0;
@@ -212,7 +216,7 @@ class TravelPackManager {
     const concurrency = 3;
 
     const runWorker = async () => {
-      while (!this.cancelFlag) {
+      while (!this.cancelFlag && gen === this.buildGeneration) {
         const idx = cursor++;
         if (idx >= candidates.length) return;
         const cand = candidates[idx];
@@ -222,6 +226,7 @@ class TravelPackManager {
           nextEntries.push(reused);
         } else {
           const dl = await this.downloadCandidate(cand);
+          if (gen !== this.buildGeneration) return;
           if (dl) nextEntries.push(dl);
         }
         doneCount += 1;
@@ -235,10 +240,30 @@ class TravelPackManager {
     };
 
     await Promise.all(Array.from({ length: concurrency }, () => runWorker()));
+    if (gen !== this.buildGeneration) return this.state.entries;
 
     const finalEntries = this.cancelFlag
       ? [...existingMap.values(), ...nextEntries.filter((x) => !existingMap.has(`${x.source}:${x.id}`))]
       : nextEntries;
+
+    if (!this.cancelFlag && gen === this.buildGeneration && FileSystem.documentDirectory) {
+      try {
+        const keepNames = new Set<string>(['.nomedia']);
+        for (const entry of finalEntries) {
+          if (entry.localUri) keepNames.add(entry.localUri.split('/').pop() || '');
+          if (entry.localPosterUri) keepNames.add(entry.localPosterUri.split('/').pop() || '');
+        }
+        const files = await FileSystem.readDirectoryAsync(VAULT_PACK_DIR).catch(() => []);
+        for (const fname of files) {
+          if (!keepNames.has(fname)) {
+            await FileSystem.deleteAsync(`${VAULT_PACK_DIR}${fname}`, { idempotent: true }).catch(() => {});
+          }
+        }
+      } catch {
+        // non-fatal prune error
+      }
+    }
+    if (gen !== this.buildGeneration) return this.state.entries;
 
     this.state = {
       status: 'idle',
@@ -249,7 +274,9 @@ class TravelPackManager {
       lastError: finalEntries.length === 0 ? 'Failed to cache clips' : null,
     };
     await this.persistEntries(finalEntries);
-    this.emit();
+    if (gen === this.buildGeneration) {
+      this.emit();
+    }
     return finalEntries;
   }
 
@@ -258,6 +285,7 @@ class TravelPackManager {
   }
 
   async clearPack(): Promise<void> {
+    this.buildGeneration += 1;
     this.cancelFlag = true;
     try {
       if (FileSystem.documentDirectory) {

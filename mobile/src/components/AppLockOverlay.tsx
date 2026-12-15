@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Modal,
+  StatusBar,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -133,7 +135,20 @@ export const AppLockOverlay: React.FC<AppLockOverlayProps> = ({
       : 'Enter PIN or use biometric unlock';
 
   return (
-    <View style={styles.overlay}>
+    <Modal
+      visible={visible}
+      transparent={false}
+      animationType="none"
+      presentationStyle="fullScreen"
+      statusBarTranslucent
+      onRequestClose={() => {
+        if (mode === 'setup' && onCancelSetup) {
+          onCancelSetup();
+        }
+      }}
+    >
+      <StatusBar hidden={false} barStyle="light-content" backgroundColor="#060814" />
+      <View style={styles.overlay}>
       {mode === 'setup' && onCancelSetup ? (
         <TouchableOpacity onPress={onCancelSetup} style={styles.cancelBtn} hitSlop={10}>
           <X size={20} color="#a1a1aa" />
@@ -220,7 +235,8 @@ export const AppLockOverlay: React.FC<AppLockOverlayProps> = ({
           </TouchableOpacity>
         </View>
       </View>
-    </View>
+      </View>
+    </Modal>
   );
 };
 

@@ -107,6 +107,8 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
   const [resolvedUri, setResolvedUri] = useState<string>('');
   const [hlsSessionId, setHlsSessionId] = useState<string | null>(null);
   const hlsSessionIdRef = useRef<string | null>(null);
+  const hlsOpSeqRef = useRef(0);
+  const mountedRef = useRef(true);
   const [streamOffsetSec, setStreamOffsetSec] = useState(0);
   const [knownDurationSec, setKnownDurationSec] = useState(0);
   const pendingSeekRef = useRef<number | null>(null);
@@ -208,6 +210,15 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
 
   // Play Original URI directly
   useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      hlsOpSeqRef.current += 1;
+    };
+  }, []);
+
+  useEffect(() => {
+    hlsOpSeqRef.current += 1;
     if (!request) {
       setResolvedUri('');
       setHlsSessionId(null);
@@ -780,7 +791,7 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
     request?.nextEpisode &&
       !nextDismissed &&
       displayDuration > 60 &&
-      displayDuration - displayTime <= 30 &&
+      displayDuration - displayTime <= 10 &&
       displayDuration - displayTime > 0
   );
 
@@ -804,6 +815,7 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
       setAudioMenuOpen(false);
       wakeHud();
       const resumeAt = Math.max(0, Math.floor(displayTime));
+      const opSeq = ++hlsOpSeqRef.current;
       if (trackIdx < 0) {
         const prevSid = hlsSessionIdRef.current;
         hlsSessionIdRef.current = null;
@@ -832,6 +844,10 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
           quality: 'source',
           audioTrack: trackIdx,
         });
+        if (!mountedRef.current || hlsOpSeqRef.current !== opSeq || requestRef.current?.videoId !== request.videoId) {
+          if (hls?.session_id) api.stopHlsSession(hls.session_id).catch(() => {});
+          return;
+        }
         const prevSid = hlsSessionIdRef.current;
         hlsSessionIdRef.current = hls.session_id;
         setHlsSessionId(hls.session_id);
@@ -846,11 +862,14 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
           api.stopHlsSession(prevSid).catch(() => {});
         }
       } catch {
+        if (!mountedRef.current || hlsOpSeqRef.current !== opSeq) return;
         flashBanner('audio', 'Audio track unavailable for this stream');
         setIsBuffering(false);
       } finally {
-        setSwitchingAudio(false);
-        clearBannerSoon(1200);
+        if (mountedRef.current && hlsOpSeqRef.current === opSeq) {
+          setSwitchingAudio(false);
+          clearBannerSoon(1200);
+        }
       }
     },
     [request, wakeHud, displayTime, flashBanner, clearBannerSoon]
@@ -911,16 +930,20 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
           return;
         }
         setIsBuffering(true);
+        const opSeq = ++hlsOpSeqRef.current;
         api
           .seekHlsSession(activeSid, clamped)
           .then((res) => {
+            if (!mountedRef.current || hlsOpSeqRef.current !== opSeq || hlsSessionIdRef.current !== activeSid) return;
             setStreamOffsetSec(res.stream_offset_sec ?? Math.floor(clamped));
             setCurrentTime(0);
             if (res.duration_seconds > 0) setKnownDurationSec(res.duration_seconds);
             setResolvedUri(buildHlsPlaylistUrl(res.playlist_url, String(Date.now())));
           })
           .catch(() => {
-            setIsBuffering(false);
+            if (mountedRef.current && hlsOpSeqRef.current === opSeq) {
+              setIsBuffering(false);
+            }
           });
         return;
       }
@@ -958,6 +981,51 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
   audioMenuOpenRef.current = audioMenuOpen;
   const helpOpenRef = useRef(helpOpen);
   helpOpenRef.current = helpOpen;
+  const moreMenuOpenRef = useRef(moreMenuOpen);
+  moreMenuOpenRef.current = moreMenuOpen;
+
+  const handleScrubStart = useCallback(() => {
+    isScrubbingRef.current = true;
+    if (hudTimerRef.current) clearTimeout(hudTimerRef.current);
+  }, []);
+
+  const handleScrubEnd = useCallback(
+    (targetSeconds: number) => {
+      isScrubbingRef.current = false;
+      seekToAbsolute(targetSeconds);
+      wakeHud();
+    },
+    [seekToAbsolute, wakeHud]
+  );
+
+  const handleScrubCancel = useCallback(() => {
+    isScrubbingRef.current = false;
+    wakeHud();
+  }, [wakeHud]);
+
+  const handleRequestClose = useCallback(() => {
+    if (locked) {
+      wakeHud();
+      return;
+    }
+    if (helpOpen) {
+      setHelpOpen(false);
+      setMoreMenuOpen(false);
+      wakeHud();
+      return;
+    }
+    if (audioMenuOpen) {
+      setAudioMenuOpen(false);
+      wakeHud();
+      return;
+    }
+    if (moreMenuOpen) {
+      setMoreMenuOpen(false);
+      wakeHud();
+      return;
+    }
+    onClose();
+  }, [locked, helpOpen, audioMenuOpen, moreMenuOpen, wakeHud, onClose]);
   const boost2xRef = useRef(boost2x);
   boost2xRef.current = boost2x;
   const speedIdxRef = useRef(speedIdx);
@@ -1000,6 +1068,7 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
           !lockedRef.current &&
           !audioMenuOpenRef.current &&
           !helpOpenRef.current &&
+          !moreMenuOpenRef.current &&
           longPressTimerRef.current === null
         ) {
           longPressTimerRef.current = setTimeout(() => {
@@ -1021,7 +1090,7 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
             longPressTimerRef.current = null;
           }
         }
-        if (lockedRef.current || audioMenuOpenRef.current || helpOpenRef.current) return;
+        if (lockedRef.current || audioMenuOpenRef.current || helpOpenRef.current || moreMenuOpenRef.current) return;
 
         const win = Dimensions.get('window');
         const winW = win.width || 400;
@@ -1185,7 +1254,7 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
     (Boolean(driveSpeedStr) || loadedPct > 0);
 
   return (
-    <Modal visible animationType="fade" presentationStyle="fullScreen" statusBarTranslucent onRequestClose={onClose}>
+    <Modal visible animationType="fade" presentationStyle="fullScreen" statusBarTranslucent onRequestClose={handleRequestClose}>
       <StatusBar hidden />
       <View style={styles.root}>
         <VideoView
@@ -1456,15 +1525,9 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
               disabled={locked}
               spriteCues={spriteCues}
               spriteHeaders={spriteHeaders}
-              onScrubStart={() => {
-                isScrubbingRef.current = true;
-                if (hudTimerRef.current) clearTimeout(hudTimerRef.current);
-              }}
-              onScrubEnd={(targetSeconds) => {
-                isScrubbingRef.current = false;
-                seekToAbsolute(targetSeconds);
-                wakeHud();
-              }}
+              onScrubStart={handleScrubStart}
+              onScrubEnd={handleScrubEnd}
+              onScrubCancel={handleScrubCancel}
             />
 
             <View style={styles.bottomControls}>

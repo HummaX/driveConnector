@@ -19,6 +19,7 @@ export type RgSortOrder = 'trending' | 'top28' | 'latest';
 
 let cachedAuth: { token: string; expiresAt: number } | null = null;
 let inflightTokenPromise: Promise<string> | null = null;
+let inflightReplacedToken: string | undefined;
 let cachedTags: { items: RgTagItem[]; expiresAt: number } | null = null;
 
 function buildApiHeaders(token?: string): Record<string, string> {
@@ -31,12 +32,23 @@ function buildApiHeaders(token?: string): Record<string, string> {
   };
 }
 
-async function getTemporaryToken(forceRefresh = false): Promise<string> {
+async function getTemporaryToken(forceRefresh = false, rejectedToken?: string): Promise<string> {
   if (!forceRefresh && cachedAuth && Date.now() < cachedAuth.expiresAt) {
     return cachedAuth.token;
   }
-  if (!forceRefresh && inflightTokenPromise) {
-    return inflightTokenPromise;
+  if (
+    forceRefresh &&
+    rejectedToken &&
+    cachedAuth &&
+    cachedAuth.token !== rejectedToken &&
+    Date.now() < cachedAuth.expiresAt
+  ) {
+    return cachedAuth.token;
+  }
+  if (inflightTokenPromise) {
+    if (!forceRefresh || (rejectedToken && inflightReplacedToken === rejectedToken)) {
+      return inflightTokenPromise;
+    }
   }
 
   const run = async () => {
@@ -56,8 +68,10 @@ async function getTemporaryToken(forceRefresh = false): Promise<string> {
     return token;
   };
 
+  inflightReplacedToken = rejectedToken;
   inflightTokenPromise = run().finally(() => {
     inflightTokenPromise = null;
+    inflightReplacedToken = undefined;
   });
   return inflightTokenPromise;
 }
@@ -70,8 +84,8 @@ async function rgRequestJson(pathWithQuery: string): Promise<unknown> {
   });
 
   if (resp.status === 401 || resp.status === 403) {
-    cachedAuth = null;
-    token = await getTemporaryToken(true);
+    if (cachedAuth?.token === token) cachedAuth = null;
+    token = await getTemporaryToken(true, token);
     resp = await fetch(`${RG_API_BASE}${pathWithQuery}`, {
       method: 'GET',
       headers: buildApiHeaders(token),

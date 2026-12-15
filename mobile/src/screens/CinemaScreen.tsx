@@ -55,6 +55,7 @@ import { ServerStatusModal } from '../components/ServerStatusModal';
 import { SkeletonLoader } from '../components/SkeletonLoader';
 
 interface CinemaScreenProps {
+  isActive?: boolean;
   hasAppUpdate?: boolean;
   onOpenAccount: () => void;
   onOpenDiscover?: () => void;
@@ -172,6 +173,7 @@ const VideoCardItem = React.memo(
 );
 
 const CinemaScreenInner: React.FC<CinemaScreenProps> = ({
+  isActive = true,
   hasAppUpdate = false,
   onOpenAccount,
   onLaunchPlayer,
@@ -223,12 +225,13 @@ const CinemaScreenInner: React.FC<CinemaScreenProps> = ({
   }, []);
 
   useEffect(() => {
+    if (!isActive) return;
     refreshServerTelemetry(false);
     const iv = setInterval(() => {
       refreshServerTelemetry(false);
     }, 45000);
     return () => clearInterval(iv);
-  }, [refreshServerTelemetry]);
+  }, [refreshServerTelemetry, isActive]);
 
   const loadVideos = useCallback(async () => {
     const seq = ++loadSeqRef.current;
@@ -361,10 +364,20 @@ const CinemaScreenInner: React.FC<CinemaScreenProps> = ({
     setQueuingId(c.id);
     try {
       let streamTargetId = c.id;
+      let seasonNum: number | undefined;
+      let episodeNum: number | undefined;
       if (c.type === 'series') {
         const meta = await api.getCatalogMeta('series', c.id).catch(() => ({ videos: [] }));
         const firstEp = (meta.videos || []).find((ep) => Number(ep.season || 0) > 0);
-        streamTargetId = firstEp?.id || `${c.id}:1:1`;
+        if (firstEp) {
+          streamTargetId = firstEp.id;
+          seasonNum = Number(firstEp.season) || 1;
+          episodeNum = Number(firstEp.episode) || 1;
+        } else {
+          streamTargetId = `${c.id}:1:1`;
+          seasonNum = 1;
+          episodeNum = 1;
+        }
       }
       const res = await api.getCatalogStreams({ type: c.type, id: streamTargetId });
       const healthy = (res.streams || [])
@@ -375,13 +388,23 @@ const CinemaScreenInner: React.FC<CinemaScreenProps> = ({
         onNotify('No healthy stream found for this title');
         return;
       }
-      const title = `${c.name} (${best.quality || 'HD'})`;
+      const epTag =
+        c.type === 'series' && seasonNum && episodeNum
+          ? ` S${String(seasonNum).padStart(2, '0')}E${String(episodeNum).padStart(2, '0')}`
+          : '';
+      const title = `${c.name}${epTag} (${best.quality || 'HD'})`;
       await api.downloadCatalogStream({
         infohash: best.infohash,
         file_idx: Number(best.file_idx || 0),
         title,
         filename: best.behavior_hints?.filename || best.release_title || '',
         poster_url: c.poster || undefined,
+        imdb_id: c.id,
+        media_type: c.type,
+        series_name: c.type === 'series' ? c.name : undefined,
+        season_number: seasonNum,
+        episode_number: episodeNum,
+        network: c.network || undefined,
         sources: Array.isArray(best.sources) ? best.sources : [],
       });
       onNotify(`Queued "${title}"`);
@@ -455,7 +478,7 @@ const CinemaScreenInner: React.FC<CinemaScreenProps> = ({
             style={styles.searchInput}
           />
           {search.length > 0 && (
-            <TouchableOpacity onPress={() => setSearch('')}>
+            <TouchableOpacity onPress={() => setSearch('')} hitSlop={10} accessibilityLabel="Clear search">
               <X size={15} color="#a1a1aa" />
             </TouchableOpacity>
           )}
@@ -663,6 +686,7 @@ const CinemaScreenInner: React.FC<CinemaScreenProps> = ({
                         serverBase={serverBase}
                         isGrid={false}
                         onPress={openDetail}
+                        onLongPress={openQuickPreview}
                       />
                     )}
                   />
@@ -847,6 +871,7 @@ const CinemaScreenInner: React.FC<CinemaScreenProps> = ({
         {selectedVideo && (
           <Pressable style={styles.sheetBackdrop} onPress={() => setSelectedVideo(null)}>
             <Pressable style={styles.sheet} onPress={(e) => e.stopPropagation()}>
+              <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: 14 }}>
               <View style={styles.detailHeader}>
                 {selectedVideo.poster_url ? (
                   <Image
@@ -884,7 +909,7 @@ const CinemaScreenInner: React.FC<CinemaScreenProps> = ({
                     {selectedVideo.overview || 'Stream now or save offline to your phone.'}
                   </Text>
                 </View>
-                <TouchableOpacity onPress={() => setSelectedVideo(null)} style={{ padding: 4 }}>
+                <TouchableOpacity onPress={() => setSelectedVideo(null)} hitSlop={10} style={{ padding: 4 }}>
                   <X size={20} color="#a1a1aa" />
                 </TouchableOpacity>
               </View>
@@ -1046,6 +1071,7 @@ const CinemaScreenInner: React.FC<CinemaScreenProps> = ({
                     </View>
                   );
                 })()}
+              </ScrollView>
             </Pressable>
           </Pressable>
         )}
@@ -1093,7 +1119,7 @@ const CinemaScreenInner: React.FC<CinemaScreenProps> = ({
                     </Text>
                   ) : null}
                 </View>
-                <TouchableOpacity onPress={() => setSelectedSeries(null)} style={{ padding: 4 }}>
+                <TouchableOpacity onPress={() => setSelectedSeries(null)} hitSlop={10} style={{ padding: 4 }}>
                   <X size={20} color="#a1a1aa" />
                 </TouchableOpacity>
               </View>
@@ -1281,7 +1307,7 @@ const styles = StyleSheet.create({
   chipActive: { backgroundColor: '#fafafa', borderColor: '#fafafa' },
   chipText: { color: '#a1a1aa', fontSize: 12, fontWeight: '600' },
   chipTextActive: { color: '#09090b', fontWeight: '700' },
-  gridContent: { padding: 14, paddingBottom: 28, gap: 14 },
+  gridContent: { padding: 14, paddingBottom: 76, gap: 14 },
   gridRow: { gap: 12 },
   heroEyebrow: { color: '#ddd6fe', fontSize: 10, fontWeight: '800', letterSpacing: 1 },
   card: { flex: 1, maxWidth: '48.5%', gap: 5 },
