@@ -9,6 +9,7 @@ import {
   Text,
   TextInput,
   TouchableOpacity,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -97,6 +98,8 @@ const RgGridCard = React.memo(
     item,
     index,
     isFavorited,
+    cardWidth,
+    posterHeight,
     onOpen,
     onToggleFavorite,
     onSelectCreator,
@@ -104,7 +107,9 @@ const RgGridCard = React.memo(
     item: RgGifItem;
     index: number;
     isFavorited: boolean;
-    onOpen: (index: number) => void;
+    cardWidth: number;
+    posterHeight: number;
+    onOpen: (index: number, itemId: string) => void;
     onToggleFavorite: (item: RgGifItem) => void;
     onSelectCreator: (userName: string) => void;
   }) => {
@@ -112,10 +117,10 @@ const RgGridCard = React.memo(
     return (
       <TouchableOpacity
         activeOpacity={0.86}
-        onPress={() => onOpen(index)}
-        style={styles.card}
+        onPress={() => onOpen(index, item.id)}
+        style={[styles.card, { width: cardWidth }]}
       >
-        <View style={styles.posterBox}>
+        <View style={[styles.posterBox, { height: posterHeight }]}>
           {poster ? (
             <Image
               source={{ uri: poster, headers: getRgMediaHeaders() }}
@@ -221,14 +226,22 @@ export const RGScreen: React.FC<RGScreenProps> = ({
   const [redditItems, setRedditItems] = useState<RedditFeedItem[]>([]);
   const [epornerItems, setEpornerItems] = useState<EpornerFeedItem[]>([]);
 
+  const { width: winWidth } = useWindowDimensions();
+  const cardWidth = Math.max(120, Math.floor((winWidth - 28 - 12) / 2));
+  const posterHeight = Math.round(cardWidth * (4 / 3));
+  const gridRowStep = posterHeight + 41 + 12;
+
   const [feedOpen, setFeedOpen] = useState(false);
   const [offlineMode, setOfflineMode] = useState(false);
   const [loungeStart, setLoungeStart] = useState(false);
   const [overrideFeedItems, setOverrideFeedItems] = useState<RgGifItem[] | null>(null);
   const [feedStartIndex, setFeedStartIndex] = useState(0);
+  const [feedStartItemId, setFeedStartItemId] = useState<string | null>(null);
   const travelPack = useTravelPack();
   const userInteractedRef = useRef(false);
   const feedSeqRef = useRef(0);
+  const followedHandlesRef = useRef(followedHandles);
+  followedHandlesRef.current = followedHandles;
 
   useEffect(() => {
     if (panicNonce > 0) {
@@ -397,7 +410,7 @@ export const RGScreen: React.FC<RGScreenProps> = ({
           return;
         }
         if (mode === 'following') {
-          const targets = followedHandles.slice(0, 5);
+          const targets = followedHandlesRef.current.slice(0, 5);
           if (targets.length === 0) {
             if (seq === feedSeqRef.current) {
               setItems([]);
@@ -467,6 +480,10 @@ export const RGScreen: React.FC<RGScreenProps> = ({
           });
         } else {
           setItems(res.items);
+          res.items.slice(0, 12).forEach((it) => {
+            const p = it.posterUrl || it.thumbnailUrl;
+            if (p) Image.prefetch(p).catch(() => {});
+          });
         }
       } catch (err: unknown) {
         if (seq !== feedSeqRef.current) return;
@@ -479,8 +496,14 @@ export const RGScreen: React.FC<RGScreenProps> = ({
         }
       }
     },
-    [mode, redditSub, followedHandles, activeSearch, activeCreator, activeNiche, activeTags, selectedPreset, transFocus]
+    [mode, redditSub, activeSearch, activeCreator, activeNiche, activeTags, selectedPreset, transFocus]
   );
+
+  useEffect(() => {
+    if (mode === 'following') {
+      loadFeed(1);
+    }
+  }, [followedHandles, mode, loadFeed]);
 
   useEffect(() => {
     if (mode !== 'saved') {
@@ -604,11 +627,12 @@ export const RGScreen: React.FC<RGScreenProps> = ({
     [travelPack.entries]
   );
 
-  const handleOpenFeedIndex = useCallback((idx: number) => {
+  const handleOpenFeedIndex = useCallback((idx: number, itemId?: string) => {
     setOfflineMode(false);
     setLoungeStart(false);
     setOverrideFeedItems(null);
     setFeedStartIndex(idx);
+    setFeedStartItemId(itemId || null);
     setFeedOpen(true);
   }, []);
 
@@ -621,6 +645,7 @@ export const RGScreen: React.FC<RGScreenProps> = ({
           setLoungeStart(false);
           setOverrideFeedItems([fetched]);
           setFeedStartIndex(0);
+          setFeedStartItemId(fetched.id);
           setFeedOpen(true);
           return;
         }
@@ -648,6 +673,7 @@ export const RGScreen: React.FC<RGScreenProps> = ({
         setLoungeStart(false);
         setOverrideFeedItems([mapped]);
         setFeedStartIndex(0);
+        setFeedStartItemId(mapped.id);
         setFeedOpen(true);
         return;
       }
@@ -732,6 +758,7 @@ export const RGScreen: React.FC<RGScreenProps> = ({
                   setOverrideFeedItems(null);
                   setLoungeStart(true);
                   setFeedStartIndex(0);
+                  setFeedStartItemId(displayedItems[0]?.id || null);
                   setFeedOpen(true);
                 }}
                 style={styles.focusToggleBtn}
@@ -745,6 +772,7 @@ export const RGScreen: React.FC<RGScreenProps> = ({
                   setOverrideFeedItems(null);
                   setLoungeStart(false);
                   setFeedStartIndex(0);
+                  setFeedStartItemId(displayedItems[0]?.id || null);
                   setFeedOpen(true);
                 }}
                 style={styles.swipeFeedBtn}
@@ -1019,6 +1047,7 @@ export const RGScreen: React.FC<RGScreenProps> = ({
                   onPress={() => {
                     setOfflineMode(true);
                     setFeedStartIndex(0);
+                    setFeedStartItemId(offlineItems[0]?.id || null);
                     setFeedOpen(true);
                   }}
                   style={styles.travelWatchBtn}
@@ -1221,10 +1250,16 @@ export const RGScreen: React.FC<RGScreenProps> = ({
           numColumns={2}
           columnWrapperStyle={styles.gridRow}
           contentContainerStyle={styles.gridContent}
-          initialNumToRender={8}
-          maxToRenderPerBatch={6}
-          windowSize={5}
+          initialNumToRender={10}
+          maxToRenderPerBatch={8}
+          updateCellsBatchingPeriod={30}
+          windowSize={7}
           removeClippedSubviews
+          getItemLayout={(_data, rowIndex) => ({
+            length: gridRowStep,
+            offset: gridRowStep * rowIndex,
+            index: rowIndex,
+          })}
           onEndReached={handleLoadMore}
           onEndReachedThreshold={0.45}
           refreshControl={
@@ -1264,6 +1299,8 @@ export const RGScreen: React.FC<RGScreenProps> = ({
               item={item}
               index={index}
               isFavorited={Boolean(favoriteIds[item.id])}
+              cardWidth={cardWidth}
+              posterHeight={posterHeight}
               onOpen={handleOpenFeedIndex}
               onToggleFavorite={toggleFavorite}
               onSelectCreator={handleCardCreator}
@@ -1276,6 +1313,7 @@ export const RGScreen: React.FC<RGScreenProps> = ({
         visible={feedOpen}
         items={overrideFeedItems || (offlineMode ? offlineItems : displayedItems)}
         initialIndex={feedStartIndex}
+        initialItemId={feedStartItemId}
         favoriteIds={favoriteIds}
         followedCreators={followedMap}
         initialLoungeMode={loungeStart}
@@ -1284,6 +1322,7 @@ export const RGScreen: React.FC<RGScreenProps> = ({
           setOfflineMode(false);
           setLoungeStart(false);
           setOverrideFeedItems(null);
+          setFeedStartItemId(null);
         }}
         onToggleFavorite={toggleFavorite}
         onToggleFollowCreator={toggleFollowCreator}
@@ -1561,9 +1600,8 @@ const styles = StyleSheet.create({
   creatorClearText: { color: '#fb7185', fontSize: 12, fontWeight: '800' },
   gridContent: { padding: 14, gap: 12, paddingBottom: 28 },
   gridRow: { gap: 12 },
-  card: { flex: 1, maxWidth: '48.5%', gap: 5 },
+  card: { gap: 5 },
   posterBox: {
-    aspectRatio: 3 / 4,
     borderRadius: 15,
     backgroundColor: '#14141d',
     overflow: 'hidden',
@@ -1636,7 +1674,7 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(0,0,0,0.72)',
   },
   bottomBadgeText: { color: '#fafafa', fontSize: 10, fontWeight: '700' },
-  cardFooter: { paddingHorizontal: 2, gap: 1 },
+  cardFooter: { paddingHorizontal: 2, gap: 1, height: 36, justifyContent: 'center' },
   cardCreator: { color: '#e4e4e7', fontSize: 12, fontWeight: '700' },
   cardTag: { color: '#71717a', fontSize: 10.5 },
   emptyCard: {

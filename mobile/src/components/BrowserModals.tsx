@@ -687,6 +687,43 @@ export const BrowserModals: React.FC<BrowserModalsProps> = ({
                 );
               }}
             />
+
+            {activeTab?.url && /^https?:\/\//i.test(activeTab.url) ? (
+              <TouchableOpacity
+                style={styles.extractPageBtn}
+                disabled={ingestingUrl === activeTab.url || Boolean(ingestedUrls[activeTab.url])}
+                onPress={async () => {
+                  const pageUrl = activeTab.url;
+                  setIngestingUrl(pageUrl);
+                  try {
+                    const cookieStr = await nativeBrowserBridge.getCookiesForUrl(pageUrl);
+                    const hdrs: Record<string, string> = { Referer: pageUrl };
+                    if (cookieStr) hdrs.Cookie = cookieStr;
+                    await api.ingestUrl(pageUrl, activeTab.title || 'Web Video', hdrs, {
+                      isHidden: true,
+                    });
+                    setIngestedUrls((p) => ({ ...p, [pageUrl]: true }));
+                    onCloseMediaSheet();
+                    onNotify('Extracting video on server behind VPN (yt-dlp)');
+                  } catch (err: unknown) {
+                    onNotify(err instanceof Error ? err.message : 'Server extraction failed');
+                  } finally {
+                    setIngestingUrl(null);
+                  }
+                }}
+              >
+                {ingestingUrl === activeTab.url ? (
+                  <ActivityIndicator size="small" color="#c4b5fd" />
+                ) : (
+                  <Cloud size={15} color="#c4b5fd" />
+                )}
+                <Text style={styles.extractPageBtnText}>
+                  {ingestedUrls[activeTab.url]
+                    ? 'Queued Current Page on Server'
+                    : 'Extract Current Page on Server (yt-dlp)'}
+                </Text>
+              </TouchableOpacity>
+            ) : null}
           </Pressable>
         </Pressable>
       </Modal>
@@ -1135,6 +1172,23 @@ const styles = StyleSheet.create({
   mediaSecondaryBtnText: {
     color: '#f4f4f5',
     fontSize: 12,
+    fontWeight: '700',
+  },
+  extractPageBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingVertical: 11,
+    paddingHorizontal: 14,
+    borderRadius: 12,
+    backgroundColor: 'rgba(139,92,246,0.16)',
+    borderWidth: 1,
+    borderColor: 'rgba(167,139,250,0.4)',
+  },
+  extractPageBtnText: {
+    color: '#e9d5ff',
+    fontSize: 12.5,
     fontWeight: '700',
   },
 });

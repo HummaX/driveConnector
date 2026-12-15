@@ -11,7 +11,6 @@ import {
   StyleSheet,
   Text,
   TouchableOpacity,
-  useWindowDimensions,
   View,
   ViewToken,
 } from 'react-native';
@@ -40,6 +39,7 @@ import { buildFindFullSceneTargets } from '../utils/browserConfig';
 import {
   formatCompactCount,
   getRgMediaHeaders,
+  resolveInitialFeedIndex,
   RgGifItem,
 } from '../utils/redgifsParser';
 import { PlayerSeekBar } from './PlayerSeekBar';
@@ -48,6 +48,7 @@ interface RgFeedModalProps {
   visible: boolean;
   items: RgGifItem[];
   initialIndex: number;
+  initialItemId?: string | null;
   favoriteIds: Record<string, boolean>;
   followedCreators?: Record<string, boolean>;
   initialLoungeMode?: boolean;
@@ -67,6 +68,7 @@ interface ActiveVideoProps {
   streamUrl: string;
   fallbackUrl: string;
   posterUrl: string;
+  isActive: boolean;
   muted: boolean;
   fallbackDuration: number;
   bottomSafe: number;
@@ -77,6 +79,7 @@ const RgActiveVideo: React.FC<ActiveVideoProps> = ({
   streamUrl,
   fallbackUrl,
   posterUrl,
+  isActive,
   muted,
   fallbackDuration,
   bottomSafe,
@@ -92,6 +95,11 @@ const RgActiveVideo: React.FC<ActiveVideoProps> = ({
   const [duration, setDuration] = useState(fallbackDuration);
 
   const triedFallbackRef = useRef(false);
+  const isActiveRef = useRef(isActive);
+  isActiveRef.current = isActive;
+  const mutedRef = useRef(muted);
+  mutedRef.current = muted;
+  const prevActiveRef = useRef(isActive);
   const userPausedRef = useRef(false);
   userPausedRef.current = userPaused;
   const hasStartedRef = useRef(false);
@@ -124,32 +132,53 @@ const RgActiveVideo: React.FC<ActiveVideoProps> = ({
 
   const player = useVideoPlayer(videoSource, (p) => {
     p.loop = true;
-    p.muted = muted;
-    p.timeUpdateEventInterval = 0.15;
+    p.muted = !isActiveRef.current || mutedRef.current;
+    p.timeUpdateEventInterval = 0.25;
     try {
       p.bufferOptions = {
-        preferredForwardBufferDuration: 6,
-        minBufferForPlayback: 0.25,
-        maxBufferBytes: 10 * 1024 * 1024,
+        preferredForwardBufferDuration: isActiveRef.current ? 6 : 3,
+        minBufferForPlayback: 0.15,
+        maxBufferBytes: 8 * 1024 * 1024,
         prioritizeTimeOverSizeThreshold: false,
       };
     } catch {
       // ignore on platforms without bufferOptions
     }
-    p.play();
+    if (isActiveRef.current) {
+      p.play();
+    }
   });
 
   useEffect(() => {
+    const wasActive = prevActiveRef.current;
+    prevActiveRef.current = isActive;
     try {
-      player.muted = muted;
+      if (isActive && !wasActive) {
+        setUserPaused(false);
+        player.muted = mutedRef.current;
+        player.play();
+      } else if (!isActive && wasActive) {
+        setUserPaused(false);
+        player.pause();
+        player.muted = true;
+        player.currentTime = 0;
+      }
     } catch {
       // ignore if unmounted
     }
-  }, [player, muted]);
+  }, [player, isActive]);
 
   useEffect(() => {
     try {
-      if (!userPaused) {
+      player.muted = !isActive || muted;
+    } catch {
+      // ignore if unmounted
+    }
+  }, [player, isActive, muted]);
+
+  useEffect(() => {
+    try {
+      if (isActive && !userPaused) {
         player.play();
       } else {
         player.pause();
@@ -157,7 +186,7 @@ const RgActiveVideo: React.FC<ActiveVideoProps> = ({
     } catch {
       // ignore if unmounted
     }
-  }, [player, userPaused]);
+  }, [player, isActive, userPaused]);
 
   useEffect(() => {
     const s1 = player.addListener('statusChange', (ev) => {
@@ -167,7 +196,7 @@ const RgActiveVideo: React.FC<ActiveVideoProps> = ({
         setIsBuffering(false);
         setPlaybackError(null);
         if (player.duration > 0) setDuration(player.duration);
-        if (!userPausedRef.current) {
+        if (isActiveRef.current && !userPausedRef.current) {
           try {
             player.play();
           } catch {
@@ -214,9 +243,9 @@ const RgActiveVideo: React.FC<ActiveVideoProps> = ({
 
   // Stall watchdog: if ExoPlayer stalls before first frame, fall back or re-trigger play
   useEffect(() => {
-    if (hasStarted || userPaused || playbackError) return;
+    if (!isActive || hasStarted || userPaused || playbackError) return;
     const timer = setTimeout(() => {
-      if (hasStartedRef.current || userPausedRef.current || playbackErrorRef.current) return;
+      if (!isActiveRef.current || hasStartedRef.current || userPausedRef.current || playbackErrorRef.current) return;
       const fb = fallbackUrlRef.current;
       if (fb && fb !== activeUrlRef.current && !triedFallbackRef.current) {
         triedFallbackRef.current = true;
@@ -230,9 +259,9 @@ const RgActiveVideo: React.FC<ActiveVideoProps> = ({
           // ignore play retry failure
         }
       }
-    }, 4500);
+    }, 4000);
     return () => clearTimeout(timer);
-  }, [hasStarted, userPaused, playbackError, activeUrl, player]);
+  }, [isActive, hasStarted, userPaused, playbackError, activeUrl, player]);
 
   const handleRetry = useCallback(() => {
     triedFallbackRef.current = false;
@@ -263,7 +292,7 @@ const RgActiveVideo: React.FC<ActiveVideoProps> = ({
         nativeControls={false}
       />
 
-      {(!hasStarted || Boolean(playbackError)) && posterUrl ? (
+      {(!isActive || !hasStarted || Boolean(playbackError)) && posterUrl ? (
         <View style={StyleSheet.absoluteFill} pointerEvents="none">
           <Image
             source={
@@ -277,66 +306,70 @@ const RgActiveVideo: React.FC<ActiveVideoProps> = ({
         </View>
       ) : null}
 
-      <Pressable
-        style={StyleSheet.absoluteFill}
-        onPress={() => setUserPaused((p) => !p)}
-      />
+      {isActive ? (
+        <>
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={() => setUserPaused((p) => !p)}
+          />
 
-      {isBuffering && !userPaused && !playbackError ? (
-        <View style={styles.centerSpinner} pointerEvents="none">
-          <ActivityIndicator size="large" color="#fb7185" />
-        </View>
-      ) : null}
+          {isBuffering && !userPaused && !playbackError ? (
+            <View style={styles.centerSpinner} pointerEvents="none">
+              <ActivityIndicator size="large" color="#fb7185" />
+            </View>
+          ) : null}
 
-      {userPaused && !playbackError ? (
-        <Pressable
-          onPress={() => setUserPaused(false)}
-          style={styles.centerSpinner}
-        >
-          <View style={styles.pausedCircle}>
-            <Play size={28} color="#ffffff" fill="#ffffff" />
+          {userPaused && !playbackError ? (
+            <Pressable
+              onPress={() => setUserPaused(false)}
+              style={styles.centerSpinner}
+            >
+              <View style={styles.pausedCircle}>
+                <Play size={28} color="#ffffff" fill="#ffffff" />
+              </View>
+            </Pressable>
+          ) : null}
+
+          {playbackError ? (
+            <View style={styles.centerSpinner}>
+              <TouchableOpacity onPress={handleRetry} style={styles.retryPill}>
+                <RotateCw size={15} color="#fafafa" />
+                <Text style={styles.retryPillText}>Tap to Retry</Text>
+              </TouchableOpacity>
+            </View>
+          ) : null}
+
+          {/* Bottom Interactive GIF Progress Bar */}
+          <View style={[styles.progressDock, { bottom: bottomSafe }]}>
+            <PlayerSeekBar
+              currentTime={currentTime}
+              bufferedTime={bufferedTime}
+              duration={effectiveDuration}
+              onScrubEnd={(targetSeconds) => {
+                try {
+                  player.currentTime = targetSeconds;
+                  setCurrentTime(targetSeconds);
+                } catch {
+                  // ignore seek race
+                }
+              }}
+            />
+            <View style={styles.progressMetaRow}>
+              <Text style={styles.progressTimeText}>
+                {formatDuration(currentTime) || '0:00'} / {formatDuration(effectiveDuration) || '0:00'}
+              </Text>
+              <TouchableOpacity onPress={onToggleMute} style={styles.muteStatusChip} hitSlop={8}>
+                {muted ? (
+                  <VolumeX size={11} color="#fda4af" />
+                ) : (
+                  <Volume2 size={11} color="#e4e4e7" />
+                )}
+                <Text style={styles.muteStatusText}>{muted ? 'Muted · Tap to unmute' : 'Sound on'}</Text>
+              </TouchableOpacity>
+            </View>
           </View>
-        </Pressable>
+        </>
       ) : null}
-
-      {playbackError ? (
-        <View style={styles.centerSpinner}>
-          <TouchableOpacity onPress={handleRetry} style={styles.retryPill}>
-            <RotateCw size={15} color="#fafafa" />
-            <Text style={styles.retryPillText}>Tap to Retry</Text>
-          </TouchableOpacity>
-        </View>
-      ) : null}
-
-      {/* Bottom Interactive GIF Progress Bar */}
-      <View style={[styles.progressDock, { bottom: bottomSafe }]}>
-        <PlayerSeekBar
-          currentTime={currentTime}
-          bufferedTime={bufferedTime}
-          duration={effectiveDuration}
-          onScrubEnd={(targetSeconds) => {
-            try {
-              player.currentTime = targetSeconds;
-              setCurrentTime(targetSeconds);
-            } catch {
-              // ignore seek race
-            }
-          }}
-        />
-        <View style={styles.progressMetaRow}>
-          <Text style={styles.progressTimeText}>
-            {formatDuration(currentTime) || '0:00'} / {formatDuration(effectiveDuration) || '0:00'}
-          </Text>
-          <TouchableOpacity onPress={onToggleMute} style={styles.muteStatusChip} hitSlop={8}>
-            {muted ? (
-              <VolumeX size={11} color="#fda4af" />
-            ) : (
-              <Volume2 size={11} color="#e4e4e7" />
-            )}
-            <Text style={styles.muteStatusText}>{muted ? 'Muted · Tap to unmute' : 'Sound on'}</Text>
-          </TouchableOpacity>
-        </View>
-      </View>
     </View>
   );
 };
@@ -349,6 +382,7 @@ interface SlideProps {
   topInset: number;
   bottomSafe: number;
   isActive: boolean;
+  shouldMountVideo: boolean;
   muted: boolean;
   quality: 'hd' | 'sd';
   isFavorited: boolean;
@@ -360,14 +394,14 @@ interface SlideProps {
   onToggleQuality: () => void;
   onToggleLounge: () => void;
   onClose: () => void;
-  onToggleFavorite: () => void;
-  onToggleFollow: () => void;
-  onOpenFindFull: () => void;
-  onSelectCreator: () => void;
+  onToggleFavoriteItem: (item: RgGifItem) => void;
+  onToggleFollowCreatorName: (userName: string) => void;
+  onOpenFindFullItem: (item: RgGifItem) => void;
+  onSelectCreatorName: (userName: string) => void;
   onSelectTag: (tag: string) => void;
-  onDownload: () => void;
-  onSaveCloud: () => void;
-  onOpenFull: () => void;
+  onDownloadItem: (item: RgGifItem) => void;
+  onSaveCloudItem: (item: RgGifItem) => void;
+  onOpenFullItem: (item: RgGifItem) => void;
 }
 
 const RgSlide: React.FC<SlideProps> = React.memo(
@@ -379,6 +413,7 @@ const RgSlide: React.FC<SlideProps> = React.memo(
     topInset,
     bottomSafe,
     isActive,
+    shouldMountVideo,
     muted,
     quality,
     isFavorited,
@@ -390,14 +425,14 @@ const RgSlide: React.FC<SlideProps> = React.memo(
     onToggleQuality,
     onToggleLounge,
     onClose,
-    onToggleFavorite,
-    onToggleFollow,
-    onOpenFindFull,
-    onSelectCreator,
+    onToggleFavoriteItem,
+    onToggleFollowCreatorName,
+    onOpenFindFullItem,
+    onSelectCreatorName,
     onSelectTag,
-    onDownload,
-    onSaveCloud,
-    onOpenFull,
+    onDownloadItem,
+    onSaveCloudItem,
+    onOpenFullItem,
   }) => {
     const streamUrl = quality === 'hd' ? item.hdUrl || item.sdUrl : item.sdUrl || item.hdUrl;
     const altUrl = quality === 'hd' ? item.sdUrl : item.hdUrl;
@@ -406,12 +441,13 @@ const RgSlide: React.FC<SlideProps> = React.memo(
 
     return (
       <View style={[styles.slide, { height: slideHeight }]}>
-        {isActive ? (
+        {shouldMountVideo ? (
           <RgActiveVideo
             key={item.id}
             streamUrl={streamUrl}
             fallbackUrl={fallbackUrl}
             posterUrl={poster}
+            isActive={isActive}
             muted={muted}
             fallbackDuration={item.duration}
             bottomSafe={bottomSafe}
@@ -449,7 +485,7 @@ const RgSlide: React.FC<SlideProps> = React.memo(
 
         {/* Right Action Rail */}
         <View style={[styles.rightRail, { bottom: bottomSafe + 72 }]}>
-          <TouchableOpacity onPress={onToggleFavorite} style={styles.railBtn}>
+          <TouchableOpacity onPress={() => onToggleFavoriteItem(item)} style={styles.railBtn}>
             <View style={[styles.railCircle, isFavorited && styles.railCircleFav]}>
               <Heart
                 size={21}
@@ -473,7 +509,7 @@ const RgSlide: React.FC<SlideProps> = React.memo(
             </Text>
           </TouchableOpacity>
 
-          <TouchableOpacity onPress={onDownload} style={styles.railBtn}>
+          <TouchableOpacity onPress={() => onDownloadItem(item)} style={styles.railBtn}>
             <View style={styles.railCircle}>
               <Download size={20} color="#ffffff" />
             </View>
@@ -481,7 +517,7 @@ const RgSlide: React.FC<SlideProps> = React.memo(
           </TouchableOpacity>
 
           <TouchableOpacity
-            onPress={onSaveCloud}
+            onPress={() => onSaveCloudItem(item)}
             disabled={savingCloud || savedCloud}
             style={styles.railBtn}
           >
@@ -497,14 +533,14 @@ const RgSlide: React.FC<SlideProps> = React.memo(
             <Text style={styles.railLabel}>{savedCloud ? 'In Cloud' : 'Cloud'}</Text>
           </TouchableOpacity>
 
-          <TouchableOpacity onPress={onOpenFindFull} style={styles.railBtn}>
+          <TouchableOpacity onPress={() => onOpenFindFullItem(item)} style={styles.railBtn}>
             <View style={styles.railCircle}>
               <Search size={18} color="#7dd3fc" />
             </View>
             <Text style={styles.railLabel}>Full Vid</Text>
           </TouchableOpacity>
 
-          <TouchableOpacity onPress={onOpenFull} style={styles.railBtn}>
+          <TouchableOpacity onPress={() => onOpenFullItem(item)} style={styles.railBtn}>
             <View style={styles.railCircle}>
               <Maximize2 size={18} color="#ffffff" />
             </View>
@@ -515,12 +551,12 @@ const RgSlide: React.FC<SlideProps> = React.memo(
         {/* Bottom Info Overlay above Progress Bar */}
         <View style={[styles.bottomInfo, { bottom: bottomSafe + 64 }]} pointerEvents="box-none">
           <View style={styles.creatorRow}>
-            <TouchableOpacity onPress={onSelectCreator} style={styles.creatorPill}>
+            <TouchableOpacity onPress={() => onSelectCreatorName(item.userName)} style={styles.creatorPill}>
               <Text style={styles.creatorText}>@{item.userName}</Text>
             </TouchableOpacity>
             {item.userName && item.userName !== 'vault' && item.userName !== 'reddit' && (
               <TouchableOpacity
-                onPress={onToggleFollow}
+                onPress={() => onToggleFollowCreatorName(item.userName)}
                 style={[styles.followBtn, isFollowed && styles.followBtnActive]}
               >
                 {isFollowed ? (
@@ -554,6 +590,7 @@ export const RgFeedModal: React.FC<RgFeedModalProps> = ({
   visible,
   items,
   initialIndex,
+  initialItemId = null,
   favoriteIds,
   followedCreators = {},
   initialLoungeMode = false,
@@ -568,15 +605,16 @@ export const RgFeedModal: React.FC<RgFeedModalProps> = ({
   onOpenFullPlayer,
   onEndReached,
 }) => {
-  const { height: winHeight } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const topInset = Math.max(insets.top + 8, 38);
   const bottomSafe = Math.max(insets.bottom, 16) + 12;
   const [containerHeight, setContainerHeight] = useState(0);
-  const slideHeight = containerHeight > 0 ? containerHeight : Math.max(480, winHeight);
-  const safeInitialIndex =
-    items.length > 0 ? Math.max(0, Math.min(items.length - 1, initialIndex)) : 0;
+  const safeInitialIndex = useMemo(
+    () => resolveInitialFeedIndex(items, initialIndex, initialItemId),
+    [items, initialIndex, initialItemId]
+  );
 
+  const [openSessionId, setOpenSessionId] = useState(0);
   const [activeIndex, setActiveIndex] = useState(safeInitialIndex);
   const [muted, setMuted] = useState(true); // Always start muted on open
   const [quality, setQuality] = useState<'hd' | 'sd'>('sd');
@@ -590,25 +628,9 @@ export const RgFeedModal: React.FC<RgFeedModalProps> = ({
   const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const wasVisibleRef = useRef(false);
   const didInitialAlignRef = useRef(false);
+  const alignGuardUntilRef = useRef(0);
+  const expectedInitialIdxRef = useRef(safeInitialIndex);
   const viewabilityConfig = useRef({ itemVisiblePercentThreshold: 60 }).current;
-
-  useEffect(() => {
-    if (!visible) {
-      didInitialAlignRef.current = false;
-      return;
-    }
-    if (containerHeight > 0 && !didInitialAlignRef.current) {
-      didInitialAlignRef.current = true;
-      if (safeInitialIndex > 0) {
-        requestAnimationFrame(() => {
-          flatListRef.current?.scrollToOffset({
-            offset: safeInitialIndex * containerHeight,
-            animated: false,
-          });
-        });
-      }
-    }
-  }, [visible, containerHeight, safeInitialIndex]);
 
   const flashNotice = useCallback((msg: string) => {
     setInlineNotice(msg);
@@ -619,7 +641,13 @@ export const RgFeedModal: React.FC<RgFeedModalProps> = ({
   useEffect(() => {
     const justOpened = visible && !wasVisibleRef.current;
     wasVisibleRef.current = visible;
-    if (justOpened) {
+    if (!visible) {
+      didInitialAlignRef.current = false;
+    } else if (justOpened) {
+      didInitialAlignRef.current = false;
+      expectedInitialIdxRef.current = safeInitialIndex;
+      alignGuardUntilRef.current = Date.now() + 550;
+      setOpenSessionId((n) => n + 1);
       setMuted(true);
       setActiveIndex(safeInitialIndex);
       setLoungeMode(Boolean(initialLoungeMode));
@@ -633,19 +661,19 @@ export const RgFeedModal: React.FC<RgFeedModalProps> = ({
 
   // Auto-Shuffle Lounge timer: advances smoothly every 12s when Lounge mode is active
   useEffect(() => {
-    if (!visible || !loungeMode || findFullItem || items.length <= 1 || slideHeight <= 0) return;
+    if (!visible || !loungeMode || findFullItem || items.length <= 1 || containerHeight <= 0) return;
     const timer = setInterval(() => {
       setActiveIndex((cur) => {
         const nextIdx = items.length > 2
           ? Math.floor(Math.random() * items.length)
           : (cur + 1) % items.length;
         const resolved = nextIdx === cur ? (cur + 1) % items.length : nextIdx;
-        flatListRef.current?.scrollToOffset({ offset: resolved * slideHeight, animated: true });
+        flatListRef.current?.scrollToOffset({ offset: resolved * containerHeight, animated: true });
         return resolved;
       });
     }, 12_000);
     return () => clearInterval(timer);
-  }, [visible, loungeMode, findFullItem, items.length, slideHeight]);
+  }, [visible, loungeMode, findFullItem, items.length, containerHeight]);
 
   // Keep activeIndex in bounds if Saved items shrink, and prefetch upcoming posters
   useEffect(() => {
@@ -666,6 +694,9 @@ export const RgFeedModal: React.FC<RgFeedModalProps> = ({
     ({ viewableItems }: { viewableItems: Array<ViewToken> }) => {
       const firstVisible = viewableItems.find((v) => v.isViewable && typeof v.index === 'number');
       if (firstVisible && typeof firstVisible.index === 'number') {
+        if (Date.now() < alignGuardUntilRef.current && firstVisible.index !== expectedInitialIdxRef.current) {
+          return;
+        }
         setActiveIndex(firstVisible.index);
       }
     }
@@ -673,19 +704,92 @@ export const RgFeedModal: React.FC<RgFeedModalProps> = ({
 
   const handleMomentumScrollEnd = useCallback(
     (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+      if (containerHeight <= 0) return;
       const y = e.nativeEvent.contentOffset.y;
-      const idx = Math.round(y / slideHeight);
+      const idx = Math.round(y / containerHeight);
       if (idx >= 0 && idx < items.length) {
+        if (Date.now() < alignGuardUntilRef.current && idx !== expectedInitialIdxRef.current) {
+          return;
+        }
         setActiveIndex(idx);
         if (idx >= items.length - 6) {
           onEndReached?.();
         }
       }
     },
-    [slideHeight, items.length, onEndReached]
+    [containerHeight, items.length, onEndReached]
+  );
+
+  const handleToggleMute = useCallback(() => setMuted((m) => !m), []);
+  const handleToggleQuality = useCallback(() => {
+    setQuality((q) => {
+      const next = q === 'hd' ? 'sd' : 'hd';
+      flashNotice(`Quality: ${next.toUpperCase()}`);
+      return next;
+    });
+  }, [flashNotice]);
+  const handleToggleLounge = useCallback(() => {
+    setLoungeMode((prev) => {
+      const next = !prev;
+      flashNotice(next ? 'Auto-Shuffle Lounge ON (12s)' : 'Lounge OFF');
+      return next;
+    });
+  }, [flashNotice]);
+  const handleToggleFollowName = useCallback(
+    (userName: string) => {
+      onToggleFollowCreator?.(userName);
+      const nowFollowed = !followedCreators[(userName || '').toLowerCase()];
+      flashNotice(nowFollowed ? `Following @${userName}` : `Unfollowed @${userName}`);
+    },
+    [onToggleFollowCreator, followedCreators, flashNotice]
+  );
+  const handleSelectCreatorName = useCallback(
+    (userName: string) => {
+      onClose();
+      onSelectCreator(userName);
+    },
+    [onClose, onSelectCreator]
+  );
+  const handleSelectTagAndClose = useCallback(
+    (tag: string) => {
+      onClose();
+      onSelectTag(tag);
+    },
+    [onClose, onSelectTag]
+  );
+  const handleDownloadItem = useCallback(
+    (item: RgGifItem) => {
+      const dlUrl = quality === 'hd' ? item.hdUrl || item.sdUrl : item.sdUrl || item.hdUrl;
+      const cleanTitle = `${item.userName}_${item.id}.mp4`;
+      onStartDownload(dlUrl, cleanTitle, getRgMediaHeaders());
+      flashNotice('Added to Downloads');
+    },
+    [quality, onStartDownload, flashNotice]
+  );
+  const handleSaveCloudItem = useCallback(
+    async (item: RgGifItem) => {
+      setSavingId(item.id);
+      try {
+        await onSaveToCloud(item);
+        setSavedIds((prev) => ({ ...prev, [item.id]: true }));
+        flashNotice('Saved to Cloud Library');
+      } catch {
+        flashNotice('Cloud save failed');
+      } finally {
+        setSavingId(null);
+      }
+    },
+    [onSaveToCloud, flashNotice]
+  );
+  const handleOpenFullItem = useCallback(
+    (item: RgGifItem) => onOpenFullPlayer(item, quality),
+    [onOpenFullPlayer, quality]
   );
 
   if (!visible || items.length === 0) return null;
+
+  const initialPreviewItem = items[safeInitialIndex] || items[0];
+  const initialPoster = initialPreviewItem?.posterUrl || initialPreviewItem?.thumbnailUrl || '';
 
   return (
     <Modal
@@ -703,96 +807,98 @@ export const RgFeedModal: React.FC<RgFeedModalProps> = ({
           if (h >= 360 && Math.abs(h - containerHeight) > 2) setContainerHeight(h);
         }}
       >
-        <FlatList
-          ref={flatListRef}
-          key="rg-feed-list"
-          data={items}
-          keyExtractor={(item) => item.id}
-          pagingEnabled
-          decelerationRate="fast"
-          showsVerticalScrollIndicator={false}
-          initialScrollIndex={safeInitialIndex}
-          windowSize={3}
-          maxToRenderPerBatch={2}
-          initialNumToRender={2}
-          getItemLayout={(_data, idx) => ({
-            length: slideHeight,
-            offset: slideHeight * idx,
-            index: idx,
-          })}
-          onScrollToIndexFailed={({ index }) => {
-            setTimeout(() => {
-              flatListRef.current?.scrollToOffset({ offset: index * slideHeight, animated: false });
-            }, 60);
-          }}
-          onViewableItemsChanged={onViewableItemsChanged}
-          viewabilityConfig={viewabilityConfig}
-          onMomentumScrollEnd={handleMomentumScrollEnd}
-          renderItem={({ item, index }) => (
-            <RgSlide
-              item={item}
-              index={index}
-              totalCount={items.length}
-              slideHeight={slideHeight}
-              topInset={topInset}
-              bottomSafe={bottomSafe}
-              isActive={index === activeIndex}
-              muted={muted}
-              quality={quality}
-              isFavorited={Boolean(favoriteIds[item.id])}
-              isFollowed={Boolean(followedCreators[(item.userName || '').toLowerCase()])}
-              loungeMode={loungeMode}
-              savingCloud={savingId === item.id}
-              savedCloud={Boolean(savedIds[item.id])}
-              onToggleMute={() => setMuted((m) => !m)}
-              onToggleQuality={() => {
-                const next = quality === 'hd' ? 'sd' : 'hd';
-                setQuality(next);
-                flashNotice(`Quality: ${next.toUpperCase()}`);
-              }}
-              onToggleLounge={() => {
-                const next = !loungeMode;
-                setLoungeMode(next);
-                flashNotice(next ? 'Auto-Shuffle Lounge ON (12s)' : 'Lounge OFF');
-              }}
-              onClose={onClose}
-              onToggleFavorite={() => onToggleFavorite(item)}
-              onToggleFollow={() => {
-                onToggleFollowCreator?.(item.userName);
-                const nowFollowed = !followedCreators[(item.userName || '').toLowerCase()];
-                flashNotice(nowFollowed ? `Following @${item.userName}` : `Unfollowed @${item.userName}`);
-              }}
-              onOpenFindFull={() => setFindFullItem(item)}
-              onSelectCreator={() => {
-                onClose();
-                onSelectCreator(item.userName);
-              }}
-              onSelectTag={(tag) => {
-                onClose();
-                onSelectTag(tag);
-              }}
-              onDownload={() => {
-                const dlUrl = quality === 'hd' ? item.hdUrl || item.sdUrl : item.sdUrl || item.hdUrl;
-                const cleanTitle = `${item.userName}_${item.id}.mp4`;
-                onStartDownload(dlUrl, cleanTitle, getRgMediaHeaders());
-                flashNotice('Added to Downloads');
-              }}
-              onSaveCloud={async () => {
-                setSavingId(item.id);
-                try {
-                  await onSaveToCloud(item);
-                  setSavedIds((prev) => ({ ...prev, [item.id]: true }));
-                  flashNotice('Saved to Cloud Library');
-                } catch {
-                  flashNotice('Cloud save failed');
-                } finally {
-                  setSavingId(null);
+        {containerHeight <= 0 ? (
+          <View style={[styles.slide, { flex: 1 }]}>
+            {initialPoster ? (
+              <Image
+                source={{ uri: initialPoster, headers: getRgMediaHeaders() }}
+                style={StyleSheet.absoluteFill}
+                resizeMode="contain"
+              />
+            ) : null}
+            <View style={styles.centerSpinner}>
+              <ActivityIndicator size="large" color="#fb7185" />
+            </View>
+          </View>
+        ) : (
+          <FlatList
+            ref={flatListRef}
+            key={`rg-feed-${openSessionId}`}
+            data={items}
+            keyExtractor={(item) => item.id}
+            pagingEnabled
+            snapToInterval={containerHeight}
+            snapToAlignment="start"
+            disableIntervalMomentum
+            decelerationRate="fast"
+            overScrollMode="never"
+            removeClippedSubviews
+            showsVerticalScrollIndicator={false}
+            contentOffset={{ x: 0, y: safeInitialIndex * containerHeight }}
+            initialScrollIndex={safeInitialIndex}
+            windowSize={3}
+            maxToRenderPerBatch={2}
+            initialNumToRender={2}
+            onLayout={() => {
+              if (!didInitialAlignRef.current) {
+                didInitialAlignRef.current = true;
+                if (safeInitialIndex > 0) {
+                  flatListRef.current?.scrollToOffset({
+                    offset: safeInitialIndex * containerHeight,
+                    animated: false,
+                  });
                 }
-              }}
-              onOpenFull={() => onOpenFullPlayer(item, quality)}
-            />
-          )}
-        />
+              }
+            }}
+            onScrollBeginDrag={() => {
+              alignGuardUntilRef.current = 0;
+            }}
+            getItemLayout={(_data, idx) => ({
+              length: containerHeight,
+              offset: containerHeight * idx,
+              index: idx,
+            })}
+            onScrollToIndexFailed={({ index }) => {
+              setTimeout(() => {
+                flatListRef.current?.scrollToOffset({ offset: index * containerHeight, animated: false });
+              }, 40);
+            }}
+            onViewableItemsChanged={onViewableItemsChanged}
+            viewabilityConfig={viewabilityConfig}
+            onMomentumScrollEnd={handleMomentumScrollEnd}
+            renderItem={({ item, index }) => (
+              <RgSlide
+                item={item}
+                index={index}
+                totalCount={items.length}
+                slideHeight={containerHeight}
+                topInset={topInset}
+                bottomSafe={bottomSafe}
+                isActive={index === activeIndex}
+                shouldMountVideo={index === activeIndex || index === activeIndex + 1}
+                muted={muted}
+                quality={quality}
+                isFavorited={Boolean(favoriteIds[item.id])}
+                isFollowed={Boolean(followedCreators[(item.userName || '').toLowerCase()])}
+                loungeMode={loungeMode}
+                savingCloud={savingId === item.id}
+                savedCloud={Boolean(savedIds[item.id])}
+                onToggleMute={handleToggleMute}
+                onToggleQuality={handleToggleQuality}
+                onToggleLounge={handleToggleLounge}
+                onClose={onClose}
+                onToggleFavoriteItem={onToggleFavorite}
+                onToggleFollowCreatorName={handleToggleFollowName}
+                onOpenFindFullItem={setFindFullItem}
+                onSelectCreatorName={handleSelectCreatorName}
+                onSelectTag={handleSelectTagAndClose}
+                onDownloadItem={handleDownloadItem}
+                onSaveCloudItem={handleSaveCloudItem}
+                onOpenFullItem={handleOpenFullItem}
+              />
+            )}
+          />
+        )}
 
         {inlineNotice && (
           <View style={[styles.inlineToast, { top: topInset + 52 }]} pointerEvents="none">

@@ -15,7 +15,6 @@ import {
 import {
   ArrowDownToLine,
   ChevronRight,
-  CircleUserRound,
   Eye,
   EyeOff,
   Fingerprint,
@@ -26,7 +25,6 @@ import {
   Lock,
   LogOut,
   RefreshCw,
-  Settings,
   Share2,
   ShieldCheck,
   Smartphone,
@@ -56,6 +54,16 @@ interface AccountSettingsModalProps {
   onLogout: () => void;
 }
 
+function getUserInitials(name?: string | null): string {
+  const clean = String(name || 'U').trim();
+  if (!clean) return 'U';
+  const parts = clean.split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) {
+    return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+  }
+  return clean.slice(0, 2).toUpperCase();
+}
+
 export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
   visible,
   user,
@@ -74,6 +82,7 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [serverCommit, setServerCommit] = useState<string | null>(null);
+  const [serverOnline, setServerOnline] = useState<boolean | null>(null);
   const [devicesOpen, setDevicesOpen] = useState(false);
   const [devices, setDevices] = useState<DeviceSessionItem[]>([]);
   const [devicesLoading, setDevicesLoading] = useState(false);
@@ -81,6 +90,7 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
   const [updateInfo, setUpdateInfo] = useState<AppUpdateStatus | null>(initialUpdateInfo);
   const [storageUsage, setStorageUsage] = useState<AppStorageUsage | null>(null);
   const [clearingCache, setClearingCache] = useState(false);
+  const [vaultOpen, setVaultOpen] = useState(false);
   const [vaultPath, setVaultPath] = useState<string | null>(null);
   const [vaultRevealed, setVaultRevealed] = useState(false);
   const [bioAvailable, setBioAvailable] = useState(false);
@@ -133,6 +143,7 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
     if (!visible) {
       setBrowserLoginOpen(false);
       setDevicesOpen(false);
+      setVaultOpen(false);
       setVaultRevealed(false);
       setInfo(null);
       setSecondsLeft(0);
@@ -149,10 +160,13 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
     checkServerHealth(getServerUrl(), 4000)
       .then((res) => {
         if (!active) return;
+        setServerOnline(res.ok);
         const commit = res.health?.build?.git_commit;
         setServerCommit(commit ? String(commit).slice(0, 8) : null);
       })
-      .catch(() => {});
+      .catch(() => {
+        if (active) setServerOnline(false);
+      });
     api.getVaultInfo()
       .then((res) => {
         if (active && res?.vault_path) setVaultPath(res.vault_path);
@@ -183,255 +197,78 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
   const progressPct =
     info && info.expires_in > 0 ? Math.max(0, Math.min(100, (secondsLeft / info.expires_in) * 100)) : 0;
 
+  const cleanServerHost = getServerUrl().replace(/^https?:\/\//i, '').replace(/\/+$/, '');
+  const totalStorage = storageUsage?.totalBytes || 0;
+  const dlPct = totalStorage > 0 ? Math.max(4, Math.round(((storageUsage?.downloadsBytes || 0) / totalStorage) * 100)) : 0;
+  const packPct = totalStorage > 0 && (storageUsage?.travelPackBytes || 0) > 0
+    ? Math.max(4, Math.round(((storageUsage?.travelPackBytes || 0) / totalStorage) * 100))
+    : 0;
+  const cachePct = totalStorage > 0 && (storageUsage?.cacheBytes || 0) > 0
+    ? Math.max(4, 100 - dlPct - packPct)
+    : 0;
+
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <Pressable style={styles.backdrop} onPress={onClose}>
-        <Pressable style={styles.card} onPress={(e) => e.stopPropagation()}>
+        <Pressable style={styles.sheet} onPress={(e) => e.stopPropagation()}>
+          <View style={styles.grabHandle} />
+
           <View style={styles.header}>
-            <View style={styles.headerLeft}>
-              <Settings size={17} color="#fafafa" />
-              <Text style={styles.title}>Account &amp; Settings</Text>
-            </View>
+            <Text style={styles.headerTitle}>Settings</Text>
             <TouchableOpacity onPress={onClose} style={styles.closeBtn} accessibilityLabel="Close settings">
-              <X size={18} color="#a1a1aa" />
+              <X size={18} color="#d4d4d8" />
             </TouchableOpacity>
           </View>
 
           <ScrollView bounces={false} showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollBody}>
+            {/* Profile Hero Card */}
             {user && (
-              <View style={styles.profileRow}>
+              <View style={styles.heroCard}>
                 <View style={styles.avatarCircle}>
-                  <CircleUserRound size={22} color="#fafafa" />
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.profileName}>{user.display_name || user.username}</Text>
-                  <Text style={styles.profileMeta}>
-                    @{user.username} · {user.role === 'admin' ? 'Admin' : 'Member'}
+                  <Text style={styles.avatarInitials}>
+                    {getUserInitials(user.display_name || user.username)}
                   </Text>
                 </View>
-              </View>
-            )}
-
-            {/* Settings Option: Login on Browser */}
-            <TouchableOpacity
-              onPress={() => {
-                const next = !browserLoginOpen;
-                setBrowserLoginOpen(next);
-                if (next && !info) {
-                  fetchCode();
-                }
-              }}
-              style={styles.settingItem}
-            >
-              <View style={styles.settingIcon}>
-                <Globe size={16} color="#fafafa" />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.settingTitle}>Login on Browser</Text>
-                <Text style={styles.settingSub}>Sign in on your computer using a quick 6-digit code</Text>
-              </View>
-              <ChevronRight
-                size={16}
-                color="#a1a1aa"
-                style={browserLoginOpen ? { transform: [{ rotate: '90deg' }] } : undefined}
-              />
-            </TouchableOpacity>
-
-            {browserLoginOpen && (
-              <View style={styles.codeSection}>
-                <View style={styles.stepList}>
-                  <View style={styles.codeHeader}>
-                    <KeyRound size={13} color="#d4d4d8" />
-                    <Text style={styles.codeStepTitle}>How to sign in on browser:</Text>
+                <View style={{ flex: 1, gap: 3 }}>
+                  <View style={styles.heroNameRow}>
+                    <Text style={styles.heroName} numberOfLines={1}>
+                      {user.display_name || user.username}
+                    </Text>
+                    <View style={styles.roleBadge}>
+                      <Text style={styles.roleBadgeText}>
+                        {user.role === 'admin' ? 'Admin' : 'Member'}
+                      </Text>
+                    </View>
                   </View>
-                  <Text style={styles.codeStep}>1. Open {getServerUrl().replace(/^https?:\/\//i, '')} in any web browser</Text>
-                  <Text style={styles.codeStep}>2. Type this 6-digit code on the login page</Text>
-                </View>
-
-                <View style={styles.codeBox}>
-                  {loading ? (
-                    <ActivityIndicator size="large" color="#fafafa" />
-                  ) : errorMsg ? (
-                    <Text style={styles.errText}>{errorMsg}</Text>
-                  ) : (
-                    <>
-                      <Text style={[styles.codeDigits, secondsLeft === 0 && { opacity: 0.35 }]}>
-                        {formattedCode}
-                      </Text>
-                      <Text style={styles.timerText}>
-                        {secondsLeft > 0 ? `Expires in ${mins}:${secs}` : 'Code expired — tap New Code below'}
-                      </Text>
-                      <View style={styles.progressTrack}>
-                        <View style={[styles.progressFill, { width: `${progressPct}%` }]} />
-                      </View>
-                    </>
-                  )}
-                </View>
-
-                <TouchableOpacity onPress={fetchCode} disabled={loading} style={styles.refreshBtn}>
-                  <RefreshCw size={14} color="#09090b" />
-                  <Text style={styles.refreshText}>New Code</Text>
-                </TouchableOpacity>
-              </View>
-            )}
-
-            {/* On-Device App Storage Breakdown */}
-            <View style={styles.buildCard}>
-              <View style={styles.buildRow}>
-                <View style={styles.buildLabelRow}>
-                  <HardDrive size={13} color="#a78bfa" />
-                  <Text style={styles.storageHeading}>App Storage (This Phone)</Text>
-                </View>
-                <Text style={styles.buildVal}>
-                  {storageUsage ? formatBytes(storageUsage.totalBytes) : 'Checking...'}
-                </Text>
-              </View>
-              {storageUsage && (
-                <>
-                  <View style={styles.buildRow}>
-                    <Text style={styles.buildLabel}>Offline Downloads</Text>
-                    <Text style={styles.buildVal}>
-                      {formatBytes(storageUsage.downloadsBytes)} ({storageUsage.downloadsCount}{' '}
-                      {storageUsage.downloadsCount === 1 ? 'file' : 'files'})
+                  <View style={styles.heroMetaRow}>
+                    <View
+                      style={[
+                        styles.connDot,
+                        serverOnline === true
+                          ? { backgroundColor: '#34d399' }
+                          : serverOnline === false
+                          ? { backgroundColor: '#f87171' }
+                          : { backgroundColor: '#a1a1aa' },
+                      ]}
+                    />
+                    <Text style={styles.heroMeta} numberOfLines={1}>
+                      @{user.username} · {cleanServerHost || 'Server configured'}
                     </Text>
                   </View>
-                  {storageUsage.travelPackBytes > 0 && (
-                    <View style={styles.buildRow}>
-                      <Text style={styles.buildLabel}>Hidden Travel Pack</Text>
-                      <Text style={styles.buildVal}>
-                        {formatBytes(storageUsage.travelPackBytes)} ({storageUsage.travelPackCount}{' '}
-                        {storageUsage.travelPackCount === 1 ? 'clip' : 'clips'})
-                      </Text>
-                    </View>
-                  )}
-                  <View style={styles.buildRow}>
-                    <Text style={styles.buildLabel}>App Cache</Text>
-                    <Text style={styles.buildVal}>{formatBytes(storageUsage.cacheBytes)}</Text>
-                  </View>
-                  {storageUsage.deviceFreeBytes !== null && (
-                    <View style={styles.buildRow}>
-                      <Text style={styles.buildLabel}>Phone Free Space</Text>
-                      <Text style={styles.buildVal}>{formatBytes(storageUsage.deviceFreeBytes)}</Text>
-                    </View>
-                  )}
-                  <TouchableOpacity
-                    disabled={clearingCache || storageUsage.cacheBytes === 0}
-                    onPress={async () => {
-                      setClearingCache(true);
-                      try {
-                        await clearAppCache();
-                        setStorageUsage(await getAppStorageUsage());
-                      } finally {
-                        setClearingCache(false);
-                      }
-                    }}
-                    style={[
-                      styles.clearCacheBtn,
-                      (clearingCache || storageUsage.cacheBytes === 0) && { opacity: 0.45 },
-                    ]}
-                  >
-                    <Trash2 size={13} color="#e4e4e7" />
-                    <Text style={styles.clearCacheText}>
-                      {clearingCache
-                        ? 'Clearing Cache...'
-                        : storageUsage.cacheBytes === 0
-                        ? 'Cache Empty'
-                        : 'Clear App Cache'}
-                    </Text>
-                  </TouchableOpacity>
-                </>
-              )}
-            </View>
-
-            {/* Active Devices & Per-Device Sign Out */}
-            <TouchableOpacity
-              onPress={() => {
-                const next = !devicesOpen;
-                setDevicesOpen(next);
-                if (next) loadDevices();
-              }}
-              style={styles.settingItem}
-            >
-              <View style={styles.settingIcon}>
-                <Smartphone size={16} color="#fafafa" />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.settingTitle}>Active Devices</Text>
-                <Text style={styles.settingSub}>View signed-in phones &amp; browsers or sign out remotely</Text>
-              </View>
-              <ChevronRight
-                size={16}
-                color="#a1a1aa"
-                style={devicesOpen ? { transform: [{ rotate: '90deg' }] } : undefined}
-              />
-            </TouchableOpacity>
-
-            {devicesOpen && (
-              <View style={styles.codeSection}>
-                {devicesLoading ? (
-                  <ActivityIndicator size="small" color="#fafafa" />
-                ) : devices.length === 0 ? (
-                  <Text style={styles.codeStep}>No active device sessions reported yet.</Text>
-                ) : (
-                  devices.map((d) => (
-                    <View key={d.session_id} style={styles.deviceRow}>
-                      <View style={{ flex: 1 }}>
-                        <Text style={styles.deviceTitle}>
-                          {d.device_label} {d.is_current ? '(This device)' : ''}
-                        </Text>
-                        <Text style={styles.deviceMeta}>
-                          {d.platform.toUpperCase()} {d.ip ? `· ${d.ip}` : ''}
-                        </Text>
-                      </View>
-                      <TouchableOpacity
-                        onPress={async () => {
-                          await api.revokeDeviceSession(d.session_id).catch(() => {});
-                          if (d.is_current) {
-                            onLogout();
-                          } else {
-                            loadDevices();
-                          }
-                        }}
-                        style={styles.deviceSignOutBtn}
-                      >
-                        <Text style={styles.deviceSignOutText}>Sign Out</Text>
-                      </TouchableOpacity>
-                    </View>
-                  ))
-                )}
+                </View>
               </View>
             )}
 
-            {/* Privacy & Discretion (Synced to Server Account) */}
-            <View style={styles.buildCard}>
-              <View style={[styles.buildRow, { marginBottom: 4 }]}>
-                <View style={styles.buildLabelRow}>
-                  <ShieldCheck size={13} color="#34d399" />
-                  <Text style={styles.storageHeading}>Privacy &amp; Discretion</Text>
+            {/* Section 1: Privacy & Vault */}
+            <Text style={styles.sectionLabel}>PRIVACY &amp; VAULT</Text>
+            <View style={styles.groupCard}>
+              <View style={styles.rowItem}>
+                <View style={[styles.iconBox, { backgroundColor: 'rgba(139,92,246,0.16)' }]}>
+                  <Lock size={15} color="#c4b5fd" />
                 </View>
-              </View>
-
-              <View style={styles.privacySwitchRow}>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.privacySwitchTitle}>Recents Blackout</Text>
-                  <Text style={styles.privacySwitchSub}>
-                    Hide app screen in Android Recents &amp; block screenshots
-                  </Text>
-                </View>
-                <Switch
-                  value={privacyPrefs.recentsBlackout}
-                  onValueChange={(v) => onUpdatePrivacyPrefs({ recentsBlackout: v })}
-                  trackColor={{ false: '#3f3f46', true: '#7c3aed' }}
-                  thumbColor="#ffffff"
-                />
-              </View>
-
-              <View style={styles.privacySwitchRow}>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.privacySwitchTitle}>App Lock (PIN / Biometric)</Text>
-                  <Text style={styles.privacySwitchSub}>
-                    Require unlock on app open or after 3s in background
-                  </Text>
+                  <Text style={styles.rowTitle}>App Lock (PIN / Biometric)</Text>
+                  <Text style={styles.rowSub}>Require unlock on launch or after 3s away</Text>
                 </View>
                 <Switch
                   value={privacyPrefs.lockEnabled}
@@ -443,7 +280,7 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
                       onUpdatePrivacyPrefs({ lockEnabled: v });
                     }
                   }}
-                  trackColor={{ false: '#3f3f46', true: '#7c3aed' }}
+                  trackColor={{ false: '#2e2e3e', true: '#7c3aed' }}
                   thumbColor="#ffffff"
                 />
               </View>
@@ -451,112 +288,362 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
               {privacyPrefs.lockEnabled && (
                 <>
                   {bioAvailable && (
-                    <View style={styles.privacySwitchRow}>
-                      <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                        <Fingerprint size={14} color="#c4b5fd" />
-                        <Text style={styles.privacySwitchTitle}>Biometric Unlock</Text>
+                    <>
+                      <View style={styles.rowDivider} />
+                      <View style={styles.rowItem}>
+                        <View style={[styles.iconBox, { backgroundColor: 'rgba(139,92,246,0.12)' }]}>
+                          <Fingerprint size={15} color="#a78bfa" />
+                        </View>
+                        <Text style={[styles.rowTitle, { flex: 1 }]}>Biometric Unlock</Text>
+                        <Switch
+                          value={privacyPrefs.biometricEnabled}
+                          onValueChange={(v) => onUpdatePrivacyPrefs({ biometricEnabled: v })}
+                          trackColor={{ false: '#2e2e3e', true: '#7c3aed' }}
+                          thumbColor="#ffffff"
+                        />
                       </View>
-                      <Switch
-                        value={privacyPrefs.biometricEnabled}
-                        onValueChange={(v) => onUpdatePrivacyPrefs({ biometricEnabled: v })}
-                        trackColor={{ false: '#3f3f46', true: '#7c3aed' }}
-                        thumbColor="#ffffff"
-                      />
-                    </View>
+                    </>
                   )}
+                  <View style={styles.rowDivider} />
                   <TouchableOpacity
                     onPress={() => {
                       onClose();
                       onOpenPinSetup();
                     }}
-                    style={styles.clearCacheBtn}
+                    style={styles.rowItem}
                   >
-                    <Lock size={12} color="#e4e4e7" />
-                    <Text style={styles.clearCacheText}>Change 4-Digit PIN</Text>
+                    <View style={[styles.iconBox, { backgroundColor: 'rgba(255,255,255,0.06)' }]}>
+                      <KeyRound size={15} color="#d4d4d8" />
+                    </View>
+                    <Text style={[styles.rowTitle, { flex: 1 }]}>Change 4-Digit PIN</Text>
+                    <ChevronRight size={16} color="#71717a" />
                   </TouchableOpacity>
                 </>
               )}
 
-              <View style={styles.privacySwitchRow}>
+              <View style={styles.rowDivider} />
+              <View style={styles.rowItem}>
+                <View style={[styles.iconBox, { backgroundColor: 'rgba(52,211,153,0.14)' }]}>
+                  <ShieldCheck size={15} color="#34d399" />
+                </View>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.privacySwitchTitle}>Quick Panic Button &amp; Gesture</Text>
-                  <Text style={styles.privacySwitchSub}>
-                    Double-tap Home tab or tap Panic icon to mute &amp; jump to Home
-                  </Text>
+                  <Text style={styles.rowTitle}>Recents Blackout</Text>
+                  <Text style={styles.rowSub}>Hide screen preview in Android switcher</Text>
+                </View>
+                <Switch
+                  value={privacyPrefs.recentsBlackout}
+                  onValueChange={(v) => onUpdatePrivacyPrefs({ recentsBlackout: v })}
+                  trackColor={{ false: '#2e2e3e', true: '#7c3aed' }}
+                  thumbColor="#ffffff"
+                />
+              </View>
+
+              <View style={styles.rowDivider} />
+              <View style={styles.rowItem}>
+                <View style={[styles.iconBox, { backgroundColor: 'rgba(251,113,133,0.14)' }]}>
+                  <EyeOff size={15} color="#fda4af" />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.rowTitle}>Quick Panic Gesture</Text>
+                  <Text style={styles.rowSub}>Double-tap Home or Panic icon to mute &amp; hide</Text>
                 </View>
                 <Switch
                   value={privacyPrefs.panicEnabled}
                   onValueChange={(v) => onUpdatePrivacyPrefs({ panicEnabled: v })}
-                  trackColor={{ false: '#3f3f46', true: '#7c3aed' }}
+                  trackColor={{ false: '#2e2e3e', true: '#7c3aed' }}
                   thumbColor="#ffffff"
                 />
               </View>
+
+              {vaultPath ? (
+                <>
+                  <View style={styles.rowDivider} />
+                  <TouchableOpacity onPress={() => setVaultOpen((v) => !v)} style={styles.rowItem}>
+                    <View style={[styles.iconBox, { backgroundColor: 'rgba(192,132,252,0.14)' }]}>
+                      <Lock size={15} color="#c084fc" />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.rowTitle}>Secret Web Vault</Text>
+                      <Text style={styles.rowSub}>Hidden desktop vault URL</Text>
+                    </View>
+                    <ChevronRight
+                      size={16}
+                      color="#71717a"
+                      style={vaultOpen ? { transform: [{ rotate: '90deg' }] } : undefined}
+                    />
+                  </TouchableOpacity>
+                  {vaultOpen && (
+                    <View style={styles.expandPanel}>
+                      <View style={styles.vaultUrlRow}>
+                        <Text style={styles.vaultUrlText} numberOfLines={1}>
+                          {vaultRevealed
+                            ? `${getServerUrl().replace(/\/+$/, '')}${vaultPath}`
+                            : '••••••••••••••••••••••••••••••'}
+                        </Text>
+                        <TouchableOpacity
+                          onPress={() => setVaultRevealed((v) => !v)}
+                          style={styles.inlinePillBtn}
+                        >
+                          {vaultRevealed ? (
+                            <EyeOff size={12} color="#e4e4e7" />
+                          ) : (
+                            <Eye size={12} color="#e4e4e7" />
+                          )}
+                          <Text style={styles.inlinePillText}>{vaultRevealed ? 'Hide' : 'Reveal'}</Text>
+                        </TouchableOpacity>
+                      </View>
+                      <TouchableOpacity
+                        onPress={() => {
+                          const fullUrl = `${getServerUrl().replace(/\/+$/, '')}${vaultPath}`;
+                          Share.share({ message: fullUrl }).catch(() => {});
+                        }}
+                        style={styles.panelActionBtn}
+                      >
+                        <Share2 size={13} color="#e4e4e7" />
+                        <Text style={styles.panelActionText}>Share Secret URL</Text>
+                      </TouchableOpacity>
+                    </View>
+                  )}
+                </>
+              ) : null}
             </View>
 
-            {/* Secret Web Vault URL (Hidden on main Server Web UI) */}
-            {vaultPath ? (
-              <View style={styles.buildCard}>
-                <View style={styles.buildRow}>
-                  <View style={styles.buildLabelRow}>
-                    <Lock size={13} color="#c084fc" />
-                    <Text style={styles.storageHeading}>Secret Web Vault</Text>
+            {/* Section 2: Storage & Cache */}
+            <Text style={styles.sectionLabel}>STORAGE &amp; CACHE</Text>
+            <View style={styles.groupCard}>
+              <View style={styles.storageTop}>
+                <View style={styles.storageTitleRow}>
+                  <View style={[styles.iconBox, { backgroundColor: 'rgba(167,139,250,0.16)' }]}>
+                    <HardDrive size={15} color="#a78bfa" />
                   </View>
-                  <TouchableOpacity
-                    onPress={() => setVaultRevealed((v) => !v)}
-                    hitSlop={8}
-                    style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}
-                  >
-                    {vaultRevealed ? (
-                      <EyeOff size={13} color="#a1a1aa" />
-                    ) : (
-                      <Eye size={13} color="#a1a1aa" />
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.rowTitle}>
+                      {storageUsage ? formatBytes(storageUsage.totalBytes) : 'Calculating...'} used
+                    </Text>
+                    {storageUsage?.deviceFreeBytes !== null && storageUsage?.deviceFreeBytes !== undefined && (
+                      <Text style={styles.rowSub}>
+                        {formatBytes(storageUsage.deviceFreeBytes)} free on phone
+                      </Text>
                     )}
-                    <Text style={styles.checkAgainText}>{vaultRevealed ? 'Hide' : 'Reveal'}</Text>
+                  </View>
+                  {storageUsage && (
+                    <TouchableOpacity
+                      disabled={clearingCache || storageUsage.cacheBytes === 0}
+                      onPress={async () => {
+                        setClearingCache(true);
+                        try {
+                          await clearAppCache();
+                          setStorageUsage(await getAppStorageUsage());
+                        } finally {
+                          setClearingCache(false);
+                        }
+                      }}
+                      style={[
+                        styles.inlinePillBtn,
+                        (clearingCache || storageUsage.cacheBytes === 0) && { opacity: 0.45 },
+                      ]}
+                    >
+                      <Trash2 size={12} color="#e4e4e7" />
+                      <Text style={styles.inlinePillText}>
+                        {clearingCache
+                          ? 'Clearing...'
+                          : storageUsage.cacheBytes === 0
+                          ? 'Clean'
+                          : 'Clear Cache'}
+                      </Text>
+                    </TouchableOpacity>
+                  )}
+                </View>
+
+                {storageUsage && totalStorage > 0 && (
+                  <View style={styles.segmentTrack}>
+                    {dlPct > 0 && (
+                      <View style={[styles.segmentFill, { width: `${dlPct}%`, backgroundColor: '#8b5cf6' }]} />
+                    )}
+                    {packPct > 0 && (
+                      <View style={[styles.segmentFill, { width: `${packPct}%`, backgroundColor: '#10b981' }]} />
+                    )}
+                    {cachePct > 0 && (
+                      <View style={[styles.segmentFill, { width: `${cachePct}%`, backgroundColor: '#f59e0b' }]} />
+                    )}
+                  </View>
+                )}
+
+                {storageUsage && (
+                  <View style={styles.legendCol}>
+                    <View style={styles.legendRow}>
+                      <View style={[styles.legendDot, { backgroundColor: '#8b5cf6' }]} />
+                      <Text style={styles.legendLabel}>
+                        Offline Downloads ({storageUsage.downloadsCount})
+                      </Text>
+                      <Text style={styles.legendVal}>{formatBytes(storageUsage.downloadsBytes)}</Text>
+                    </View>
+                    {storageUsage.travelPackBytes > 0 && (
+                      <View style={styles.legendRow}>
+                        <View style={[styles.legendDot, { backgroundColor: '#10b981' }]} />
+                        <Text style={styles.legendLabel}>
+                          Hidden Travel Pack ({storageUsage.travelPackCount})
+                        </Text>
+                        <Text style={styles.legendVal}>{formatBytes(storageUsage.travelPackBytes)}</Text>
+                      </View>
+                    )}
+                    <View style={styles.legendRow}>
+                      <View style={[styles.legendDot, { backgroundColor: '#f59e0b' }]} />
+                      <Text style={styles.legendLabel}>App Cache</Text>
+                      <Text style={styles.legendVal}>{formatBytes(storageUsage.cacheBytes)}</Text>
+                    </View>
+                  </View>
+                )}
+              </View>
+            </View>
+
+            {/* Section 3: Devices & Web Login */}
+            <Text style={styles.sectionLabel}>DEVICES &amp; WEB LOGIN</Text>
+            <View style={styles.groupCard}>
+              <TouchableOpacity
+                onPress={() => {
+                  const next = !browserLoginOpen;
+                  setBrowserLoginOpen(next);
+                  if (next && !info) fetchCode();
+                }}
+                style={styles.rowItem}
+              >
+                <View style={[styles.iconBox, { backgroundColor: 'rgba(56,189,248,0.14)' }]}>
+                  <Globe size={15} color="#7dd3fc" />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.rowTitle}>Login on Computer</Text>
+                  <Text style={styles.rowSub}>6-digit pairing code for web browsers</Text>
+                </View>
+                <ChevronRight
+                  size={16}
+                  color="#71717a"
+                  style={browserLoginOpen ? { transform: [{ rotate: '90deg' }] } : undefined}
+                />
+              </TouchableOpacity>
+
+              {browserLoginOpen && (
+                <View style={styles.expandPanel}>
+                  <Text style={styles.codeHint}>
+                    Open {cleanServerHost || 'your server'} on a browser and enter:
+                  </Text>
+                  <View style={styles.codeCenter}>
+                    {loading ? (
+                      <ActivityIndicator size="large" color="#fafafa" />
+                    ) : errorMsg ? (
+                      <Text style={styles.errText}>{errorMsg}</Text>
+                    ) : (
+                      <>
+                        <Text style={[styles.codeDigits, secondsLeft === 0 && { opacity: 0.35 }]}>
+                          {formattedCode}
+                        </Text>
+                        <Text style={styles.timerText}>
+                          {secondsLeft > 0 ? `Expires in ${mins}:${secs}` : 'Expired — generate a new code'}
+                        </Text>
+                        <View style={styles.progressTrack}>
+                          <View style={[styles.progressFill, { width: `${progressPct}%` }]} />
+                        </View>
+                      </>
+                    )}
+                  </View>
+                  <TouchableOpacity onPress={fetchCode} disabled={loading} style={styles.whiteBtn}>
+                    <RefreshCw size={13} color="#09090b" />
+                    <Text style={styles.whiteBtnText}>New Code</Text>
                   </TouchableOpacity>
                 </View>
-                <Text style={styles.buildLabel} numberOfLines={1}>
-                  {vaultRevealed
-                    ? `${getServerUrl().replace(/\/+$/, '')}${vaultPath}`
-                    : '••••••••••••••••••••••••••••••'}
-                </Text>
-                <TouchableOpacity
-                  onPress={() => {
-                    const fullUrl = `${getServerUrl().replace(/\/+$/, '')}${vaultPath}`;
-                    Share.share({ message: fullUrl }).catch(() => {});
-                  }}
-                  style={styles.clearCacheBtn}
-                >
-                  <Share2 size={13} color="#e4e4e7" />
-                  <Text style={styles.clearCacheText}>Copy / Share Secret URL</Text>
-                </TouchableOpacity>
-              </View>
-            ) : null}
+              )}
 
-            {/* Version, Git Build Info & App Update Checker */}
-            <View style={styles.buildCard}>
-              <View style={styles.buildRow}>
-                <View style={styles.buildLabelRow}>
-                  <GitBranch size={13} color="#a1a1aa" />
-                  <Text style={styles.buildLabel}>App Version</Text>
+              <View style={styles.rowDivider} />
+
+              <TouchableOpacity
+                onPress={() => {
+                  const next = !devicesOpen;
+                  setDevicesOpen(next);
+                  if (next) loadDevices();
+                }}
+                style={styles.rowItem}
+              >
+                <View style={[styles.iconBox, { backgroundColor: 'rgba(255,255,255,0.07)' }]}>
+                  <Smartphone size={15} color="#e4e4e7" />
                 </View>
-                <Text style={styles.buildVal}>
-                  v{APP_VERSION} · git {APP_GIT_COMMIT}
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.rowTitle}>Active Devices</Text>
+                  <Text style={styles.rowSub}>Manage signed-in sessions remotely</Text>
+                </View>
+                <ChevronRight
+                  size={16}
+                  color="#71717a"
+                  style={devicesOpen ? { transform: [{ rotate: '90deg' }] } : undefined}
+                />
+              </TouchableOpacity>
+
+              {devicesOpen && (
+                <View style={styles.expandPanel}>
+                  {devicesLoading ? (
+                    <ActivityIndicator size="small" color="#fafafa" />
+                  ) : devices.length === 0 ? (
+                    <Text style={styles.codeHint}>No active device sessions reported yet.</Text>
+                  ) : (
+                    devices.map((d) => (
+                      <View key={d.session_id} style={styles.deviceRow}>
+                        <View style={{ flex: 1 }}>
+                          <Text style={styles.deviceTitle}>
+                            {d.device_label} {d.is_current ? '(This device)' : ''}
+                          </Text>
+                          <Text style={styles.deviceMeta}>
+                            {d.platform.toUpperCase()} {d.ip ? `· ${d.ip}` : ''}
+                          </Text>
+                        </View>
+                        <TouchableOpacity
+                          onPress={async () => {
+                            await api.revokeDeviceSession(d.session_id).catch(() => {});
+                            if (d.is_current) {
+                              onLogout();
+                            } else {
+                              loadDevices();
+                            }
+                          }}
+                          style={styles.inlinePillBtn}
+                        >
+                          <Text style={styles.inlinePillText}>Sign Out</Text>
+                        </TouchableOpacity>
+                      </View>
+                    ))
+                  )}
+                </View>
+              )}
+            </View>
+
+            {/* Section 4: App & Updates */}
+            <Text style={styles.sectionLabel}>APP &amp; UPDATES</Text>
+            <View style={styles.groupCard}>
+              <View style={styles.infoRow}>
+                <View style={styles.infoLeft}>
+                  <GitBranch size={13} color="#a1a1aa" />
+                  <Text style={styles.infoLabel}>App Version</Text>
+                </View>
+                <Text style={styles.infoVal}>
+                  v{APP_VERSION} · {APP_GIT_COMMIT}
                 </Text>
               </View>
-              <View style={styles.buildRow}>
-                <Text style={styles.buildLabel}>Built</Text>
-                <Text style={styles.buildVal}>{APP_BUILD_DATE}</Text>
+              <View style={styles.rowDivider} />
+              <View style={styles.infoRow}>
+                <Text style={styles.infoLabel}>Built</Text>
+                <Text style={styles.infoVal}>{APP_BUILD_DATE}</Text>
               </View>
               {serverCommit ? (
-                <View style={styles.buildRow}>
-                  <Text style={styles.buildLabel}>Cloud Build</Text>
-                  <Text style={styles.buildVal}>git {serverCommit}</Text>
-                </View>
+                <>
+                  <View style={styles.rowDivider} />
+                  <View style={styles.infoRow}>
+                    <Text style={styles.infoLabel}>Cloud Build</Text>
+                    <Text style={styles.infoVal}>{serverCommit}</Text>
+                  </View>
+                </>
               ) : null}
-
-              <View style={styles.updateBar}>
+              <View style={styles.rowDivider} />
+              <View style={styles.updateSection}>
                 {updateChecking ? (
-                  <Text style={styles.buildLabel}>Checking for app updates...</Text>
+                  <Text style={styles.infoLabel}>Checking for updates...</Text>
                 ) : updateInfo?.updateAvailable && updateInfo.downloadUrl ? (
                   <TouchableOpacity
                     onPress={() => {
@@ -566,20 +653,21 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
                         Linking.openURL(updateInfo.downloadUrl!);
                       }
                     }}
-                    style={styles.updateAvailBtn}
+                    style={styles.whiteBtn}
                   >
                     <ArrowDownToLine size={14} color="#09090b" />
-                    <Text numberOfLines={1} style={styles.updateAvailText}>
+                    <Text numberOfLines={1} style={styles.whiteBtnText}>
                       Update Now ({updateInfo.latestLabel})
                     </Text>
                   </TouchableOpacity>
                 ) : (
-                  <View style={styles.buildRow}>
-                    <Text style={styles.buildLabel}>
-                      {updateInfo ? 'Up to date' : 'Update check unavailable offline'}
+                  <View style={styles.updateIdleRow}>
+                    <Text style={styles.infoLabel}>
+                      {updateInfo ? 'App is up to date' : 'Update check unavailable offline'}
                     </Text>
-                    <TouchableOpacity onPress={runUpdateCheck}>
-                      <Text style={styles.checkAgainText}>Check for Updates</Text>
+                    <TouchableOpacity onPress={runUpdateCheck} style={styles.inlinePillBtn}>
+                      <RefreshCw size={11} color="#e4e4e7" />
+                      <Text style={styles.inlinePillText}>Check</Text>
                     </TouchableOpacity>
                   </View>
                 )}
@@ -600,87 +688,274 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
 const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.82)',
-    justifyContent: 'center',
-    padding: 20,
+    backgroundColor: 'rgba(0,0,0,0.72)',
+    justifyContent: 'flex-end',
   },
-  card: {
-    maxHeight: '88%',
-    backgroundColor: '#111114',
-    borderRadius: 22,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.14)',
-    padding: 18,
-    gap: 14,
+  sheet: {
+    maxHeight: '90%',
+    backgroundColor: '#101016',
+    borderTopLeftRadius: 26,
+    borderTopRightRadius: 26,
+    borderTopWidth: 1,
+    borderColor: 'rgba(255,255,255,0.12)',
+    paddingTop: 10,
+    paddingHorizontal: 16,
+    paddingBottom: 24,
   },
-  scrollBody: {
-    gap: 12,
+  grabHandle: {
+    width: 38,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: 'rgba(255,255,255,0.22)',
+    alignSelf: 'center',
+    marginBottom: 10,
   },
-  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  headerLeft: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  title: { color: '#fafafa', fontSize: 17, fontWeight: '800' },
-  closeBtn: { padding: 4 },
-  profileRow: {
+  header: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
-    backgroundColor: 'rgba(255,255,255,0.05)',
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.1)',
-    padding: 12,
+    justifyContent: 'space-between',
+    paddingBottom: 12,
   },
-  avatarCircle: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
-    backgroundColor: 'rgba(255,255,255,0.12)',
-    alignItems: 'center',
-    justifyContent: 'center',
+  headerTitle: {
+    color: '#fafafa',
+    fontSize: 20,
+    fontWeight: '800',
+    letterSpacing: -0.3,
   },
-  profileName: { color: '#fafafa', fontSize: 14, fontWeight: '700' },
-  profileMeta: { color: '#a1a1aa', fontSize: 12, marginTop: 1 },
-  settingItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    backgroundColor: 'rgba(255,255,255,0.04)',
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.1)',
-    padding: 12,
-  },
-  settingIcon: {
-    width: 34,
-    height: 34,
-    borderRadius: 10,
+  closeBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
     backgroundColor: 'rgba(255,255,255,0.08)',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  settingTitle: { color: '#fafafa', fontSize: 13, fontWeight: '700' },
-  settingSub: { color: '#a1a1aa', fontSize: 11, marginTop: 1 },
-  codeSection: {
-    backgroundColor: '#09090b',
+  scrollBody: {
+    gap: 10,
+    paddingBottom: 12,
+  },
+  heroCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    backgroundColor: '#171722',
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: 'rgba(139,92,246,0.28)',
+    padding: 14,
+  },
+  avatarCircle: {
+    width: 46,
+    height: 46,
+    borderRadius: 23,
+    backgroundColor: 'rgba(139,92,246,0.28)',
+    borderWidth: 1,
+    borderColor: 'rgba(196,181,253,0.45)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  avatarInitials: {
+    color: '#f5f3ff',
+    fontSize: 16,
+    fontWeight: '800',
+  },
+  heroNameRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  heroName: {
+    color: '#fafafa',
+    fontSize: 16,
+    fontWeight: '800',
+    flexShrink: 1,
+  },
+  roleBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 999,
+    backgroundColor: 'rgba(139,92,246,0.22)',
+    borderWidth: 1,
+    borderColor: 'rgba(167,139,250,0.4)',
+  },
+  roleBadgeText: {
+    color: '#ddd6fe',
+    fontSize: 10,
+    fontWeight: '800',
+  },
+  heroMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  connDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
+  },
+  heroMeta: {
+    color: '#a1a1aa',
+    fontSize: 12,
+    flex: 1,
+  },
+  sectionLabel: {
+    color: '#71717a',
+    fontSize: 11,
+    fontWeight: '800',
+    letterSpacing: 0.8,
+    marginTop: 6,
+    marginLeft: 4,
+  },
+  groupCard: {
+    backgroundColor: '#161620',
     borderRadius: 16,
     borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.08)',
+    overflow: 'hidden',
+  },
+  rowItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+  },
+  rowDivider: {
+    height: 1,
+    backgroundColor: 'rgba(255,255,255,0.06)',
+    marginLeft: 14,
+  },
+  iconBox: {
+    width: 32,
+    height: 32,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  rowTitle: {
+    color: '#fafafa',
+    fontSize: 13.5,
+    fontWeight: '700',
+  },
+  rowSub: {
+    color: '#71717a',
+    fontSize: 11,
+    marginTop: 1,
+  },
+  expandPanel: {
+    backgroundColor: '#0e0e14',
+    padding: 14,
+    gap: 10,
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(255,255,255,0.06)',
+  },
+  vaultUrlRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  vaultUrlText: {
+    flex: 1,
+    color: '#d4d4d8',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  inlinePillBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255,255,255,0.09)',
+    borderWidth: 1,
     borderColor: 'rgba(255,255,255,0.1)',
+  },
+  inlinePillText: {
+    color: '#e4e4e7',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  panelActionBtn: {
+    height: 36,
+    borderRadius: 10,
+    backgroundColor: 'rgba(255,255,255,0.08)',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  panelActionText: {
+    color: '#fafafa',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  storageTop: {
     padding: 14,
     gap: 12,
   },
-  stepList: { gap: 4 },
-  codeHeader: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 2 },
-  codeStepTitle: { color: '#fafafa', fontSize: 12, fontWeight: '700' },
-  codeStep: { color: '#a1a1aa', fontSize: 11, lineHeight: 16 },
-  codeBox: { alignItems: 'center', gap: 8, paddingVertical: 6 },
+  storageTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  segmentTrack: {
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: 'rgba(255,255,255,0.08)',
+    flexDirection: 'row',
+    overflow: 'hidden',
+    gap: 2,
+  },
+  segmentFill: {
+    height: '100%',
+    borderRadius: 3,
+  },
+  legendCol: {
+    gap: 6,
+  },
+  legendRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  legendDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+  },
+  legendLabel: {
+    flex: 1,
+    color: '#a1a1aa',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  legendVal: {
+    color: '#e4e4e7',
+    fontSize: 12,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  codeHint: {
+    color: '#a1a1aa',
+    fontSize: 11.5,
+  },
+  codeCenter: {
+    alignItems: 'center',
+    gap: 6,
+    paddingVertical: 4,
+  },
   codeDigits: {
     color: '#fafafa',
-    fontSize: 34,
+    fontSize: 32,
     fontWeight: '900',
     letterSpacing: 6,
     fontVariant: ['tabular-nums'],
   },
-  timerText: { color: '#a1a1aa', fontSize: 11 },
+  timerText: {
+    color: '#a1a1aa',
+    fontSize: 11,
+  },
   progressTrack: {
     width: '100%',
     height: 4,
@@ -688,109 +963,98 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(255,255,255,0.08)',
     overflow: 'hidden',
   },
-  progressFill: { height: '100%', backgroundColor: '#22c55e' },
-  errText: { color: '#fca5a5', fontSize: 12, textAlign: 'center' },
-  refreshBtn: {
-    height: 40,
+  progressFill: {
+    height: '100%',
+    backgroundColor: '#22c55e',
+  },
+  errText: {
+    color: '#fca5a5',
+    fontSize: 12,
+    textAlign: 'center',
+  },
+  whiteBtn: {
+    height: 38,
     borderRadius: 11,
     backgroundColor: '#fafafa',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
-  },
-  refreshText: { color: '#09090b', fontSize: 13, fontWeight: '800' },
-  buildCard: {
-    backgroundColor: 'rgba(255,255,255,0.03)',
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.08)',
     paddingHorizontal: 12,
-    paddingVertical: 10,
+  },
+  whiteBtnText: {
+    color: '#09090b',
+    fontSize: 12.5,
+    fontWeight: '800',
+    flexShrink: 1,
+  },
+  deviceRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingVertical: 6,
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(255,255,255,0.06)',
+  },
+  deviceTitle: {
+    color: '#fafafa',
+    fontSize: 12.5,
+    fontWeight: '700',
+  },
+  deviceMeta: {
+    color: '#71717a',
+    fontSize: 10.5,
+    marginTop: 1,
+  },
+  infoRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    gap: 8,
+  },
+  infoLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
     gap: 6,
   },
-  buildRow: {
+  infoLabel: {
+    color: '#a1a1aa',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  infoVal: {
+    color: '#e4e4e7',
+    fontSize: 12,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  updateSection: {
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+  },
+  updateIdleRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 8,
   },
-  buildLabelRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  storageHeading: { color: '#fafafa', fontSize: 12, fontWeight: '700' },
-  clearCacheBtn: {
-    marginTop: 4,
-    height: 32,
-    borderRadius: 9,
-    backgroundColor: 'rgba(255,255,255,0.08)',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.1)',
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-  },
-  clearCacheText: { color: '#e4e4e7', fontSize: 11, fontWeight: '700' },
-  buildLabel: { color: '#71717a', fontSize: 11, fontWeight: '600' },
-  buildVal: {
-    color: '#d4d4d8',
-    fontSize: 11,
-    fontWeight: '700',
-    fontVariant: ['tabular-nums'],
-  },
   logoutBtn: {
-    height: 44,
-    borderRadius: 12,
+    marginTop: 6,
+    height: 46,
+    borderRadius: 14,
     backgroundColor: 'rgba(239,68,68,0.12)',
     borderWidth: 1,
-    borderColor: 'rgba(239,68,68,0.35)',
+    borderColor: 'rgba(239,68,68,0.32)',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 7,
+    gap: 8,
   },
-  logoutText: { color: '#fca5a5', fontSize: 13, fontWeight: '700' },
-  deviceRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    paddingVertical: 8,
-    borderBottomWidth: 1,
-    borderBottomColor: 'rgba(255,255,255,0.06)',
+  logoutText: {
+    color: '#fca5a5',
+    fontSize: 13.5,
+    fontWeight: '800',
   },
-  deviceTitle: { color: '#fafafa', fontSize: 12, fontWeight: '700' },
-  deviceMeta: { color: '#a1a1aa', fontSize: 10, marginTop: 1 },
-  deviceSignOutBtn: {
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 8,
-    backgroundColor: 'rgba(255,255,255,0.1)',
-  },
-  deviceSignOutText: { color: '#fafafa', fontSize: 11, fontWeight: '700' },
-  updateBar: {
-    marginTop: 6,
-    paddingTop: 8,
-    borderTopWidth: 1,
-    borderTopColor: 'rgba(255,255,255,0.08)',
-  },
-  updateAvailBtn: {
-    height: 36,
-    borderRadius: 10,
-    backgroundColor: '#fafafa',
-    paddingHorizontal: 12,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-  },
-  updateAvailText: { color: '#09090b', fontSize: 12, fontWeight: '800', flexShrink: 1 },
-  checkAgainText: { color: '#fafafa', fontSize: 11, fontWeight: '700' },
-  privacySwitchRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 10,
-    paddingVertical: 4,
-  },
-  privacySwitchTitle: { color: '#e4e4e7', fontSize: 12.5, fontWeight: '700' },
-  privacySwitchSub: { color: '#71717a', fontSize: 10.5, marginTop: 1 },
 });

@@ -208,8 +208,8 @@ export const AD_URL_PATTERNS: RegExp[] = [
   /(?:\?|&)(?:ad_?url|vast|ad_tag|click_url)=/i,
 ];
 
-const VIDEO_EXT_RE = /\.(?:mp4|m3u8|mpd|webm|mkv|mov)(?:[?#]|$)/i;
-const STREAM_ENDPOINT_RE = /\/get_video\?/i;
+const VIDEO_EXT_RE = /\.(?:mp4|m3u8|mpd|webm|mkv|mov)\/?(?:[?#]|$)/i;
+const STREAM_ENDPOINT_RE = /\/(?:get_video\?|get_file\/|videoplayback\?|vfile\/)/i;
 const EMBED_HOST_PAGE_RE =
   /(?:^|\.|\/\/)(?:streamtape|strtape|stape|mixdrop|mxdrop|dood|d0000d|ds2play|doodstream|filemoon|voe|vidoza|upstream|streamwish|vidhide|lulustream|vtube|supervideo|vidmoly|wolfstream)\.[a-z]{2,6}\/(?:e|v|d|f|embed|watch)\//i;
 const GENERIC_EMBED_MEDIA_PATH_RE =
@@ -349,7 +349,7 @@ export function parseQualityFromUrl(url: string): {
   }
 
   const isMaster =
-    height === 0 && /\.m3u8(?:[?#]|$)/i.test(raw) && /(?:^|\/)(?:master|playlist|index)[^/?#]*\.m3u8/i.test(raw);
+    height === 0 && /\.m3u8\/?(?:[?#]|$)/i.test(raw) && /(?:^|\/)(?:master|playlist|index)[^/?#]*\.m3u8\/?/i.test(raw);
 
   return { height, qualityLabel, bitrateKbps, isMaster };
 }
@@ -501,9 +501,9 @@ export function classifySniffedMediaKind(url: string): 'mp4' | 'hls' | 'dash' | 
   const raw = String(url || '').trim();
   if (!raw.startsWith('http://') && !raw.startsWith('https://')) return null;
   if (isNoiseMediaUrl(raw)) return null;
-  if (/\.m3u8(?:[?#]|$)/i.test(raw)) return 'hls';
-  if (/\.mpd(?:[?#]|$)/i.test(raw)) return 'dash';
-  if (/\.(?:mp4|m4v|webm|mkv|mov)(?:[?#]|$)/i.test(raw)) return 'mp4';
+  if (/\.m3u8\/?(?:[?#]|$)/i.test(raw)) return 'hls';
+  if (/\.mpd\/?(?:[?#]|$)/i.test(raw)) return 'dash';
+  if (/\.(?:mp4|m4v|webm|mkv|mov)\/?(?:[?#]|$)/i.test(raw)) return 'mp4';
   if (STREAM_ENDPOINT_RE.test(raw)) return 'video';
   return null;
 }
@@ -633,7 +633,7 @@ export function buildAdblockAndSnifferScript(input: boolean | AdblockScriptOptio
       var kb = Number(bm[1]);
       if (kb >= 100 && kb <= 80000) bitrateKbps = kb;
     }
-    var isMaster = height === 0 && /\\.m3u8(?:[?#]|$)/i.test(abs) && /(?:^|\\/)(?:master|playlist|index)[^/?#]*\\.m3u8/i.test(abs);
+    var isMaster = height === 0 && /\\.m3u8\\/?(?:[?#]|$)/i.test(abs) && /(?:^|\\/)(?:master|playlist|index)[^/?#]*\\.m3u8\\/?/i.test(abs);
     return { height: height, qualityLabel: qualityLabel, bitrateKbps: bitrateKbps, isMaster: isMaster };
   }
 
@@ -698,10 +698,10 @@ export function buildAdblockAndSnifferScript(input: boolean | AdblockScriptOptio
       if (!/^https?:/i.test(abs)) return;
       if (isAdUrl(abs) || isNoiseUrl(abs)) return;
       var kind = null;
-      if (/\\.m3u8(?:[?#]|$)/i.test(abs)) kind = 'hls';
-      else if (/\\.mpd(?:[?#]|$)/i.test(abs)) kind = 'dash';
-      else if (/\\.(?:mp4|m4v|webm|mkv|mov)(?:[?#]|$)/i.test(abs)) kind = 'mp4';
-      else if (/\\/get_video\\?/i.test(abs)) kind = 'video';
+      if (/\\.m3u8\\/?(?:[?#]|$)/i.test(abs)) kind = 'hls';
+      else if (/\\.mpd\\/?(?:[?#]|$)/i.test(abs)) kind = 'dash';
+      else if (/\\.(?:mp4|m4v|webm|mkv|mov)\\/?(?:[?#]|$)/i.test(abs)) kind = 'mp4';
+      else if (/\\/(?:get_video\\?|get_file\\/|videoplayback\\?|vfile\\/)/i.test(abs)) kind = 'video';
       if (kind) emitMedia(abs, kind);
     } catch (e) {}
   }
@@ -1037,14 +1037,14 @@ export function buildAdblockAndSnifferScript(input: boolean | AdblockScriptOptio
         var vidEl = el.tagName === 'VIDEO' ? el : (el.closest ? el.closest('video') : null);
         if (vidEl) {
           if (vidEl.closest && (vidEl.closest('a[href]') || vidEl.closest(AD_CONTAINER_SEL))) continue;
-          if (vidEl.duration > 0 && vidEl.duration < 20) continue;
+          if (vidEl.duration > 0 && vidEl.duration < 4) continue;
           if (vidEl.loop && vidEl.muted && vidEl.clientWidth > 0 && vidEl.clientWidth < 400) continue;
         }
         var src = el.currentSrc || el.src || el.getAttribute('src') || el.getAttribute('data-src') || '';
         if (!src || src.indexOf('blob:') === 0) continue;
         try { src = new URL(src, location.href).href; } catch (e) { continue; }
         if (/^https?:/i.test(src) && !isAdUrl(src) && !isNoiseUrl(src)) {
-          var kind = /\\.m3u8(?:[?#]|$)/i.test(src) ? 'hls' : /\\.mpd(?:[?#]|$)/i.test(src) ? 'dash' : /\\.(?:mp4|m4v|webm|mkv|mov)(?:[?#]|$)/i.test(src) ? 'mp4' : 'video';
+          var kind = /\\.m3u8\\/?(?:[?#]|$)/i.test(src) ? 'hls' : /\\.mpd\\/?(?:[?#]|$)/i.test(src) ? 'dash' : /\\.(?:mp4|m4v|webm|mkv|mov)\\/?(?:[?#]|$)/i.test(src) ? 'mp4' : 'video';
           var vh = parseHeightHint(el.getAttribute('res') || el.getAttribute('data-res') || el.getAttribute('size') || el.getAttribute('label') || el.getAttribute('title') || '');
           if (!vh && el.tagName === 'VIDEO' && el.videoHeight >= 240) vh = el.videoHeight;
           emitMedia(src, kind, vh > 0 ? { height: vh, qualityLabel: labelForHeight(vh) } : undefined);
@@ -1052,13 +1052,29 @@ export function buildAdblockAndSnifferScript(input: boolean | AdblockScriptOptio
       }
     } catch (e) {}
 
-    // Extract Pornhub / tube flashvars.mediaDefinitions (and resolve get_media MP4 JSON)
+    // Extract Pornhub flashvars.mediaDefinitions + KVS flashvars (video_url / video_alt_url*)
     try {
       var keys = Object.keys(window);
       for (var k = 0; k < keys.length; k++) {
         var key = keys[k];
         if (key.indexOf('flashvars') === 0 || key === 'media_info') {
           var fv = window[key];
+          if (!fv || typeof fv !== 'object') continue;
+          var kvsFields = [
+            ['video_url', 'video_url_text'],
+            ['video_alt_url', 'video_alt_url_text'],
+            ['video_alt_url2', 'video_alt_url2_text'],
+            ['video_alt_url3', 'video_alt_url3_text'],
+            ['video_alt_url4', 'video_alt_url4_text'],
+          ];
+          for (var kf = 0; kf < kvsFields.length; kf++) {
+            var uVal = fv[kvsFields[kf][0]];
+            if (typeof uVal === 'string' && /^https?:\\/\\//i.test(uVal) && uVal.indexOf('function/0/') !== 0) {
+              var kH = parseHeightHint(fv[kvsFields[kf][1]] || uVal);
+              var kKind = /\\.m3u8\\/?(?:[?#]|$)/i.test(uVal) ? 'hls' : 'mp4';
+              emitMedia(uVal, kKind, kH > 0 ? { height: kH, qualityLabel: labelForHeight(kH), isPrimaryPlayer: true } : { isPrimaryPlayer: true });
+            }
+          }
           var defs = fv && Array.isArray(fv.mediaDefinitions) ? fv.mediaDefinitions : null;
           if (defs) {
             for (var d = 0; d < defs.length; d++) {
@@ -1093,7 +1109,7 @@ export function buildAdblockAndSnifferScript(input: boolean | AdblockScriptOptio
       }
     } catch (e) {}
 
-    // Extract Mixdrop (MDCore.wurl) & Streamtape (#robotlink / #ideoolink) embeds
+    // Extract Mixdrop, Streamtape, XVideos/XNXX (html5player), XHamster (initials), SpankBang (stream_data), & JWPlayer
     try {
       if (window.MDCore && typeof window.MDCore.wurl === 'string' && window.MDCore.wurl.length > 5) {
         var mw = new URL(window.MDCore.wurl, location.href).href;
@@ -1106,6 +1122,66 @@ export function buildAdblockAndSnifferScript(input: boolean | AdblockScriptOptio
         if (stTxt && stTxt.indexOf('get_video') !== -1) {
           var stUrl = new URL(stTxt.charAt(0) === '/' ? stTxt : ('//' + stTxt), location.href).href;
           emitMedia(stUrl, 'video', { height: 720, qualityLabel: '720p', isPrimaryPlayer: true });
+        }
+      }
+      if (window.html5player && typeof window.html5player === 'object') {
+        var hp = window.html5player;
+        if (typeof hp.url_high === 'string' && /^https?:/i.test(hp.url_high)) {
+          emitMedia(hp.url_high, 'mp4', { height: 720, qualityLabel: '720p', isPrimaryPlayer: true });
+        }
+        if (typeof hp.url_low === 'string' && /^https?:/i.test(hp.url_low)) {
+          emitMedia(hp.url_low, 'mp4', { height: 360, qualityLabel: '360p', isPrimaryPlayer: true });
+        }
+        if (typeof hp.url_hls === 'string' && /^https?:/i.test(hp.url_hls)) {
+          emitMedia(hp.url_hls, 'hls', { isPrimaryPlayer: true });
+        }
+      }
+      var xSrc = window.initials && window.initials.xplayerSettings && window.initials.xplayerSettings.sources;
+      if (xSrc && typeof xSrc === 'object') {
+        var xCats = ['h264', 'hls', 'standard'];
+        for (var xc = 0; xc < xCats.length; xc++) {
+          var xGroup = xSrc[xCats[xc]];
+          if (!xGroup) continue;
+          var xList = Array.isArray(xGroup) ? xGroup : Object.keys(xGroup).map(function(qk) {
+            var v = xGroup[qk];
+            return typeof v === 'string' ? { url: v, quality: qk } : (v && typeof v === 'object' ? { url: v.url, quality: v.quality || qk } : null);
+          });
+          for (var xi = 0; xi < xList.length; xi++) {
+            var xe = xList[xi];
+            if (xe && typeof xe.url === 'string' && /^https?:/i.test(xe.url)) {
+              var xh = parseHeightHint(xe.quality || xe.url);
+              var xk = /\\.m3u8/i.test(xe.url) || xCats[xc] === 'hls' ? 'hls' : 'mp4';
+              emitMedia(xe.url, xk, xh > 0 ? { height: xh, qualityLabel: labelForHeight(xh), isPrimaryPlayer: true } : { isPrimaryPlayer: true });
+            }
+          }
+        }
+      }
+      if (window.stream_data && typeof window.stream_data === 'object') {
+        var sbKeys = ['4k', '1080p', '720p', '480p', '240p', 'm3u8'];
+        for (var sk = 0; sk < sbKeys.length; sk++) {
+          var sbArr = window.stream_data[sbKeys[sk]];
+          var sbUrl = Array.isArray(sbArr) ? sbArr[0] : (typeof sbArr === 'string' ? sbArr : '');
+          if (typeof sbUrl === 'string' && /^https?:/i.test(sbUrl)) {
+            var sbh = parseHeightHint(sbKeys[sk]);
+            var sbk = sbKeys[sk] === 'm3u8' || /\\.m3u8/i.test(sbUrl) ? 'hls' : 'mp4';
+            emitMedia(sbUrl, sbk, sbh > 0 ? { height: sbh, qualityLabel: labelForHeight(sbh), isPrimaryPlayer: true } : { isPrimaryPlayer: true });
+          }
+        }
+      }
+      if (typeof window.jwplayer === 'function') {
+        var jwInst = window.jwplayer();
+        var jwItem = jwInst && typeof jwInst.getPlaylistItem === 'function' ? jwInst.getPlaylistItem() : null;
+        var jwSrcs = jwItem && Array.isArray(jwItem.sources) ? jwItem.sources : null;
+        if (jwSrcs) {
+          for (var ji = 0; ji < jwSrcs.length; ji++) {
+            var js = jwSrcs[ji];
+            var ju = js && (js.file || js.src);
+            if (typeof ju === 'string' && /^https?:/i.test(ju)) {
+              var jh = parseHeightHint(js.label || js.res || ju);
+              var jk = /\\.m3u8/i.test(ju) ? 'hls' : 'mp4';
+              emitMedia(ju, jk, jh > 0 ? { height: jh, qualityLabel: labelForHeight(jh), isPrimaryPlayer: true } : { isPrimaryPlayer: true });
+            }
+          }
         }
       }
     } catch (e) {}
@@ -1153,9 +1229,20 @@ export function buildAdblockAndSnifferScript(input: boolean | AdblockScriptOptio
       for (var i = 0; i < scripts.length; i++) {
         var txt = scripts[i].textContent || '';
         if (!txt || txt.length > 250000) continue;
-        if (txt.indexOf('.mp4') === -1 && txt.indexOf('.m3u8') === -1 && txt.indexOf('mediaDefinitions') === -1 && txt.indexOf('video_url') === -1) continue;
+        if (txt.indexOf('.mp4') === -1 && txt.indexOf('.m3u8') === -1 && txt.indexOf('mediaDefinitions') === -1 && txt.indexOf('video_url') === -1 && txt.indexOf('setVideoUrl') === -1 && txt.indexOf('setVideoHLS') === -1) continue;
         var cleanTxt = txt.replace(/\\\\\\//g, '/');
-        var matches = cleanTxt.match(/https?:\\/\\/[^"'\\s<>\\\\]+\\.(?:mp4|m3u8)(?:\\?[^"'\\s<>\\\\]*)?/gi);
+        var hvMatch = cleanTxt.match(/setVideoUrl(?:High|Low)\\s*\\(\\s*['"](https?:\\/\\/[^'"]+)['"]/gi);
+        if (hvMatch) {
+          for (var hi = 0; hi < hvMatch.length; hi++) {
+            var uOnly = hvMatch[hi].match(/https?:\\/\\/[^'"]+/i);
+            if (uOnly) emitMedia(uOnly[0], 'mp4', { height: /High/i.test(hvMatch[hi]) ? 720 : 360, qualityLabel: /High/i.test(hvMatch[hi]) ? '720p' : '360p', isPrimaryPlayer: true });
+          }
+        }
+        var hlsMatch = cleanTxt.match(/setVideoHLS\\s*\\(\\s*['"](https?:\\/\\/[^'"]+\\.m3u8[^'"]*)['"]/i);
+        if (hlsMatch && hlsMatch[1]) {
+          emitMedia(hlsMatch[1], 'hls', { isPrimaryPlayer: true });
+        }
+        var matches = cleanTxt.match(/https?:\\/\\/[^"'\\s<>\\\\]+\\.(?:mp4|m3u8)\\/?(?:\\?[^"'\\s<>\\\\]*)?/gi);
         if (matches) {
           for (var m = 0; m < Math.min(matches.length, 20); m++) {
             sniffUrl(matches[m]);

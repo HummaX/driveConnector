@@ -353,6 +353,20 @@ export function parseRgTagSuggestions(payload: unknown): string[] {
   return out;
 }
 
+export function resolveInitialFeedIndex(
+  items: ReadonlyArray<{ id: string }>,
+  initialIndex: number,
+  initialItemId?: string | null
+): number {
+  if (!items || items.length === 0) return 0;
+  if (initialItemId) {
+    const found = items.findIndex((it) => it.id === initialItemId);
+    if (found >= 0) return found;
+  }
+  const numeric = Math.floor(Number(initialIndex) || 0);
+  return Math.max(0, Math.min(items.length - 1, numeric));
+}
+
 export function parseRgTrendingTags(payload: unknown): RgTagItem[] {
   const obj = payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : {};
   const rawTags = Array.isArray(obj.tags) ? obj.tags : Array.isArray(payload) ? payload : [];

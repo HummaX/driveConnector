@@ -135,7 +135,7 @@ const SEARCH_ENGINE_ROOTS = new Set([
 ]);
 
 const KNOWN_VIDEO_EMBED_RE =
-  /(?:^|\.)(?:streamtape|strtape|stape|mixdrop|mxdrop|dood|d0000d|ds2play|doodstream|filemoon|voe|vidoza|upstream|streamwish|vidhide|lulustream|vtube|supervideo|vidmoly|wolfstream|redgifs|phncdn|ahcdn)\.[a-z]{2,8}$/i;
+  /(?:^|\.)(?:streamtape|strtape|stape|mixdrop|mxdrop|dood|d0000d|ds2play|doodstream|filemoon|voe|vidoza|upstream|streamwish|vidhide|lulustream|vtube|supervideo|vidmoly|wolfstream|redgifs|phncdn|ahcdn|earnvids|streamhg|vidguard|bigwarp|luluvdo|abyss|uqload|mp4upload|sendvid|sibnet|eporner|spankbang|xvideos|xhamster|erome|pornhub)\.[a-z]{2,8}$/i;
 
 export function getRootDomain(urlOrHost: string): string {
   let host = String(urlOrHost || '').trim().toLowerCase();

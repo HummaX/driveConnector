@@ -101,7 +101,7 @@ class DownloadManager {
   }
 
   private sanitizeFilename(title: string, url: string): string {
-    const extRegex = /\.(mp4|mkv|webm|mov|m4v|ts|zip|pdf|apk)(?:[?#]|$)/i;
+    const extRegex = /\.(mp4|mkv|webm|mov|m4v|ts|zip|pdf|apk)\/?(?:[?#]|$)/i;
     const urlExtMatch = url.match(extRegex);
     const titleExtMatch = (title || '').match(extRegex);
     const ext = urlExtMatch

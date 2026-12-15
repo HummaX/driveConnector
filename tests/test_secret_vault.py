@@ -1,6 +1,8 @@
 """Tests for hidden adult/vault isolation across API, SSE transfers, continue-watching, and secret route."""
 
 import asyncio
+from pathlib import Path
+import tempfile
 import unittest
 from unittest.mock import AsyncMock, patch
 
@@ -10,7 +12,11 @@ from backend.metadata import (
     dhash_hamming_distance,
     visual_fingerprints_match,
 )
-from backend.transfer_jobs import _sanitize_http_headers
+from backend.transfer_jobs import (
+    _build_ytdlp_ingest_command,
+    _sanitize_http_headers,
+    run_download_url_job,
+)
 from tests.fixtures import get_test_client
 
 
@@ -408,3 +414,125 @@ class SecretVaultTests(unittest.TestCase):
             self.assertEqual(rd_json["count"], 2)
             self.assertEqual(rd_json["items"][0]["canonical_key"], "rg:testclip123")
             self.assertEqual(rd_json["items"][1]["id"], "r3")
+
+    def test_ytdlp_fallback_and_core_adult_extractor_coverage(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out_mp4 = Path(tmp) / "out.mp4"
+            cmd = _build_ytdlp_ingest_command(
+                "https://www.eporner.com/video-abc123/trans-hd/",
+                out_mp4,
+                headers={
+                    "Referer": "https://www.eporner.com/\r\nX-Injected: evil",
+                    "Cookie": "age=18",
+                    "User-Agent": "Mozilla/5.0",
+                },
+                ytdlp_bin="yt-dlp",
+            )
+            self.assertIn("--merge-output-format", cmd)
+            self.assertIn("mp4", cmd)
+            self.assertIn("Referer:https://www.eporner.com/X-Injected: evil", cmd)
+            self.assertIn("Cookie:age=18", cmd)
+
+            # Verify HTML webpage response triggers yt-dlp extraction inside run_download_url_job
+            class _HtmlStreamResp:
+                status_code = 200
+                headers = {"content-type": "text/html; charset=utf-8"}
+
+                async def aclose(self):
+                    return None
+
+            class _HtmlAsyncClient:
+                def __init__(self, *args, **kwargs):
+                    pass
+
+                async def __aenter__(self):
+                    return self
+
+                async def __aexit__(self, exc_type, exc, tb):
+                    return False
+
+                def build_request(self, method, url, headers=None):
+                    return (method, url, headers)
+
+                async def send(self, req, stream=False):
+                    return _HtmlStreamResp()
+
+            class _FakeBroker:
+                def __init__(self):
+                    self.snapshots = []
+
+                async def get_transfer(self, vid):
+                    return None
+
+                def schedule_publish(self, vid, snap):
+                    self.snapshots.append(snap)
+
+            vid_id = "ytdlp-html-1"
+            dest = Path(tmp) / f"{vid_id}.mp4"
+            asyncio.run(
+                self.repo.create_video(
+                    {
+                        "video_id": vid_id,
+                        "title": "Trans Watch Page",
+                        "status": "DOWNLOADING",
+                        "source": "URL",
+                        "owner_username": "admin",
+                        "is_hidden": True,
+                    }
+                )
+            )
+            called_urls = []
+
+            async def _fake_ytdlp(u, out_p, hdrs):
+                called_urls.append(u)
+                out_p.write_bytes(b"\x00\x00\x00\x18ftypmp42" + b"0" * 512)
+                return out_p
+
+            broker = _FakeBroker()
+            with (
+                patch("backend.transfer_jobs.httpx.AsyncClient", _HtmlAsyncClient),
+                patch("backend.transfer_jobs.validate_external_url", return_value=None),
+                patch("backend.transfer_jobs._download_via_ytdlp", side_effect=_fake_ytdlp),
+                patch("backend.routes.media._extract_and_save_metadata", AsyncMock()),
+            ):
+                asyncio.run(
+                    run_download_url_job(
+                        self.repo,
+                        self.settings,
+                        broker,
+                        {
+                            "video_id": vid_id,
+                            "url": "https://www.eporner.com/video-abc123/trans-hd/",
+                            "dest_path": str(dest),
+                            "title": "Trans Watch Page",
+                            "owner_username": "admin",
+                            "is_hidden": True,
+                        },
+                    )
+                )
+
+            self.assertEqual(called_urls, ["https://www.eporner.com/video-abc123/trans-hd/"])
+            self.assertTrue(dest.is_file())
+            self.assertEqual(broker.snapshots[-1]["status"], "LOCAL_READY")
+
+        # Verify native yt_dlp extractors cover core adult/trans sites
+        import yt_dlp
+
+        ies = [ie for ie in yt_dlp.extractor.gen_extractors() if ie.IE_NAME != "generic"]
+        sample_watch_urls = [
+            "https://www.pornhub.com/view_video.php?viewkey=ph123456",
+            "https://www.xvideos.com/video.abc123/trans_clip",
+            "https://www.xnxx.com/video-abc123/trans_clip",
+            "https://xhamster.com/videos/trans-test-123456",
+            "https://spankbang.com/1a2b3/video/trans+clip",
+            "https://www.eporner.com/video-abcdef12345/trans-hd/",
+            "https://www.redtube.com/123456",
+            "https://www.youporn.com/watch/123456/trans/",
+            "https://www.tube8.com/shemale/trans/123456/",
+            "https://www.txxx.com/videos/123456/trans/",
+            "https://www.thisvid.com/videos/trans-test/",
+            "https://www.redgifs.com/watch/testclip123",
+        ]
+        for watch_url in sample_watch_urls:
+            matched = [ie.IE_NAME for ie in ies if ie.suitable(watch_url)]
+            self.assertTrue(len(matched) >= 1, f"Missing native yt_dlp extractor for {watch_url}")

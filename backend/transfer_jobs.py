@@ -10,6 +10,7 @@ import logging
 import os
 from pathlib import Path
 import shutil
+import sys
 import time
 from typing import Any, Dict, List, Optional
 from urllib.parse import urljoin, urlparse
@@ -365,6 +366,7 @@ _ALLOWED_INGEST_HEADERS = {
     "user-agent": "User-Agent",
     "origin": "Origin",
     "cookie": "Cookie",
+    "accept-language": "Accept-Language",
 }
 
 
@@ -465,6 +467,79 @@ async def _remux_hls_to_mp4(url: str, output_mp4: Path, headers: Dict[str, str])
         raise RuntimeError(f"HLS-to-MP4 conversion failed{f': {tail[:160]}' if tail else '.'}")
 
 
+def _build_ytdlp_ingest_command(
+    url: str,
+    output_mp4: Path,
+    headers: Optional[Dict[str, str]] = None,
+    ytdlp_bin: Optional[str] = None,
+) -> List[str]:
+    """Build a yt-dlp extraction command saving the best single playable MP4 stream."""
+    bin_path = ytdlp_bin or shutil.which("yt-dlp")
+    cmd: List[str] = [bin_path] if bin_path else [sys.executable, "-m", "yt_dlp"]
+    cmd.extend(
+        [
+            "--no-playlist",
+            "--no-part",
+            "--merge-output-format",
+            "mp4",
+            "-f",
+            "bv*+ba/b",
+            "-o",
+            str(output_mp4),
+        ]
+    )
+    for k, v in _sanitize_http_headers(headers).items():
+        cmd.extend(["--add-header", f"{k}:{v}"])
+    cmd.append(str(url))
+    return cmd
+
+
+async def _download_via_ytdlp(url: str, output_mp4: Path, headers: Dict[str, str]) -> Path:
+    """Fallback extractor using yt-dlp (routes through container HTTP_PROXY / NordVPN)."""
+    cmd = _build_ytdlp_ingest_command(url, output_mp4, headers=headers)
+    output_mp4.parent.mkdir(parents=True, exist_ok=True)
+    log_path = output_mp4.with_suffix(".ytdlp.log")
+    log_fp = None
+    try:
+        log_fp = open(log_path, "wb")
+        proc = await asyncio.create_subprocess_exec(
+            *cmd,
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=log_fp,
+        )
+    finally:
+        if log_fp is not None:
+            try:
+                log_fp.close()
+            except OSError:
+                pass
+
+    try:
+        await asyncio.wait_for(proc.wait(), timeout=1800.0)
+    except asyncio.TimeoutError:
+        try:
+            proc.kill()
+            await proc.communicate()
+        except Exception:
+            pass
+        log_path.unlink(missing_ok=True)
+        raise RuntimeError("Timed out extracting webpage video via yt-dlp.")
+
+    tail = ""
+    if log_path.is_file():
+        try:
+            lines = [ln.strip() for ln in log_path.read_text(encoding="utf-8", errors="ignore").splitlines() if ln.strip()]
+            if lines:
+                tail = lines[-1]
+        except OSError:
+            tail = ""
+        log_path.unlink(missing_ok=True)
+
+    if proc.returncode != 0 or not output_mp4.is_file() or output_mp4.stat().st_size <= 0:
+        raise RuntimeError(f"yt-dlp extraction failed{f': {tail[:160]}' if tail else '.'}")
+    return output_mp4
+
+
 async def run_download_url_job(
     repo: Any,
     app_settings: Any,
@@ -493,7 +568,8 @@ async def run_download_url_job(
     entry.update({"status": "DOWNLOADING", "error": None})
     try:
         current_url = url
-        resolved_is_hls = urlparse(current_url).path.lower().endswith(".m3u8")
+        resolved_is_hls = urlparse(current_url).path.rstrip("/").lower().endswith(".m3u8")
+        resolved_is_html = False
         async with httpx.AsyncClient(
             timeout=httpx.Timeout(30.0, read=120.0), follow_redirects=False
         ) as client:
@@ -505,14 +581,17 @@ async def run_download_url_job(
                     next_url = urljoin(current_url, resp.headers["location"])
                     await resp.aclose()
                     current_url = next_url
-                    resolved_is_hls = resolved_is_hls or urlparse(current_url).path.lower().endswith(".m3u8")
+                    resolved_is_hls = resolved_is_hls or urlparse(current_url).path.rstrip("/").lower().endswith(".m3u8")
                     continue
                 try:
                     if resp.status_code not in (200, 206):
                         raise RuntimeError(f"Upstream returned HTTP {resp.status_code}")
                     ct = (resp.headers.get("content-type") or "").lower()
-                    if "mpegurl" in ct or urlparse(current_url).path.lower().endswith(".m3u8"):
+                    if "mpegurl" in ct or urlparse(current_url).path.rstrip("/").lower().endswith(".m3u8"):
                         resolved_is_hls = True
+                        break
+                    if "text/html" in ct or "application/xhtml" in ct:
+                        resolved_is_html = True
                         break
                     total_bytes = int(resp.headers.get("content-length") or 0)
                     downloaded = 0
@@ -539,19 +618,29 @@ async def run_download_url_job(
             else:
                 raise RuntimeError("Too many redirects while fetching external URL.")
 
-        if not resolved_is_hls and part_path.is_file() and part_path.stat().st_size > 0:
-            def _looks_like_m3u8() -> bool:
+        if not resolved_is_hls and not resolved_is_html and part_path.is_file() and part_path.stat().st_size > 0:
+            def _sniff_part_head() -> bytes:
                 with open(part_path, "rb") as chk:
-                    return chk.read(32).lstrip().startswith(b"#EXTM3U")
+                    return chk.read(64).lstrip().lower()
 
-            if await asyncio.to_thread(_looks_like_m3u8):
+            head = await asyncio.to_thread(_sniff_part_head)
+            if head.startswith(b"#extm3u"):
                 resolved_is_hls = True
+            elif part_path.stat().st_size < 1024 * 1024 and (head.startswith(b"<!doctype") or head.startswith(b"<html")):
+                resolved_is_html = True
 
         if resolved_is_hls:
             part_path.unlink(missing_ok=True)
             final_dest = dest_path if dest_path.suffix.lower() == ".mp4" else dest_path.with_suffix(".mp4")
             entry.update(_idle_progress(status="DOWNLOADING", stage="Converting HLS stream to MP4..."))
             await _remux_hls_to_mp4(current_url, part_mp4, clean_headers)
+            await asyncio.to_thread(os.replace, str(part_mp4), str(final_dest))
+            dest_path = final_dest
+        elif resolved_is_html:
+            part_path.unlink(missing_ok=True)
+            final_dest = dest_path if dest_path.suffix.lower() == ".mp4" else dest_path.with_suffix(".mp4")
+            entry.update(_idle_progress(status="DOWNLOADING", stage="Extracting video via yt-dlp..."))
+            await _download_via_ytdlp(current_url, part_mp4, clean_headers)
             await asyncio.to_thread(os.replace, str(part_mp4), str(final_dest))
             dest_path = final_dest
         else:
