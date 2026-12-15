@@ -592,7 +592,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
 
           hls.on(HlsLib.Events.MANIFEST_PARSED, () => {
             if (cancelled || seq !== hlsModeSeqRef.current) return;
-            currentVid.muted = activeAudioTrackRef.current >= 0 ? true : isMutedRef.current;
+            currentVid.muted = isMutedRef.current;
             currentVid.volume = isMutedRef.current ? 0 : volumeRef.current;
             currentVid.playbackRate = playbackRateRef.current;
             currentVid.play().catch(() => {});
@@ -631,6 +631,9 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
         }
 
         if (currentVid.canPlayType('application/vnd.apple.mpegurl')) {
+          currentVid.muted = isMutedRef.current;
+          currentVid.volume = isMutedRef.current ? 0 : volumeRef.current;
+          currentVid.playbackRate = playbackRateRef.current;
           currentVid.src = absPlaylistUrl;
           currentVid.play().catch(() => {});
           return;
@@ -774,6 +777,22 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
         playbackModeRef.current = 'direct';
         setPlaybackMode('direct');
         setIsBuffering(true);
+        const vid = videoRef.current;
+        const aud = audioRef.current;
+        const trackIdx = activeAudioTrackRef.current;
+        if (trackIdx >= 0 && aud && vid) {
+          aud.src =
+            signedUrlsRef.current?.audio_urls?.[String(trackIdx)] ||
+            api.getAudioUrl(activeVideoRef.current.video_id, trackIdx);
+          aud.currentTime = curPos;
+          aud.playbackRate = playbackRateRef.current;
+          aud.muted = isMutedRef.current;
+          aud.volume = isMutedRef.current ? 0 : volumeRef.current;
+          vid.muted = true;
+        } else if (vid) {
+          vid.muted = isMutedRef.current;
+          vid.volume = isMutedRef.current ? 0 : volumeRef.current;
+        }
       }
       return;
     }
@@ -1099,10 +1118,11 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
             !hlsFallbackAttemptedRef.current
           ) {
             hlsFallbackAttemptedRef.current = true;
+            const curPos = getAbsoluteTime();
             onNotifyRef.current?.('Direct play failed — switching to adaptive HLS transcode.', 'info');
             startHlsPlayback({
               quality: 'auto',
-              startSeconds: pendingDirectSeekRef.current ?? startOffset,
+              startSeconds: curPos > 1 ? curPos : (pendingDirectSeekRef.current ?? startOffset),
               audioTrack: activeAudioTrackRef.current,
             });
             return;
@@ -1113,8 +1133,8 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
           api
             .reportPlaybackTelemetry({
               video_id: activeVideo.video_id,
-              error_message: 'Direct playback error',
-              quality: playbackModeRef.current === 'hls' ? activeQualityTag : 'source',
+              error_message: playbackModeRef.current === 'hls' ? 'HLS playback error' : 'Direct playback error',
+              quality: activeQualityTag,
               platform: 'web',
             })
             .catch(() => {});
