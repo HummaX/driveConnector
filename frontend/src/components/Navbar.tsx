@@ -22,10 +22,63 @@ import {
 } from 'lucide-react';
 import { UserSession } from '../types';
 import { Theme } from '../hooks/useTheme';
+import { useTransfersActions, useTransfersState } from '../contexts/TransfersContext';
 import { BrandLogo } from './BrandLogo';
 import { ANDROID_APK_DOWNLOAD_URL, isMobileBrowser } from './MobileAppBanner';
 
 export type NavTab = 'home' | 'library' | 'discover';
+
+const NavbarTransfersButton: React.FC = React.memo(() => {
+  const { activeCount, isLive } = useTransfersState();
+  const { openTransfers } = useTransfersActions();
+  return (
+    <button
+      type="button"
+      onClick={openTransfers}
+      aria-label="Open active transfers"
+      title={isLive ? 'Transfers (Live)' : 'Transfers'}
+      className={`relative inline-flex items-center gap-1.5 min-h-[38px] px-2.5 rounded-xl text-xs font-medium border transition ${
+        activeCount > 0
+          ? 'bg-white/15 border-white/30 text-white'
+          : 'bg-white/5 hover:bg-white/10 border-white/10 text-neutral-200'
+      }`}
+    >
+      <Activity className={`w-4 h-4 sm:w-3.5 sm:h-3.5 ${activeCount > 0 ? 'animate-pulse' : ''}`} />
+      {activeCount > 0 && (
+        <span className="px-1.5 py-0.5 text-[10px] font-mono font-bold rounded-full bg-white text-black">
+          {activeCount}
+        </span>
+      )}
+    </button>
+  );
+});
+
+const MobileMiniTransferBar: React.FC = React.memo(() => {
+  const { activeSummary, isOpen } = useTransfersState();
+  const { openTransfers } = useTransfersActions();
+  if (!activeSummary || isOpen) return null;
+  return (
+    <button
+      type="button"
+      onClick={openTransfers}
+      className="sm:hidden fixed bottom-[calc(4.15rem+env(safe-area-inset-bottom))] inset-x-3 z-40 dc-surface bg-[#111114]/95 backdrop-blur-xl border border-white/15 rounded-xl px-3 py-2 text-left shadow-xl space-y-1.5"
+    >
+      <div className="flex items-center justify-between gap-2 text-[11px]">
+        <span className="font-semibold text-white truncate">{activeSummary.title}</span>
+        <span className="font-mono text-neutral-300 shrink-0">
+          {Math.round(activeSummary.pct)}%
+          {activeSummary.speedText ? ` · ${activeSummary.speedText}` : ''}
+        </span>
+      </div>
+      <div className="h-1 rounded-full bg-white/15 overflow-hidden">
+        <div
+          className="h-full bg-accent-fill transition-all duration-300"
+          style={{ width: `${Math.min(100, Math.max(0, activeSummary.pct))}%` }}
+        />
+      </div>
+    </button>
+  );
+});
 
 interface NavbarProps {
   user: UserSession | null;
@@ -33,10 +86,6 @@ interface NavbarProps {
   theme: Theme;
   activeTab: NavTab;
   onSelectTab: (tab: NavTab) => void;
-  activeTransfersCount: number;
-  isTransfersLive: boolean;
-  isTransfersOpen?: boolean;
-  activeTransferSummary?: { title: string; pct: number; speedText?: string } | null;
   enrichingLibrary?: boolean;
   onOpenSearch: () => void;
   onToggleTheme: (e: React.MouseEvent<HTMLElement>) => void;
@@ -45,22 +94,17 @@ interface NavbarProps {
   onOpenUrl: () => void;
   onScanLocal: () => void;
   onEnrichLibrary?: () => void;
-  onOpenTransfers: () => void;
   onOpenDevices?: () => void;
   onNavigateAdmin?: () => void;
   onLogout: () => void;
 }
 
-export const Navbar: React.FC<NavbarProps> = ({
+export const Navbar: React.FC<NavbarProps> = React.memo(({
   user,
   authRequired,
   theme,
   activeTab,
   onSelectTab,
-  activeTransfersCount,
-  isTransfersLive,
-  isTransfersOpen = false,
-  activeTransferSummary,
   enrichingLibrary = false,
   onOpenSearch,
   onToggleTheme,
@@ -69,7 +113,6 @@ export const Navbar: React.FC<NavbarProps> = ({
   onOpenUrl,
   onScanLocal,
   onEnrichLibrary,
-  onOpenTransfers,
   onOpenDevices,
   onNavigateAdmin,
   onLogout,
@@ -310,24 +353,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               </div>
 
               {/* Activity / Transfers Button */}
-              <button
-                type="button"
-                onClick={onOpenTransfers}
-                aria-label="Open active transfers"
-                title={isTransfersLive ? 'Transfers (Live)' : 'Transfers'}
-                className={`relative inline-flex items-center gap-1.5 min-h-[38px] px-2.5 rounded-xl text-xs font-medium border transition ${
-                  activeTransfersCount > 0
-                    ? 'bg-white/15 border-white/30 text-white'
-                    : 'bg-white/5 hover:bg-white/10 border-white/10 text-neutral-200'
-                }`}
-              >
-                <Activity className={`w-4 h-4 sm:w-3.5 sm:h-3.5 ${activeTransfersCount > 0 ? 'animate-pulse' : ''}`} />
-                {activeTransfersCount > 0 && (
-                  <span className="px-1.5 py-0.5 text-[10px] font-mono font-bold rounded-full bg-white text-black">
-                    {activeTransfersCount}
-                  </span>
-                )}
-              </button>
+              <NavbarTransfersButton />
 
               {/* Settings Popover (Theme, Admin Console, User / Sign Out) */}
               <div ref={settingsRef} className="relative">
@@ -461,27 +487,7 @@ export const Navbar: React.FC<NavbarProps> = ({
       </header>
 
       {/* Mobile Slim Mini-Transfer Bar above bottom tab bar */}
-      {activeTransferSummary && !isTransfersOpen && (
-        <button
-          type="button"
-          onClick={onOpenTransfers}
-          className="sm:hidden fixed bottom-[calc(4.15rem+env(safe-area-inset-bottom))] inset-x-3 z-40 dc-surface bg-[#111114]/95 backdrop-blur-xl border border-white/15 rounded-xl px-3 py-2 text-left shadow-xl space-y-1.5"
-        >
-          <div className="flex items-center justify-between gap-2 text-[11px]">
-            <span className="font-semibold text-white truncate">{activeTransferSummary.title}</span>
-            <span className="font-mono text-neutral-300 shrink-0">
-              {Math.round(activeTransferSummary.pct)}%
-              {activeTransferSummary.speedText ? ` · ${activeTransferSummary.speedText}` : ''}
-            </span>
-          </div>
-          <div className="h-1 rounded-full bg-white/15 overflow-hidden">
-            <div
-              className="h-full bg-accent-fill transition-all duration-300"
-              style={{ width: `${Math.min(100, Math.max(0, activeTransferSummary.pct))}%` }}
-            />
-          </div>
-        </button>
-      )}
+      <MobileMiniTransferBar />
 
       {/* Mobile + Add Bottom Sheet */}
       {mobileAddOpen && (
@@ -614,4 +620,4 @@ export const Navbar: React.FC<NavbarProps> = ({
       </nav>
     </>
   );
-};
+});

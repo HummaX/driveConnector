@@ -987,6 +987,24 @@ async def get_current_user_flexible(
             detail="Invalid or expired signed media URL",
         )
 
+    session_id_param = request.path_params.get("session_id")
+    if sig and exp and u and session_id_param:
+        if verify_signed_media_params(str(session_id_param), u, exp, sig, scope="hls"):
+            user = await _lookup_user_for_request(request, u)
+            if user:
+                if user.get("disabled"):
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail="Account is disabled",
+                    )
+                return user
+            if getattr(current_settings, "DISABLE_AUTH", False):
+                return {"username": u, "role": "admin"}
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired signed HLS URL",
+        )
+
     raw_token = None
     if credentials:
         raw_token = credentials.credentials

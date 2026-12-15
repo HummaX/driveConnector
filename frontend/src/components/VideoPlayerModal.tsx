@@ -17,8 +17,9 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
-import { SignedMediaUrls, VideoItem } from '../types';
-import { api } from '../api/client';
+import type Hls from 'hls.js';
+import { HlsQualityOption, HlsSessionResponse, PlaybackQualityMode, SignedMediaUrls, VideoItem } from '../types';
+import { api, getAuthToken } from '../api/client';
 import { formatBytes, formatDisplayTitle, formatDuration, isCloudVideo } from '../utils/format';
 
 interface VideoPlayerModalProps {
@@ -42,6 +43,13 @@ interface VttSpriteCue {
   w: number;
   h: number;
 }
+
+const DEFAULT_HLS_QUALITY_OPTIONS: HlsQualityOption[] = [
+  { id: 'source', label: 'Source (Remux)' },
+  { id: '1080p', label: '1080p' },
+  { id: '720p', label: '720p' },
+  { id: '480p', label: '480p' },
+];
 
 function parseVttTimestamp(raw: string): number {
   const parts = raw.trim().split(':');
@@ -127,6 +135,10 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
   const [spriteReady, setSpriteReady] = useState(false);
   const [hoverPreview, setHoverPreview] = useState<{ sec: number; leftPx: number } | null>(null);
   const [retryNonce, setRetryNonce] = useState(0);
+  const [playbackMode, setPlaybackMode] = useState<'direct' | 'hls'>('direct');
+  const [selectedQuality, setSelectedQuality] = useState<PlaybackQualityMode>('auto');
+  const [hlsSession, setHlsSession] = useState<(HlsSessionResponse & { attachNonce: number }) | null>(null);
+  const [hlsQualityOptions, setHlsQualityOptions] = useState<HlsQualityOption[]>([]);
 
   const resumeAppliedRef = useRef(false);
   const lastTapRef = useRef<{ time: number; side: 'left' | 'right' | 'center' }>({ time: 0, side: 'center' });
@@ -134,6 +146,17 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
   const skipFeedbackTimerRef = useRef<number | null>(null);
   const hudTimerRef = useRef<number | null>(null);
   const draggingSeekRef = useRef(false);
+
+  const hlsInstanceRef = useRef<Hls | null>(null);
+  const hlsSessionRef = useRef<HlsSessionResponse | null>(null);
+  const hlsOffsetRef = useRef(0);
+  const hlsDurationRef = useRef(0);
+  const hlsModeSeqRef = useRef(0);
+  const hlsAttachNonceRef = useRef(0);
+  const hlsFallbackAttemptedRef = useRef(false);
+  const hlsSeekTimerRef = useRef<number | null>(null);
+  const hlsMediaRecoveriesRef = useRef(0);
+  const pendingDirectSeekRef = useRef<number | null>(null);
 
   const [hudVisible, setHudVisible] = useState(true);
   const [skipFeedback, setSkipFeedback] = useState<'left' | 'right' | null>(null);
@@ -144,6 +167,24 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
   const [nextDismissed, setNextDismissed] = useState(false);
   const [nextCountdown, setNextCountdown] = useState(5);
   const autoNextFiredRef = useRef(false);
+  const playbackModeRef = useRef<'direct' | 'hls'>(playbackMode);
+  playbackModeRef.current = playbackMode;
+  const selectedQualityRef = useRef<PlaybackQualityMode>(selectedQuality);
+  selectedQualityRef.current = selectedQuality;
+  const activeAudioTrackRef = useRef<number>(activeAudioTrack);
+  activeAudioTrackRef.current = activeAudioTrack;
+  const signedUrlsRef = useRef<SignedMediaUrls | null>(signedUrls);
+  signedUrlsRef.current = signedUrls;
+  const signedReadyRef = useRef(signedReady);
+  signedReadyRef.current = signedReady;
+  const activeVideoRef = useRef<VideoItem>(activeVideo);
+  activeVideoRef.current = activeVideo;
+  const durationRef = useRef(duration);
+  durationRef.current = duration;
+  const resumeSecondsRef = useRef(resumeSeconds);
+  resumeSecondsRef.current = resumeSeconds;
+  const onNotifyRef = useRef(onNotify);
+  onNotifyRef.current = onNotify;
   const isMutedRef = useRef(isMuted);
   isMutedRef.current = isMuted;
   const volumeRef = useRef(volume);
@@ -167,6 +208,12 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
     setNextDismissed(false);
     setNextCountdown(5);
   }, [activeVideo.video_id]);
+
+  useEffect(() => {
+    setSelectedQuality('auto');
+    selectedQualityRef.current = 'auto';
+    setHlsQualityOptions([]);
+  }, [video.video_id]);
 
   const showNextCard = Boolean(
     nextEpisode &&
@@ -200,15 +247,31 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
     }
   }, [showNextCard, nextCountdown, nextEpisode, onPlayNext]);
 
+  const getAbsoluteTime = useCallback(() => {
+    const vid = videoRef.current;
+    if (!vid) return progressStateRef.current.pos || 0;
+    if (playbackModeRef.current === 'hls') {
+      return Math.max(0, hlsOffsetRef.current + (vid.currentTime || 0));
+    }
+    return vid.currentTime || 0;
+  }, []);
+
   const persistProgress = useCallback(async () => {
     const vid = videoRef.current;
     const snap = progressStateRef.current;
-    const pos = vid
-      ? Math.floor(vid.currentTime || snap.pos || 0)
-      : Math.floor(snap.pos || 0);
-    const dur = vid
-      ? Math.floor(vid.duration || snap.dur || 0)
-      : Math.floor(snap.dur || 0);
+    const rawVidPos = vid
+      ? playbackModeRef.current === 'hls'
+        ? hlsOffsetRef.current + (vid.currentTime || 0)
+        : vid.currentTime || 0
+      : 0;
+    const pos = Math.floor(rawVidPos > 0 ? rawVidPos : snap.pos || 0);
+    const rawDur =
+      playbackModeRef.current === 'hls'
+        ? snap.dur || hlsDurationRef.current || 0
+        : vid?.duration && Number.isFinite(vid.duration)
+          ? vid.duration
+          : snap.dur || 0;
+    const dur = Math.floor(rawDur);
     if (!snap.videoId || pos <= 0) return;
     try {
       await api.saveProgress(snap.videoId, {
@@ -281,6 +344,103 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
     return () => document.removeEventListener('mousedown', onDown);
   }, [settingsOpen]);
 
+  const teardownHls = useCallback((opts?: { keepalive?: boolean; invalidateSeq?: boolean }) => {
+    if (opts?.invalidateSeq !== false) {
+      hlsModeSeqRef.current += 1;
+    }
+    if (hlsSeekTimerRef.current) {
+      window.clearTimeout(hlsSeekTimerRef.current);
+      hlsSeekTimerRef.current = null;
+    }
+    if (hlsInstanceRef.current) {
+      try {
+        hlsInstanceRef.current.destroy();
+      } catch {
+        // ignore hls.js cleanup errors
+      }
+      hlsInstanceRef.current = null;
+    } else if (playbackModeRef.current === 'hls' && videoRef.current) {
+      videoRef.current.pause();
+      videoRef.current.removeAttribute('src');
+      videoRef.current.load();
+    }
+    const activeSid = hlsSessionRef.current?.session_id;
+    hlsSessionRef.current = null;
+    hlsOffsetRef.current = 0;
+    hlsDurationRef.current = 0;
+    setHlsSession(null);
+    if (activeSid) {
+      api.stopHlsSession(activeSid, { keepalive: opts?.keepalive }).catch(() => {});
+    }
+  }, []);
+
+  const startHlsPlayback = useCallback(
+    async (opts?: {
+      videoItem?: VideoItem;
+      quality?: PlaybackQualityMode;
+      startSeconds?: number;
+      audioTrack?: number;
+    }) => {
+      const targetVideo = opts?.videoItem || activeVideoRef.current;
+      const requestedQuality = opts?.quality || selectedQualityRef.current;
+      const hlsQualityArg = requestedQuality === 'direct' ? 'auto' : requestedQuality;
+      const startSec = Math.max(0, Math.floor(opts?.startSeconds ?? getAbsoluteTime()));
+      const audioIdx = opts?.audioTrack !== undefined ? opts.audioTrack : activeAudioTrackRef.current;
+
+      const seq = ++hlsModeSeqRef.current;
+      teardownHls({ invalidateSeq: false });
+      if (audioRef.current) {
+        audioRef.current.pause();
+        audioRef.current.removeAttribute('src');
+        audioRef.current.load();
+      }
+
+      playbackModeRef.current = 'hls';
+      setPlaybackMode('hls');
+      setPlaybackError(null);
+      setIsBuffering(true);
+      hlsOffsetRef.current = startSec;
+      setCurrentTime(startSec);
+      progressStateRef.current.pos = startSec;
+
+      try {
+        const res = await api.startLocalHls(targetVideo.video_id, {
+          startSeconds: startSec,
+          quality: hlsQualityArg,
+          audioTrack: audioIdx >= 0 ? audioIdx : null,
+        });
+        if (seq !== hlsModeSeqRef.current) {
+          api.stopHlsSession(res.session_id).catch(() => {});
+          return;
+        }
+        hlsSessionRef.current = res;
+        const serverOffset = Number(res.stream_offset_sec || startSec || 0);
+        hlsOffsetRef.current = serverOffset;
+        if (res.duration_seconds > 0) {
+          hlsDurationRef.current = res.duration_seconds;
+          setDuration(res.duration_seconds);
+          progressStateRef.current.dur = res.duration_seconds;
+        }
+        if (Array.isArray(res.available_qualities) && res.available_qualities.length > 0) {
+          setHlsQualityOptions(res.available_qualities);
+        }
+        resumeAppliedRef.current = true;
+        setCurrentTime(serverOffset);
+        progressStateRef.current.pos = serverOffset;
+        setBufferedPct(0);
+        hlsAttachNonceRef.current += 1;
+        setHlsSession({ ...res, attachNonce: hlsAttachNonceRef.current });
+      } catch (err: unknown) {
+        if (seq !== hlsModeSeqRef.current) return;
+        setIsBuffering(false);
+        setIsPlaying(false);
+        const msg = err instanceof Error ? err.message : 'Could not start adaptive HLS stream.';
+        setPlaybackError(msg);
+      }
+    },
+    [getAbsoluteTime, teardownHls]
+  );
+
   useEffect(() => {
     setActiveVideo(video);
     progressStateRef.current = {
@@ -291,6 +451,11 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
       pos: 0,
       dur: Number(video.duration_seconds || 0),
     };
+    teardownHls();
+    playbackModeRef.current = 'direct';
+    setPlaybackMode('direct');
+    hlsFallbackAttemptedRef.current = false;
+    pendingDirectSeekRef.current = null;
     resumeAppliedRef.current = false;
     setSignedReady(false);
     setSignedUrls(null);
@@ -324,6 +489,36 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
       .then((urls) => {
         if (!active) return;
         setSignedUrls(urls);
+
+        const hlsAvailable = Boolean(urls.hls_supported);
+        const wantsQuality = selectedQualityRef.current;
+        const initialResume =
+          resumeSecondsRef.current > 0 ? resumeSecondsRef.current : Number(video.last_position_seconds || 0);
+        const validResume =
+          initialResume > 5 && (!video.duration_seconds || initialResume < video.duration_seconds - 5)
+            ? initialResume
+            : 0;
+        const shouldStartHls =
+          hlsAvailable &&
+          (wantsQuality === 'source' ||
+            wantsQuality === '1080p' ||
+            wantsQuality === '720p' ||
+            wantsQuality === '480p' ||
+            (wantsQuality === 'auto' && urls.direct_play_compatible === false));
+
+        if (shouldStartHls) {
+          hlsFallbackAttemptedRef.current = true;
+          startHlsPlayback({
+            videoItem: video,
+            quality: wantsQuality,
+            startSeconds: validResume,
+            audioTrack: activeAudioTrackRef.current,
+          });
+        } else {
+          playbackModeRef.current = 'direct';
+          setPlaybackMode('direct');
+        }
+
         const vttHref = urls.vtt_url || api.getThumbnailsVttUrl(video.video_id);
         fetch(vttHref)
           .then((r) => (r.ok ? r.text() : ''))
@@ -350,7 +545,112 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
     return () => {
       active = false;
     };
-  }, [video, retryNonce]);
+  }, [video, retryNonce, teardownHls, startHlsPlayback]);
+
+  // Lazily load hls.js and attach playlist after React commits <video src={undefined}>
+  useEffect(() => {
+    if (playbackMode !== 'hls' || !hlsSession?.playlist_url) return;
+    const vid = videoRef.current;
+    if (!vid) return;
+
+    let cancelled = false;
+    const seq = hlsModeSeqRef.current;
+    hlsMediaRecoveriesRef.current = 0;
+
+    if (hlsInstanceRef.current) {
+      try {
+        hlsInstanceRef.current.destroy();
+      } catch {
+        // ignore previous cleanup failure
+      }
+      hlsInstanceRef.current = null;
+    }
+
+    const absPlaylistUrl = new URL(hlsSession.playlist_url, window.location.origin).toString();
+    const attach = async () => {
+      try {
+        const { default: HlsLib } = await import('hls.js');
+        if (cancelled || seq !== hlsModeSeqRef.current) return;
+        const currentVid = videoRef.current;
+        if (!currentVid) return;
+
+        if (HlsLib.isSupported()) {
+          const hls = new HlsLib({
+            enableWorker: true,
+            lowLatencyMode: false,
+            backBufferLength: 30,
+            maxBufferLength: 30,
+            maxMaxBufferLength: 60,
+            xhrSetup: (xhr) => {
+              const token = getAuthToken();
+              if (token) {
+                xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+              }
+            },
+          });
+          hlsInstanceRef.current = hls;
+
+          hls.on(HlsLib.Events.MANIFEST_PARSED, () => {
+            if (cancelled || seq !== hlsModeSeqRef.current) return;
+            currentVid.muted = activeAudioTrackRef.current >= 0 ? true : isMutedRef.current;
+            currentVid.volume = isMutedRef.current ? 0 : volumeRef.current;
+            currentVid.playbackRate = playbackRateRef.current;
+            currentVid.play().catch(() => {});
+          });
+
+          hls.on(HlsLib.Events.ERROR, (_event, data) => {
+            if (cancelled || seq !== hlsModeSeqRef.current || !data.fatal) return;
+            if (data.type === HlsLib.ErrorTypes.NETWORK_ERROR && hlsMediaRecoveriesRef.current < 2) {
+              hlsMediaRecoveriesRef.current += 1;
+              hls.startLoad();
+              return;
+            }
+            if (data.type === HlsLib.ErrorTypes.MEDIA_ERROR && hlsMediaRecoveriesRef.current < 2) {
+              hlsMediaRecoveriesRef.current += 1;
+              hls.recoverMediaError();
+              return;
+            }
+            setIsBuffering(false);
+            setIsPlaying(false);
+            setPlaybackError(
+              'Adaptive HLS stream encountered a fatal playback error. Click Retry to restart the transcode.'
+            );
+            api
+              .reportPlaybackTelemetry({
+                video_id: activeVideoRef.current.video_id,
+                error_message: `HLS fatal error: ${data.type} / ${data.details}`,
+                quality: hlsSession.quality || 'auto',
+                platform: 'web',
+              })
+              .catch(() => {});
+          });
+
+          hls.loadSource(absPlaylistUrl);
+          hls.attachMedia(currentVid);
+          return;
+        }
+
+        if (currentVid.canPlayType('application/vnd.apple.mpegurl')) {
+          currentVid.src = absPlaylistUrl;
+          currentVid.play().catch(() => {});
+          return;
+        }
+
+        setIsBuffering(false);
+        setPlaybackError('Your browser does not support HLS playback for this video format.');
+      } catch {
+        if (!cancelled && seq === hlsModeSeqRef.current) {
+          setIsBuffering(false);
+          setPlaybackError('Failed to initialize the adaptive HLS player.');
+        }
+      }
+    };
+
+    attach();
+    return () => {
+      cancelled = true;
+    };
+  }, [playbackMode, hlsSession?.attachNonce, hlsSession?.playlist_url, hlsSession?.quality]);
 
   useEffect(() => {
     if (spriteCues.length === 0) {
@@ -383,6 +683,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
   useEffect(() => {
     const onPageHide = () => {
       persistProgress();
+      teardownHls({ keepalive: true });
     };
     const onVisibility = () => {
       if (document.visibilityState === 'hidden') persistProgress();
@@ -395,11 +696,13 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
       if (tapTimerRef.current) window.clearTimeout(tapTimerRef.current);
       if (skipFeedbackTimerRef.current) window.clearTimeout(skipFeedbackTimerRef.current);
       persistProgress();
+      teardownHls({ keepalive: true });
     };
-  }, [persistProgress]);
+  }, [persistProgress, teardownHls]);
 
   const syncCompanionAudio = useCallback(
     (driftThreshold = 0.35) => {
+      if (playbackModeRef.current === 'hls') return;
       const vid = videoRef.current;
       const aud = audioRef.current;
       if (!vid || !aud || activeAudioTrack < 0 || !aud.src) return;
@@ -423,9 +726,18 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
   );
 
   const handleAudioChange = (trackIndex: number) => {
+    setActiveAudioTrack(trackIndex);
+    activeAudioTrackRef.current = trackIndex;
+    if (playbackModeRef.current === 'hls') {
+      startHlsPlayback({
+        quality: selectedQualityRef.current,
+        startSeconds: getAbsoluteTime(),
+        audioTrack: trackIndex,
+      });
+      return;
+    }
     const vid = videoRef.current;
     const aud = audioRef.current;
-    setActiveAudioTrack(trackIndex);
     if (!vid || !aud) return;
     if (trackIndex < 0) {
       aud.pause();
@@ -445,16 +757,47 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
     if (!vid.paused) aud.play().catch(() => {});
   };
 
+  const handleQualityChange = (nextMode: PlaybackQualityMode) => {
+    const curPos = getAbsoluteTime();
+    setSelectedQuality(nextMode);
+    selectedQualityRef.current = nextMode;
+    setPlaybackError(null);
+
+    const canDirect =
+      nextMode === 'direct' ||
+      (nextMode === 'auto' && Boolean(signedUrlsRef.current?.direct_play_compatible));
+    if (canDirect) {
+      if (playbackModeRef.current === 'hls') {
+        teardownHls();
+        pendingDirectSeekRef.current = curPos > 1 ? curPos : null;
+        resumeAppliedRef.current = false;
+        playbackModeRef.current = 'direct';
+        setPlaybackMode('direct');
+        setIsBuffering(true);
+      }
+      return;
+    }
+
+    if (signedUrlsRef.current?.hls_supported) {
+      hlsFallbackAttemptedRef.current = true;
+      startHlsPlayback({
+        quality: nextMode,
+        startSeconds: curPos,
+        audioTrack: activeAudioTrackRef.current,
+      });
+    }
+  };
+
   const applyVolume = (nextVol: number, nextMuted: boolean) => {
     setVolume(nextVol);
     setIsMuted(nextMuted);
     const vid = videoRef.current;
     const aud = audioRef.current;
     if (vid) {
-      vid.muted = activeAudioTrack >= 0 ? true : nextMuted;
+      vid.muted = playbackModeRef.current === 'direct' && activeAudioTrack >= 0 ? true : nextMuted;
       vid.volume = nextMuted ? 0 : nextVol;
     }
-    if (aud && activeAudioTrack >= 0) {
+    if (aud && playbackModeRef.current === 'direct' && activeAudioTrack >= 0) {
       aud.muted = nextMuted;
       aud.volume = nextMuted ? 0 : nextVol;
     }
@@ -464,6 +807,91 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
     (sec: number) => {
       const vid = videoRef.current;
       if (!vid) return;
+
+      if (playbackModeRef.current === 'hls') {
+        const totalDur =
+          durationRef.current ||
+          hlsDurationRef.current ||
+          Number(activeVideoRef.current.duration_seconds || 0);
+        const targetAbs = Math.max(0, totalDur > 0 ? Math.min(totalDur, sec) : sec);
+        progressStateRef.current.pos = targetAbs;
+        setCurrentTime(targetAbs);
+
+        const localTarget = targetAbs - hlsOffsetRef.current;
+        let inBuffer = false;
+        if (localTarget >= 0 && vid.buffered && vid.buffered.length > 0) {
+          for (let i = 0; i < vid.buffered.length; i += 1) {
+            if (localTarget >= vid.buffered.start(i) && localTarget <= vid.buffered.end(i)) {
+              inBuffer = true;
+              break;
+            }
+          }
+        }
+        if (inBuffer) {
+          if (hlsSeekTimerRef.current) {
+            window.clearTimeout(hlsSeekTimerRef.current);
+            hlsSeekTimerRef.current = null;
+          }
+          vid.currentTime = localTarget;
+          return;
+        }
+
+        if (hlsSeekTimerRef.current) {
+          window.clearTimeout(hlsSeekTimerRef.current);
+        }
+        setIsBuffering(true);
+        hlsSeekTimerRef.current = window.setTimeout(async () => {
+          hlsSeekTimerRef.current = null;
+          const activeSid = hlsSessionRef.current?.session_id;
+          if (!activeSid) {
+            startHlsPlayback({
+              quality: selectedQualityRef.current,
+              startSeconds: targetAbs,
+              audioTrack: activeAudioTrackRef.current,
+            });
+            return;
+          }
+          const seq = hlsModeSeqRef.current;
+          try {
+            const seekRes = await api.seekHlsSession(activeSid, Math.floor(targetAbs));
+            if (seq !== hlsModeSeqRef.current) return;
+            const newOffset = Number(seekRes.stream_offset_sec ?? Math.floor(targetAbs));
+            hlsOffsetRef.current = newOffset;
+            if (seekRes.duration_seconds > 0) {
+              hlsDurationRef.current = seekRes.duration_seconds;
+              setDuration(seekRes.duration_seconds);
+              progressStateRef.current.dur = seekRes.duration_seconds;
+            }
+            const prev = hlsSessionRef.current;
+            const updated: HlsSessionResponse = {
+              session_id: seekRes.session_id,
+              playlist_url: seekRes.playlist_url,
+              seek_url: prev?.seek_url,
+              stop_url: prev?.stop_url,
+              stream_offset_sec: newOffset,
+              quality: prev?.quality || selectedQualityRef.current,
+              audio_track: prev?.audio_track,
+              direct_play_compatible: prev?.direct_play_compatible,
+              hw_encoder: prev?.hw_encoder,
+              duration_seconds: seekRes.duration_seconds || durationRef.current,
+              available_qualities: prev?.available_qualities,
+            };
+            hlsSessionRef.current = updated;
+            hlsAttachNonceRef.current += 1;
+            setCurrentTime(newOffset);
+            progressStateRef.current.pos = newOffset;
+            setBufferedPct(0);
+            setHlsSession({ ...updated, attachNonce: hlsAttachNonceRef.current });
+          } catch (err: unknown) {
+            if (seq !== hlsModeSeqRef.current) return;
+            setIsBuffering(false);
+            const msg = err instanceof Error ? err.message : 'Failed to seek adaptive stream.';
+            onNotifyRef.current?.(msg, 'error');
+          }
+        }, 240);
+        return;
+      }
+
       const clamped = Math.max(0, Math.min(vid.duration || duration || sec, sec));
       vid.currentTime = clamped;
       progressStateRef.current.pos = clamped;
@@ -476,7 +904,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
         }
       }
     },
-    [activeAudioTrack, duration]
+    [activeAudioTrack, duration, startHlsPlayback]
   );
 
   const toggleFullscreen = useCallback(() => {
@@ -556,7 +984,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
     if (side !== 'center' && now - lastTapRef.current.time < 300 && lastTapRef.current.side === side) {
       lastTapRef.current = { time: 0, side: 'center' };
       const delta = side === 'left' ? -10 : 10;
-      seekTo((vid.currentTime || 0) + delta);
+      seekTo(getAbsoluteTime() + delta);
       setSkipFeedback(side);
       if (skipFeedbackTimerRef.current) window.clearTimeout(skipFeedbackTimerRef.current);
       skipFeedbackTimerRef.current = window.setTimeout(() => setSkipFeedback(null), 650);
@@ -598,16 +1026,16 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
         vid.paused ? vid.play().catch(() => {}) : vid.pause();
       } else if (k === 'j') {
         e.preventDefault();
-        seekTo((vid.currentTime || 0) - 10);
+        seekTo(getAbsoluteTime() - 10);
       } else if (k === 'l') {
         e.preventDefault();
-        seekTo((vid.currentTime || 0) + 10);
+        seekTo(getAbsoluteTime() + 10);
       } else if (e.key === 'ArrowLeft') {
         e.preventDefault();
-        seekTo((vid.currentTime || 0) - 5);
+        seekTo(getAbsoluteTime() - 5);
       } else if (e.key === 'ArrowRight') {
         e.preventDefault();
-        seekTo((vid.currentTime || 0) + 5);
+        seekTo(getAbsoluteTime() + 5);
       } else if (k === 'm') {
         e.preventDefault();
         applyVolume(volume, !isMuted);
@@ -618,7 +1046,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [seekTo, toggleFullscreen, volume, isMuted, settingsOpen, onClose]);
+  }, [seekTo, getAbsoluteTime, toggleFullscreen, volume, isMuted, settingsOpen, onClose]);
 
   const activeTrackUrl = React.useMemo(() => {
     if (activeSubVal === 'off') return null;
@@ -636,8 +1064,13 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
 
   const effectivePct = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
   const streamUrl = signedReady ? (signedUrls?.stream_url || api.getStreamUrl(activeVideo.video_id)) : undefined;
+  const directVideoSrc = playbackMode === 'direct' ? streamUrl : undefined;
   const startOffset = resumeSeconds > 0 ? resumeSeconds : Number(activeVideo.last_position_seconds || 0);
-  const hasNonDefaultTrack = playbackRate !== 1 || activeAudioTrack >= 0 || activeSubVal !== 'off';
+  const hasNonDefaultTrack =
+    playbackRate !== 1 || activeAudioTrack >= 0 || activeSubVal !== 'off' || selectedQuality !== 'auto' || playbackMode === 'hls';
+  const activeQualityTag = playbackMode === 'hls' ? hlsSession?.quality || selectedQuality : 'direct';
+  const qualityOptionsList =
+    hlsQualityOptions.length > 0 ? hlsQualityOptions : DEFAULT_HLS_QUALITY_OPTIONS;
 
   return (
     <div
@@ -652,13 +1085,28 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
       {/* Full-Bleed Theater Video Canvas */}
       <video
         ref={videoRef}
-        src={streamUrl}
+        src={directVideoSrc}
         className="w-full h-full object-contain"
         playsInline
         autoPlay
         preload="auto"
         onClick={handleViewportTap}
         onError={() => {
+          if (
+            playbackModeRef.current === 'direct' &&
+            signedReadyRef.current &&
+            signedUrlsRef.current?.hls_supported &&
+            !hlsFallbackAttemptedRef.current
+          ) {
+            hlsFallbackAttemptedRef.current = true;
+            onNotifyRef.current?.('Direct play failed — switching to adaptive HLS transcode.', 'info');
+            startHlsPlayback({
+              quality: 'auto',
+              startSeconds: pendingDirectSeekRef.current ?? startOffset,
+              audioTrack: activeAudioTrackRef.current,
+            });
+            return;
+          }
           setIsBuffering(false);
           setIsPlaying(false);
           setPlaybackError('This video file could not be loaded. It may be missing from storage or still downloading.');
@@ -666,7 +1114,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
             .reportPlaybackTelemetry({
               video_id: activeVideo.video_id,
               error_message: 'Direct playback error',
-              quality: 'source',
+              quality: playbackModeRef.current === 'hls' ? activeQualityTag : 'source',
               platform: 'web',
             })
             .catch(() => {});
@@ -674,15 +1122,44 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
         onLoadedMetadata={() => {
           const vid = videoRef.current;
           if (!vid) return;
+          const isHls = playbackModeRef.current === 'hls';
+          if (
+            !isHls &&
+            vid.videoWidth === 0 &&
+            signedUrlsRef.current?.hls_supported &&
+            !hlsFallbackAttemptedRef.current
+          ) {
+            hlsFallbackAttemptedRef.current = true;
+            onNotifyRef.current?.('Unsupported video codec — switching to adaptive HLS transcode.', 'info');
+            startHlsPlayback({
+              quality: 'auto',
+              startSeconds: pendingDirectSeekRef.current ?? startOffset,
+              audioTrack: activeAudioTrackRef.current,
+            });
+            return;
+          }
           vid.playbackRate = playbackRateRef.current;
-          if (vid.duration && !Number.isNaN(vid.duration)) {
+          if (!isHls && vid.duration && Number.isFinite(vid.duration)) {
             setDuration(vid.duration);
             progressStateRef.current.dur = vid.duration;
           }
-          if (!resumeAppliedRef.current && startOffset > 5 && vid.duration && startOffset < vid.duration - 5) {
-            resumeAppliedRef.current = true;
-            vid.currentTime = startOffset;
-            progressStateRef.current.pos = startOffset;
+          if (!isHls) {
+            const seekTarget = pendingDirectSeekRef.current ?? startOffset;
+            if (
+              !resumeAppliedRef.current &&
+              seekTarget > 5 &&
+              vid.duration &&
+              Number.isFinite(vid.duration) &&
+              seekTarget < vid.duration - 5
+            ) {
+              resumeAppliedRef.current = true;
+              pendingDirectSeekRef.current = null;
+              vid.currentTime = seekTarget;
+              progressStateRef.current.pos = seekTarget;
+              setCurrentTime(seekTarget);
+            } else {
+              pendingDirectSeekRef.current = null;
+            }
           }
         }}
         onPlay={() => {
@@ -701,7 +1178,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
                 video_id: activeVideo.video_id,
                 startup_ms: startupMs,
                 rebuffer_count: 0,
-                quality: 'source',
+                quality: activeQualityTag,
                 platform: 'web',
               })
               .catch(() => {});
@@ -722,7 +1199,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
               .reportPlaybackTelemetry({
                 video_id: activeVideo.video_id,
                 rebuffer_count: 1,
-                quality: 'source',
+                quality: activeQualityTag,
                 platform: 'web',
               })
               .catch(() => {});
@@ -732,16 +1209,31 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
         onTimeUpdate={() => {
           const vid = videoRef.current;
           if (!vid) return;
-          const t = vid.currentTime || 0;
+          if (hlsSeekTimerRef.current) return;
+          const isHls = playbackModeRef.current === 'hls';
+          const t = isHls ? hlsOffsetRef.current + (vid.currentTime || 0) : vid.currentTime || 0;
           progressStateRef.current.pos = t;
           setCurrentTime(t);
-          if (vid.duration && !Number.isNaN(vid.duration)) {
+          if (!isHls && vid.duration && Number.isFinite(vid.duration)) {
             setDuration(vid.duration);
             progressStateRef.current.dur = vid.duration;
+          } else if (isHls) {
+            const knownDur = hlsDurationRef.current || Number(activeVideoRef.current.duration_seconds || 0);
+            if (knownDur > 0) {
+              setDuration(knownDur);
+              progressStateRef.current.dur = knownDur;
+            } else if (vid.duration && Number.isFinite(vid.duration)) {
+              const est = hlsOffsetRef.current + vid.duration;
+              setDuration(est);
+              progressStateRef.current.dur = est;
+            }
           }
-          if (vid.buffered && vid.buffered.length > 0 && vid.duration > 0) {
-            const end = vid.buffered.end(vid.buffered.length - 1);
-            setBufferedPct(Math.min(100, (end / vid.duration) * 100));
+          const totalDur = isHls
+            ? hlsDurationRef.current || Number(activeVideoRef.current.duration_seconds || 0) || durationRef.current
+            : vid.duration;
+          if (vid.buffered && vid.buffered.length > 0 && totalDur > 0 && Number.isFinite(totalDur)) {
+            const end = (isHls ? hlsOffsetRef.current : 0) + vid.buffered.end(vid.buffered.length - 1);
+            setBufferedPct(Math.min(100, (end / totalDur) * 100));
           }
           syncCompanionAudio(0.45);
         }}
@@ -774,8 +1266,12 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
             </h2>
             <p className="text-[11px] text-neutral-300 font-mono flex items-center gap-1.5 min-w-0">
               <span className="truncate min-w-0">
-                {activeVideo.status === 'REMOTE_ONLY' ? 'Cloud Streaming' : 'Local Playback'} •{' '}
-                {formatBytes(activeVideo.file_size_bytes)}
+                {playbackMode === 'hls'
+                  ? `HLS · ${(hlsSession?.quality || selectedQuality).toUpperCase()}`
+                  : activeVideo.status === 'REMOTE_ONLY'
+                    ? 'Cloud Streaming'
+                    : 'Direct Play'}{' '}
+                • {formatBytes(activeVideo.file_size_bytes)}
                 {activeVideo.resolution_tag ? ` • ${activeVideo.resolution_tag}` : ''}
               </span>
             </p>
@@ -1006,9 +1502,47 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
           </div>
 
           <div className="flex items-center gap-1 shrink-0 relative" ref={settingsRef}>
-            {/* Glass Popover for Speed, Audio Track, Subtitle Track */}
+            {/* Glass Popover for Quality, Speed, Audio Track, Subtitle Track */}
             {settingsOpen && (
               <div className="dc-glass-popover dc-modal-panel absolute bottom-full right-0 mb-3 w-64 sm:w-72 rounded-2xl p-3.5 shadow-2xl space-y-3 z-30">
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="block text-[10px] font-semibold uppercase tracking-wider text-neutral-400">
+                      Quality
+                    </span>
+                    <span className="text-[10px] font-mono text-neutral-400">
+                      {playbackMode === 'hls'
+                        ? `HLS (${hlsSession?.quality || selectedQuality})`
+                        : activeVideo.status === 'REMOTE_ONLY'
+                          ? 'Cloud'
+                          : 'Direct'}
+                    </span>
+                  </div>
+                  <select
+                    aria-label="Stream quality"
+                    value={selectedQuality}
+                    onChange={(e) => handleQualityChange(e.target.value as PlaybackQualityMode)}
+                    disabled={!signedUrls?.hls_supported}
+                    className="w-full h-9 px-2.5 rounded-xl bg-white/10 border border-white/15 text-xs text-white focus:outline-none disabled:opacity-50"
+                  >
+                    <option value="auto">
+                      Auto (
+                      {signedUrls?.direct_play_compatible === false && signedUrls?.hls_supported
+                        ? `HLS ${signedUrls?.recommended_hls_quality || 'Smart'}`
+                        : 'Direct'}
+                      )
+                    </option>
+                    <option value="direct">Direct Play (Original)</option>
+                    {qualityOptionsList
+                      .filter((q) => q.id !== 'auto' && q.id !== 'direct')
+                      .map((q) => (
+                        <option key={q.id} value={q.id}>
+                          {q.label}
+                        </option>
+                      ))}
+                  </select>
+                </div>
+
                 <div className="space-y-1">
                   <span className="block text-[10px] font-semibold uppercase tracking-wider text-neutral-400">
                     Playback Speed
@@ -1077,7 +1611,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
               type="button"
               aria-label="Playback and track settings"
               aria-expanded={settingsOpen}
-              title="Speed, Audio & Subtitles"
+              title="Quality, Speed, Audio & Subtitles"
               onClick={() => setSettingsOpen((o) => !o)}
               className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full transition text-[11px] font-mono ${
                 settingsOpen || hasNonDefaultTrack
@@ -1086,6 +1620,9 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
               }`}
             >
               <SlidersHorizontal className="w-4 h-4" />
+              {playbackMode === 'hls' && (
+                <span>{(hlsSession?.quality || selectedQuality).toUpperCase()}</span>
+              )}
               {playbackRate !== 1 && <span>{playbackRate}x</span>}
             </button>
 

@@ -60,12 +60,34 @@ export interface SignedMediaUrls {
   expires_in: number;
   direct_play_compatible: boolean;
   recommended_hls_quality?: string;
+  hls_supported?: boolean;
   stream_url: string;
   download_url?: string;
   poster_url: string | null;
   vtt_url: string;
   audio_urls: Record<string, string>;
   subtitle_urls: Record<string, string>;
+}
+
+export type PlaybackQualityMode = 'auto' | 'direct' | 'source' | '1080p' | '720p' | '480p';
+
+export interface HlsQualityOption {
+  id: string;
+  label: string;
+}
+
+export interface HlsSessionResponse {
+  session_id: string;
+  playlist_url: string;
+  seek_url?: string;
+  stop_url?: string;
+  stream_offset_sec: number;
+  quality: string;
+  audio_track?: number | null;
+  direct_play_compatible?: boolean;
+  hw_encoder?: string;
+  duration_seconds: number;
+  available_qualities?: HlsQualityOption[];
 }
 
 export interface HealthInfo {

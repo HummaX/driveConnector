@@ -9,6 +9,7 @@ import {
   DriveAccountInfo,
   DriveConfig,
   HealthInfo,
+  HlsSessionResponse,
   PlaybackAnalyticsData,
   PlaylistItem,
   SeasonPackResult,
@@ -708,7 +709,10 @@ export const api = {
   },
 
   // -------------------- Discover Catalog & Streams --------------------
-  async getCatalog(params: { type?: 'movie' | 'series'; search?: string; limit?: number } = {}): Promise<{
+  async getCatalog(
+    params: { type?: 'movie' | 'series'; search?: string; limit?: number } = {},
+    signal?: AbortSignal
+  ): Promise<{
     items: CatalogItem[];
     error?: string | null;
   }> {
@@ -717,24 +721,33 @@ export const api = {
       limit: String(params.limit || 24),
     });
     if (params.search && params.search.trim()) qs.set('search', params.search.trim());
-    return await request(`/api/discover/catalog?${qs.toString()}`);
+    return await request(`/api/discover/catalog?${qs.toString()}`, { signal });
   },
 
-  async getCatalogMeta(type: 'movie' | 'series', id: string): Promise<{
+  async getCatalogMeta(
+    type: 'movie' | 'series',
+    id: string,
+    signal?: AbortSignal
+  ): Promise<{
     network?: string | null;
     seasons?: number[];
     episodes?: Array<{ id: string; season: number; episode: number; title?: string; name?: string; released?: string }>;
     videos?: Array<{ id: string; season: number; episode: number; title?: string; name?: string }>;
   }> {
-    return await request(`/api/discover/meta/${encodeURIComponent(type)}/${encodeURIComponent(id)}`);
+    return await request(`/api/discover/meta/${encodeURIComponent(type)}/${encodeURIComponent(id)}`, {
+      signal,
+    });
   },
 
-  async getCatalogStreams(params: { type: 'movie' | 'series'; id: string }): Promise<{
+  async getCatalogStreams(
+    params: { type: 'movie' | 'series'; id: string },
+    signal?: AbortSignal
+  ): Promise<{
     streams: CatalogStream[];
     vpn_required?: boolean;
   }> {
     const qs = new URLSearchParams({ type: params.type, id: params.id });
-    return await request(`/api/discover/streams?${qs.toString()}`);
+    return await request(`/api/discover/streams?${qs.toString()}`, { signal });
   },
 
   async downloadCatalogStream(payload: {
@@ -765,10 +778,48 @@ export const api = {
     });
   },
 
-  // -------------------- Asset & Signed Stream URLs --------------------
+  // -------------------- Asset & Signed Stream URLs + HLS --------------------
   async getSignedMediaUrls(videoId: string): Promise<SignedMediaUrls> {
     return await request<SignedMediaUrls>(`/api/media/${encodeURIComponent(videoId)}/signed-urls`, {
       method: 'POST',
+    });
+  },
+
+  async startLocalHls(
+    videoId: string,
+    opts: { startSeconds?: number; quality?: string; audioTrack?: number | null } = {},
+    signal?: AbortSignal
+  ): Promise<HlsSessionResponse> {
+    return await request<HlsSessionResponse>(`/api/media/${encodeURIComponent(videoId)}/hls/start`, {
+      method: 'POST',
+      signal,
+      body: JSON.stringify({
+        start_seconds: Math.max(0, Number(opts.startSeconds || 0)),
+        quality: opts.quality || 'auto',
+        audio_track: opts.audioTrack != null && opts.audioTrack >= 0 ? opts.audioTrack : null,
+      }),
+    });
+  },
+
+  async seekHlsSession(
+    sessionId: string,
+    startSeconds: number
+  ): Promise<{
+    session_id: string;
+    playlist_url: string;
+    stream_offset_sec: number;
+    duration_seconds: number;
+  }> {
+    return await request(`/api/hls/${encodeURIComponent(sessionId)}/seek`, {
+      method: 'POST',
+      body: JSON.stringify({ start: Math.max(0, Number(startSeconds || 0)) }),
+    });
+  },
+
+  async stopHlsSession(sessionId: string, opts: { keepalive?: boolean } = {}): Promise<void> {
+    await request(`/api/hls/${encodeURIComponent(sessionId)}/stop`, {
+      method: 'POST',
+      keepalive: opts.keepalive,
     });
   },
 

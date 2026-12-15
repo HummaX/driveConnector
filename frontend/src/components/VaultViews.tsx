@@ -3,6 +3,7 @@ import {
   ChevronDown,
   ChevronUp,
   Download,
+  Loader2,
   Maximize2,
   Play,
   RefreshCw,
@@ -11,17 +12,11 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { api, getAuthToken } from '../api/client';
+import { useSignedMediaUrls } from '../hooks/useSignedMediaUrls';
 import { VideoItem } from '../types';
 import { formatBytes, formatDisplayTitle, formatDuration } from '../utils/format';
 
 export type VaultViewMode = 'grid' | 'reels' | 'wall';
-
-function buildAuthStreamUrl(videoId: string): string {
-  const base = api.getStreamUrl(videoId);
-  const tok = getAuthToken();
-  return tok ? `${base}?token=${encodeURIComponent(tok)}` : base;
-}
 
 interface VaultViewProps {
   videos: VideoItem[];
@@ -51,8 +46,10 @@ export const VaultReelsView: React.FC<VaultViewProps> = ({
   const [loungeMode, setLoungeMode] = useState(false);
   const [paused, setPaused] = useState(false);
   const [progressPct, setProgressPct] = useState(0);
+  const [reelError, setReelError] = useState(false);
   const reelVideoRef = useRef<HTMLVideoElement>(null);
   const touchStartYRef = useRef<number | null>(null);
+  const retriedIdsRef = useRef<Set<string>>(new Set());
   const suspendedRef = useRef(suspended);
   suspendedRef.current = suspended;
 
@@ -62,10 +59,20 @@ export const VaultReelsView: React.FC<VaultViewProps> = ({
 
   const safeIdx = playable.length > 0 ? Math.min(index, playable.length - 1) : 0;
   const current = playable[safeIdx];
+  const nextItem = playable.length > 1 ? playable[(safeIdx + 1) % playable.length] : undefined;
+  const prefetchIds = useMemo(
+    () => [current?.video_id || '', nextItem?.video_id || ''].filter(Boolean),
+    [current?.video_id, nextItem?.video_id]
+  );
+  const { urls: signedUrls, refreshUrl } = useSignedMediaUrls(prefetchIds);
+  const currentSigned = current ? signedUrls[current.video_id] : undefined;
+  const currentStreamUrl = currentSigned?.streamUrl;
+  const currentPosterUrl = currentSigned?.posterUrl ?? current?.poster_url ?? undefined;
 
   useEffect(() => {
     setPaused(false);
     setProgressPct(0);
+    setReelError(false);
   }, [current?.video_id]);
 
   useEffect(() => {
@@ -164,35 +171,70 @@ export const VaultReelsView: React.FC<VaultViewProps> = ({
         }}
         className="dc-theater-player relative rounded-2xl overflow-hidden bg-black border border-white/15 aspect-[9/14] max-h-[75vh] mx-auto flex items-center justify-center shadow-2xl"
       >
-        <video
-          ref={reelVideoRef}
-          key={current.video_id}
-          src={buildAuthStreamUrl(current.video_id)}
-          poster={current.poster_url || undefined}
-          autoPlay={!suspended}
-          loop
-          playsInline
-          muted={muted}
-          controls={false}
-          onPlay={() => setPaused(false)}
-          onPause={() => {
-            if (!suspendedRef.current) setPaused(true);
-          }}
-          onTimeUpdate={(e) => {
-            const vid = e.currentTarget;
-            if (vid.duration && !Number.isNaN(vid.duration)) {
-              setProgressPct(Math.min(100, (vid.currentTime / vid.duration) * 100));
-            }
-          }}
-          onClick={(e) => {
-            const vid = e.currentTarget;
-            if (vid.paused) vid.play().catch(() => {});
-            else vid.pause();
-          }}
-          className="w-full h-full object-contain cursor-pointer"
-        />
+        {currentStreamUrl ? (
+          <video
+            ref={reelVideoRef}
+            key={`${current.video_id}:${currentStreamUrl}`}
+            src={currentStreamUrl}
+            poster={currentPosterUrl}
+            autoPlay={!suspended}
+            loop
+            playsInline
+            muted={muted}
+            controls={false}
+            onPlay={() => {
+              setPaused(false);
+              setReelError(false);
+            }}
+            onPause={() => {
+              if (!suspendedRef.current) setPaused(true);
+            }}
+            onError={() => {
+              if (!retriedIdsRef.current.has(current.video_id)) {
+                retriedIdsRef.current.add(current.video_id);
+                refreshUrl(current.video_id);
+              } else {
+                setReelError(true);
+              }
+            }}
+            onTimeUpdate={(e) => {
+              const vid = e.currentTarget;
+              if (vid.duration && !Number.isNaN(vid.duration)) {
+                setProgressPct(Math.min(100, (vid.currentTime / vid.duration) * 100));
+              }
+            }}
+            onClick={(e) => {
+              const vid = e.currentTarget;
+              if (vid.paused) vid.play().catch(() => {});
+              else vid.pause();
+            }}
+            className="w-full h-full object-contain cursor-pointer"
+          />
+        ) : (
+          <div className="flex items-center gap-2 text-xs font-mono text-neutral-300">
+            <Loader2 className="w-4 h-4 animate-spin" />
+            <span>Securing stream...</span>
+          </div>
+        )}
 
-        {paused && !suspended && (
+        {reelError && (
+          <div className="absolute inset-0 bg-black/80 flex flex-col items-center justify-center gap-2.5 p-4 text-center z-10">
+            <p className="text-xs font-semibold text-white">Could not load this clip</p>
+            <button
+              type="button"
+              onClick={() => {
+                retriedIdsRef.current.delete(current.video_id);
+                setReelError(false);
+                refreshUrl(current.video_id);
+              }}
+              className="btn-accent px-3.5 py-1.5 rounded-xl text-xs font-semibold"
+            >
+              Retry
+            </button>
+          </div>
+        )}
+
+        {paused && !suspended && !reelError && currentStreamUrl && (
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
             <div className="w-12 h-12 rounded-full bg-black/70 border border-white/25 flex items-center justify-center text-white backdrop-blur-sm">
               <Play className="w-5 h-5 fill-current ml-0.5" />
@@ -313,6 +355,10 @@ export const VaultSplitWallView: React.FC<{
     return picked;
   }, [playable, slotCount, slotSeed]);
 
+  const wallRetriedRef = useRef<Set<string>>(new Set());
+  const wallVideoIds = useMemo(() => visibleSlots.map((v) => v.video_id), [visibleSlots]);
+  const { urls: wallSignedUrls, refreshUrl: refreshWallUrl } = useSignedMediaUrls(wallVideoIds);
+
   if (playable.length === 0) {
     return (
       <div className="rounded-2xl border border-white/10 bg-white/[0.02] p-10 text-center text-sm text-neutral-400">
@@ -371,25 +417,38 @@ export const VaultSplitWallView: React.FC<{
       <div ref={wallRef} className="grid grid-cols-1 md:grid-cols-2 gap-3">
         {visibleSlots.map((v, idx) => {
           const tileMuted = suspended || activeAudioIdx !== idx;
+          const tileSigned = wallSignedUrls[v.video_id];
+          const tileStreamUrl = tileSigned?.streamUrl;
+          const tilePosterUrl = tileSigned?.posterUrl ?? v.poster_url ?? undefined;
           return (
             <div
               key={`${v.video_id}-${idx}`}
-              className="dc-theater-player relative rounded-2xl overflow-hidden bg-black border border-white/15 aspect-video group"
+              className="dc-theater-player relative rounded-2xl overflow-hidden bg-black border border-white/15 aspect-video group flex items-center justify-center"
             >
-              <video
-                src={buildAuthStreamUrl(v.video_id)}
-                poster={v.poster_url || undefined}
-                autoPlay={!suspended}
-                loop
-                muted={tileMuted}
-                playsInline
-                onClick={(e) => {
-                  const vid = e.currentTarget;
-                  if (vid.paused) vid.play().catch(() => {});
-                  else vid.pause();
-                }}
-                className="w-full h-full object-cover cursor-pointer"
-              />
+              {tileStreamUrl ? (
+                <video
+                  src={tileStreamUrl}
+                  poster={tilePosterUrl}
+                  autoPlay={!suspended}
+                  loop
+                  muted={tileMuted}
+                  playsInline
+                  onError={() => {
+                    if (!wallRetriedRef.current.has(v.video_id)) {
+                      wallRetriedRef.current.add(v.video_id);
+                      refreshWallUrl(v.video_id);
+                    }
+                  }}
+                  onClick={(e) => {
+                    const vid = e.currentTarget;
+                    if (vid.paused) vid.play().catch(() => {});
+                    else vid.pause();
+                  }}
+                  className="w-full h-full object-cover cursor-pointer"
+                />
+              ) : (
+                <Loader2 className="w-4 h-4 animate-spin text-neutral-400" />
+              )}
               <div className="absolute inset-x-0 bottom-0 p-2.5 bg-gradient-to-t from-black/85 to-transparent flex items-center justify-between gap-2 opacity-90 group-hover:opacity-100 transition">
                 <span className="text-xs font-semibold text-white truncate">
                   {formatDisplayTitle(v.title)}

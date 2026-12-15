@@ -26,12 +26,17 @@ import {
   ContinueWatchingItem,
   PlaylistItem,
   ToastMessage,
-  TransferItem,
   UserSession,
   VideoItem,
 } from './types';
-import { useTheme } from './hooks/useTheme';
-import { useTransfersSSE } from './hooks/useTransfersSSE';
+import { Theme, useTheme } from './hooks/useTheme';
+import { clearSignedMediaUrlCache } from './hooks/useSignedMediaUrls';
+import {
+  ConnectedTransfersDrawer,
+  TransfersProvider,
+  VaultTransfersButton,
+  useTransfersActions,
+} from './contexts/TransfersContext';
 import { formatDisplayTitle, isCloudVideo } from './utils/format';
 import { AuthGate } from './components/AuthGate';
 import { BrandLogo } from './components/BrandLogo';
@@ -40,7 +45,6 @@ import { ContinueWatching } from './components/ContinueWatching';
 import { MediaCard } from './components/MediaCard';
 import { MediaDetailModal } from './components/MediaDetailModal';
 import { FilterType, MediaLibrary, SortType, ViewMode } from './components/MediaLibrary';
-import { TransfersDrawer } from './components/TransfersDrawer';
 import { CommandPalette, ConfirmModal, PlaylistModal, ToastContainer } from './components/Dialogs';
 import { SeriesDetailModal } from './components/SeriesDetailModal';
 import { ActiveDevicesModal } from './components/ActiveDevicesModal';
@@ -53,7 +57,6 @@ import {
   inferSeriesName,
   isPlayableVideo,
 } from './utils/libraryGrouping';
-import { compileTransferPacks, countActiveTransferEntries } from './utils/transferGrouping';
 import { inferNetworkFromTitle, PlatformBadge } from './components/PlatformBadge';
 
 const VideoPlayerModal = lazy(() =>
@@ -122,32 +125,49 @@ function renderShelfIcon(shelfId: string): React.ReactNode {
   );
 }
 
-export const App: React.FC = () => {
-  const { theme, toggleTheme } = useTheme();
+interface AppContentProps {
+  theme: Theme;
+  toggleTheme: (e: React.MouseEvent<HTMLElement>) => void;
+  user: UserSession | null;
+  setUser: React.Dispatch<React.SetStateAction<UserSession | null>>;
+  routePath: string;
+  navigateTo: (nextPath: string) => void;
+  isAdminRoute: boolean;
+  isVaultRoute: boolean;
+  toasts: ToastMessage[];
+  showToast: (message: string, type?: 'info' | 'success' | 'error') => void;
+  dismissToast: (id: string) => void;
+  loadLibrary: () => Promise<void>;
+}
+
+const AppContent: React.FC<AppContentProps> = ({
+  theme,
+  toggleTheme,
+  user,
+  setUser,
+  routePath,
+  navigateTo,
+  isAdminRoute,
+  isVaultRoute,
+  toasts,
+  showToast,
+  dismissToast,
+  loadLibrary,
+}) => {
+  const queryClient = useQueryClient();
+  const {
+    openTransfers,
+    closeIfOpen,
+    refreshTransfers,
+    resetLocalTransfers,
+    uploadFiles,
+  } = useTransfersActions();
 
   // Auth & Boot State
   const [bootChecked, setBootChecked] = useState(false);
   const [authRequired, setAuthRequired] = useState(true);
   const [authMessage, setAuthMessage] = useState<string | null>(null);
-  const [user, setUser] = useState<UserSession | null>(null);
-
-  // Client-side SPA route (/ vs /admin)
-  const [routePath, setRoutePath] = useState<string>(() => window.location.pathname || '/');
-  const navigateTo = useCallback((nextPath: string) => {
-    if (window.location.pathname !== nextPath) {
-      window.history.pushState({}, '', nextPath);
-    }
-    setRoutePath(nextPath);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  }, []);
-
-  useEffect(() => {
-    const onPop = () => setRoutePath(window.location.pathname || '/');
-    window.addEventListener('popstate', onPop);
-    return () => window.removeEventListener('popstate', onPop);
-  }, []);
-
-  const queryClient = useQueryClient();
+  const [discoverSearch, setDiscoverSearch] = useState('');
 
   // Library State & Filters
   const [page, setPage] = useState(1);
@@ -199,8 +219,6 @@ export const App: React.FC = () => {
   const [catalogMovies, setCatalogMovies] = useState<CatalogItem[]>([]);
   const [externalCatalogTitle, setExternalCatalogTitle] = useState<CatalogItem | null>(null);
 
-  const isAdminRoute = routePath.startsWith('/admin');
-  const isVaultRoute = routePath.startsWith('/v/');
   const serverStatusParam = ['REMOTE_ONLY', 'LOCAL_READY', 'DOWNLOADING'].includes(statusFilter)
     ? statusFilter
     : undefined;
@@ -327,10 +345,6 @@ export const App: React.FC = () => {
   }, [isSameAsBase, mediaInfinite, baseMediaInfinite, allVideos]);
   const totalPages = mediaInfinite?.pages?.[0]?.total_pages || 1;
 
-  const loadLibrary = useCallback(async () => {
-    await queryClient.invalidateQueries({ queryKey: ['media'] });
-  }, [queryClient]);
-
   const loadPlaylists = useCallback(async () => {
     await queryClient.invalidateQueries({ queryKey: ['playlists'] });
   }, [queryClient]);
@@ -427,7 +441,6 @@ export const App: React.FC = () => {
   const [isDriveOpen, setIsDriveOpen] = useState(false);
   const [isSourcesOpen, setIsSourcesOpen] = useState(false);
   const [sourcesTab, setSourcesTab] = useState<'url' | 'upload'>('url');
-  const [isTransfersOpen, setIsTransfersOpen] = useState(false);
   const [isPlaylistModalOpen, setIsPlaylistModalOpen] = useState(false);
   const [pendingPlaylistVideoIds, setPendingPlaylistVideoIds] = useState<string[]>([]);
   const [isCmdOpen, setIsCmdOpen] = useState(false);
@@ -437,22 +450,6 @@ export const App: React.FC = () => {
   // Global Drag & Drop
   const [draggingFiles, setDraggingFiles] = useState(false);
   const dragDepthRef = useRef(0);
-
-  // Local browser upload transfers
-  const [localTransfers, setLocalTransfers] = useState<TransferItem[]>([]);
-
-  // Toasts
-  const [toasts, setToasts] = useState<ToastMessage[]>([]);
-  const showToast = useCallback((message: string, type: 'info' | 'success' | 'error' = 'info') => {
-    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    setToasts((prev) => [...prev, { id, message, type }]);
-    window.setTimeout(() => {
-      setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 3800);
-  }, []);
-  const dismissToast = useCallback((id: string) => {
-    setToasts((prev) => prev.filter((t) => t.id !== id));
-  }, []);
 
   // Custom Confirm Dialog Promise Bridge
   const [confirmState, setConfirmState] = useState<{
@@ -502,19 +499,6 @@ export const App: React.FC = () => {
     }
   }, []);
 
-  // SSE Live Transfers (enabled once signed in, skipped on /admin)
-  const { transfers, isLive, clearFinished, refresh: refreshTransfers } = useTransfersSSE({
-    enabled: Boolean(user) && !isAdminRoute,
-    includeHidden: isVaultRoute,
-    onTransferReady: useCallback(
-      (title: string) => {
-        showToast(`Ready to play: "${title}"`, 'success');
-        loadLibrary();
-      },
-      [showToast, loadLibrary]
-    ),
-  });
-
   const clearClientSessionState = useCallback(
     (expiredMessage?: string) => {
       playSeqRef.current += 1;
@@ -523,14 +507,15 @@ export const App: React.FC = () => {
       setDraggingFiles(false);
       setUser(null);
       if (expiredMessage) setAuthMessage(expiredMessage);
+      setDiscoverSearch('');
       setContinueWatching([]);
-      setLocalTransfers([]);
+      resetLocalTransfers();
+      clearSignedMediaUrlCache();
       setActivePlayerVideo(null);
       setInspectedVideo(null);
       setInspectedSeriesKey(null);
       setIsDriveOpen(false);
       setIsSourcesOpen(false);
-      setIsTransfersOpen(false);
       setIsPlaylistModalOpen(false);
       setPendingPlaylistVideoIds([]);
       setIsCmdOpen(false);
@@ -539,7 +524,7 @@ export const App: React.FC = () => {
       setBulkMode(false);
       queryClient.clear();
     },
-    [queryClient]
+    [queryClient, resetLocalTransfers, setUser]
   );
 
   // Auth Bootstrap
@@ -654,7 +639,7 @@ export const App: React.FC = () => {
           setPendingPlaylistVideoIds([]);
         } else if (isSourcesOpen) setIsSourcesOpen(false);
         else if (isDriveOpen) setIsDriveOpen(false);
-        else if (isTransfersOpen) setIsTransfersOpen(false);
+        else if (closeIfOpen()) return;
         else if (inspectedSeriesKey) setInspectedSeriesKey(null);
         else if (inspectedVideo) setInspectedVideo(null);
       }
@@ -671,73 +656,10 @@ export const App: React.FC = () => {
     isPlaylistModalOpen,
     isSourcesOpen,
     isDriveOpen,
-    isTransfersOpen,
+    closeIfOpen,
     inspectedSeriesKey,
     inspectedVideo,
   ]);
-
-  // Direct Upload Handler (multi-file XHR + local transfer progress)
-  const handleUploadFiles = useCallback(
-    async (fileList: FileList | File[]) => {
-      const files = Array.from(fileList || []);
-      if (files.length === 0) return;
-      const uploadFolder = currentFolder === '__ROOT__' ? '' : currentFolder;
-      setIsTransfersOpen(true);
-
-      for (const file of files) {
-        const localId = `local-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`;
-        setLocalTransfers((prev) => [
-          {
-            video_id: localId,
-            title: file.name,
-            source: 'UPLOAD',
-            status: 'DOWNLOADING',
-            stage: 'Uploading file...',
-            percentage: 0,
-            downloaded_bytes: 0,
-            total_bytes: file.size,
-          },
-          ...prev,
-        ]);
-
-        try {
-          await api.uploadFile(file, uploadFolder, ({ loaded, total, speedBps }) => {
-            const pct = total > 0 ? Math.min(100, (loaded / total) * 100) : 0;
-            const eta = speedBps > 0 && total > loaded ? Math.ceil((total - loaded) / speedBps) : 0;
-            setLocalTransfers((prev) =>
-              prev.map((t) =>
-                t.video_id === localId
-                  ? {
-                      ...t,
-                      percentage: pct,
-                      downloaded_bytes: loaded,
-                      total_bytes: total,
-                      speed_bytes_sec: speedBps,
-                      eta_seconds: eta,
-                    }
-                  : t
-              )
-            );
-          });
-          setLocalTransfers((prev) => prev.filter((t) => t.video_id !== localId));
-          showToast(`Uploaded "${file.name}"`, 'success');
-          loadLibrary();
-          refreshTransfers();
-        } catch (err: unknown) {
-          const msg = err instanceof Error ? err.message : 'Upload failed';
-          setLocalTransfers((prev) =>
-            prev.map((t) =>
-              t.video_id === localId
-                ? { ...t, status: 'FAILED', stage: 'Upload failed', error: msg }
-                : t
-            )
-          );
-          showToast(msg, 'error');
-        }
-      }
-    },
-    [currentFolder, showToast, loadLibrary, refreshTransfers]
-  );
 
   // Global Window Drag-and-Drop Overlay (disabled on admin, vault, or open upload modals)
   useEffect(() => {
@@ -768,7 +690,7 @@ export const App: React.FC = () => {
         e.preventDefault();
         dragDepthRef.current = 0;
         setDraggingFiles(false);
-        handleUploadFiles(e.dataTransfer.files);
+        uploadFiles(e.dataTransfer.files, currentFolder);
       }
     };
     window.addEventListener('dragenter', onEnter);
@@ -781,7 +703,7 @@ export const App: React.FC = () => {
       window.removeEventListener('dragover', onOver);
       window.removeEventListener('drop', onDrop);
     };
-  }, [user, isAdminRoute, isVaultRoute, isSourcesOpen, isDriveOpen, activePlayerVideo, handleUploadFiles]);
+  }, [user, isAdminRoute, isVaultRoute, isSourcesOpen, isDriveOpen, activePlayerVideo, uploadFiles, currentFolder]);
 
   // Client-Side Filtering + Sorting
   const filteredVideos = useMemo(() => {
@@ -878,7 +800,7 @@ export const App: React.FC = () => {
     try {
       await api.downloadToLocal(videoId);
       showToast('Local download queued', 'info');
-      setIsTransfersOpen(true);
+      openTransfers();
       refreshTransfers();
     } catch (err: unknown) {
       showToast(err instanceof Error ? err.message : 'Failed to queue download', 'error');
@@ -889,7 +811,7 @@ export const App: React.FC = () => {
     try {
       await api.uploadToDrive(videoId);
       showToast(`Uploading "${title}" to Google Drive`, 'info');
-      setIsTransfersOpen(true);
+      openTransfers();
       refreshTransfers();
     } catch (err: unknown) {
       showToast(err instanceof Error ? err.message : 'Failed to start upload', 'error');
@@ -949,7 +871,7 @@ export const App: React.FC = () => {
       );
       setSelectedIds(new Set());
       if (action === 'download') {
-        setIsTransfersOpen(true);
+        openTransfers();
         refreshTransfers();
       }
       loadLibrary();
@@ -976,24 +898,6 @@ export const App: React.FC = () => {
       throw err;
     }
   };
-
-  const activeTransferSummary = useMemo(() => {
-    const running = compileTransferPacks([...localTransfers, ...transfers]).find((t) =>
-      ['DOWNLOADING', 'UPLOADING', 'PROCESSING'].includes(t.status)
-    );
-    if (!running) return null;
-    const speedMb =
-      Number(running.speed_mbs || 0) > 0
-        ? `${Number(running.speed_mbs).toFixed(1)} MB/s`
-        : Number(running.speed_bytes_sec || 0) > 0
-        ? `${(Number(running.speed_bytes_sec) / (1024 * 1024)).toFixed(1)} MB/s`
-        : '';
-    return {
-      title: formatDisplayTitle(running.title || running.id || 'Transfer'),
-      pct: Number(running.percentage || 0),
-      speedText: speedMb,
-    };
-  }, [localTransfers, transfers]);
 
   const dedupedContinueWatching = useMemo(() => {
     const seen = new Set<string>();
@@ -1039,7 +943,6 @@ export const App: React.FC = () => {
   }
 
   const isAdmin = Boolean(user && user.role === 'admin');
-  const combinedTransferCount = countActiveTransferEntries([...localTransfers, ...transfers]);
 
   if (isAdminRoute) {
     if (!isAdmin) {
@@ -1133,18 +1036,7 @@ export const App: React.FC = () => {
                 <RefreshCw className="w-3.5 h-3.5" />
                 <span className="hidden sm:inline">Refresh</span>
               </button>
-              <button
-                type="button"
-                onClick={() => setIsTransfersOpen(true)}
-                className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-medium text-neutral-200 transition"
-              >
-                <span>Transfers</span>
-                {combinedTransferCount > 0 && (
-                  <span className="px-1.5 py-0.5 rounded-full bg-violet-500 dc-on-dark text-white text-[10px] font-bold">
-                    {combinedTransferCount}
-                  </span>
-                )}
-              </button>
+              <VaultTransfersButton />
               <button
                 type="button"
                 onClick={() => navigateTo('/')}
@@ -1344,43 +1236,7 @@ export const App: React.FC = () => {
           )}
         </main>
 
-        <TransfersDrawer
-          isOpen={isTransfersOpen}
-          onClose={() => setIsTransfersOpen(false)}
-          transfers={transfers}
-          localTransfers={localTransfers}
-          isLive={isLive}
-          compactBottom
-          onClearFinished={async () => {
-            setLocalTransfers((prev) => prev.filter((t) => t.status === 'DOWNLOADING'));
-            await clearFinished();
-          }}
-          onDismissLocal={(vid) => setLocalTransfers((prev) => prev.filter((t) => t.video_id !== vid))}
-          onPause={async (vid) => {
-            await api.pauseTransfer(vid).catch(() => {});
-            refreshTransfers();
-          }}
-          onResume={async (vid) => {
-            await api.resumeTransfer(vid).catch(() => {});
-            refreshTransfers();
-          }}
-          onCancel={async (vid) => {
-            await api.cancelTransfer(vid).catch(() => {});
-            refreshTransfers();
-          }}
-          onPauseMany={async (vids) => {
-            await Promise.all(vids.map((vid) => api.pauseTransfer(vid).catch(() => {})));
-            refreshTransfers();
-          }}
-          onResumeMany={async (vids) => {
-            await Promise.all(vids.map((vid) => api.resumeTransfer(vid).catch(() => {})));
-            refreshTransfers();
-          }}
-          onCancelMany={async (vids) => {
-            await Promise.all(vids.map((vid) => api.cancelTransfer(vid).catch(() => {})));
-            refreshTransfers();
-          }}
-        />
+        <ConnectedTransfersDrawer compactBottom />
 
         {activePlayerVideo && (
           <Suspense fallback={null}>
@@ -1468,10 +1324,6 @@ export const App: React.FC = () => {
           setActiveTab(tab);
           window.scrollTo({ top: 0, behavior: 'smooth' });
         }}
-        activeTransfersCount={combinedTransferCount}
-        isTransfersLive={isLive}
-        isTransfersOpen={isTransfersOpen}
-        activeTransferSummary={activeTransferSummary}
         onOpenSearch={() => setIsCmdOpen(true)}
         onToggleTheme={toggleTheme}
         onOpenDrive={() => setIsDriveOpen(true)}
@@ -1484,7 +1336,6 @@ export const App: React.FC = () => {
           setIsSourcesOpen(true);
         }}
         onScanLocal={handleScanLocal}
-        onOpenTransfers={() => setIsTransfersOpen(true)}
         onOpenDevices={() => setDevicesModalOpen(true)}
         onNavigateAdmin={() => navigateTo('/admin')}
         onLogout={async () => {
@@ -1776,7 +1627,7 @@ export const App: React.FC = () => {
                 onCatalogLoaded={setCatalogMovies}
                 onStreamQueued={(title) => {
                   showToast(`Added "${title}" to downloads`, 'success');
-                  setIsTransfersOpen(true);
+                  openTransfers();
                   refreshTransfers();
                   loadLibrary();
                 }}
@@ -1784,6 +1635,8 @@ export const App: React.FC = () => {
                 user={user}
                 libraryVideos={allMainVideos}
                 onPlayLibraryVideo={(v) => handlePlay(v)}
+                searchQuery={discoverSearch}
+                onSearchChange={setDiscoverSearch}
               />
             </Suspense>
           </div>
@@ -1890,10 +1743,10 @@ export const App: React.FC = () => {
             isOpen={isSourcesOpen}
             defaultTab={sourcesTab}
             onClose={() => setIsSourcesOpen(false)}
-            onFilesSelected={handleUploadFiles}
+            onFilesSelected={(files) => uploadFiles(files, currentFolder)}
             onJobQueued={(msg) => {
               showToast(msg, 'success');
-              setIsTransfersOpen(true);
+              openTransfers();
               refreshTransfers();
               loadLibrary();
             }}
@@ -1901,42 +1754,7 @@ export const App: React.FC = () => {
         )}
       </Suspense>
 
-      <TransfersDrawer
-        isOpen={isTransfersOpen}
-        onClose={() => setIsTransfersOpen(false)}
-        transfers={transfers}
-        localTransfers={localTransfers}
-        isLive={isLive}
-        onClearFinished={async () => {
-          setLocalTransfers((prev) => prev.filter((t) => t.status === 'DOWNLOADING'));
-          await clearFinished();
-        }}
-        onDismissLocal={(vid) => setLocalTransfers((prev) => prev.filter((t) => t.video_id !== vid))}
-        onPause={async (vid) => {
-          await api.pauseTransfer(vid).catch(() => {});
-          refreshTransfers();
-        }}
-        onResume={async (vid) => {
-          await api.resumeTransfer(vid).catch(() => {});
-          refreshTransfers();
-        }}
-        onCancel={async (vid) => {
-          await api.cancelTransfer(vid).catch(() => {});
-          refreshTransfers();
-        }}
-        onPauseMany={async (vids) => {
-          await Promise.all(vids.map((vid) => api.pauseTransfer(vid).catch(() => {})));
-          refreshTransfers();
-        }}
-        onResumeMany={async (vids) => {
-          await Promise.all(vids.map((vid) => api.resumeTransfer(vid).catch(() => {})));
-          refreshTransfers();
-        }}
-        onCancelMany={async (vids) => {
-          await Promise.all(vids.map((vid) => api.cancelTransfer(vid).catch(() => {})));
-          refreshTransfers();
-        }}
-      />
+      <ConnectedTransfersDrawer />
 
       {activePlayerVideo && (
         <Suspense fallback={null}>
@@ -2002,7 +1820,7 @@ export const App: React.FC = () => {
           setSourcesTab('url');
           setIsSourcesOpen(true);
         }}
-        onOpenTransfers={() => setIsTransfersOpen(true)}
+        onOpenTransfers={openTransfers}
       />
 
       <MediaDetailModal
@@ -2067,5 +1885,79 @@ export const App: React.FC = () => {
 
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />
     </div>
+  );
+};
+
+export const App: React.FC = () => {
+  const { theme, toggleTheme } = useTheme();
+  const [user, setUser] = useState<UserSession | null>(null);
+  const [routePath, setRoutePath] = useState<string>(() => window.location.pathname || '/');
+  const queryClient = useQueryClient();
+  const [toasts, setToasts] = useState<ToastMessage[]>([]);
+
+  const navigateTo = useCallback((nextPath: string) => {
+    if (window.location.pathname !== nextPath) {
+      window.history.pushState({}, '', nextPath);
+    }
+    setRoutePath(nextPath);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
+  useEffect(() => {
+    const onPop = () => setRoutePath(window.location.pathname || '/');
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
+
+  const showToast = useCallback((message: string, type: 'info' | 'success' | 'error' = 'info') => {
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    setToasts((prev) => [...prev, { id, message, type }]);
+    window.setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 3800);
+  }, []);
+
+  const dismissToast = useCallback((id: string) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  const loadLibrary = useCallback(async () => {
+    await queryClient.invalidateQueries({ queryKey: ['media'] });
+  }, [queryClient]);
+
+  const isAdminRoute = routePath.startsWith('/admin');
+  const isVaultRoute = routePath.startsWith('/v/');
+
+  const handleTransferReady = useCallback(
+    (title: string) => {
+      showToast(`Ready to play: "${title}"`, 'success');
+      loadLibrary();
+    },
+    [showToast, loadLibrary]
+  );
+
+  return (
+    <TransfersProvider
+      enabled={Boolean(user) && !isAdminRoute}
+      includeHidden={isVaultRoute}
+      onTransferReady={handleTransferReady}
+      onUploadComplete={loadLibrary}
+      onNotify={showToast}
+    >
+      <AppContent
+        theme={theme}
+        toggleTheme={toggleTheme}
+        user={user}
+        setUser={setUser}
+        routePath={routePath}
+        navigateTo={navigateTo}
+        isAdminRoute={isAdminRoute}
+        isVaultRoute={isVaultRoute}
+        toasts={toasts}
+        showToast={showToast}
+        dismissToast={dismissToast}
+        loadLibrary={loadLibrary}
+      />
+    </TransfersProvider>
   );
 };

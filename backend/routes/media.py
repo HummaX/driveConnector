@@ -2925,6 +2925,26 @@ async def fetch_external_subtitle_to_video(
     }
 
 
+def _resolve_local_media_path(video: Dict[str, Any], app_settings: Any) -> Optional[Path]:
+    """Locate the verified local media file for a catalog video if present on disk."""
+    clean_id = str(video.get("video_id") or "").strip()
+    local_path: Optional[Path] = None
+    if video.get("local_path"):
+        try:
+            cand = validate_storage_path(video["local_path"], storage_dir=app_settings.storage_dir)
+            if cand.is_file():
+                local_path = cand
+        except HTTPException:
+            local_path = None
+    if local_path is None and clean_id:
+        for ext in MEDIA_EXTENSIONS:
+            cand = app_settings.videos_dir / f"{clean_id}{ext}"
+            if cand.is_file():
+                local_path = cand
+                break
+    return local_path
+
+
 @router.post("/{video_id}/signed-urls")
 async def create_signed_media_urls(
     video_id: str,
@@ -2957,11 +2977,13 @@ async def create_signed_media_urls(
         if idx is not None:
             subtitle_urls[str(idx)] = f"/api/media/{clean_id}/subtitles/{idx}?{qs}"
 
+    local_file = _resolve_local_media_path(video, app_settings)
     return {
         "video_id": clean_id,
         "expires_in": ttl,
-        "direct_play_compatible": True,
-        "recommended_hls_quality": "source",
+        "direct_play_compatible": is_direct_play_compatible(video),
+        "recommended_hls_quality": recommended_hls_quality(video),
+        "hls_supported": local_file is not None,
         "stream_url": f"/api/media/{clean_id}/stream?{qs}",
         "download_url": f"/api/media/{clean_id}/stream?download=1&{qs}",
         "poster_url": f"/metadata/{clean_id}/poster.jpg?{qs}" if video.get("poster_url") else None,
@@ -2986,24 +3008,8 @@ async def start_local_abr_hls(
     if not video or not _video_belongs_to_user(video, current_user, app_settings):
         raise HTTPException(status_code=404, detail=f"Video '{clean_id}' not found.")
 
-    # Always serve original source quality (no resolution downscaling/transcoding).
-    quality = "source"
     start_sec = max(0.0, float(payload.start_seconds if payload else 0.0))
-
-    local_path: Optional[Path] = None
-    if video.get("local_path"):
-        try:
-            cand = validate_storage_path(video["local_path"], storage_dir=app_settings.storage_dir)
-            if cand.is_file():
-                local_path = cand
-        except HTTPException:
-            local_path = None
-    if local_path is None:
-        for ext in MEDIA_EXTENSIONS:
-            cand = app_settings.videos_dir / f"{clean_id}{ext}"
-            if cand.is_file():
-                local_path = cand
-                break
+    local_path = _resolve_local_media_path(video, app_settings)
     if local_path is None or not local_path.is_file():
         raise HTTPException(status_code=400, detail="Local video file required for HLS quality switching.")
 
@@ -3012,14 +3018,30 @@ async def start_local_abr_hls(
         raise HTTPException(status_code=503, detail="HLS manager unavailable.")
 
     detected_codec = str(video.get("codec") or "").strip().lower()
-    if not detected_codec:
+    detected_height = int(video.get("height") or 0)
+    if not detected_codec or detected_height <= 0:
         try:
             probe_info = await probe_video(local_path)
-            detected_codec = str(probe_info.get("codec") or "").strip().lower()
-            if detected_codec:
-                await repo.update_video(clean_id, {"codec": detected_codec})
+            updates: Dict[str, Any] = {}
+            if not detected_codec and probe_info.get("codec"):
+                detected_codec = str(probe_info["codec"]).strip().lower()
+                updates["codec"] = detected_codec
+            if detected_height <= 0 and probe_info.get("height"):
+                detected_height = int(probe_info.get("height") or 0)
+                updates["height"] = detected_height
+            if updates:
+                video = {**video, **updates}
+                await repo.update_video(clean_id, updates)
         except Exception:
-            detected_codec = ""
+            pass
+
+    req_quality = str(payload.quality if payload and payload.quality else "source").strip().lower()
+    if req_quality == "auto":
+        quality = recommended_hls_quality(video)
+    elif req_quality in ABR_PROFILES:
+        quality = req_quality
+    else:
+        quality = "source"
 
     session = await hls_mgr.start_session(
         source_url=str(local_path),
@@ -3029,15 +3051,37 @@ async def start_local_abr_hls(
         quality=quality,
         video_codec=detected_codec or "unknown",
         audio_track=payload.audio_track if payload else None,
+        owner_username=current_user.get("username"),
     )
+
+    ttl = max(int(getattr(app_settings, "SIGNED_MEDIA_URL_TTL_SECONDS", 900) or 900), 3600)
+    hls_sig = create_signed_media_params(
+        session.session_id,
+        str(current_user.get("username") or getattr(app_settings, "ADMIN_USERNAME", "admin")),
+        scope="hls",
+        ttl_seconds=ttl,
+    )
+    hls_qs = f"u={hls_sig['u']}&exp={hls_sig['exp']}&sig={hls_sig['sig']}"
+
+    src_h = int(detected_height or video.get("height") or 0)
+    available_qualities = [
+        {"id": q_id, "label": "Original (HLS)" if q_id == "source" else str(cfg["label"])}
+        for q_id, cfg in ABR_PROFILES.items()
+        if q_id == "source" or q_id == "480p" or not cfg.get("height") or src_h <= 0 or src_h >= int(cfg["height"])
+    ]
+
     return {
         "session_id": session.session_id,
-        "playlist_url": f"/api/hls/{session.session_id}/playlist.m3u8",
+        "playlist_url": f"/api/hls/{session.session_id}/playlist.m3u8?{hls_qs}",
+        "seek_url": f"/api/hls/{session.session_id}/seek",
+        "stop_url": f"/api/hls/{session.session_id}/stop",
+        "stream_offset_sec": session.stream_offset_sec,
         "quality": session.quality,
         "audio_track": session.audio_track,
         "direct_play_compatible": is_direct_play_compatible(video),
-        "hw_encoder": detect_hw_video_encoder() if quality != "source" else "copy",
+        "hw_encoder": detect_hw_video_encoder() if session.quality != "source" else "copy",
         "duration_seconds": session.duration_seconds,
+        "available_qualities": available_qualities,
     }
 
 

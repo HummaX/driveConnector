@@ -331,6 +331,129 @@ class EnrichmentAndPlayerTests(unittest.TestCase):
         self.assertEqual(series_net, "Prime Video")
         self.assertEqual(movie_net, "Netflix")
 
+    def test_local_hls_quality_selection_and_signed_playlist_rewriting(self):
+        from types import SimpleNamespace
+        from urllib.parse import parse_qs, urlparse
+        from backend.auth import hash_password, rate_limiter
+
+        rate_limiter.reset("testclient")
+        mkv_file = self.cfg.videos_dir / "hls_mkv_1.mkv"
+        self.cfg.videos_dir.mkdir(parents=True, exist_ok=True)
+        mkv_file.write_bytes(b"FAKE-MKV-DATA" * 8)
+        asyncio.run(
+            self.repo.save_user(
+                {
+                    "username": "admin",
+                    "password_hash": hash_password("StrongPassword123!"),
+                    "role": "admin",
+                    "created_at": "2026-12-15T10:00:00Z",
+                }
+            )
+        )
+        asyncio.run(
+            self.repo.create_video(
+                VideoModel(
+                    video_id="hls_mkv_1",
+                    title="Sample.2026.1080p.HEVC.mkv",
+                    source="UPLOAD",
+                    status="LOCAL_READY",
+                    local_path=str(mkv_file),
+                    codec="hevc",
+                    height=1080,
+                    duration_seconds=120.0,
+                    owner_username="admin",
+                ).model_dump()
+            )
+        )
+
+        auth_cfg = Settings(
+            STORAGE_ROOT=self.tmp.name,
+            DISABLE_AUTH=False,
+            ADMIN_USERNAME="admin",
+            ADMIN_PASSWORD="StrongPassword123!",
+            SECRET_KEY="test-hls-secret-key-at-least-32-bytes-long",
+            RESERVED_DISK_RATIO=0.0,
+        )
+        app = create_app(settings=auth_cfg, db=self.repo, testing=True)
+        captured_calls = []
+
+        with TestClient(app) as client:
+            tok_resp = client.post(
+                "/api/auth/token",
+                json={"username": "admin", "password": "StrongPassword123!"},
+            )
+            self.assertEqual(tok_resp.status_code, 200)
+            headers = {"Authorization": f"Bearer {tok_resp.json()['access_token']}"}
+
+            sess_dir = Path(self.tmp.name) / "hls_ram" / "sesshls001"
+            sess_dir.mkdir(parents=True, exist_ok=True)
+            (sess_dir / "init.mp4").write_bytes(b"INITMP4")
+            (sess_dir / "seg_0000.m4s").write_bytes(b"SEG0000")
+            (sess_dir / "playlist.m3u8").write_text(
+                '#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-MAP:URI="init.mp4"\n#EXTINF:5.0,\nseg_0000.m4s\n',
+                encoding="utf-8",
+            )
+
+            async def fake_start_session(**kwargs):
+                captured_calls.append(kwargs)
+                return SimpleNamespace(
+                    session_id="sesshls001",
+                    media_key="hls_mkv_1",
+                    session_dir=sess_dir,
+                    stream_offset_sec=kwargs.get("start_sec", 0.0),
+                    duration_seconds=120.0,
+                    quality=kwargs.get("quality", "source"),
+                    audio_track=kwargs.get("audio_track"),
+                    owner_username=kwargs.get("owner_username"),
+                )
+
+            app.state.hls_manager.start_session = fake_start_session
+            app.state.hls_manager.sessions["sesshls001"] = SimpleNamespace(
+                session_id="sesshls001",
+                session_dir=sess_dir,
+                owner_username="admin",
+                last_activity=0.0,
+            )
+
+            res_720 = client.post(
+                "/api/media/hls_mkv_1/hls/start",
+                headers=headers,
+                json={"quality": "720p", "start_seconds": 15.0},
+            )
+            self.assertEqual(res_720.status_code, 200)
+            body_720 = res_720.json()
+            self.assertEqual(body_720["quality"], "720p")
+            self.assertEqual(captured_calls[-1]["quality"], "720p")
+            self.assertEqual(captured_calls[-1]["owner_username"], "admin")
+            self.assertIn("sig=", body_720["playlist_url"])
+
+            res_auto = client.post(
+                "/api/media/hls_mkv_1/hls/start",
+                headers=headers,
+                json={"quality": "auto", "start_seconds": 0.0},
+            )
+            self.assertEqual(res_auto.status_code, 200)
+            self.assertEqual(res_auto.json()["quality"], "1080p")
+
+            # Fetch signed playlist & init segment with zero Authorization header
+            anon_client = TestClient(app)
+            m3u8_resp = anon_client.get(body_720["playlist_url"])
+            self.assertEqual(m3u8_resp.status_code, 200)
+            parsed = urlparse(body_720["playlist_url"])
+            qs = parse_qs(parsed.query)
+            expected_sig = qs["sig"][0]
+            self.assertIn('URI="init.mp4?', m3u8_resp.text)
+            self.assertIn(f"seg_0000.m4s?u=admin&exp={qs['exp'][0]}&sig={expected_sig}", m3u8_resp.text)
+
+            init_line = [ln for ln in m3u8_resp.text.splitlines() if "init.mp4?" in ln][0]
+            init_part = init_line.split('URI="', 1)[1].split('"', 1)[0]
+            self.assertEqual(anon_client.get(f"/api/hls/sesshls001/{init_part}").status_code, 200)
+
+            bad_resp = anon_client.get(
+                f"/api/hls/sesshls001/playlist.m3u8?u=admin&exp={qs['exp'][0]}&sig=tampered"
+            )
+            self.assertEqual(bad_resp.status_code, 401)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -14,7 +14,7 @@ import socket
 import sys
 import time
 from typing import Any, Dict, List, Optional, Tuple
-from urllib.parse import quote, urlparse
+from urllib.parse import quote, urlencode, urlparse
 import uuid
 
 from fastapi import APIRouter, Body, Depends, File, HTTPException, Query, Request, Response, UploadFile, status
@@ -23,7 +23,7 @@ import httpx
 from pydantic import BaseModel
 
 try:
-    from backend.auth import get_current_user, get_current_user_flexible, require_admin
+    from backend.auth import create_signed_media_params, get_current_user, get_current_user_flexible, require_admin
     from backend.config import settings as global_settings
     from backend.database import get_repository
     from backend.downloader import validate_external_url
@@ -60,7 +60,7 @@ try:
     from backend.sprite_worker import AnimatedSpriteQueue, validate_media_key
     from backend.torrent_parser import parse_torrent_filename
 except ImportError:
-    from auth import get_current_user, get_current_user_flexible, require_admin
+    from auth import create_signed_media_params, get_current_user, get_current_user_flexible, require_admin
     from config import settings as global_settings
     from database import get_repository
     from downloader import validate_external_url
@@ -2232,13 +2232,22 @@ async def seek_hls_stream(
 ) -> Dict[str, Any]:
     """Kill active FFmpeg, wipe RAM folder, and restart HLS output from -ss <start>."""
     target_sec = start if start is not None else (payload.start if payload is not None else 0.0)
+    app_settings = _get_settings(request)
     mgr = _get_hls_manager(request)
     existing_sess = mgr.sessions.get(validate_session_id(session_id))
-    await _assert_hls_session_owner(existing_sess, _user, _get_settings(request))
+    await _assert_hls_session_owner(existing_sess, _user, app_settings)
     session = await mgr.seek_session(session_id, max(0.0, float(target_sec)))
+    ttl = max(int(getattr(app_settings, "SIGNED_MEDIA_URL_TTL_SECONDS", 900) or 900), 3600)
+    sig_params = create_signed_media_params(
+        session.session_id,
+        str(_user.get("username") or getattr(app_settings, "ADMIN_USERNAME", "admin")),
+        scope="hls",
+        ttl_seconds=ttl,
+    )
+    qs = urlencode(sig_params)
     return {
         "session_id": session.session_id,
-        "playlist_url": f"/api/hls/{session.session_id}/playlist.m3u8",
+        "playlist_url": f"/api/hls/{session.session_id}/playlist.m3u8?{qs}",
         "stream_offset_sec": session.stream_offset_sec,
         "duration_seconds": session.duration_seconds,
     }
@@ -2271,6 +2280,9 @@ async def stop_hls_stream(
     return {"stopped": stopped, "session_id": clean_sid}
 
 
+_HLS_SEG_LINE_RE = re.compile(r"^(seg_\d{4,6}\.m4s)$")
+
+
 @router.get("/api/hls/{session_id}/playlist.m3u8")
 async def get_hls_playlist(
     session_id: str,
@@ -2289,6 +2301,23 @@ async def get_hls_playlist(
         raise HTTPException(status_code=404, detail="HLS playlist is initializing.")
 
     content = await asyncio.to_thread(playlist_path.read_text, encoding="utf-8")
+    sig = request.query_params.get("sig")
+    exp = request.query_params.get("exp")
+    u = request.query_params.get("u")
+    if sig and exp and u:
+        signed_qs = urlencode({"u": u, "exp": exp, "sig": sig})
+        rewritten: List[str] = []
+        for raw_line in content.splitlines():
+            stripped = raw_line.strip()
+            if 'URI="init.mp4"' in raw_line:
+                rewritten.append(raw_line.replace('URI="init.mp4"', f'URI="init.mp4?{signed_qs}"'))
+            elif _HLS_SEG_LINE_RE.match(stripped):
+                rewritten.append(f"{stripped}?{signed_qs}")
+            else:
+                rewritten.append(raw_line)
+        trailing = "\n" if content.endswith("\n") else ""
+        content = "\n".join(rewritten) + trailing
+
     return PlainResponse(
         content=content,
         media_type="application/vnd.apple.mpegurl",

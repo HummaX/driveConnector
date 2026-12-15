@@ -353,7 +353,7 @@ class RoadmapFeaturesTests(unittest.TestCase):
             self.assertEqual(session.stream_offset_sec, 0.0)
             spawn_mock.assert_awaited_once()
 
-    def test_signed_urls_always_direct_play_original(self):
+    def test_signed_urls_reports_compatibility_and_recommended_hls_quality(self):
         import asyncio
 
         cfg = Settings(
@@ -361,12 +361,15 @@ class RoadmapFeaturesTests(unittest.TestCase):
             DISABLE_AUTH=True,
             RESERVED_DISK_RATIO=0.0,
         )
+        mkv_file = Path(self.tmp.name) / "videos" / "vid_hevc_mkv.mkv"
+        mkv_file.parent.mkdir(parents=True, exist_ok=True)
+        mkv_file.write_bytes(b"FAKE-MKV")
         asyncio.run(
             self.repo.create_video(
                 VideoModel(
                     video_id="vid_hevc_mkv",
                     title="Movie.2026.1080p.HEVC.mkv",
-                    local_path="Movie.2026.1080p.HEVC.mkv",
+                    local_path=str(mkv_file),
                     codec="hevc",
                     status="LOCAL_READY",
                     file_size_bytes=2_000_000,
@@ -378,8 +381,9 @@ class RoadmapFeaturesTests(unittest.TestCase):
             res = client.post("/api/media/vid_hevc_mkv/signed-urls")
             self.assertEqual(res.status_code, 200)
             body = res.json()
-            self.assertIs(body["direct_play_compatible"], True)
-            self.assertEqual(body["recommended_hls_quality"], "source")
+            self.assertIs(body["direct_play_compatible"], False)
+            self.assertEqual(body["recommended_hls_quality"], "1080p")
+            self.assertIs(body["hls_supported"], True)
 
     def test_ingest_url_hls_remux_command_and_header_sanitization(self):
         from backend.transfer_jobs import _build_hls_ingest_ffmpeg_command, _sanitize_http_headers

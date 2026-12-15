@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Check, Compass, Download, ExternalLink, Film, Play, ShieldAlert, Sparkles, X } from 'lucide-react';
 import { api } from '../api/client';
 import { CatalogEpisode, CatalogItem, CatalogStream, UserSession, VideoItem } from '../types';
@@ -15,6 +16,8 @@ interface DiscoverSectionProps {
   user: UserSession | null;
   libraryVideos?: VideoItem[];
   onPlayLibraryVideo?: (v: VideoItem) => void;
+  searchQuery?: string;
+  onSearchChange?: (query: string) => void;
 }
 
 type SourceFilter = 'all' | 'healthy' | 'season_pack' | '4k' | '1080p';
@@ -55,28 +58,33 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
   user,
   libraryVideos = [],
   onPlayLibraryVideo,
+  searchQuery,
+  onSearchChange,
 }) => {
-  const [searchInput, setSearchInput] = useState('');
-  const [activeSearch, setActiveSearch] = useState('');
-  const [items, setItems] = useState<CatalogItem[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [statusError, setStatusError] = useState<string | null>(null);
+  const [internalActiveSearch, setInternalActiveSearch] = useState('');
+  const activeSearch = (searchQuery !== undefined ? searchQuery : internalActiveSearch).trim();
+  const [searchInput, setSearchInput] = useState(activeSearch);
+
+  useEffect(() => {
+    setSearchInput(activeSearch);
+  }, [activeSearch]);
+
+  const applySearch = useCallback(
+    (next: string) => {
+      if (onSearchChange) onSearchChange(next);
+      else setInternalActiveSearch(next);
+    },
+    [onSearchChange]
+  );
 
   // Sources modal state
   const [selectedTitle, setSelectedTitle] = useState<CatalogItem | null>(null);
-  const [episodes, setEpisodes] = useState<CatalogEpisode[]>([]);
   const [selectedSeason, setSelectedSeason] = useState<number>(1);
   const [selectedEpisodeId, setSelectedEpisodeId] = useState<string>('');
-  const [streams, setStreams] = useState<CatalogStream[]>([]);
-  const [loadingStreams, setLoadingStreams] = useState(false);
   const [seasonPackLoading, setSeasonPackLoading] = useState(false);
-  const [serviceOffline, setServiceOffline] = useState(false);
   const [sourceFilter, setSourceFilter] = useState<SourceFilter>('all');
   const [brokenPosters, setBrokenPosters] = useState<Record<string, boolean>>({});
   const [queuingHash, setQueuingHash] = useState<string | null>(null);
-  const catalogSeqRef = useRef(0);
-  const modalSeqRef = useRef(0);
-  const streamsSeqRef = useRef(0);
   const queuingHashRef = useRef<string | null>(null);
 
   useEffect(() => {
@@ -84,8 +92,6 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
-        modalSeqRef.current += 1;
-        streamsSeqRef.current += 1;
         setSelectedTitle(null);
       }
     };
@@ -93,135 +99,146 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
     return () => window.removeEventListener('keydown', onKey);
   }, [selectedTitle]);
 
-  const loadCatalog = useCallback(async () => {
-    const seq = ++catalogSeqRef.current;
-    setLoading(true);
-    setStatusError(null);
-    try {
+  const catalogQuery = useQuery({
+    queryKey: ['discover-catalog', activeSearch],
+    staleTime: 5 * 60_000,
+    gcTime: 15 * 60_000,
+    placeholderData: keepPreviousData,
+    queryFn: async ({ signal }) => {
       const [movieRes, seriesRes] = await Promise.all([
-        api.getCatalog({ type: 'movie', search: activeSearch, limit: 16 }).catch(() => ({
+        api.getCatalog({ type: 'movie', search: activeSearch, limit: 16 }, signal).catch(() => ({
           items: [] as CatalogItem[],
           error: null as string | null,
         })),
-        api.getCatalog({ type: 'series', search: activeSearch, limit: 16 }).catch(() => ({
+        api.getCatalog({ type: 'series', search: activeSearch, limit: 16 }, signal).catch(() => ({
           items: [] as CatalogItem[],
           error: null as string | null,
         })),
       ]);
-      if (seq !== catalogSeqRef.current) return;
       const list = interleaveCatalog(movieRes.items || [], seriesRes.items || []);
-      setItems(list);
       const err = movieRes.error || seriesRes.error || null;
-      if (err && list.length === 0) setStatusError(err);
-      if (!activeSearch && onCatalogLoaded) {
-        onCatalogLoaded(list);
-      }
-    } catch (err: unknown) {
-      if (seq !== catalogSeqRef.current) return;
-      setStatusError(err instanceof Error ? err.message : 'Catalog unavailable');
-      setItems([]);
-    } finally {
-      if (seq === catalogSeqRef.current) setLoading(false);
-    }
-  }, [activeSearch, onCatalogLoaded]);
+      return { items: list, error: err && list.length === 0 ? err : null };
+    },
+  });
+
+  const items = catalogQuery.data?.items || [];
+  const loading = catalogQuery.isPending;
+  const statusError =
+    catalogQuery.data?.error ||
+    (catalogQuery.isError
+      ? catalogQuery.error instanceof Error
+        ? catalogQuery.error.message
+        : 'Catalog unavailable'
+      : null);
 
   useEffect(() => {
-    loadCatalog();
-  }, [loadCatalog]);
+    if (!activeSearch && items.length > 0 && onCatalogLoaded) {
+      onCatalogLoaded(items);
+    }
+  }, [activeSearch, items, onCatalogLoaded]);
 
-  const fetchStreams = useCallback(
-    async (type: 'movie' | 'series', streamId: string) => {
-      const seq = ++streamsSeqRef.current;
-      setLoadingStreams(true);
-      setServiceOffline(false);
-      setStreams([]);
-      setSourceFilter('all');
-      try {
-        const res = await api.getCatalogStreams({ type, id: streamId });
-        if (seq !== streamsSeqRef.current) return;
-        if (res.vpn_required) {
-          setServiceOffline(true);
-        } else {
-          setStreams((res.streams || []).slice(0, 30));
-        }
-      } catch (err: unknown) {
-        if (seq !== streamsSeqRef.current) return;
-        onNotify(err instanceof Error ? err.message : 'Could not fetch sources', 'error');
-      } finally {
-        if (seq === streamsSeqRef.current) setLoadingStreams(false);
-      }
-    },
-    [onNotify]
+  const metaQuery = useQuery({
+    queryKey: ['discover-meta', selectedTitle?.type || '', selectedTitle?.id || ''],
+    enabled: Boolean(selectedTitle),
+    staleTime: 10 * 60_000,
+    gcTime: 20 * 60_000,
+    queryFn: ({ signal }) => api.getCatalogMeta(selectedTitle!.type, selectedTitle!.id, signal),
+  });
+
+  useEffect(() => {
+    if (metaQuery.data?.network && selectedTitle && !selectedTitle.network) {
+      setSelectedTitle((prev) =>
+        prev && prev.id === selectedTitle.id ? { ...prev, network: metaQuery.data?.network || prev.network } : prev
+      );
+    }
+  }, [metaQuery.data?.network, selectedTitle]);
+
+  const episodes = useMemo<CatalogEpisode[]>(() => {
+    if (!selectedTitle || selectedTitle.type !== 'series') return [];
+    const meta = metaQuery.data;
+    if (!meta) {
+      return metaQuery.isError
+        ? [{ id: `${selectedTitle.id}:1:1`, season: 1, episode: 1, title: 'Season 1 Episode 1' }]
+        : [];
+    }
+    const rawEps = meta.episodes || meta.videos || [];
+    let eps = rawEps
+      .filter((v) => Number(v.season || 0) > 0)
+      .map((v) => ({
+        id: v.id,
+        season: Number(v.season),
+        episode: Number(v.episode),
+        title: v.title || v.name,
+      }))
+      .sort((a, b) => a.season - a.season || a.episode - b.episode);
+    if (eps.length === 0 && Array.isArray(meta.seasons) && meta.seasons.length > 0) {
+      eps = meta.seasons
+        .filter((s) => Number(s) > 0)
+        .map((s) => ({
+          id: `${selectedTitle.id}:${Number(s)}:1`,
+          season: Number(s),
+          episode: 1,
+          title: `Season ${Number(s)} Episode 1`,
+        }));
+    }
+    if (eps.length === 0) {
+      eps = [{ id: `${selectedTitle.id}:1:1`, season: 1, episode: 1, title: 'Season 1 Episode 1' }];
+    }
+    return eps;
+  }, [selectedTitle, metaQuery.data, metaQuery.isError]);
+
+  useEffect(() => {
+    if (!selectedTitle || selectedTitle.type !== 'series') return;
+    if (episodes.length === 0) return;
+    if (!episodes.some((ep) => ep.id === selectedEpisodeId)) {
+      setSelectedSeason(episodes[0].season);
+      setSelectedEpisodeId(episodes[0].id);
+    }
+  }, [selectedTitle, episodes, selectedEpisodeId]);
+
+  const activeStreamId = selectedTitle
+    ? selectedTitle.type === 'series'
+      ? selectedEpisodeId
+      : selectedTitle.id
+    : '';
+
+  const streamsQuery = useQuery({
+    queryKey: ['discover-streams', selectedTitle?.type || '', activeStreamId],
+    enabled: Boolean(
+      selectedTitle &&
+        activeStreamId &&
+        (selectedTitle.type === 'movie' || !metaQuery.isLoading)
+    ),
+    staleTime: 2 * 60_000,
+    gcTime: 10 * 60_000,
+    retry: 1,
+    queryFn: ({ signal }) => api.getCatalogStreams({ type: selectedTitle!.type, id: activeStreamId }, signal),
+  });
+
+  useEffect(() => {
+    if (streamsQuery.isError && selectedTitle) {
+      onNotify(
+        streamsQuery.error instanceof Error ? streamsQuery.error.message : 'Could not fetch sources',
+        'error'
+      );
+    }
+  }, [streamsQuery.isError, streamsQuery.error, selectedTitle, onNotify]);
+
+  const loadingStreams =
+    Boolean(selectedTitle && selectedTitle.type === 'series' && metaQuery.isLoading) ||
+    streamsQuery.isFetching;
+  const serviceOffline = Boolean(streamsQuery.data?.vpn_required);
+  const streams = useMemo(
+    () => (streamsQuery.data?.streams || []).slice(0, 30),
+    [streamsQuery.data]
   );
 
-  const openTitleModal = useCallback(
-    async (item: CatalogItem) => {
-      const modalSeq = ++modalSeqRef.current;
-      streamsSeqRef.current += 1;
-      setSelectedTitle(item);
-      setEpisodes([]);
-      setStreams([]);
-      setServiceOffline(false);
-      setSourceFilter('all');
-      if (item.type === 'series') {
-        setLoadingStreams(true);
-        try {
-          const meta = await api.getCatalogMeta('series', item.id);
-          if (modalSeq !== modalSeqRef.current) return;
-          if (meta.network && !item.network) {
-            setSelectedTitle((prev) => (prev && prev.id === item.id ? { ...prev, network: meta.network } : prev));
-          }
-          const rawEps = meta.episodes || meta.videos || [];
-          let eps = rawEps
-            .filter((v) => Number(v.season || 0) > 0)
-            .map((v) => ({
-              id: v.id,
-              season: Number(v.season),
-              episode: Number(v.episode),
-              title: v.title || v.name,
-            }))
-            .sort((a, b) => a.season - b.season || a.episode - b.episode);
-          if (eps.length === 0 && Array.isArray(meta.seasons) && meta.seasons.length > 0) {
-            eps = meta.seasons
-              .filter((s) => Number(s) > 0)
-              .map((s) => ({
-                id: `${item.id}:${Number(s)}:1`,
-                season: Number(s),
-                episode: 1,
-                title: `Season ${Number(s)} Episode 1`,
-              }));
-          }
-          setEpisodes(eps);
-          if (eps.length > 0) {
-            setSelectedSeason(eps[0].season);
-            setSelectedEpisodeId(eps[0].id);
-            await fetchStreams('series', eps[0].id);
-            return;
-          }
-        } catch {
-          if (modalSeq !== modalSeqRef.current) return;
-        }
-        const fallbackId = `${item.id}:1:1`;
-        setSelectedSeason(1);
-        setSelectedEpisodeId(fallbackId);
-        await fetchStreams('series', fallbackId);
-      } else {
-        if (!item.network) {
-          api
-            .getCatalogMeta('movie', item.id)
-            .then((meta) => {
-              if (modalSeq !== modalSeqRef.current) return;
-              if (meta.network) {
-                setSelectedTitle((prev) => (prev && prev.id === item.id ? { ...prev, network: meta.network } : prev));
-              }
-            })
-            .catch(() => {});
-        }
-        await fetchStreams('movie', item.id);
-      }
-    },
-    [fetchStreams]
-  );
+  const openTitleModal = useCallback((item: CatalogItem) => {
+    setSelectedTitle(item);
+    setSelectedSeason(1);
+    setSelectedEpisodeId('');
+    setSourceFilter('all');
+  }, []);
 
   useEffect(() => {
     if (externalSelectedTitle) {
@@ -343,8 +360,6 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
         onNotify(res.message || 'Already in your library', 'info');
         return;
       }
-      modalSeqRef.current += 1;
-      streamsSeqRef.current += 1;
       setSelectedTitle(null);
       onStreamQueued(fullTitle);
     } catch (err: unknown) {
@@ -367,7 +382,7 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              setActiveSearch(searchInput.trim());
+              applySearch(searchInput.trim());
             }}
             className="flex items-center gap-2 w-full sm:w-auto"
           >
@@ -385,7 +400,7 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
                   aria-label="Clear catalog search"
                   onClick={() => {
                     setSearchInput('');
-                    setActiveSearch('');
+                    applySearch('');
                   }}
                   className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 rounded text-neutral-400 hover:text-white"
                 >
@@ -419,7 +434,7 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
           {!loading && statusError && (
             <button
               type="button"
-              onClick={loadCatalog}
+              onClick={() => catalogQuery.refetch()}
               className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/15 text-white text-[11px] font-semibold border border-white/15"
             >
               Retry
@@ -501,8 +516,6 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
           className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 dc-backdrop"
           onClick={(e) => {
             if (e.target === e.currentTarget) {
-              modalSeqRef.current += 1;
-              streamsSeqRef.current += 1;
               setSelectedTitle(null);
             }
           }}
@@ -538,11 +551,7 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
               </div>
               <button
                 type="button"
-                onClick={() => {
-                  modalSeqRef.current += 1;
-                  streamsSeqRef.current += 1;
-                  setSelectedTitle(null);
-                }}
+                onClick={() => setSelectedTitle(null)}
                 aria-label="Close sources modal"
                 className="p-1.5 rounded-full bg-white/5 hover:bg-white/10 text-neutral-400 hover:text-white shrink-0"
               >
@@ -623,7 +632,7 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
                     )}
                     <button
                       type="button"
-                      onClick={() => openTitleModal(selectedTitle)}
+                      onClick={() => streamsQuery.refetch()}
                       className="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-semibold text-white"
                     >
                       Retry
@@ -644,10 +653,7 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
                                 onClick={() => {
                                   setSelectedSeason(s);
                                   const firstEp = episodes.find((ep) => ep.season === s);
-                                  if (firstEp) {
-                                    setSelectedEpisodeId(firstEp.id);
-                                    fetchStreams('series', firstEp.id);
-                                  }
+                                  if (firstEp) setSelectedEpisodeId(firstEp.id);
                                 }}
                                 className={`px-3 py-1 rounded-full text-[11px] font-semibold border transition ${
                                   selectedSeason === s
@@ -664,10 +670,7 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
                             <select
                               aria-label="Episode"
                               value={selectedEpisodeId}
-                              onChange={(e) => {
-                                setSelectedEpisodeId(e.target.value);
-                                fetchStreams('series', e.target.value);
-                              }}
+                              onChange={(e) => setSelectedEpisodeId(e.target.value)}
                               className="w-full px-3 py-2 rounded-xl bg-black/40 border border-white/10 text-white text-xs"
                             >
                               {seasonEpisodes.map((ep) => (
