@@ -2,6 +2,7 @@
 
 import asyncio
 from datetime import datetime, timezone
+import hashlib
 import ipaddress
 import json
 import logging
@@ -59,7 +60,7 @@ try:
     from backend.sprite_worker import AnimatedSpriteQueue, validate_media_key
     from backend.torrent_parser import parse_torrent_filename
 except ImportError:
-    from auth import get_current_user, get_current_user_flexible
+    from auth import get_current_user, get_current_user_flexible, require_admin
     from config import settings as global_settings
     from database import get_repository
     from downloader import validate_external_url
@@ -99,7 +100,7 @@ except ImportError:
 router = APIRouter(tags=["discover", "hls", "sprites"])
 logger = logging.getLogger(__name__)
 
-MEDIA_EXTENSIONS = (".mp4", ".mkv", ".webm", ".mov", ".m4v", ".avi")
+MEDIA_EXTENSIONS = (".mp4", ".mkv", ".webm", ".mov", ".m4v", ".avi", ".ts")
 
 
 class HLSStartRequest(BaseModel):
@@ -191,11 +192,59 @@ def _get_sprite_queue(request: Request) -> AnimatedSpriteQueue:
     return queue
 
 
+def _is_admin_user(user: Optional[Dict[str, Any]], app_settings: Any) -> bool:
+    if not user:
+        return False
+    return bool(
+        user.get("role") == "admin"
+        or user.get("username") == getattr(app_settings, "ADMIN_USERNAME", "admin")
+    )
+
+
+def _video_belongs_to_user(video: Dict[str, Any], user: Optional[Dict[str, Any]], app_settings: Any) -> bool:
+    if getattr(app_settings, "DISABLE_AUTH", False):
+        return True
+    if _is_admin_user(user, app_settings):
+        return True
+    owner = (video.get("owner_username") or "").strip()
+    return bool(owner) and bool(user) and owner == user.get("username")
+
+
+def _safe_int(val: Any, default: int = 0) -> int:
+    try:
+        return int(val) if val is not None else default
+    except (TypeError, ValueError):
+        return default
+
+
+async def _assert_hls_session_owner(session: Any, user: Optional[Dict[str, Any]], app_settings: Any) -> None:
+    if session is None:
+        return
+    if getattr(app_settings, "DISABLE_AUTH", False) or _is_admin_user(user, app_settings):
+        return
+    sess_owner = (getattr(session, "owner_username", None) or "").strip()
+    if sess_owner and (not user or sess_owner != user.get("username")):
+        raise HTTPException(status_code=404, detail="HLS session not found.")
+
+
+async def _assert_sprite_owner(request: Request, media_key: str, user: Optional[Dict[str, Any]]) -> None:
+    app_settings = _get_settings(request)
+    if getattr(app_settings, "DISABLE_AUTH", False) or _is_admin_user(user, app_settings):
+        return
+    repo = getattr(request.app.state, "repository", None) or get_repository()
+    if repo is None:
+        return
+    video = await repo.get_by_id(media_key)
+    if video is not None and not _video_belongs_to_user(video, user, app_settings):
+        raise HTTPException(status_code=404, detail="Sprite sheet not found.")
+
+
 async def _resolve_media_source(
     request: Request,
     infohash: Optional[str],
     file_idx: int,
     video_id: Optional[str],
+    current_user: Optional[Dict[str, Any]] = None,
 ) -> tuple[str, str, float]:
     app_settings = _get_settings(request)
     if infohash:
@@ -209,7 +258,7 @@ async def _resolve_media_source(
         clean_id = validate_video_id(video_id)
         repo = getattr(request.app.state, "repository", None) or get_repository()
         video = await repo.get_by_id(clean_id)
-        if not video:
+        if not video or (current_user is not None and not _video_belongs_to_user(video, current_user, app_settings)):
             raise HTTPException(status_code=404, detail=f"Video '{clean_id}' not found.")
         local_path: Optional[Path] = None
         if video.get("local_path"):
@@ -281,7 +330,7 @@ def parse_provider_stream(item: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     ih = (item.get("infoHash") or item.get("infohash") or "").strip().lower()
     if not ih:
         return None
-    f_idx = int(item.get("fileIdx") if item.get("fileIdx") is not None else 0)
+    f_idx = max(0, _safe_int(item.get("fileIdx"), 0))
     raw_name = str(item.get("name") or "HD Stream").strip()
     raw_title = str(item.get("title") or item.get("description") or raw_name or ih).strip()
     combined = f"{raw_name}\n{raw_title}"
@@ -615,8 +664,8 @@ async def get_discover_meta(
         ep_id = str(vid.get("id") or "").strip()
         if not ep_id:
             continue
-        season_num = int(vid.get("season") if vid.get("season") is not None else 1)
-        ep_num = int(vid.get("episode") if vid.get("episode") is not None else 1)
+        season_num = _safe_int(vid.get("season"), 1)
+        ep_num = _safe_int(vid.get("episode"), 1)
         if season_num < 0:
             continue
         seasons_set.add(season_num)
@@ -1090,19 +1139,20 @@ async def _finalize_downloaded_video(
             "file_size_bytes": final_size,
         },
     )
-    transfers[video_id].update({
-        "status": "PROCESSING",
-        "stage": "Probing streams & preparing playback",
-        "downloaded_bytes": final_size,
-        "total_bytes": final_size,
-        "speed_bytes_sec": 0,
-        "speed_mbs": 0.0,
-        "eta_seconds": 0,
-        "percentage": 15.0,
-        "updated_at": datetime.now(timezone.utc).isoformat(),
-    })
+    if video_id in transfers:
+        transfers[video_id].update({
+            "status": "PROCESSING",
+            "stage": "Probing streams & preparing playback",
+            "downloaded_bytes": final_size,
+            "total_bytes": final_size,
+            "speed_bytes_sec": 0,
+            "speed_mbs": 0.0,
+            "eta_seconds": 0,
+            "percentage": 15.0,
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        })
     await _extract_and_save_metadata(
-        repo, app_settings, video_id, dest_path, transfer_entry=transfers[video_id]
+        repo, app_settings, video_id, dest_path, transfer_entry=transfers.get(video_id)
     )
     ready_updates: Dict[str, Any] = {"status": "LOCAL_READY"}
     if poster_url:
@@ -1123,15 +1173,16 @@ async def _finalize_downloaded_video(
         except Exception:
             pass
 
-    transfers[video_id].update({
-        "status": "LOCAL_READY",
-        "stage": "Ready to play",
-        "percentage": 100.0,
-        "eta_seconds": 0,
-        "speed_bytes_sec": 0,
-        "speed_mbs": 0.0,
-        "updated_at": datetime.now(timezone.utc).isoformat(),
-    })
+    if video_id in transfers:
+        transfers[video_id].update({
+            "status": "LOCAL_READY",
+            "stage": "Ready to play",
+            "percentage": 100.0,
+            "eta_seconds": 0,
+            "speed_bytes_sec": 0,
+            "speed_mbs": 0.0,
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        })
 
 
 def _active_torrent_siblings(
@@ -1223,7 +1274,10 @@ def _spawn_torrent_watcher(
                 files: Optional[List[Dict[str, Any]]] = None
                 file_complete = False
                 eff_downloaded = norm["downloaded_bytes"]
-                eff_total = norm["total_bytes"] or int(transfers[video_id].get("total_bytes") or 0)
+                cur_tr = transfers.get(video_id)
+                if cur_tr is None:
+                    return
+                eff_total = norm["total_bytes"] or int(cur_tr.get("total_bytes") or 0)
                 eff_pct = norm["percentage"]
 
                 if len(siblings) > 1 or norm["is_complete"]:
@@ -1248,7 +1302,10 @@ def _spawn_torrent_watcher(
                                 eff_pct = round(f_prog * 100.0, 1)
                                 file_complete = f_prog >= 1.0
 
-                transfers[video_id].update({
+                cur_tr = transfers.get(video_id)
+                if cur_tr is None:
+                    return
+                cur_tr.update({
                     "downloaded_bytes": eff_downloaded,
                     "total_bytes": eff_total,
                     "speed_bytes_sec": norm["speed_bytes_sec"],
@@ -1261,13 +1318,13 @@ def _spawn_torrent_watcher(
                     "updated_at": datetime.now(timezone.utc).isoformat(),
                 })
                 if raw_info.get("save_path"):
-                    transfers[video_id]["save_path"] = str(raw_info.get("save_path"))
+                    cur_tr["save_path"] = str(raw_info.get("save_path"))
 
                 if norm["is_error"]:
                     raise RuntimeError("Download failed unexpectedly.")
                 if norm["is_paused"]:
-                    transfers[video_id]["status"] = "PAUSED"
-                    transfers[video_id]["stage"] = "Paused"
+                    cur_tr["status"] = "PAUSED"
+                    cur_tr["stage"] = "Paused"
                     await asyncio.sleep(2.0)
                     continue
                 if file_complete or norm["is_complete"]:
@@ -1314,6 +1371,8 @@ def _spawn_torrent_watcher(
                     )
                     return
 
+                if video_id not in transfers:
+                    return
                 transfers[video_id]["status"] = "DOWNLOADING"
                 if norm["speed_bytes_sec"] > 0:
                     transfers[video_id]["stage"] = (
@@ -1408,7 +1467,11 @@ async def resume_torrent_transfer(request: Request, video_id: str) -> Dict[str, 
     return {"resumed": True, "transfer": entry}
 
 
-async def cancel_torrent_transfer(request: Request, video_id: str) -> Dict[str, Any]:
+async def cancel_torrent_transfer(
+    request: Request,
+    video_id: str,
+    current_user: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
     """Cancel an active transfer, remove torrent/temp files, and clean unfinished DB record."""
     transfers = _get_transfers(request)
     app_settings = _get_settings(request)
@@ -1458,6 +1521,12 @@ async def cancel_torrent_transfer(request: Request, video_id: str) -> Dict[str, 
         await asyncio.to_thread(shutil.rmtree, str(job_dir), True)
 
     transfers.pop(video_id, None)
+    broker = getattr(request.app.state, "transfer_broker", None)
+    if broker is not None and hasattr(broker, "delete_transfer"):
+        try:
+            await broker.delete_transfer(video_id)
+        except Exception:
+            pass
 
     repo = getattr(request.app.state, "repository", None) or get_repository()
     existing_doc = await repo.get_by_id(video_id)
@@ -1467,7 +1536,16 @@ async def cancel_torrent_transfer(request: Request, video_id: str) -> Dict[str, 
         except Exception:
             pass
 
-    return {"cancelled": True, "video_id": video_id, "transfers": list(transfers.values())}
+    is_admin = current_user is None or _is_admin_user(current_user, app_settings)
+    if broker is not None and hasattr(broker, "list_transfers") and current_user is not None:
+        visible = await broker.list_transfers(current_user.get("username") or "", is_admin, include_hidden=True)
+    elif is_admin:
+        visible = list(transfers.values())
+    else:
+        uname = current_user.get("username") if current_user else ""
+        visible = [v for v in transfers.values() if v.get("owner_username") == uname]
+
+    return {"cancelled": True, "video_id": video_id, "transfers": visible}
 
 
 _EPISODE_TAG_RE = re.compile(r"\bS(\d{1,2})\s*E(\d{1,3})\b", re.IGNORECASE)
@@ -1546,8 +1624,9 @@ async def download_discover_stream(
     file_idx = int(payload.file_idx or 0)
     owner_name = _user.get("username") or ""
     if not getattr(app_settings, "DISABLE_AUTH", False) and _user.get("role") != "admin" and owner_name:
-        safe_u = re.sub(r"[^a-zA-Z0-9_-]", "", owner_name)[:12] or "usr"
-        video_id = f"discover-{safe_u}-{clean_hash[:12]}-{file_idx}"
+        clean_u = re.sub(r"[^a-zA-Z0-9_-]", "", owner_name)[:8] or "usr"
+        u_hash = hashlib.sha1(owner_name.encode("utf-8")).hexdigest()[:5]
+        video_id = f"discover-{clean_u}{u_hash}-{clean_hash[:10]}-{file_idx}"
     else:
         video_id = f"discover-{clean_hash[:16]}-{file_idx}"
     existing = await repo.get_by_id(video_id)
@@ -1613,7 +1692,7 @@ async def download_discover_stream(
                 continue
             item_owner = (item.get("owner_username") or "").strip()
             if not getattr(app_settings, "DISABLE_AUTH", False) and _user.get("role") != "admin":
-                if item_owner and owner_name and item_owner != owner_name:
+                if item_owner != owner_name:
                     continue
             it_imdb_key, it_title_key = _canonical_media_key(
                 item.get("title"),
@@ -1819,15 +1898,17 @@ async def download_discover_stream(
                 timeout=httpx.Timeout(15.0, read=180.0),
                 follow_redirects=True,
             ) as client:
-                transfers[video_id]["stage"] = "Connecting to sources..."
+                if video_id in transfers:
+                    transfers[video_id]["stage"] = "Connecting to sources..."
                 await _bootstrap_stream_engine(
                     client,
                     engine_base,
                     clean_hash,
                     extra_sources=payload.sources,
                 )
-                transfers[video_id]["stage"] = "Connecting to sources..."
-                transfers[video_id]["updated_at"] = datetime.now(timezone.utc).isoformat()
+                if video_id in transfers:
+                    transfers[video_id]["stage"] = "Connecting to sources..."
+                    transfers[video_id]["updated_at"] = datetime.now(timezone.utc).isoformat()
                 async with client.stream("GET", source_url) as resp:
                     if resp.status_code not in (200, 206):
                         raise RuntimeError(f"Download source unavailable (HTTP {resp.status_code})")
@@ -1838,8 +1919,11 @@ async def download_discover_stream(
                         resp.headers.get("content-disposition", ""),
                     )
                     dest_path = app_settings.videos_dir / f"{video_id}{ext}"
-                    total_bytes = int(resp.headers.get("content-length") or 0)
-                    if total_bytes > 0:
+                    try:
+                        total_bytes = max(0, int(resp.headers.get("content-length") or 0))
+                    except (TypeError, ValueError):
+                        total_bytes = 0
+                    if total_bytes > 0 and video_id in transfers:
                         transfers[video_id]["total_bytes"] = total_bytes
 
                     downloaded = 0
@@ -1857,8 +1941,9 @@ async def download_discover_stream(
                             downloaded += len(chunk)
                             now = time.monotonic()
                             dt = now - last_time
-                            eff_total = total_bytes or int(transfers[video_id].get("total_bytes") or 0)
-                            if dt >= 0.35 or (eff_total > 0 and downloaded >= eff_total):
+                            cur_tr = transfers.get(video_id)
+                            eff_total = total_bytes or (int(cur_tr.get("total_bytes") or 0) if cur_tr else 0)
+                            if (dt >= 0.35 or (eff_total > 0 and downloaded >= eff_total)) and cur_tr is not None:
                                 speed_bps = (downloaded - last_bytes) / dt if dt > 0 else 0.0
                                 speed_mbs = round(speed_bps / (1024 * 1024), 2)
                                 eta_sec = (
@@ -1867,14 +1952,14 @@ async def download_discover_stream(
                                     else 0
                                 )
                                 pct = round((downloaded / eff_total) * 100, 1) if eff_total > 0 else 0.0
-                                peers = int(transfers[video_id].get("peers") or 0)
+                                peers = int(cur_tr.get("peers") or 0)
                                 peer_suffix = f" ({peers} peers)" if peers > 0 else ""
                                 stage_msg = (
                                     f"Will be ready in {_format_eta_words(eta_sec)}{peer_suffix}"
                                     if eta_sec > 0
                                     else f"Downloading via VPN{peer_suffix}"
                                 )
-                                transfers[video_id].update({
+                                cur_tr.update({
                                     "downloaded_bytes": downloaded,
                                     "total_bytes": eff_total,
                                     "speed_bytes_sec": int(speed_bps),
@@ -2049,8 +2134,15 @@ async def start_hls_stream(
     if payload.infohash:
         await _require_vpn_connected(request)
     source_url, media_key, known_duration = await _resolve_media_source(
-        request, payload.infohash, payload.file_idx, payload.video_id
+        request, payload.infohash, payload.file_idx, payload.video_id, current_user=_user
     )
+    known_video_codec: Optional[str] = None
+    if payload.video_id and not payload.infohash:
+        repo = getattr(request.app.state, "repository", None) or get_repository()
+        if repo is not None:
+            vdoc = await repo.get_by_id(validate_video_id(payload.video_id))
+            if vdoc:
+                known_video_codec = vdoc.get("video_codec") or vdoc.get("codec")
     mgr = _get_hls_manager(request)
     sprite_queue = _get_sprite_queue(request)
 
@@ -2092,6 +2184,8 @@ async def start_hls_stream(
             media_key=media_key,
             start_sec=max(0.0, payload.start_sec),
             known_duration=known_duration,
+            video_codec=known_video_codec,
+            owner_username=_user.get("username"),
         )
     except Exception as exc:
         if transfer_key and transfer_key in transfers:
@@ -2139,6 +2233,8 @@ async def seek_hls_stream(
     """Kill active FFmpeg, wipe RAM folder, and restart HLS output from -ss <start>."""
     target_sec = start if start is not None else (payload.start if payload is not None else 0.0)
     mgr = _get_hls_manager(request)
+    existing_sess = mgr.sessions.get(validate_session_id(session_id))
+    await _assert_hls_session_owner(existing_sess, _user, _get_settings(request))
     session = await mgr.seek_session(session_id, max(0.0, float(target_sec)))
     return {
         "session_id": session.session_id,
@@ -2158,6 +2254,7 @@ async def stop_hls_stream(
     """Stop an active HLS FFmpeg process and delete its RAM segment folder."""
     clean_sid = validate_session_id(session_id)
     mgr = _get_hls_manager(request)
+    await _assert_hls_session_owner(mgr.sessions.get(clean_sid), _user, _get_settings(request))
     stopped = await mgr.stop_session(clean_sid)
     transfers = _get_transfers(request)
     for entry in transfers.values():
@@ -2185,6 +2282,7 @@ async def get_hls_playlist(
     session = mgr.touch_session(session_id)
     if session is None:
         raise HTTPException(status_code=404, detail="HLS session not found.")
+    await _assert_hls_session_owner(session, _user, _get_settings(request))
 
     playlist_path = session.session_dir / "playlist.m3u8"
     if not playlist_path.is_file():
@@ -2211,6 +2309,7 @@ async def get_hls_segment(
     session = mgr.touch_session(session_id)
     if session is None:
         raise HTTPException(status_code=404, detail="HLS session not found.")
+    await _assert_hls_session_owner(session, _user, _get_settings(request))
 
     target = (session.session_dir / clean_file).resolve()
     try:
@@ -2237,7 +2336,7 @@ async def enqueue_animated_sprites(
 ) -> Dict[str, Any]:
     """Queue background 1fps WebP sprite generation (deduplicated, max 2 concurrent)."""
     source_url, media_key, _ = await _resolve_media_source(
-        request, payload.infohash, payload.file_idx, payload.video_id
+        request, payload.infohash, payload.file_idx, payload.video_id, current_user=_user
     )
     queue = _get_sprite_queue(request)
     return queue.enqueue(media_key, source_url)
@@ -2250,8 +2349,10 @@ async def get_animated_sprite_status(
     _user: Dict[str, Any] = Depends(get_current_user_flexible),
 ) -> Dict[str, Any]:
     """Return animated WebP sprite sheet availability and tile dimensions."""
+    clean_key = validate_media_key(media_key)
+    await _assert_sprite_owner(request, clean_key, _user)
     queue = _get_sprite_queue(request)
-    return queue.get_status(validate_media_key(media_key))
+    return queue.get_status(clean_key)
 
 
 @router.get("/api/sprites/{media_key}/{filename}")
@@ -2262,8 +2363,10 @@ async def get_animated_sprite_sheet(
     _user: Dict[str, Any] = Depends(get_current_user_flexible),
 ) -> Response:
     """Serve permanent animated WebP sprite sheets with long-lived immutable cache headers."""
+    clean_key = validate_media_key(media_key)
+    await _assert_sprite_owner(request, clean_key, _user)
     queue = _get_sprite_queue(request)
-    sheet_path = queue.resolve_sheet_path(media_key, filename)
+    sheet_path = queue.resolve_sheet_path(clean_key, filename)
     if not sheet_path.is_file():
         raise HTTPException(status_code=404, detail="Sprite sheet not found.")
     return FileResponse(
@@ -3044,9 +3147,10 @@ async def upload_wireguard_config(
     await asyncio.to_thread(_write_conf)
 
     tracker = _get_vpn_tracker(request)
-    tracker._reset_uptime()
-    tracker._last_checked_mono = 0.0
-    tracker._last_payload = None
+    async with tracker._lock:
+        tracker._reset_uptime()
+        tracker._last_checked_mono = 0.0
+        tracker._last_payload = None
 
     control_url = getattr(app_settings, "GLUETUN_CONTROL_URL", "http://127.0.0.1:8001")
     api_key = getattr(app_settings, "GLUETUN_API_KEY", "") or ""

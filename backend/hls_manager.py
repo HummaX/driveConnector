@@ -223,6 +223,7 @@ async def probe_source_duration(source_url: str) -> float:
         "-show_format",
         str(source_url),
     ]
+    proc = None
     try:
         proc = await asyncio.create_subprocess_exec(
             *cmd,
@@ -234,7 +235,14 @@ async def probe_source_duration(source_url: str) -> float:
             return 0.0
         payload = json.loads(stdout.decode("utf-8", errors="ignore"))
         return max(0.0, float((payload.get("format") or {}).get("duration") or 0.0))
+    except asyncio.CancelledError:
+        await _stop_process(proc)
+        raise
+    except asyncio.TimeoutError:
+        await _stop_process(proc)
+        return 0.0
     except Exception:
+        await _stop_process(proc)
         return 0.0
 
 
@@ -280,6 +288,7 @@ class HLSSession:
     quality: str = "source"
     video_codec: Optional[str] = None
     audio_track: Optional[int] = None
+    owner_username: Optional[str] = None
     process: Optional[Any] = None
     last_error: str = ""
     last_activity: float = field(default_factory=time.monotonic)
@@ -311,12 +320,15 @@ class HLSSessionManager:
         wait_timeout: float,
         hw_encoder: Optional[str] = None,
     ) -> bool:
+        resolved_enc = hw_encoder
+        if attempt_quality in ABR_PROFILES and ABR_PROFILES[attempt_quality].get("height") and not resolved_enc:
+            resolved_enc = await asyncio.to_thread(detect_hw_video_encoder)
         cmd = build_hls_ffmpeg_command(
             session.source_url,
             session.session_dir,
             start_sec=start_sec,
             quality=attempt_quality,
-            hw_encoder=hw_encoder,
+            hw_encoder=resolved_enc,
             video_codec=attempt_codec,
             optional_audio=True,
             audio_track=session.audio_track,
@@ -425,7 +437,12 @@ class HLSSessionManager:
         quality: str = "source",
         video_codec: Optional[str] = None,
         audio_track: Optional[int] = None,
+        owner_username: Optional[str] = None,
     ) -> HLSSession:
+        duration = float(known_duration or 0.0)
+        if duration <= 0.0:
+            duration = await probe_source_duration(source_url)
+
         while len(self.sessions) >= self.max_sessions:
             oldest = min(self.sessions.values(), key=lambda s: s.last_activity)
             await self.stop_session(oldest.session_id)
@@ -433,10 +450,6 @@ class HLSSessionManager:
         session_id = uuid.uuid4().hex[:20]
         session_dir = (self.hls_ram_dir / session_id).resolve()
         session_dir.mkdir(parents=True, exist_ok=True)
-
-        duration = float(known_duration or 0.0)
-        if duration <= 0.0:
-            duration = await probe_source_duration(source_url)
 
         offset_sec = max(0.0, float(start_sec or 0.0))
         if duration > 10.0 and offset_sec >= (duration - 5.0):
@@ -452,9 +465,16 @@ class HLSSessionManager:
             quality=quality if quality in ABR_PROFILES else "source",
             video_codec=video_codec,
             audio_track=audio_track,
+            owner_username=owner_username,
         )
         self.sessions[session_id] = session
-        ok = await self._spawn_ffmpeg(session, session.stream_offset_sec, wait_timeout=wait_timeout)
+        try:
+            ok = await self._spawn_ffmpeg(session, session.stream_offset_sec, wait_timeout=wait_timeout)
+        except asyncio.CancelledError:
+            await _stop_process(session.process)
+            self.sessions.pop(session_id, None)
+            shutil.rmtree(session_dir, ignore_errors=True)
+            raise
         if not ok:
             self.sessions.pop(session_id, None)
             shutil.rmtree(session_dir, ignore_errors=True)
@@ -479,7 +499,10 @@ class HLSSessionManager:
             session.process = None
             _wipe_directory_contents(session.session_dir)
             session.stream_offset_sec = max(0.0, float(start_sec or 0.0))
-            await self._spawn_ffmpeg(session, session.stream_offset_sec, wait_timeout=wait_timeout)
+            ok = await self._spawn_ffmpeg(session, session.stream_offset_sec, wait_timeout=wait_timeout)
+            if not ok:
+                reason = f" ({session.last_error[:140]})" if session.last_error else ""
+                raise HTTPException(status_code=500, detail=f"FFmpeg failed to seek HLS playback.{reason}")
             session.last_activity = time.monotonic()
         return session
 

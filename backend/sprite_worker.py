@@ -127,6 +127,8 @@ class AnimatedSpriteQueue:
             self._jobs[clean_key] = {"status": "processing", "error": None}
             sprite_dir.mkdir(parents=True, exist_ok=True)
             cmd = build_sprite_ffmpeg_command(source_url, sprite_dir, threads=self.worker_threads)
+        try:
+            proc = None
             try:
                 proc = await asyncio.create_subprocess_exec(
                     *cmd,
@@ -140,13 +142,33 @@ class AnimatedSpriteQueue:
                 else:
                     msg = stderr_data.decode("utf-8", errors="ignore").strip()[:250] if stderr_data else "FFmpeg exited with error"
                     self._jobs[clean_key] = {"status": "failed", "error": msg}
+            except asyncio.TimeoutError:
+                if proc is not None and proc.returncode is None:
+                    try:
+                        proc.kill()
+                        await proc.communicate()
+                    except Exception:
+                        pass
+                self._jobs[clean_key] = {"status": "failed", "error": "timed out"}
             except asyncio.CancelledError:
+                if proc is not None and proc.returncode is None:
+                    try:
+                        proc.kill()
+                        await proc.communicate()
+                    except Exception:
+                        pass
                 self._jobs[clean_key] = {"status": "failed", "error": "cancelled"}
                 raise
             except Exception as exc:
                 self._jobs[clean_key] = {"status": "failed", "error": str(exc)}
-            finally:
-                self._tasks.pop(clean_key, None)
+        finally:
+            self._tasks.pop(clean_key, None)
+            if len(self._jobs) > 200:
+                finished_keys = [
+                    k for k, v in self._jobs.items() if v.get("status") not in ("queued", "processing")
+                ]
+                for old_k in finished_keys[: max(1, len(self._jobs) - 180)]:
+                    self._jobs.pop(old_k, None)
 
     def resolve_sheet_path(self, media_key: str, filename: str) -> Path:
         clean_key = validate_media_key(media_key)

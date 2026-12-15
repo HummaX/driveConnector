@@ -167,12 +167,12 @@ def create_app(
             refresh_token_store.attach_repository(app.state.repository)
             try:
                 from backend.auth import init_admin_user
-                await init_admin_user()
+                await init_admin_user(app.state.repository)
             except Exception as e:
                 logger.info(f"Admin initialization notice: {e}")
 
             async def _auto_sync_loop():
-                last_run = time.monotonic()
+                last_runs: dict[str, float] = {}
                 last_enrich = 0.0
                 while True:
                     await asyncio.sleep(60)
@@ -201,13 +201,6 @@ def create_app(
                             except Exception as exc:
                                 logger.debug("Background auto-match notice: %s", exc)
 
-                        cfg = drive_catalog.get_active_drive_config()
-                        interval = int(cfg.get("auto_sync_interval_minutes") or 0)
-                        if interval <= 0:
-                            continue
-                        if (now_mono - last_run) < interval * 60:
-                            continue
-                        last_run = now_mono
                         sync_svc = getattr(app.state, "drive_sync_service", None)
                         if sync_svc is None:
                             sync_svc = drive_catalog.DriveCatalogService(
@@ -215,21 +208,57 @@ def create_app(
                                 repository=app.state.repository,
                             )
                             app.state.drive_sync_service = sync_svc
-                        if sync_svc.is_syncing:
-                            continue
-                        folders = cfg.get("drive_folders") or []
-                        if folders:
-                            for entry in folders:
-                                fid = entry.get("folder_id")
-                                if fid:
+
+                        targets: list[tuple[Optional[str], dict]] = []
+                        seen_users: set[str] = set()
+                        try:
+                            all_users = await app.state.repository.list_users()
+                        except Exception:
+                            all_users = []
+                        for udoc in all_users:
+                            uname = str(udoc.get("username") or "").strip()
+                            if not uname or uname in seen_users or udoc.get("disabled"):
+                                continue
+                            seen_users.add(uname)
+                            ucfg = await drive_catalog.get_drive_config(username=uname)
+                            targets.append((uname, ucfg))
+
+                        global_cfg = drive_catalog.get_active_drive_config()
+                        if int(global_cfg.get("auto_sync_interval_minutes") or 0) > 0:
+                            targets.append((None, global_cfg))
+
+                        for uname, cfg in targets:
+                            interval = int(cfg.get("auto_sync_interval_minutes") or 0)
+                            if interval <= 0:
+                                continue
+                            run_key = f"user:{uname}" if uname else "__global__"
+                            last_ts = last_runs.get(run_key, 0.0)
+                            if (now_mono - last_ts) < interval * 60:
+                                continue
+                            last_runs[run_key] = now_mono
+                            folders = cfg.get("drive_folders") or []
+                            if folders:
+                                for entry in folders:
+                                    fid = entry.get("folder_id")
+                                    if fid:
+                                        await drive_catalog.sync_drive_catalog(
+                                            folder_id=fid,
+                                            service_override=getattr(app.state, "drive_client", None),
+                                            repo_override=app.state.repository,
+                                            root_label=entry.get("name", ""),
+                                            username=uname,
+                                        )
+                            elif cfg.get("folder_id") or cfg.get("service_account_json"):
+                                if uname is None:
+                                    if not sync_svc.is_syncing:
+                                        await sync_svc.trigger_sync()
+                                else:
                                     await drive_catalog.sync_drive_catalog(
-                                        folder_id=fid,
+                                        folder_id=cfg.get("folder_id"),
                                         service_override=getattr(app.state, "drive_client", None),
                                         repo_override=app.state.repository,
-                                        root_label=entry.get("name", ""),
+                                        username=uname,
                                     )
-                        elif cfg.get("folder_id") or cfg.get("service_account_json"):
-                            await sync_svc.trigger_sync()
                     except asyncio.CancelledError:
                         break
                     except Exception as exc:
@@ -264,12 +293,32 @@ def create_app(
             except asyncio.CancelledError:
                 pass
 
+        dl_tasks = getattr(app.state, "download_tasks", None)
+        if isinstance(dl_tasks, dict):
+            for t in list(dl_tasks.values()):
+                if t is not None and hasattr(t, "done") and not t.done():
+                    t.cancel()
+            for t in list(dl_tasks.values()):
+                if t is not None and hasattr(t, "__await__"):
+                    try:
+                        await t
+                    except (asyncio.CancelledError, Exception):
+                        pass
+
         cloud_provider = getattr(app.state, "cloud_provider", None)
         if cloud_provider is not None and hasattr(cloud_provider, "close"):
             try:
                 await cloud_provider.close()
             except Exception:
                 pass
+        by_user_providers = getattr(app.state, "cloud_providers_by_user", None)
+        if isinstance(by_user_providers, dict):
+            for u_prov in list(by_user_providers.values()):
+                if u_prov is not None and hasattr(u_prov, "close"):
+                    try:
+                        await u_prov.close()
+                    except Exception:
+                        pass
 
         if not testing and db is None:
             try:
@@ -329,18 +378,24 @@ def create_app(
         start_ts = time.perf_counter()
 
         # CSRF double-submit verification for browser cookie-only API mutations
+        _csrf_exempt_paths = {
+            "/api/auth/token",
+            "/api/auth/register",
+            "/api/auth/web-code/verify",
+            "/api/auth/refresh",
+            "/api/auth/logout",
+        }
         if (
             getattr(app_settings, "CSRF_ENFORCE_COOKIE_AUTH", True)
             and request.method in ("POST", "PUT", "PATCH", "DELETE")
             and request.url.path.startswith("/api/")
-            and not request.url.path.startswith("/api/auth/")
+            and request.url.path not in _csrf_exempt_paths
             and not request.headers.get("authorization")
             and "access_token" in request.cookies
-            and "csrf_token" in request.cookies
         ):
             cookie_csrf = request.cookies.get("csrf_token", "")
             header_csrf = request.headers.get("X-CSRF-Token", "")
-            if not cookie_csrf or header_csrf != cookie_csrf:
+            if not cookie_csrf or not header_csrf or not hmac.compare_digest(header_csrf, cookie_csrf):
                 return JSONResponse(
                     {"detail": "CSRF validation failed"},
                     status_code=status.HTTP_403_FORBIDDEN,
@@ -400,15 +455,17 @@ def create_app(
     ):
         active_repo = getattr(request.app.state, "repository", None) or get_repository()
         video = await active_repo.get_by_id(video_id)
+        is_admin = bool(
+            current_user.get("role") == "admin"
+            or current_user.get("username") == getattr(app_settings, "ADMIN_USERNAME", "admin")
+        )
         if video is not None:
             owner = (video.get("owner_username") or "").strip()
-            is_admin = bool(
-                current_user.get("role") == "admin"
-                or current_user.get("username") == getattr(app_settings, "ADMIN_USERNAME", "admin")
-            )
             if not is_admin:
                 if not owner or owner != current_user.get("username"):
                     return JSONResponse({"detail": "Metadata asset not found"}, status_code=404)
+        elif not getattr(app_settings, "DISABLE_AUTH", False) and not is_admin:
+            return JSONResponse({"detail": "Metadata asset not found"}, status_code=404)
 
         target = resolve_metadata_asset(video_id, asset_path, storage_dir=app_settings.storage_dir)
         if not target.is_file():
@@ -435,31 +492,31 @@ def create_app(
     if static_dir.exists():
         app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
 
-        @app.get("/", include_in_schema=False)
-        async def serve_index():
-            if spa_dir is not None:
-                return FileResponse(spa_dir / "index.html", media_type="text/html")
-            index_path = static_dir / "index.html"
-            if index_path.is_file():
-                return FileResponse(index_path, media_type="text/html")
-            return JSONResponse({"status": "driveConnector API online"})
+    @app.get("/", include_in_schema=False)
+    async def serve_index():
+        if spa_dir is not None:
+            return FileResponse(spa_dir / "index.html", media_type="text/html")
+        index_path = static_dir / "index.html"
+        if index_path.is_file():
+            return FileResponse(index_path, media_type="text/html")
+        return JSONResponse({"status": "driveConnector API online"})
 
-        @app.get("/admin", include_in_schema=False)
-        async def serve_admin():
-            if spa_dir is not None:
-                return FileResponse(
-                    spa_dir / "index.html",
-                    media_type="text/html",
-                    headers={"Cache-Control": "no-cache"},
-                )
-            admin_path = static_dir / "admin.html"
-            if admin_path.is_file():
-                return FileResponse(
-                    admin_path,
-                    media_type="text/html",
-                    headers={"Cache-Control": "no-cache"},
-                )
-            return JSONResponse({"detail": "Admin UI not found"}, status_code=404)
+    @app.get("/admin", include_in_schema=False)
+    async def serve_admin():
+        if spa_dir is not None:
+            return FileResponse(
+                spa_dir / "index.html",
+                media_type="text/html",
+                headers={"Cache-Control": "no-cache"},
+            )
+        admin_path = static_dir / "admin.html"
+        if admin_path.is_file():
+            return FileResponse(
+                admin_path,
+                media_type="text/html",
+                headers={"Cache-Control": "no-cache"},
+            )
+        return JSONResponse({"detail": "Admin UI not found"}, status_code=404)
 
     @app.get("/v/{slug}", include_in_schema=False)
     async def serve_secret_vault(slug: str):

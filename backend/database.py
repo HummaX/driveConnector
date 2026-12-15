@@ -248,11 +248,14 @@ class InMemoryMediaRepository(AbstractMediaRepository):
                 pattern = re.compile(re.escape(search), re.IGNORECASE)
                 items = [v for v in items if pattern.search(v.get("title", ""))]
 
-            # Sort by created_at descending
-            items.sort(
-                key=lambda x: str(x.get("created_at", "")),
-                reverse=True,
-            )
+            # Sort by created_at descending (normalize datetime vs ISO string)
+            def _created_sort_key(x: Dict[str, Any]) -> str:
+                val = x.get("created_at")
+                if isinstance(val, datetime):
+                    return val.isoformat()
+                return str(val or "").replace(" ", "T", 1)
+
+            items.sort(key=_created_sort_key, reverse=True)
 
             total = len(items)
             sliced = items[skip : skip + limit]
@@ -583,8 +586,9 @@ class MongoMediaRepository(AbstractMediaRepository):
     async def update_video(
         self, video_id: str, updates: Dict[str, Any]
     ) -> Optional[Dict[str, Any]]:
-        updates["updated_at"] = datetime.utcnow()
-        await self.videos_col.update_one({"video_id": video_id}, {"$set": updates})
+        clean_updates = dict(updates)
+        clean_updates["updated_at"] = datetime.utcnow()
+        await self.videos_col.update_one({"video_id": video_id}, {"$set": clean_updates})
         return await self.get_by_id(video_id)
 
     async def delete_video(self, video_id: str) -> bool:
@@ -653,7 +657,7 @@ class SQLiteMediaRepository(AbstractMediaRepository):
                     """
                     CREATE TABLE IF NOT EXISTS videos (
                         video_id TEXT PRIMARY KEY,
-                        drive_file_id TEXT UNIQUE,
+                        drive_file_id TEXT,
                         title TEXT NOT NULL,
                         status TEXT NOT NULL,
                         created_at TEXT NOT NULL,
@@ -662,6 +666,7 @@ class SQLiteMediaRepository(AbstractMediaRepository):
                     )
                     """
                 )
+                conn.execute("CREATE INDEX IF NOT EXISTS idx_videos_drive_id ON videos(drive_file_id);")
                 conn.execute("CREATE INDEX IF NOT EXISTS idx_videos_status ON videos(status);")
                 conn.execute("CREATE INDEX IF NOT EXISTS idx_videos_created ON videos(created_at DESC);")
                 conn.execute(
@@ -926,21 +931,41 @@ class SQLiteMediaRepository(AbstractMediaRepository):
         def _op() -> Dict[str, Any]:
             with closing(self._connect()) as conn:
                 with conn:
-                    conn.execute(
-                        """
-                        INSERT OR REPLACE INTO videos (video_id, drive_file_id, title, status, created_at, updated_at, payload_json)
-                        VALUES (?, ?, ?, ?, ?, ?, ?)
-                        """,
-                        (
-                            doc_copy["video_id"],
-                            doc_copy.get("drive_file_id"),
-                            doc_copy.get("title", "Untitled"),
-                            doc_copy.get("status", "REMOTE_ONLY"),
-                            str(doc_copy["created_at"]),
-                            str(doc_copy["updated_at"]),
-                            self._serialize(doc_copy),
-                        ),
+                    params = (
+                        doc_copy["video_id"],
+                        doc_copy.get("drive_file_id"),
+                        doc_copy.get("title", "Untitled"),
+                        doc_copy.get("status", "REMOTE_ONLY"),
+                        str(doc_copy["created_at"]),
+                        str(doc_copy["updated_at"]),
+                        self._serialize(doc_copy),
                     )
+                    sql = """
+                        INSERT INTO videos (video_id, drive_file_id, title, status, created_at, updated_at, payload_json)
+                        VALUES (?, ?, ?, ?, ?, ?, ?)
+                        ON CONFLICT(video_id) DO UPDATE SET
+                            drive_file_id = excluded.drive_file_id,
+                            title = excluded.title,
+                            status = excluded.status,
+                            updated_at = excluded.updated_at,
+                            payload_json = excluded.payload_json
+                    """
+                    try:
+                        conn.execute(sql, params)
+                    except sqlite3.IntegrityError:
+                        # Legacy unique constraint on drive_file_id: avoid deleting/colliding another owner's row
+                        conn.execute(
+                            sql,
+                            (
+                                params[0],
+                                None,
+                                params[2],
+                                params[3],
+                                params[4],
+                                params[5],
+                                params[6],
+                            ),
+                        )
             return doc_copy
 
         async with self._lock:
@@ -967,21 +992,37 @@ class SQLiteMediaRepository(AbstractMediaRepository):
                     }
                     doc.update(clean_updates)
                     doc["updated_at"] = now_iso
-                    conn.execute(
-                        """
+                    update_sql = """
                         UPDATE videos
                         SET drive_file_id = ?, title = ?, status = ?, updated_at = ?, payload_json = ?
                         WHERE video_id = ?
-                        """,
-                        (
-                            doc.get("drive_file_id"),
-                            doc.get("title", "Untitled"),
-                            doc.get("status", "REMOTE_ONLY"),
-                            now_iso,
-                            self._serialize(doc),
-                            video_id,
-                        ),
-                    )
+                    """
+                    ser = self._serialize(doc)
+                    try:
+                        conn.execute(
+                            update_sql,
+                            (
+                                doc.get("drive_file_id"),
+                                doc.get("title", "Untitled"),
+                                doc.get("status", "REMOTE_ONLY"),
+                                now_iso,
+                                ser,
+                                video_id,
+                            ),
+                        )
+                    except sqlite3.IntegrityError:
+                        # Legacy unique constraint on drive_file_id: keep real ID inside payload_json
+                        conn.execute(
+                            update_sql,
+                            (
+                                None,
+                                doc.get("title", "Untitled"),
+                                doc.get("status", "REMOTE_ONLY"),
+                                now_iso,
+                                ser,
+                                video_id,
+                            ),
+                        )
                     return doc
 
         async with self._lock:
@@ -1130,6 +1171,7 @@ async def save_drive_config_to_db(config: Dict[str, Any], username: Optional[str
 
 async def init_db():
     global client, db
+    candidate_client = None
     try:
         is_srv = settings.MONGODB_URL.startswith("mongodb+srv://")
         client_kwargs: Dict[str, Any] = {
@@ -1147,6 +1189,7 @@ async def init_db():
         await candidate_client.admin.command("ping")
         candidate_db = candidate_client[settings.DATABASE_NAME]
         client = candidate_client
+        candidate_client = None
         db = candidate_db
         set_repository(MongoMediaRepository(db))
         print(f"[Database] Connected to MongoDB ({settings.DATABASE_NAME})")
@@ -1175,6 +1218,11 @@ async def init_db():
         except Exception as e:
             print(f"[Database] Notice: Index check skipped: {e}")
     except Exception as e:
+        if candidate_client is not None:
+            try:
+                candidate_client.close()
+            except Exception:
+                pass
         print(f"[Database] MongoDB unavailable, using persistent SQLite repository: {e}")
         client = None
         db = None
@@ -1182,9 +1230,11 @@ async def init_db():
 
 
 async def close_db():
-    global client
+    global client, db
     if client:
         client.close()
+    client = None
+    db = None
 
 
 async def list_videos(

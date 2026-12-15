@@ -162,6 +162,7 @@ def validate_external_url(url: str):
     Ensures URL uses http/https, blocks private/reserved IPv4, blocks ::1, fc00::/7, fe80::/10,
     and defends against DNS rebinding by resolving all IPv4/IPv6 records before download.
     """
+    url = (url or "").strip()
     parsed = urlparse(url)
     if parsed.scheme not in ("http", "https"):
         raise ValueError("Invalid protocol: Only HTTP and HTTPS URLs are permitted.")
@@ -206,6 +207,8 @@ def validate_external_url(url: str):
         ip = ipaddress.ip_address(raw_ip)
         if is_ip_restricted(ip):
             raise ValueError(f"Security Alert: Destination IP {ip} is in a restricted or private network range.")
+
+    return url.strip()
 
 async def try_download_direct_via_aria2(
     video_id: str,

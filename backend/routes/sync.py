@@ -162,13 +162,23 @@ async def _purge_disconnected_drive_videos(
     target_email: Optional[str] = None,
 ) -> Tuple[int, int]:
     """Remove stale disconnected Drive catalog records while preserving local files."""
-    items, _ = await repo.list_videos(
-        skip=0,
-        limit=50000,
-        status=None,
-        owner_username=None if is_admin else username,
-        include_unowned=is_admin,
-    )
+    try:
+        items, _ = await repo.list_videos(
+            skip=0,
+            limit=50000,
+            status=None,
+            owner_username=None if is_admin else username,
+            include_unowned=is_admin,
+            include_hidden=True,
+        )
+    except TypeError:
+        items, _ = await repo.list_videos(
+            skip=0,
+            limit=50000,
+            status=None,
+            owner_username=None if is_admin else username,
+            include_unowned=is_admin,
+        )
 
     owner_states: Dict[str, Tuple[Set[str], Set[str]]] = {}
     clean_target_aid = (target_account_id or "").strip()
@@ -247,8 +257,9 @@ async def get_sync_configuration(
 ) -> Dict[str, Any]:
     """Retrieve masked cloud drive configuration for the current user."""
     username = current_user["username"]
+    allow_global = _is_admin_user(current_user, _get_settings(request))
     cfg = await drive_catalog.get_drive_config(username=username)
-    masked = drive_catalog.mask_drive_config(cfg)
+    masked = drive_catalog.mask_drive_config(cfg, allow_global_fallback=allow_global)
     if masked.get("configured") and not masked.get("drive_account"):
         drive_client = getattr(request.app.state, "drive_client", None)
         acct = await drive_catalog.fetch_drive_account_details(
@@ -256,7 +267,7 @@ async def get_sync_configuration(
         )
         if acct:
             updated = await drive_catalog.save_drive_config({"drive_account": acct}, username=username)
-            masked = drive_catalog.mask_drive_config(updated)
+            masked = drive_catalog.mask_drive_config(updated, allow_global_fallback=allow_global)
     return masked
 
 
@@ -267,8 +278,9 @@ async def get_attached_drive_info(
 ) -> Dict[str, Any]:
     """Refresh and return the attached Google Drive account profile, email, and storage quota."""
     username = current_user["username"]
+    allow_global = _is_admin_user(current_user, _get_settings(request))
     cfg = await drive_catalog.get_drive_config(username=username)
-    masked = drive_catalog.mask_drive_config(cfg)
+    masked = drive_catalog.mask_drive_config(cfg, allow_global_fallback=allow_global)
     if not masked.get("configured"):
         return {"connected": False, "drive_account": None, "config": masked}
 
@@ -278,7 +290,7 @@ async def get_attached_drive_info(
     )
     if acct:
         updated = await drive_catalog.save_drive_config({"drive_account": acct}, username=username)
-        masked = drive_catalog.mask_drive_config(updated)
+        masked = drive_catalog.mask_drive_config(updated, allow_global_fallback=allow_global)
     return {
         "connected": True,
         "drive_account": masked.get("drive_account"),
@@ -309,13 +321,14 @@ async def update_sync_configuration(
 
     await _reset_user_cloud_provider(request, username)
 
-    masked = drive_catalog.mask_drive_config(updated)
+    allow_global = _is_admin_user(current_user, _get_settings(request))
+    masked = drive_catalog.mask_drive_config(updated, allow_global_fallback=allow_global)
     if data.get("clear_credentials"):
         repo = getattr(request.app.state, "repository", None) or get_repository()
         removed_count, _ = await _purge_disconnected_drive_videos(
             repo,
             username,
-            is_admin=_is_admin_user(current_user, _get_settings(request)),
+            is_admin=allow_global,
             target_account_id="primary",
             target_email=prev_email,
         )
@@ -327,7 +340,7 @@ async def update_sync_configuration(
         )
         if acct:
             updated = await drive_catalog.save_drive_config({"drive_account": acct}, username=username)
-            masked = drive_catalog.mask_drive_config(updated)
+            masked = drive_catalog.mask_drive_config(updated, allow_global_fallback=allow_global)
 
     return masked
 
@@ -686,7 +699,15 @@ def _mask_client_id(client_id: str) -> str:
 def _oauth_html_page(title: str, body: str, success: bool, post_payload: Dict[str, Any]) -> HTMLResponse:
     safe_title = html.escape(title)
     safe_body = html.escape(body)
-    payload_json = json.dumps(post_payload)
+    payload_json = (
+        json.dumps(post_payload)
+        .replace("<", "\\u003c")
+        .replace(">", "\\u003e")
+        .replace("&", "\\u0026")
+        .replace("\u2028", "\\u2028")
+        .replace("\u2029", "\\u2029")
+    )
+    script_nonce = secrets.token_urlsafe(16)
     accent = "#34d399" if success else "#f87171"
     status_code = 200 if success else 400
     content = f"""<!doctype html>
@@ -709,7 +730,7 @@ def _oauth_html_page(title: str, body: str, success: bool, post_payload: Dict[st
     <p>{safe_body}</p>
     <a href="/?drive_connected={'1' if success else '0'}">Return to Cloud Cinema</a>
   </div>
-  <script>
+  <script nonce="{script_nonce}">
     (function() {{
       var msg = {payload_json};
       try {{
@@ -726,7 +747,13 @@ def _oauth_html_page(title: str, body: str, success: bool, post_payload: Dict[st
   </script>
 </body>
 </html>"""
-    return HTMLResponse(content=content, status_code=status_code)
+    return HTMLResponse(
+        content=content,
+        status_code=status_code,
+        headers={
+            "Content-Security-Policy": f"default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-{script_nonce}'; base-uri 'none'",
+        },
+    )
 
 
 @router.get("/oauth/status")
@@ -824,7 +851,9 @@ async def start_google_oauth(
     for stale_key in [k for k, v in states_map.items() if now - float(v.get("created_at", 0)) > _OAUTH_STATE_TTL_SECONDS]:
         states_map.pop(stale_key, None)
     if len(states_map) >= 200:
-        states_map.clear()
+        oldest = sorted(states_map.items(), key=lambda kv: float(kv[1].get("created_at", 0)))
+        for old_k, _ in oldest[: max(1, len(states_map) - 150)]:
+            states_map.pop(old_k, None)
 
     target_slot = "additional" if payload and str(payload.target_slot).lower() == "additional" else "primary"
     states_map[state] = {
@@ -1177,30 +1206,49 @@ async def start_drive_to_drive_transfer(
 
     username = current_user["username"]
     repo = getattr(request.app.state, "repository", None) or get_repository()
+    src_provider = None
+    dst_provider = None
     try:
         src_acct = await drive_accounts.get_drive_account(repo, username, payload.source_account_id)
         dst_acct = await drive_accounts.get_drive_account(repo, username, payload.dest_account_id)
         src_provider = drive_accounts.build_provider_for_account(src_acct)
         dst_provider = drive_accounts.build_provider_for_account(dst_acct)
     except KeyError as exc:
+        if src_provider is not None:
+            await src_provider.close()
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except PermissionError as exc:
+        if src_provider is not None:
+            await src_provider.close()
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except Exception:
+        if src_provider is not None:
+            await src_provider.close()
+        raise
 
     src_mask = drive_accounts.mask_drive_account(src_acct)
     dst_mask = drive_accounts.mask_drive_account(dst_acct)
     mgr = _get_drive_transfer_manager(request)
-    job = await mgr.start_transfer(
-        app=request.app,
-        username=username,
-        src_provider=src_provider,
-        dst_provider=dst_provider,
-        src_label=src_mask.get("email") or src_mask.get("label") or "Source Drive",
-        dst_label=dst_mask.get("email") or dst_mask.get("label") or "Dest Drive",
-        items=[it.model_dump() for it in payload.items],
-        dest_folder_id=payload.dest_folder_id or "root",
-        mode=payload.mode,
-    )
+    try:
+        job = await mgr.start_transfer(
+            app=request.app,
+            username=username,
+            src_provider=src_provider,
+            dst_provider=dst_provider,
+            src_label=src_mask.get("email") or src_mask.get("label") or "Source Drive",
+            dst_label=dst_mask.get("email") or dst_mask.get("label") or "Dest Drive",
+            items=[it.model_dump() for it in payload.items],
+            dest_folder_id=payload.dest_folder_id or "root",
+            mode=payload.mode,
+        )
+    except Exception:
+        for p in (src_provider, dst_provider):
+            if p is not None:
+                try:
+                    await p.close()
+                except Exception:
+                    pass
+        raise
     return {"transfer": job}
 
 

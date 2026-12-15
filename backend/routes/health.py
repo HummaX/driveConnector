@@ -159,7 +159,7 @@ async def health_check(request: Request) -> Any:
         "storage_path": str(storage_dir),
         "storage": storage_stats,
         "system": system_stats,
-        "build": _get_build_metadata(),
+        "build": await asyncio.to_thread(_get_build_metadata),
     }
 
 
@@ -250,17 +250,33 @@ async def get_storage_breakdown(request: Request) -> Dict[str, Any]:
     local_only_count = 0
     if repo is not None:
         try:
-            items, _ = await repo.list_videos(skip=0, limit=5000)
-            for item in items:
-                src = str(item.get("source") or "").upper()
-                has_local = bool(item.get("local_path")) and Path(str(item["local_path"])).is_file()
-                if has_local or item.get("status") in ("LOCAL_READY", "READY"):
-                    local_ready_count += 1
-                    if src in ("GDRIVE", "DRIVE") and has_local:
-                        cloud_cached_count += 1
-                        cloud_cached_bytes += Path(str(item["local_path"])).stat().st_size
-                    elif src not in ("GDRIVE", "DRIVE"):
-                        local_only_count += 1
+            try:
+                items, _ = await repo.list_videos(skip=0, limit=5000, include_hidden=True)
+            except TypeError:
+                items, _ = await repo.list_videos(skip=0, limit=5000)
+
+            def _stat_items() -> tuple[int, int, int, int]:
+                c_bytes = 0
+                c_count = 0
+                l_ready = 0
+                l_only = 0
+                for item in items:
+                    src = str(item.get("source") or "").upper()
+                    lp = str(item.get("local_path") or "")
+                    has_local = bool(lp) and Path(lp).is_file()
+                    if has_local or item.get("status") in ("LOCAL_READY", "READY"):
+                        l_ready += 1
+                        if src in ("GDRIVE", "DRIVE") and has_local:
+                            c_count += 1
+                            try:
+                                c_bytes += Path(lp).stat().st_size
+                            except OSError:
+                                pass
+                        elif src not in ("GDRIVE", "DRIVE"):
+                            l_only += 1
+                return c_bytes, c_count, l_ready, l_only
+
+            cloud_cached_bytes, cloud_cached_count, local_ready_count, local_only_count = await asyncio.to_thread(_stat_items)
         except Exception:
             pass
 

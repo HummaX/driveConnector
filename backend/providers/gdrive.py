@@ -1,7 +1,7 @@
 """Google Drive API v3 implementation of StorageProvider protocol."""
 
 import asyncio
-from datetime import datetime
+from datetime import datetime, timezone
 import json
 import logging
 import mimetypes
@@ -108,6 +108,7 @@ class GoogleDriveProvider:
         self._access_token: Optional[str] = None
         self._token_expiry: float = 0.0
         self._creds_obj: Optional[Any] = None
+        self._token_lock = asyncio.Lock()
 
     async def _get_client(self) -> httpx.AsyncClient:
         if self._http_client is None or self._http_client.is_closed:
@@ -198,21 +199,30 @@ class GoogleDriveProvider:
         if self._access_token and time.time() < self._token_expiry - 60:
             return self._access_token
 
-        creds = self._build_credentials()
-        if creds is None:
-            return None
+        async with self._token_lock:
+            if self._access_token and time.time() < self._token_expiry - 60:
+                return self._access_token
 
-        def _refresh_sync() -> Optional[str]:
-            if not creds.valid or not creds.token:
-                creds.refresh(GoogleAuthRequest())
-            return creds.token
+            creds = self._build_credentials()
+            if creds is None:
+                return None
 
-        token = await asyncio.to_thread(_refresh_sync)
-        if token:
-            self._access_token = token
-            expiry = getattr(creds, "expiry", None)
-            self._token_expiry = expiry.timestamp() if expiry else (time.time() + 3300.0)
-        return self._access_token
+            def _refresh_sync() -> Optional[str]:
+                if not creds.valid or not creds.token:
+                    creds.refresh(GoogleAuthRequest())
+                return creds.token
+
+            token = await asyncio.to_thread(_refresh_sync)
+            if token:
+                self._access_token = token
+                expiry = getattr(creds, "expiry", None)
+                if expiry is not None:
+                    if getattr(expiry, "tzinfo", None) is None:
+                        expiry = expiry.replace(tzinfo=timezone.utc)
+                    self._token_expiry = expiry.timestamp()
+                else:
+                    self._token_expiry = time.time() + 3300.0
+            return self._access_token
 
     def _get_auth_headers(self) -> Dict[str, str]:
         headers = {}
@@ -701,7 +711,8 @@ class GoogleDriveProvider:
             def _sync_list():
                 query = "trashed = false"
                 if folder_id:
-                    query += f" and '{folder_id}' in parents"
+                    safe_fid = str(folder_id).replace("\\", "\\\\").replace("'", "\\'")
+                    query += f" and '{safe_fid}' in parents"
                 req = self._drive_service.files().list(
                     q=query,
                     pageSize=100,
@@ -734,7 +745,8 @@ class GoogleDriveProvider:
         params = self._get_auth_params()
         query = "trashed = false"
         if folder_id:
-            query += f" and '{folder_id}' in parents"
+            safe_fid = str(folder_id).replace("\\", "\\\\").replace("'", "\\'")
+            query += f" and '{safe_fid}' in parents"
         params["q"] = query
         params["pageSize"] = "100"
         params["fields"] = "files(id, name, size, mimeType, modifiedTime, md5Checksum, thumbnailLink), nextPageToken"

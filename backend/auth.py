@@ -1,5 +1,6 @@
 """Authentication, Argon2id/bcrypt password hashing, refresh rotation, Redis rate limiting, and signed media URLs."""
 
+import asyncio
 from collections import defaultdict
 from datetime import datetime, timedelta
 import hashlib
@@ -291,12 +292,14 @@ class DeviceSessionStore:
         self._repo: Any = None
         self._sessions: Dict[str, Dict[str, Any]] = {}
         self._revoked: Dict[str, float] = {}
+        self._revoked_synced_at: float = 0.0
 
     def attach_redis(self, redis_client: Any) -> None:
         self._redis = redis_client
 
     def attach_repository(self, repo: Any) -> None:
         self._repo = repo
+        self._revoked_synced_at = 0.0
 
     async def _load_repo_state(self) -> tuple[Dict[str, Dict[str, Any]], Dict[str, float]]:
         if self._repo is None:
@@ -489,7 +492,20 @@ class DeviceSessionStore:
                 sessions.pop(session_id, None)
             revoked[session_id] = rev_exp
             await self._save_repo_state(sessions, revoked)
+        self._revoked_synced_at = time.time()
         return existed
+
+    async def revoke_all_for_user(self, username: str) -> int:
+        clean = str(username or "").strip().lower()
+        if not clean:
+            return 0
+        items = await self.list_for_user(clean)
+        count = 0
+        for item in items:
+            sid = str(item.get("session_id") or "")
+            if sid and await self.revoke(sid):
+                count += 1
+        return count
 
     async def is_revoked(self, session_id: str) -> bool:
         if not session_id:
@@ -504,14 +520,18 @@ class DeviceSessionStore:
             try:
                 flag = await self._redis.get(f"dc:sess_revoked:{session_id}")
                 if flag is not None:
+                    self._revoked[session_id] = now + max(3600, settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60)
                     return True
             except Exception:
                 pass
-        if self._repo is not None:
+        if self._repo is not None and (now - self._revoked_synced_at) >= 15.0:
             _, revoked = await self._load_repo_state()
+            self._revoked_synced_at = now
+            for rsid, r_exp in revoked.items():
+                if r_exp >= now:
+                    self._revoked[rsid] = r_exp
             repo_exp = revoked.get(session_id)
             if repo_exp is not None and repo_exp >= now:
-                self._revoked[session_id] = repo_exp
                 return True
         return False
 
@@ -688,13 +708,19 @@ def decode_access_token(token: str) -> Dict[str, Any]:
     """Decode and validate a signed JWT token."""
     try:
         payload = jwt.decode(token, settings.JWT_SECRET_KEY, algorithms=[settings.JWT_ALGORITHM])
-        return payload
     except jwt.PyJWTError:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or expired authentication token",
             headers={"WWW-Authenticate": "Bearer"},
         )
+    if payload.get("typ") == "refresh":
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Refresh token cannot be used as an access token",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return payload
 
 
 def _media_sig_digest(video_id: str, username: str, exp: str, scope: str = "media") -> str:
@@ -762,15 +788,48 @@ async def get_user_by_username(username: str) -> Optional[Dict[str, Any]]:
         ) from exc
 
 
-async def init_admin_user():
+async def init_admin_user(repo: Optional[Any] = None):
     """Seed an administrator only for an empty, explicitly configured installation."""
-    col = get_db()["users"]
-    admin = await col.find_one({"username": settings.ADMIN_USERNAME})
-    if admin:
-        return
-    if await col.find_one({}):
-        return
+    active_repo = repo
+    if active_repo is None:
+        try:
+            col = get_db()["users"]
+        except Exception:
+            try:
+                from backend.database import get_repository
+                active_repo = get_repository()
+            except Exception:
+                return
+        else:
+            admin = await col.find_one({"username": settings.ADMIN_USERNAME})
+            if admin or await col.find_one({}):
+                return
+            explicit_fields = getattr(settings, "model_fields_set", set())
+            password_is_configured = (
+                "ADMIN_DEFAULT_PASSWORD" in os.environ or "ADMIN_DEFAULT_PASSWORD" in explicit_fields
+            )
+            if not password_is_configured or not settings.ADMIN_DEFAULT_PASSWORD:
+                raise RuntimeError(
+                    "An initial administrator password must be configured privately for a new database."
+                )
+            hashed = await asyncio.to_thread(hash_password, settings.ADMIN_DEFAULT_PASSWORD)
+            await col.insert_one(
+                {
+                    "username": settings.ADMIN_USERNAME,
+                    "password_hash": hashed,
+                    "role": "admin",
+                    "created_at": datetime.utcnow(),
+                }
+            )
+            return
 
+    if active_repo is None:
+        return
+    if await active_repo.get_user_by_username(settings.ADMIN_USERNAME):
+        return
+    existing_users = await active_repo.list_users()
+    if existing_users:
+        return
     explicit_fields = getattr(settings, "model_fields_set", set())
     password_is_configured = (
         "ADMIN_DEFAULT_PASSWORD" in os.environ or "ADMIN_DEFAULT_PASSWORD" in explicit_fields
@@ -779,13 +838,13 @@ async def init_admin_user():
         raise RuntimeError(
             "An initial administrator password must be configured privately for a new database."
         )
-    hashed = hash_password(settings.ADMIN_DEFAULT_PASSWORD)
-    await col.insert_one(
+    hashed = await asyncio.to_thread(hash_password, settings.ADMIN_DEFAULT_PASSWORD)
+    await active_repo.save_user(
         {
             "username": settings.ADMIN_USERNAME,
             "password_hash": hashed,
             "role": "admin",
-            "created_at": datetime.utcnow(),
+            "created_at": datetime.utcnow().isoformat(),
         }
     )
 
@@ -915,6 +974,11 @@ async def get_current_user_flexible(
         if verify_signed_media_params(str(video_id_param), u, exp, sig, scope="media"):
             user = await _lookup_user_for_request(request, u)
             if user:
+                if user.get("disabled"):
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail="Account is disabled",
+                    )
                 return user
             if getattr(current_settings, "DISABLE_AUTH", False):
                 return {"username": u, "role": "admin"}
@@ -975,9 +1039,14 @@ async def validate_ws_token(token: Optional[str] = Query(None)) -> Optional[Dict
         return None
     try:
         payload = decode_access_token(token)
+        sid = str(payload.get("sid") or "")
+        if sid and await device_session_store.is_revoked(sid):
+            return None
         username = payload.get("sub")
         if username:
-            return await get_user_by_username(username)
+            user = await get_user_by_username(username)
+            if user and not user.get("disabled"):
+                return user
     except Exception:
         pass
     return None

@@ -343,6 +343,40 @@ CLOUD_STREAM_BURST_BYTES: int = 64 * 1024 * 1024  # 64 MB max burst per cloud Dr
 AUDIO_STREAM_BURST_BYTES: int = 2 * 1024 * 1024  # 2 MB max burst per audio range request
 AUDIO_READ_CHUNK_BYTES: int = 256 * 1024          # 256 KB read chunks for companion audio
 _AUDIO_EXTRACT_LOCKS: Dict[str, asyncio.Lock] = {}
+_VALIDATED_M4A_CACHE: Dict[str, tuple[int, int, bool]] = {}
+
+
+async def _is_audio_m4a_corrupt(audio_path: Path) -> bool:
+    if not audio_path.is_file():
+        return True
+    try:
+        st = await asyncio.to_thread(audio_path.stat)
+    except OSError:
+        return True
+    if st.st_size == 0:
+        return True
+    cache_key = str(audio_path)
+    cached = _VALIDATED_M4A_CACHE.get(cache_key)
+    if cached and cached[0] == st.st_mtime_ns and cached[1] == st.st_size:
+        return cached[2]
+    corrupt = await asyncio.to_thread(is_corrupt_mp4_file, audio_path)
+    if len(_VALIDATED_M4A_CACHE) >= 1024:
+        _VALIDATED_M4A_CACHE.clear()
+    _VALIDATED_M4A_CACHE[cache_key] = (st.st_mtime_ns, st.st_size, corrupt)
+    return corrupt
+
+
+def _cleanup_video_disk_artifacts(app_settings: Any, video_id: str) -> None:
+    try:
+        meta_dir = validate_storage_path(app_settings.metadata_dir / video_id, storage_dir=app_settings.storage_dir)
+        shutil.rmtree(meta_dir, ignore_errors=True)
+    except Exception:
+        pass
+    try:
+        sp_dir = validate_storage_path(app_settings.sprites_dir / video_id, storage_dir=app_settings.storage_dir)
+        shutil.rmtree(sp_dir, ignore_errors=True)
+    except Exception:
+        pass
 
 
 async def _async_file_reader(
@@ -498,10 +532,18 @@ async def recover_interrupted_jobs(
     stale_items: List[Dict[str, Any]] = []
     for stale_status in ("PROCESSING", "DOWNLOADING"):
         try:
-            items, _ = await repo.list_videos(skip=0, limit=5000, status=stale_status)
+            items, _ = await repo.list_videos(skip=0, limit=5000, status=stale_status, include_hidden=True)
             stale_items.extend(items)
+        except TypeError:
+            try:
+                items, _ = await repo.list_videos(skip=0, limit=5000, status=stale_status)
+                stale_items.extend(items)
+            except Exception as exc:
+                logger.warning("Failed to list %s videos during recovery: %s", stale_status, exc)
         except Exception as exc:
             logger.warning("Failed to list %s videos during recovery: %s", stale_status, exc)
+
+    recover_sem = asyncio.Semaphore(max(1, int(getattr(app_settings, "MAX_CONCURRENT_FFMPEG", 2) or 2)))
 
     seen_ids = set()
     for video in stale_items:
@@ -585,9 +627,10 @@ async def recover_interrupted_jobs(
                     target_path: Path = local_file,
                     target_entry: Optional[Dict[str, Any]] = entry,
                 ) -> None:
-                    await _extract_and_save_metadata(
-                        repo, app_settings, target_id, target_path, transfer_entry=target_entry
-                    )
+                    async with recover_sem:
+                        await _extract_and_save_metadata(
+                            repo, app_settings, target_id, target_path, transfer_entry=target_entry
+                        )
                     if target_entry is not None:
                         target_entry.update(
                             {
@@ -661,7 +704,19 @@ async def scan_local_media(request: Request) -> Dict[str, Any]:
     repo = getattr(request.app.state, "repository", None) or get_repository()
     videos_dir = app_settings.videos_dir
 
-    existing_items, _ = await repo.list_videos(skip=0, limit=5000)
+    existing_items: List[Dict[str, Any]] = []
+    skip_idx = 0
+    while True:
+        try:
+            page_items, total_cnt = await repo.list_videos(skip=skip_idx, limit=500, include_hidden=True)
+        except TypeError:
+            page_items, total_cnt = await repo.list_videos(skip=skip_idx, limit=500)
+        if not page_items:
+            break
+        existing_items.extend(page_items)
+        skip_idx += len(page_items)
+        if skip_idx >= int(total_cnt or 0) or len(page_items) < 500:
+            break
     known_paths = {
         os.path.realpath(item["local_path"])
         for item in existing_items
@@ -680,6 +735,7 @@ async def scan_local_media(request: Request) -> Dict[str, Any]:
     disk_files = await asyncio.to_thread(_find_files)
     added_items: List[Dict[str, Any]] = []
     transfers = _get_transfers(request)
+    scan_sem = asyncio.Semaphore(max(1, int(getattr(app_settings, "MAX_CONCURRENT_FFMPEG", 2) or 2)))
 
     for fpath in disk_files:
         real_f = os.path.realpath(str(fpath))
@@ -739,9 +795,10 @@ async def scan_local_media(request: Request) -> Dict[str, Any]:
         }
 
         async def _scan_meta(target_id: str = vid_id, target_path: Path = fpath) -> None:
-            await _extract_and_save_metadata(
-                repo, app_settings, target_id, target_path, transfer_entry=transfers[target_id]
-            )
+            async with scan_sem:
+                await _extract_and_save_metadata(
+                    repo, app_settings, target_id, target_path, transfer_entry=transfers[target_id]
+                )
             transfers[target_id].update({"status": "LOCAL_READY", "stage": "Ready to stream", "percentage": 100.0})
 
         asyncio.create_task(_scan_meta())
@@ -915,7 +972,7 @@ async def clear_finished_transfers(
     return {"cleared": cleared, "transfers": visible}
 
 
-def _ensure_transfer_owner(request: Request, video_id: str, current_user: Dict[str, Any]) -> None:
+async def _ensure_transfer_owner(request: Request, video_id: str, current_user: Dict[str, Any]) -> None:
     app_settings = _get_settings(request)
     if _is_admin_user(current_user, app_settings):
         return
@@ -925,6 +982,20 @@ def _ensure_transfer_owner(request: Request, video_id: str, current_user: Dict[s
         owner = entry.get("owner_username")
         if owner != current_user["username"]:
             raise HTTPException(status_code=404, detail=f"Transfer '{video_id}' not found.")
+        return
+    broker = _get_broker(request)
+    b_entry = await broker.get_transfer(video_id) if broker is not None else None
+    if b_entry is not None:
+        if b_entry.get("owner_username") != current_user["username"]:
+            raise HTTPException(status_code=404, detail=f"Transfer '{video_id}' not found.")
+        return
+    repo = getattr(request.app.state, "repository", None) or get_repository()
+    video = await repo.get_by_id(video_id) if repo is not None else None
+    if video is not None:
+        if not _video_belongs_to_user(video, current_user, app_settings):
+            raise HTTPException(status_code=404, detail=f"Transfer '{video_id}' not found.")
+        return
+    raise HTTPException(status_code=404, detail=f"Transfer '{video_id}' not found.")
 
 
 @router.post("/transfers/{video_id}/pause")
@@ -935,7 +1006,7 @@ async def pause_transfer_route(
 ) -> Dict[str, Any]:
     """Pause an active torrent transfer."""
     clean_id = validate_video_id(video_id)
-    _ensure_transfer_owner(request, clean_id, current_user)
+    await _ensure_transfer_owner(request, clean_id, current_user)
     try:
         from backend.routes.discover import pause_torrent_transfer
     except ImportError:
@@ -951,7 +1022,7 @@ async def resume_transfer_route(
 ) -> Dict[str, Any]:
     """Resume a paused torrent transfer."""
     clean_id = validate_video_id(video_id)
-    _ensure_transfer_owner(request, clean_id, current_user)
+    await _ensure_transfer_owner(request, clean_id, current_user)
     try:
         from backend.routes.discover import resume_torrent_transfer
     except ImportError:
@@ -967,12 +1038,12 @@ async def cancel_transfer_route(
 ) -> Dict[str, Any]:
     """Cancel an active transfer or dismiss a failed/stopped transfer and clean temp files."""
     clean_id = validate_video_id(video_id)
-    _ensure_transfer_owner(request, clean_id, current_user)
+    await _ensure_transfer_owner(request, clean_id, current_user)
     try:
         from backend.routes.discover import cancel_torrent_transfer
     except ImportError:
         from routes.discover import cancel_torrent_transfer
-    return await cancel_torrent_transfer(request, clean_id)
+    return await cancel_torrent_transfer(request, clean_id, current_user=current_user)
 
 
 @router.post("/upload")
@@ -985,7 +1056,10 @@ async def upload_local_media(
     """Upload a video file directly from browser drag-and-drop into local storage."""
     _assert_can_write(current_user)
     app_settings = _get_settings(request)
-    content_len = int(request.headers.get("content-length") or 0)
+    try:
+        content_len = max(0, int(request.headers.get("content-length") or 0))
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail="Invalid Content-Length header.") from exc
     _ensure_ssd_reserve_available(app_settings, incoming_bytes=content_len)
     repo = getattr(request.app.state, "repository", None) or get_repository()
     transfers = _get_transfers(request)
@@ -1028,6 +1102,7 @@ async def upload_local_media(
     }
 
     written = 0
+    next_reserve_check = 16 * 1024 * 1024
     try:
         fh = await asyncio.to_thread(open, part_path, "wb")
         try:
@@ -1037,6 +1112,9 @@ async def upload_local_media(
                     break
                 await asyncio.to_thread(fh.write, chunk)
                 written += len(chunk)
+                if written >= next_reserve_check:
+                    _ensure_ssd_reserve_available(app_settings, incoming_bytes=0)
+                    next_reserve_check = written + 16 * 1024 * 1024
                 transfers[video_id]["downloaded_bytes"] = written
         finally:
             await asyncio.to_thread(fh.close)
@@ -1233,6 +1311,7 @@ async def bulk_media_action(
                 continue
             if action == "delete":
                 await repo.delete_video(clean_id)
+                _cleanup_video_disk_artifacts(app_settings, clean_id)
                 if item.get("local_path"):
                     try:
                         p = validate_storage_path(item["local_path"], storage_dir=app_settings.storage_dir)
@@ -1268,12 +1347,21 @@ async def clear_cloud_local_cache(
     app_settings = _get_settings(request)
     repo = getattr(request.app.state, "repository", None) or get_repository()
     is_admin = _is_admin_user(current_user, app_settings)
-    items, _ = await repo.list_videos(
-        skip=0,
-        limit=5000,
-        owner_username=None if is_admin else current_user["username"],
-        include_unowned=is_admin,
-    )
+    try:
+        items, _ = await repo.list_videos(
+            skip=0,
+            limit=5000,
+            owner_username=None if is_admin else current_user["username"],
+            include_unowned=is_admin,
+            include_hidden=True,
+        )
+    except TypeError:
+        items, _ = await repo.list_videos(
+            skip=0,
+            limit=5000,
+            owner_username=None if is_admin else current_user["username"],
+            include_unowned=is_admin,
+        )
 
     cleared_count = 0
     freed_bytes = 0
@@ -1299,7 +1387,7 @@ async def get_secret_vault_info(
     current_user: Dict[str, Any] = Depends(get_current_user),
 ) -> Dict[str, Any]:
     """Return the configured secret web vault route path for authenticated clients."""
-    _ = current_user
+    _assert_can_write(current_user)
     app_settings = _get_settings(request)
     slug = (getattr(app_settings, "SECRET_VAULT_SLUG", "vault-9x7k") or "vault-9x7k").strip() or "vault-9x7k"
     return {"vault_path": f"/v/{slug}"}
@@ -1582,24 +1670,29 @@ async def fetch_eporner_trans_feed(
         clean_q = f"trans {clean_q}"
     safe_order = order if order in {"top-weekly", "top-monthly", "latest", "longest", "most-popular"} else "top-weekly"
 
-    async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
-        resp = await client.get(
-            "https://www.eporner.com/api/v2/video/search/",
-            params={
-                "query": clean_q,
-                "per_page": per_page,
-                "page": page,
-                "thumbsize": "big",
-                "order": safe_order,
-                "gay": 1,
-                "lq": 0,
-                "format": "json",
-            },
-            headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0.0.0 Safari/537.36"},
-        )
-        if resp.status_code != 200:
-            raise HTTPException(status_code=502, detail=f"Eporner upstream HTTP {resp.status_code}")
-        data = resp.json()
+    try:
+        async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
+            resp = await client.get(
+                "https://www.eporner.com/api/v2/video/search/",
+                params={
+                    "query": clean_q,
+                    "per_page": per_page,
+                    "page": page,
+                    "thumbsize": "big",
+                    "order": safe_order,
+                    "gay": 1,
+                    "lq": 0,
+                    "format": "json",
+                },
+                headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0.0.0 Safari/537.36"},
+            )
+            if resp.status_code != 200:
+                raise HTTPException(status_code=502, detail=f"Eporner upstream HTTP {resp.status_code}")
+            data = resp.json()
+    except HTTPException:
+        raise
+    except (httpx.HTTPError, ValueError) as exc:
+        raise HTTPException(status_code=502, detail=f"Eporner feed unavailable: {exc}") from exc
 
     videos = data.get("videos") if isinstance(data, dict) else []
     items: List[Dict[str, Any]] = []
@@ -1644,18 +1737,23 @@ async def fetch_reddit_trans_feed(
     if safe_sort == "top":
         params["t"] = "week"
 
-    async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
-        resp = await client.get(
-            f"https://www.reddit.com/r/{clean_sub}/{safe_sort}.json",
-            params=params,
-            headers={
-                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36",
-                "Accept": "application/json",
-            },
-        )
-        if resp.status_code != 200:
-            raise HTTPException(status_code=502, detail=f"Reddit upstream HTTP {resp.status_code}")
-        data = resp.json()
+    try:
+        async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
+            resp = await client.get(
+                f"https://www.reddit.com/r/{clean_sub}/{safe_sort}.json",
+                params=params,
+                headers={
+                    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36",
+                    "Accept": "application/json",
+                },
+            )
+            if resp.status_code != 200:
+                raise HTTPException(status_code=502, detail=f"Reddit upstream HTTP {resp.status_code}")
+            data = resp.json()
+    except HTTPException:
+        raise
+    except (httpx.HTTPError, ValueError) as exc:
+        raise HTTPException(status_code=502, detail=f"Reddit feed unavailable: {exc}") from exc
 
     children = ((data.get("data") or {}).get("children") or []) if isinstance(data, dict) else []
     seen_canon: Set[str] = set()
@@ -1846,6 +1944,8 @@ async def save_watch_progress(
         updates["duration_seconds"] = round(duration, 2)
 
     updated = await repo.update_video(clean_id, updates)
+    if not updated:
+        raise HTTPException(status_code=404, detail=f"Media item with ID '{clean_id}' was not found.")
     return {
         "video_id": clean_id,
         "last_position_seconds": updated.get("last_position_seconds", pos),
@@ -1904,7 +2004,7 @@ async def download_cloud_media_to_local(
         except HTTPException:
             existing_local = None
     if existing_local is None:
-        for ext_cand in (".mp4", ".mkv", ".webm", ".mov", ".m4v", ".avi"):
+        for ext_cand in (".mp4", ".mkv", ".webm", ".mov", ".m4v", ".avi", ".ts"):
             cand = app_settings.videos_dir / f"{clean_id}{ext_cand}"
             if cand.is_file():
                 existing_local = cand
@@ -2088,7 +2188,7 @@ async def stream_media(
         except HTTPException:
             local_path = None
     if not local_path:
-        for ext in (".mp4", ".mkv", ".webm", ".mov", ".m4v", ".avi"):
+        for ext in (".mp4", ".mkv", ".webm", ".mov", ".m4v", ".avi", ".ts"):
             cand = app_settings.videos_dir / f"{clean_id}{ext}"
             if cand.is_file():
                 local_path = cand
@@ -2287,11 +2387,12 @@ async def stream_media(
     )
 
 
-@router.api_route("/{video_id}/audio/{track_index}", methods=["GET", "HEAD"], dependencies=[Depends(get_current_user_flexible)])
+@router.api_route("/{video_id}/audio/{track_index}", methods=["GET", "HEAD"])
 async def stream_audio_track(
     video_id: str,
     track_index: int,
     request: Request,
+    current_user: Dict[str, Any] = Depends(get_current_user_flexible),
 ) -> Response:
     """Stream an isolated audio track for HTML5 multi-track companion audio sync."""
     clean_id = validate_video_id(video_id)
@@ -2299,56 +2400,61 @@ async def stream_audio_track(
     if track_index < 0:
         raise HTTPException(status_code=400, detail="Invalid audio track index")
 
+    repo = getattr(request.app.state, "repository", None) or get_repository()
+    video = await repo.get_by_id(clean_id) if repo is not None else None
+    if video is not None and not _video_belongs_to_user(video, current_user, app_settings):
+        raise HTTPException(status_code=404, detail=f"Video '{clean_id}' not found.")
+    if video is None and not getattr(app_settings, "DISABLE_AUTH", False) and not _is_admin_user(current_user, app_settings):
+        raise HTTPException(status_code=404, detail=f"Video '{clean_id}' not found.")
+
     audio_path = resolve_metadata_asset(
         clean_id, f"audio_track_{track_index}.m4a", storage_dir=app_settings.storage_dir
     )
-    needs_extract = (
-        not audio_path.is_file()
-        or audio_path.stat().st_size == 0
-        or is_corrupt_mp4_file(audio_path)
-    )
+    needs_extract = await _is_audio_m4a_corrupt(audio_path)
     if needs_extract:
         # On-demand extraction / self-healing fallback for missing or corrupt .m4a tracks
         lock_key = f"{clean_id}:{track_index}"
         lock = _AUDIO_EXTRACT_LOCKS.setdefault(lock_key, asyncio.Lock())
-        async with lock:
-            still_bad = (
-                not audio_path.is_file()
-                or audio_path.stat().st_size == 0
-                or is_corrupt_mp4_file(audio_path)
-            )
-            if still_bad:
-                if audio_path.is_file() and is_corrupt_mp4_file(audio_path):
-                    try:
-                        audio_path.unlink()
-                    except OSError:
-                        pass
-                repo = getattr(request.app.state, "repository", None) or get_repository()
-                video = await repo.get_by_id(clean_id) if repo is not None else None
-                local_video: Optional[Path] = None
-                if video and video.get("local_path"):
-                    try:
-                        cand = validate_storage_path(video["local_path"], storage_dir=app_settings.storage_dir)
-                        if cand.is_file():
-                            local_video = cand
-                    except HTTPException:
-                        local_video = None
-                if local_video is None:
-                    for ext in MEDIA_EXTENSIONS:
-                        cand = app_settings.videos_dir / f"{clean_id}{ext}"
-                        if cand.is_file():
-                            local_video = cand
-                            break
-                if local_video is not None and video:
-                    tracks = video.get("audio_tracks") or []
-                    codec = ""
-                    if 0 <= track_index < len(tracks):
-                        codec = str(tracks[track_index].get("codec") or "")
-                    await extract_single_audio_track(
-                        local_video, audio_path.parent, track_index, codec=codec
-                    )
+        try:
+            async with lock:
+                still_bad = await _is_audio_m4a_corrupt(audio_path)
+                if still_bad:
+                    if audio_path.is_file():
+                        try:
+                            audio_path.unlink()
+                            _VALIDATED_M4A_CACHE.pop(str(audio_path), None)
+                        except OSError:
+                            pass
+                    if video is None and repo is not None:
+                        video = await repo.get_by_id(clean_id)
+                    local_video: Optional[Path] = None
+                    if video and video.get("local_path"):
+                        try:
+                            cand = validate_storage_path(video["local_path"], storage_dir=app_settings.storage_dir)
+                            if cand.is_file():
+                                local_video = cand
+                        except HTTPException:
+                            local_video = None
+                    if local_video is None:
+                        for ext in MEDIA_EXTENSIONS:
+                            cand = app_settings.videos_dir / f"{clean_id}{ext}"
+                            if cand.is_file():
+                                local_video = cand
+                                break
+                    if local_video is not None and video:
+                        tracks = video.get("audio_tracks") or []
+                        codec = ""
+                        if 0 <= track_index < len(tracks):
+                            codec = str(tracks[track_index].get("codec") or "")
+                        await extract_single_audio_track(
+                            local_video, audio_path.parent, track_index, codec=codec
+                        )
+                        _VALIDATED_M4A_CACHE.pop(str(audio_path), None)
+        finally:
+            if not lock.locked() and _AUDIO_EXTRACT_LOCKS.get(lock_key) is lock:
+                _AUDIO_EXTRACT_LOCKS.pop(lock_key, None)
 
-    if not audio_path.is_file() or audio_path.stat().st_size == 0 or is_corrupt_mp4_file(audio_path):
+    if await _is_audio_m4a_corrupt(audio_path):
         raise HTTPException(
             status_code=404,
             detail=f"Audio track {track_index} for video '{clean_id}' not found.",
@@ -2411,11 +2517,22 @@ async def stream_audio_track(
 _SPRITE_GEN_INFLIGHT: Set[str] = set()
 
 
-@router.get("/{video_id}/thumbnails.vtt", dependencies=[Depends(get_current_user_flexible)])
-async def get_thumbnails_vtt(video_id: str, request: Request) -> Response:
+@router.get("/{video_id}/thumbnails.vtt")
+async def get_thumbnails_vtt(
+    video_id: str,
+    request: Request,
+    current_user: Dict[str, Any] = Depends(get_current_user_flexible),
+) -> Response:
     """Serve WebVTT seekbar scrub cues (generating sprites on-demand when needed)."""
     clean_id = validate_video_id(video_id)
     app_settings = _get_settings(request)
+    repo = getattr(request.app.state, "repository", None) or get_repository()
+    video = await repo.get_by_id(clean_id) if repo is not None else None
+    if video is not None and not _video_belongs_to_user(video, current_user, app_settings):
+        raise HTTPException(status_code=404, detail=f"Video '{clean_id}' not found.")
+    if video is None and not getattr(app_settings, "DISABLE_AUTH", False) and not _is_admin_user(current_user, app_settings):
+        raise HTTPException(status_code=404, detail=f"Video '{clean_id}' not found.")
+
     vtt_path = resolve_metadata_asset(
         clean_id, "thumbnails.vtt", storage_dir=app_settings.storage_dir
     )
@@ -2424,8 +2541,8 @@ async def get_thumbnails_vtt(video_id: str, request: Request) -> Response:
     )
     if not vtt_path.is_file() or not sprites_path.is_file() or sprites_path.stat().st_size == 0:
         if clean_id not in _SPRITE_GEN_INFLIGHT:
-            repo = getattr(request.app.state, "repository", None) or get_repository()
-            video = await repo.get_by_id(clean_id)
+            if video is None and repo is not None:
+                video = await repo.get_by_id(clean_id)
             raw_local = video.get("local_path") if isinstance(video, dict) else None
             local_file: Optional[Path] = None
             if raw_local:
@@ -2490,17 +2607,25 @@ async def get_thumbnails_vtt(video_id: str, request: Request) -> Response:
     return PlainResponse(content, media_type="text/vtt")
 
 
-@router.api_route("/{video_id}/subtitles/{track_index}", methods=["GET", "HEAD"], dependencies=[Depends(get_current_user_flexible)])
+@router.api_route("/{video_id}/subtitles/{track_index}", methods=["GET", "HEAD"])
 async def stream_subtitle_track(
     video_id: str,
     track_index: int,
     request: Request,
+    current_user: Dict[str, Any] = Depends(get_current_user_flexible),
 ) -> Response:
     """Serve an extracted embedded subtitle track as WebVTT."""
     clean_id = validate_video_id(video_id)
     app_settings = _get_settings(request)
     if track_index < 0:
         raise HTTPException(status_code=400, detail="Invalid subtitle track index")
+
+    repo = getattr(request.app.state, "repository", None) or get_repository()
+    video = await repo.get_by_id(clean_id) if repo is not None else None
+    if video is not None and not _video_belongs_to_user(video, current_user, app_settings):
+        raise HTTPException(status_code=404, detail=f"Video '{clean_id}' not found.")
+    if video is None and not getattr(app_settings, "DISABLE_AUTH", False) and not _is_admin_user(current_user, app_settings):
+        raise HTTPException(status_code=404, detail=f"Video '{clean_id}' not found.")
 
     sub_path = resolve_metadata_asset(
         clean_id, f"sub_track_{track_index}.vtt", storage_dir=app_settings.storage_dir
@@ -2521,11 +2646,22 @@ async def stream_subtitle_track(
     return PlainResponse(content, media_type="text/vtt")
 
 
-@router.get("/{video_id}/sprites.jpg", dependencies=[Depends(get_current_user_flexible)])
-async def get_sprites_image(video_id: str, request: Request) -> Response:
+@router.get("/{video_id}/sprites.jpg")
+async def get_sprites_image(
+    video_id: str,
+    request: Request,
+    current_user: Dict[str, Any] = Depends(get_current_user_flexible),
+) -> Response:
     """Serve seekbar sprite sheet image."""
     clean_id = validate_video_id(video_id)
     app_settings = _get_settings(request)
+    repo = getattr(request.app.state, "repository", None) or get_repository()
+    video = await repo.get_by_id(clean_id) if repo is not None else None
+    if video is not None and not _video_belongs_to_user(video, current_user, app_settings):
+        raise HTTPException(status_code=404, detail=f"Video '{clean_id}' not found.")
+    if video is None and not getattr(app_settings, "DISABLE_AUTH", False) and not _is_admin_user(current_user, app_settings):
+        raise HTTPException(status_code=404, detail=f"Video '{clean_id}' not found.")
+
     sprites_path = resolve_metadata_asset(
         clean_id, "sprites.jpg", storage_dir=app_settings.storage_dir
     )
@@ -2729,20 +2865,43 @@ async def fetch_external_subtitle_to_video(
 
     max_bytes = 5 * 1024 * 1024
     try:
-        async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
-            resp = await client.get(safe_url)
-            resp.raise_for_status()
-            if len(resp.content) > max_bytes:
-                raise HTTPException(status_code=400, detail="Subtitle file exceeds 5 MB limit.")
-            raw_text = resp.text
+        async with httpx.AsyncClient(timeout=10.0, follow_redirects=False) as client:
+            cur_url = safe_url
+            raw_text = ""
+            for _ in range(4):
+                resp = await client.get(cur_url)
+                if 300 <= resp.status_code < 400 and resp.headers.get("location"):
+                    next_url = str(getattr(resp, "url", cur_url).join(resp.headers["location"])) if hasattr(getattr(resp, "url", None), "join") else resp.headers["location"]
+                    cur_url = await asyncio.to_thread(validate_subtitle_url, next_url)
+                    continue
+                resp.raise_for_status()
+                cl_hdr = resp.headers.get("content-length") if isinstance(getattr(resp, "headers", None), dict) else None
+                if cl_hdr:
+                    try:
+                        if int(cl_hdr) > max_bytes:
+                            raise HTTPException(status_code=400, detail="Subtitle file exceeds 5 MB limit.")
+                    except ValueError:
+                        pass
+                if len(resp.content) > max_bytes:
+                    raise HTTPException(status_code=400, detail="Subtitle file exceeds 5 MB limit.")
+                raw_text = resp.text
+                break
+            else:
+                raise HTTPException(status_code=502, detail="Too many redirects downloading subtitle.")
     except HTTPException:
         raise
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"Could not download subtitle: {exc}") from exc
 
     vtt_text = srt_to_webvtt(raw_text)
     existing_tracks = list(video.get("subtitle_tracks") or [])
-    used_indices = [int(t.get("index", -1)) for t in existing_tracks if isinstance(t, dict)]
+    used_indices = [
+        int(t.get("track_index") if t.get("track_index") is not None else t.get("index", -1))
+        for t in existing_tracks
+        if isinstance(t, dict)
+    ]
     next_idx = max([99, *used_indices]) + 1
 
     target_path = resolve_metadata_asset(
@@ -2753,6 +2912,7 @@ async def fetch_external_subtitle_to_video(
 
     track_obj = {
         "index": next_idx,
+        "track_index": next_idx,
         "language": (payload.language or "eng").strip() or "eng",
         "title": (payload.label or "External Subtitles").strip()[:80],
     }
@@ -2787,13 +2947,13 @@ async def create_signed_media_urls(
 
     audio_urls: Dict[str, str] = {}
     for track in video.get("audio_tracks") or []:
-        idx = track.get("index")
+        idx = track.get("track_index") if track.get("track_index") is not None else track.get("index")
         if idx is not None:
             audio_urls[str(idx)] = f"/api/media/{clean_id}/audio/{idx}?{qs}"
 
     subtitle_urls: Dict[str, str] = {}
     for sub in video.get("subtitle_tracks") or []:
-        idx = sub.get("index")
+        idx = sub.get("track_index") if sub.get("track_index") is not None else sub.get("index")
         if idx is not None:
             subtitle_urls[str(idx)] = f"/api/media/{clean_id}/subtitles/{idx}?{qs}"
 
@@ -2915,7 +3075,10 @@ async def admin_playback_analytics(
     default_quota = int(getattr(app_settings, "USER_STORAGE_QUOTA_BYTES", 50 * 1024 * 1024 * 1024) or (50 * 1024**3))
     user_buckets: Dict[str, Dict[str, Any]] = {}
     try:
-        items, _ = await repo.list_videos(skip=0, limit=5000)
+        try:
+            items, _ = await repo.list_videos(skip=0, limit=5000, include_hidden=True)
+        except TypeError:
+            items, _ = await repo.list_videos(skip=0, limit=5000)
         for item in items:
             owner = str(item.get("owner_username") or "admin")
             bucket = user_buckets.setdefault(
@@ -3159,6 +3322,7 @@ async def deduplicate_library(
                 except Exception:
                     pass
             await repo.delete_video(dup_id)
+            _cleanup_video_disk_artifacts(app_settings, dup_id)
             removed_ids.append(dup_id)
 
     return {

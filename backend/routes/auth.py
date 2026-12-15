@@ -1,5 +1,6 @@
 """Authentication, session management, rotating refresh tokens, and Argon2id upgrade routes."""
 
+import asyncio
 from datetime import datetime, timedelta
 import re
 from typing import Any, Dict, List, Optional
@@ -261,7 +262,7 @@ async def register_user(
     user_doc = {
         "username": username,
         "display_name": display_name,
-        "password_hash": hash_password(password),
+        "password_hash": await asyncio.to_thread(hash_password, password),
         "role": "user",
         "created_at": datetime.utcnow().isoformat(),
     }
@@ -321,7 +322,8 @@ async def login_for_access_token(
         user = await repo.get_user_by_username(clean_username.lower())
 
     stored_hash = user.get("password_hash", "") if user else ""
-    if not user or not verify_password(password, stored_hash):
+    password_ok = bool(user) and await asyncio.to_thread(verify_password, password, stored_hash)
+    if not user or not password_ok:
         await rate_limiter.record_attempt_async(client_ip)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -340,13 +342,13 @@ async def login_for_access_token(
     if password_needs_rehash(stored_hash):
         try:
             upgraded = dict(user)
-            upgraded["password_hash"] = hash_password(password)
+            upgraded["password_hash"] = await asyncio.to_thread(hash_password, password)
             await repo.save_user(upgraded)
         except Exception:
             pass
 
     actual_username = user.get("username") or clean_username
-    user_role = user.get("role", "admin")
+    user_role = user.get("role", "user")
     display_name = user.get("display_name") or actual_username
 
     return await _issue_session_cookies(request, response, actual_username, user_role, display_name)
@@ -495,7 +497,7 @@ async def read_users_me(
         current_user = await get_current_user(request, credentials)
     return {
         "username": current_user["username"],
-        "role": current_user.get("role", "admin"),
+        "role": current_user.get("role", "user"),
         "display_name": current_user.get("display_name") or current_user["username"],
         "created_at": current_user.get("created_at"),
     }
@@ -584,7 +586,10 @@ async def admin_list_users(
     users = await repo.list_users()
     media_counts: Dict[str, int] = {}
     try:
-        items, _ = await repo.list_videos(skip=0, limit=5000)
+        try:
+            items, _ = await repo.list_videos(skip=0, limit=5000, include_hidden=True)
+        except TypeError:
+            items, _ = await repo.list_videos(skip=0, limit=5000)
         for item in items:
             owner = str(item.get("owner_username") or "")
             if owner:
@@ -634,7 +639,7 @@ async def admin_create_user(
     doc = {
         "username": username,
         "display_name": display_name,
-        "password_hash": hash_password(password),
+        "password_hash": await asyncio.to_thread(hash_password, password),
         "role": role,
         "disabled": False,
         "created_at": datetime.utcnow().isoformat(),
@@ -660,6 +665,7 @@ async def admin_update_user(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found.")
 
     updated = dict(target)
+    should_revoke_sessions = False
     if payload.role is not None:
         updated["role"] = _normalize_role(payload.role)
     if payload.display_name is not None:
@@ -670,7 +676,8 @@ async def admin_update_user(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Password must be at least 6 characters long.",
             )
-        updated["password_hash"] = hash_password(payload.password)
+        updated["password_hash"] = await asyncio.to_thread(hash_password, payload.password)
+        should_revoke_sessions = True
     if payload.disabled is not None:
         updated["disabled"] = bool(payload.disabled)
 
@@ -693,6 +700,11 @@ async def admin_update_user(
             )
 
     saved = await repo.save_user(updated)
+    if should_revoke_sessions:
+        try:
+            await device_session_store.revoke_all_for_user(str(target["username"]))
+        except Exception:
+            pass
     return _serialize_user_summary(saved)
 
 
@@ -734,6 +746,11 @@ async def admin_delete_user(
             )
 
     deleted = await repo.delete_user(str(target["username"]))
+    if deleted:
+        try:
+            await device_session_store.revoke_all_for_user(str(target["username"]))
+        except Exception:
+            pass
     return {"deleted": deleted, "username": target["username"]}
 
 

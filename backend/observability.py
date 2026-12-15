@@ -89,20 +89,32 @@ class MetricsRegistry:
 
     @staticmethod
     def _normalize_path(path: str) -> str:
-        # Collapse dynamic UUID/hex path segments so label cardinality stays bounded
+        raw_path = path or "/"
+        # Collapse secret vault slug paths so the vault slug is never exposed on /api/metrics
+        if raw_path == "/v" or raw_path.startswith("/v/"):
+            return "/v/:slug"
+        # Collapse dynamic UUID/hex/account/discover segments so label cardinality stays bounded
         parts = []
-        for seg in (path or "/").split("/"):
-            if len(seg) >= 16 and all(c in "0123456789abcdefABCDEF-" for c in seg):
+        for seg in raw_path.split("/"):
+            if not seg:
+                parts.append(seg)
+            elif seg.startswith(("discover-", "acct_")) or (len(seg) > 36):
+                parts.append(":id")
+            elif len(seg) >= 16 and all(c in "0123456789abcdefABCDEF-_" for c in seg):
                 parts.append(":id")
             else:
                 parts.append(seg)
-        return "/".join(parts) or "/"
+        normalized = "/".join(parts) or "/"
+        return normalized
 
     def record_http_request(self, method: str, path: str, status_code: int, duration_seconds: float) -> None:
         clean_path = self._normalize_path(path)
         dur = max(0.0, float(duration_seconds or 0.0))
+        key = (method.upper(), clean_path, str(status_code))
         with self._lock:
-            self._http_requests[(method.upper(), clean_path, str(status_code))] += 1
+            if key not in self._http_requests and len(self._http_requests) >= 500:
+                key = (method.upper(), "/:other", str(status_code))
+            self._http_requests[key] += 1
             self._latency_count += 1
             self._latency_sum += dur
             self._latency_inf += 1
@@ -128,7 +140,12 @@ class MetricsRegistry:
         ]
         with self._lock:
             for (method, path, code), count in sorted(self._http_requests.items()):
-                safe_path = path.replace('"', '\\"')
+                safe_path = (
+                    path.replace("\\", "\\\\")
+                    .replace('"', '\\"')
+                    .replace("\n", "\\n")
+                    .replace("\r", "")
+                )
                 lines.append(
                     f'http_requests_total{{method="{method}",path="{safe_path}",status="{code}"}} {count}'
                 )

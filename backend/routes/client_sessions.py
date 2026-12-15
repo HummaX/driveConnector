@@ -341,9 +341,18 @@ async def save_browser_continue_watching(
     )
     existing = await repo.get_by_id(payload.item_id)
     if existing and bool(existing.get("is_hidden")):
-        stored = await repo.get_setting(f"{_PROFILE_PREFIX}{resolved_id}")
-        active = _active_continue_items(stored) if stored else []
-        return {"status": "skipped_hidden", "client_id": resolved_id, "count": len(active), "items": active}
+        app_state = getattr(getattr(request, "app", None), "state", None)
+        cur_settings = getattr(app_state, "settings", global_settings) if app_state else global_settings
+        disable_auth = bool(getattr(cur_settings, "DISABLE_AUTH", False))
+        is_admin = bool(
+            current_user.get("role") == "admin"
+            or current_user.get("username") == getattr(cur_settings, "ADMIN_USERNAME", "admin")
+        )
+        owner = (existing.get("owner_username") or "").strip()
+        if disable_auth or is_admin or (owner and owner == current_user.get("username")):
+            stored = await repo.get_setting(f"{_PROFILE_PREFIX}{resolved_id}")
+            active = _active_continue_items(stored) if stored else []
+            return {"status": "skipped_hidden", "client_id": resolved_id, "count": len(active), "items": active}
     now_iso = datetime.now(timezone.utc).isoformat()
     is_finished = bool(
         payload.watched
@@ -385,11 +394,14 @@ async def save_browser_continue_watching(
 async def remove_browser_continue_watching(
     item_id: str,
     request: Request,
+    client_id: Optional[str] = Query(None),
     current_user: Dict[str, Any] = Depends(get_current_user),
 ) -> Dict[str, Any]:
     """Remove an item from this browser's Continue Watching list."""
     repo = _get_repo(request)
-    resolved_id = _resolve_requested_client_id(request, current_user=current_user)
+    resolved_id = _resolve_requested_client_id(
+        request, query_id=client_id, current_user=current_user
+    )
     if not item_id.strip():
         raise HTTPException(status_code=400, detail="Invalid item_id")
 

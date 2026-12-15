@@ -230,14 +230,20 @@ async def run_download_drive_job(
     part_path = dest_path.parent / f"{video_id}.{uuid.uuid4().hex}.part"
     tracker = _ProgressTracker()
     entry.update({"status": "DOWNLOADING", "error": None})
+    provider = None
+    created_provider = False
     try:
-        provider = provider_override or await build_cloud_provider(
-            app_settings,
-            username,
-            repo=repo,
-            account_id=payload.get("drive_account_id"),
-            account_email=payload.get("drive_account_email"),
-        )
+        if provider_override is not None:
+            provider = provider_override
+        else:
+            provider = await build_cloud_provider(
+                app_settings,
+                username,
+                repo=repo,
+                account_id=payload.get("drive_account_id"),
+                account_email=payload.get("drive_account_email"),
+            )
+            created_provider = provider is not None
         if provider is None:
             raise RuntimeError("Google Drive credentials are not configured.")
 
@@ -280,6 +286,12 @@ async def run_download_drive_job(
         await repo.update_video(video_id, {"status": "REMOTE_ONLY"})
         entry.update(_idle_progress(status="FAILED", stage="Download failed", error=str(exc)))
         raise
+    finally:
+        if created_provider and provider is not None and hasattr(provider, "close"):
+            try:
+                await provider.close()
+            except Exception:
+                pass
 
 
 # ---------------------------------------------------------------------- Drive upload
@@ -312,8 +324,14 @@ async def run_upload_drive_job(
     )
     tracker = _ProgressTracker()
     entry.update({"status": "DOWNLOADING", "error": None})
+    provider = None
+    created_provider = False
     try:
-        provider = provider_override or await build_cloud_provider(app_settings, username)
+        if provider_override is not None:
+            provider = provider_override
+        else:
+            provider = await build_cloud_provider(app_settings, username)
+            created_provider = provider is not None
         if provider is None or not hasattr(provider, "upload_file"):
             raise RuntimeError("Google Drive is not configured.")
 
@@ -358,6 +376,12 @@ async def run_upload_drive_job(
         logger.error("Drive upload failed for %s: %s", video_id, exc)
         entry.update(_idle_progress(status="FAILED", stage="Drive upload failed", error=str(exc)))
         raise
+    finally:
+        if created_provider and provider is not None and hasattr(provider, "close"):
+            try:
+                await provider.close()
+            except Exception:
+                pass
 
 
 # ---------------------------------------------------------------------- URL download
@@ -400,8 +424,15 @@ def _build_hls_ingest_ffmpeg_command(
     if clean_hdrs:
         header_blob = "".join(f"{k}: {v}\r\n" for k, v in clean_hdrs.items())
         cmd.extend(["-headers", header_blob])
+    whitelist = (
+        "http,https,tcp,tls,crypto"
+        if str(url).strip().lower().startswith(("http://", "https://"))
+        else "file,http,https,tcp,tls,crypto"
+    )
     cmd.extend(
         [
+            "-protocol_whitelist",
+            whitelist,
             "-reconnect",
             "1",
             "-reconnect_streamed",
@@ -444,6 +475,14 @@ async def _remux_hls_to_mp4(url: str, output_mp4: Path, headers: Dict[str, str])
 
     try:
         await asyncio.wait_for(proc.wait(), timeout=1800.0)
+    except asyncio.CancelledError:
+        try:
+            proc.kill()
+            await proc.communicate()
+        except Exception:
+            pass
+        log_path.unlink(missing_ok=True)
+        raise
     except asyncio.TimeoutError:
         try:
             proc.kill()
@@ -516,6 +555,14 @@ async def _download_via_ytdlp(url: str, output_mp4: Path, headers: Dict[str, str
 
     try:
         await asyncio.wait_for(proc.wait(), timeout=1800.0)
+    except asyncio.CancelledError:
+        try:
+            proc.kill()
+            await proc.communicate()
+        except Exception:
+            pass
+        log_path.unlink(missing_ok=True)
+        raise
     except asyncio.TimeoutError:
         try:
             proc.kill()
@@ -593,7 +640,10 @@ async def run_download_url_job(
                     if "text/html" in ct or "application/xhtml" in ct:
                         resolved_is_html = True
                         break
-                    total_bytes = int(resp.headers.get("content-length") or 0)
+                    try:
+                        total_bytes = max(0, int(resp.headers.get("content-length") or 0))
+                    except (TypeError, ValueError):
+                        total_bytes = 0
                     downloaded = 0
                     tracker = _ProgressTracker()
                     entry.update({"stage": "Downloading from URL", "total_bytes": total_bytes})

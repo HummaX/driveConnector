@@ -536,3 +536,53 @@ class SecretVaultTests(unittest.TestCase):
         for watch_url in sample_watch_urls:
             matched = [ie.IE_NAME for ie in ies if ie.suitable(watch_url)]
             self.assertTrue(len(matched) >= 1, f"Missing native yt_dlp extractor for {watch_url}")
+
+    def test_validate_subtitle_url_returns_url_string(self):
+        import socket
+        from backend.media_enrichment import validate_subtitle_url
+
+        fake_addr = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))]
+        with patch("backend.downloader.socket.getaddrinfo", return_value=fake_addr):
+            resolved = validate_subtitle_url("  https://example.com/sub.vtt  ")
+        self.assertEqual(resolved, "https://example.com/sub.vtt")
+
+    def test_observability_normalizes_vault_slug_and_escapes_labels(self):
+        from backend.observability import MetricsRegistry
+
+        reg = MetricsRegistry()
+        self.assertEqual(reg._normalize_path("/v/vault-9x7k"), "/v/:slug")
+        self.assertEqual(reg._normalize_path("/v/my-secret-slug/extra"), "/v/:slug")
+        reg.record_http_request("GET", '/api/bad\\path\n"quoted"', 200, 0.01)
+        rendered = reg.render_prometheus()
+        self.assertIn('path="/api/bad\\\\path\\n\\"quoted\\""', rendered)
+        self.assertNotIn("vault-9x7k", rendered)
+
+    def test_oauth_html_page_escapes_script_injection(self):
+        from backend.routes.sync import _oauth_html_page
+
+        resp = _oauth_html_page(
+            "OAuth Failed",
+            "Error occurred",
+            False,
+            {"type": "GDRIVE_OAUTH_ERROR", "error": "</script><script>alert(1)</script>"},
+        )
+        body = resp.body.decode("utf-8")
+        self.assertNotIn("</script><script>alert(1)", body)
+        self.assertIn("\\u003c/script\\u003e\\u003cscript\\u003ealert(1)", body)
+        self.assertIn("content-security-policy", {k.lower(): v for k, v in resp.headers.items()})
+
+    def test_scan_local_skips_existing_hidden_vault_video(self):
+        app_settings = self.client.app.state.settings
+        sec_path = app_settings.videos_dir / "sec-vid-1.mp4"
+        sec_path.parent.mkdir(parents=True, exist_ok=True)
+        sec_path.write_bytes(b"\x00\x00\x00\x18ftypmp42" + b"0" * 128)
+        asyncio.run(self.repo.update_video("sec-vid-1", {"local_path": str(sec_path)}))
+
+        with patch("backend.routes.media._extract_and_save_metadata", AsyncMock()):
+            scan_res = self.client.post("/api/media/scan-local")
+        self.assertEqual(scan_res.status_code, 200)
+        self.assertEqual(scan_res.json().get("added"), 0)
+
+        public_list = self.client.get("/api/media")
+        self.assertEqual(public_list.status_code, 200)
+        self.assertEqual([v["video_id"] for v in public_list.json().get("items", [])], ["pub-vid-1"])

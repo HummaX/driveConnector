@@ -155,13 +155,14 @@ async def probe_video(video_path: Path) -> Dict[str, Any]:
         str(video_path),
     ]
 
+    proc = None
     try:
         proc = await asyncio.create_subprocess_exec(
             *cmd,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
-        stdout, stderr = await proc.communicate()
+        stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=30.0)
         if proc.returncode != 0:
             logger.warning(f"ffprobe failed ({proc.returncode}): {stderr.decode(errors='ignore')}")
             return {"duration": 0.0, "audio_tracks": [], "subtitle_tracks": []}
@@ -218,6 +219,15 @@ async def probe_video(video_path: Path) -> Dict[str, Any]:
             "audio_tracks": audio_tracks,
             "subtitle_tracks": subtitle_tracks,
         }
+    except asyncio.CancelledError:
+        if proc is not None:
+            await _terminate_proc(proc)
+        raise
+    except asyncio.TimeoutError:
+        if proc is not None:
+            await _terminate_proc(proc)
+        logger.warning(f"ffprobe timed out for {video_path}")
+        return {"duration": 0.0, "audio_tracks": [], "subtitle_tracks": []}
     except Exception as e:
         logger.error(f"Error probing video {video_path}: {e}")
         return {"duration": 0.0, "audio_tracks": [], "subtitle_tracks": []}
@@ -247,11 +257,12 @@ async def generate_poster(
         str(output_path),
     ]
 
+    proc = None
     try:
         proc = await asyncio.create_subprocess_exec(
             *cmd, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL, **proc_kwargs
         )
-        await proc.communicate()
+        await asyncio.wait_for(proc.communicate(), timeout=30.0)
         ok = proc.returncode == 0 and output_path.exists()
         if ok:
             webp_path = output_path.with_suffix(".webp")
@@ -265,6 +276,7 @@ async def generate_poster(
                 "-quality", "78",
                 str(webp_path),
             ]
+            wproc = None
             try:
                 wproc = await asyncio.create_subprocess_exec(
                     *webp_cmd,
@@ -272,10 +284,25 @@ async def generate_poster(
                     stderr=asyncio.subprocess.DEVNULL,
                     **proc_kwargs,
                 )
-                await wproc.communicate()
+                await asyncio.wait_for(wproc.communicate(), timeout=30.0)
+            except asyncio.CancelledError:
+                if wproc is not None:
+                    await _terminate_proc(wproc)
+                raise
+            except asyncio.TimeoutError:
+                if wproc is not None:
+                    await _terminate_proc(wproc)
             except Exception:
                 pass
         return ok
+    except asyncio.CancelledError:
+        if proc is not None:
+            await _terminate_proc(proc)
+        raise
+    except asyncio.TimeoutError:
+        if proc is not None:
+            await _terminate_proc(proc)
+        return False
     except Exception as e:
         logger.error(f"Failed to generate poster: {e}")
         return False
@@ -817,6 +844,7 @@ async def extract_visual_fingerprint(video_path: Path, duration: float) -> List[
             "gray",
             "pipe:1",
         ]
+        proc = None
         try:
             proc = await asyncio.create_subprocess_exec(
                 *cmd,
@@ -829,6 +857,14 @@ async def extract_visual_fingerprint(video_path: Path, duration: float) -> List[
                 h = compute_dhash_from_gray9x8(raw[:72])
                 if h:
                     hashes.append(h)
+        except asyncio.CancelledError:
+            if proc is not None:
+                await _terminate_proc(proc)
+            raise
+        except asyncio.TimeoutError:
+            if proc is not None:
+                await _terminate_proc(proc)
+            continue
         except Exception:
             continue
     return hashes

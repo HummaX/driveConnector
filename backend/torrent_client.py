@@ -8,7 +8,7 @@ from urllib.parse import quote, urlparse
 
 import httpx
 
-MEDIA_EXTENSIONS = (".mp4", ".mkv", ".webm", ".mov", ".m4v", ".avi")
+MEDIA_EXTENSIONS = (".mp4", ".mkv", ".webm", ".mov", ".m4v", ".avi", ".ts")
 
 _LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 
@@ -409,8 +409,13 @@ def resolve_downloaded_video_file(
     for base_dir in search_dirs:
         if base_dir.is_dir():
             for entry in base_dir.rglob("*"):
-                if entry.is_file() and entry.suffix.lower() in MEDIA_EXTENSIONS:
-                    candidates.append(entry.resolve())
+                try:
+                    resolved = entry.resolve()
+                    resolved.relative_to(root)
+                except (ValueError, OSError):
+                    continue
+                if resolved.is_file() and resolved.suffix.lower() in MEDIA_EXTENSIONS:
+                    candidates.append(resolved)
     if not candidates and files:
         for fobj in files:
             cand = _safe_candidate(str(fobj.get("name") or ""))

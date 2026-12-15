@@ -1,9 +1,10 @@
 """Zero-disk streaming Google Drive to Google Drive file & folder transfer engine."""
 
 import asyncio
+from datetime import datetime, timezone
 import logging
 import time
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 import uuid
 
 import httpx
@@ -383,15 +384,23 @@ class DriveTransferManager:
         self._max_concurrent_files = max(1, int(max_concurrent_files))
 
     def _publish_to_app(self, app: Any, job: Dict[str, Any]) -> None:
+        job["updated_at"] = datetime.now(timezone.utc).isoformat()
+        snap = dict(job)
         transfers = getattr(getattr(app, "state", None), "transfers", None)
         if isinstance(transfers, dict):
-            transfers[job["transfer_id"]] = dict(job)
+            transfers[job["transfer_id"]] = snap
         broker = getattr(getattr(app, "state", None), "transfer_broker", None)
-        if broker is not None and hasattr(broker, "publish_progress"):
-            try:
-                asyncio.create_task(broker.publish_progress(job["transfer_id"], dict(job)))
-            except Exception:
-                pass
+        if broker is not None:
+            if hasattr(broker, "schedule_publish"):
+                try:
+                    broker.schedule_publish(job["transfer_id"], snap)
+                except Exception:
+                    pass
+            elif hasattr(broker, "set_transfer"):
+                try:
+                    asyncio.create_task(broker.set_transfer(job["transfer_id"], snap))
+                except Exception:
+                    pass
 
     def list_jobs(self, username: str) -> List[Dict[str, Any]]:
         clean_user = (username or "").strip()
@@ -492,9 +501,13 @@ class DriveTransferManager:
         folder_paths: List[Tuple[str, ...]] = []
         root_moved_folders: List[str] = []
         skipped_docs = 0
+        visited_folders: Set[str] = set()
 
         async def _walk(folder_id: str, path_parts: Tuple[str, ...]) -> None:
             nonlocal skipped_docs
+            if not folder_id or folder_id in visited_folders:
+                return
+            visited_folders.add(folder_id)
             folder_paths.append(path_parts)
             token = ""
             while True:
@@ -665,6 +678,9 @@ class DriveTransferManager:
         finally:
             try:
                 await src_provider.close()
+            except Exception:
+                pass
+            try:
                 await dst_provider.close()
             except Exception:
                 pass

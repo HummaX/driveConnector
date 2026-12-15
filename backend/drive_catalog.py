@@ -217,7 +217,7 @@ def mask_api_key(key: Optional[str]) -> Optional[str]:
         return "****"
     return f"{k[:6]}...{k[-4:]}"
 
-def mask_drive_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
+def mask_drive_config(cfg: Dict[str, Any], allow_global_fallback: bool = True) -> Dict[str, Any]:
     """
     Strips raw secrets and returns public-safe metadata for the UI.
     Guarantees private keys are never exposed in API responses.
@@ -228,7 +228,8 @@ def mask_drive_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
     oauth_token = cfg.get("oauth_token") or ""
     folder_id = cfg.get("folder_id") or ""
 
-    has_api_key = bool(api_key or (settings.GOOGLE_API_KEY and settings.GOOGLE_API_KEY.strip()))
+    global_api_key = (settings.GOOGLE_API_KEY or "").strip() if allow_global_fallback else ""
+    has_api_key = bool(api_key or global_api_key)
     has_sa = False
     sa_email = None
     project_id = None
@@ -242,10 +243,10 @@ def mask_drive_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
                 project_id = sa_dict.get("project_id")
         except Exception:
             has_sa = False
-    elif os.path.exists(settings.GOOGLE_CREDENTIALS_FILE):
+    elif allow_global_fallback and os.path.exists(settings.GOOGLE_CREDENTIALS_FILE):
         has_sa = True
 
-    has_oauth = bool(oauth_token or os.path.exists(settings.GOOGLE_TOKEN_FILE))
+    has_oauth = bool(oauth_token or (allow_global_fallback and os.path.exists(settings.GOOGLE_TOKEN_FILE)))
 
     configured = has_api_key or has_sa or has_oauth
     status = cfg.get("status")
@@ -256,12 +257,12 @@ def mask_drive_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
         "auth_type": auth_type if auth_type != "none" else ("oauth" if has_oauth else ("api_key" if has_api_key else ("service_account" if has_sa else "none"))),
         "configured": configured,
         "has_api_key": has_api_key,
-        "api_key_masked": mask_api_key(api_key or settings.GOOGLE_API_KEY),
+        "api_key_masked": mask_api_key(api_key or global_api_key),
         "has_service_account": has_sa,
         "service_account_email": sa_email,
         "project_id": project_id,
         "has_oauth_token": has_oauth,
-        "folder_id": folder_id or settings.GOOGLE_DRIVE_FOLDER_ID,
+        "folder_id": folder_id or (settings.GOOGLE_DRIVE_FOLDER_ID if allow_global_fallback else ""),
         "drive_folders": cfg.get("drive_folders") or [],
         "drive_account": cfg.get("drive_account"),
         "auto_sync_interval_minutes": int(cfg.get("auto_sync_interval_minutes") or 0),
@@ -419,6 +420,7 @@ def get_drive_service(custom_config: Optional[Dict[str, Any]] = None, username: 
     4. Local credential files fallback (when username is None)
     """
     cfg = custom_config or (get_active_drive_config(username=username) if username else _ACTIVE_DRIVE_CONFIG)
+    allow_global = (username is None) or (username == settings.ADMIN_USERNAME)
     auth_type = cfg.get("auth_type")
     api_key = (cfg.get("api_key") or "").strip()
     sa_json = cfg.get("service_account_json") or ""
@@ -454,7 +456,7 @@ def get_drive_service(custom_config: Optional[Dict[str, Any]] = None, username: 
     if auth_type == "api_key" or (api_key and not sa_json and not oauth_token):
         if api_key:
             return build('drive', 'v3', developerKey=api_key, cache_discovery=False)
-        if settings.GOOGLE_API_KEY and settings.GOOGLE_API_KEY.strip():
+        if allow_global and settings.GOOGLE_API_KEY and settings.GOOGLE_API_KEY.strip():
             return build('drive', 'v3', developerKey=settings.GOOGLE_API_KEY.strip(), cache_discovery=False)
 
     # Non-explicit fallbacks
@@ -474,11 +476,15 @@ def get_drive_service(custom_config: Optional[Dict[str, Any]] = None, username: 
         except Exception as e:
             raise RuntimeError(f"Failed to initialize Service Account: {str(e)}")
 
-    # Check Environment API Key
-    if settings.GOOGLE_API_KEY and settings.GOOGLE_API_KEY.strip():
+    # Check Environment API Key (global fallback restricted to admin/server calls)
+    if allow_global and settings.GOOGLE_API_KEY and settings.GOOGLE_API_KEY.strip():
         return build('drive', 'v3', developerKey=settings.GOOGLE_API_KEY.strip(), cache_discovery=False)
 
-    # Fallback to local files
+    # Fallback to local files (restricted to admin/server calls)
+    if not allow_global:
+        raise RuntimeError(
+            "Google Drive credentials not configured for this user. Connect Google Drive in the Drive Sync modal."
+        )
     cred_file = settings.GOOGLE_CREDENTIALS_FILE
     token_file = settings.GOOGLE_TOKEN_FILE
     creds = None
@@ -711,11 +717,12 @@ async def test_drive_connection(
 
         success_msg = f"Successfully connected to Google Drive API v3 via {auth_method.replace('_', ' ').title()}!{folder_msg}"
 
-        # Update cached test status
-        _ACTIVE_DRIVE_CONFIG["status"] = "connected"
+        # Update cached test status on user config (or global config when no username)
+        target_cfg = _USER_DRIVE_CONFIGS.setdefault(username, dict(cfg)) if username else _ACTIVE_DRIVE_CONFIG
+        target_cfg["status"] = "connected"
         from datetime import datetime
-        _ACTIVE_DRIVE_CONFIG["last_tested_at"] = datetime.utcnow().isoformat()
-        _ACTIVE_DRIVE_CONFIG["last_error"] = None
+        target_cfg["last_tested_at"] = datetime.utcnow().isoformat()
+        target_cfg["last_error"] = None
 
         return {
             "success": True,
@@ -754,8 +761,9 @@ async def test_drive_connection(
         else:
             friendly_err = f"Google Drive API error ({status_code}): {detail_msg}"
 
-        _ACTIVE_DRIVE_CONFIG["status"] = "error"
-        _ACTIVE_DRIVE_CONFIG["last_error"] = friendly_err
+        target_cfg = _USER_DRIVE_CONFIGS.setdefault(username, dict(cfg)) if username else _ACTIVE_DRIVE_CONFIG
+        target_cfg["status"] = "error"
+        target_cfg["last_error"] = friendly_err
         return {
             "success": False,
             "message": friendly_err,
@@ -764,8 +772,9 @@ async def test_drive_connection(
 
     except Exception as e:
         err_str = str(e)
-        _ACTIVE_DRIVE_CONFIG["status"] = "error"
-        _ACTIVE_DRIVE_CONFIG["last_error"] = err_str
+        target_cfg = _USER_DRIVE_CONFIGS.setdefault(username, dict(cfg)) if username else _ACTIVE_DRIVE_CONFIG
+        target_cfg["status"] = "error"
+        target_cfg["last_error"] = err_str
         return {
             "success": False,
             "message": f"Connection failed: {err_str}"
