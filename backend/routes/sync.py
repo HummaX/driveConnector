@@ -246,6 +246,14 @@ async def _purge_disconnected_drive_videos(
             await remove_videos_from_all_continue_watching(repo, removed_ids)
         except Exception as exc:
             logger.debug("Continue Watching cleanup after Drive purge skipped: %s", exc)
+        try:
+            try:
+                from backend.routes.health import invalidate_storage_cache
+            except ImportError:
+                from routes.health import invalidate_storage_cache  # type: ignore
+            invalidate_storage_cache()
+        except Exception:
+            pass
 
     return removed_count, remaining_cloud_count
 

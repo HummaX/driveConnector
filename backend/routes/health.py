@@ -180,6 +180,11 @@ _STORAGE_CACHE: Dict[str, tuple[float, Dict[str, int]]] = {}
 _STORAGE_CACHE_TTL = 15.0
 
 
+def invalidate_storage_cache() -> None:
+    """Clear the cached storage breakdown snapshot after catalog or disk mutations."""
+    _STORAGE_CACHE.clear()
+
+
 @router.get("/health/storage-breakdown", dependencies=[Depends(require_admin)])
 async def get_storage_breakdown(request: Request) -> Dict[str, Any]:
     """Return disk breakdown across videos, metadata/sprites, database, and cloud cache."""
@@ -198,7 +203,11 @@ async def get_storage_breakdown(request: Request) -> Dict[str, Any]:
         disk_video_count = 0
         if app_settings.videos_dir.exists():
             for entry in app_settings.videos_dir.rglob("*"):
-                if entry.is_file() and not entry.name.startswith("."):
+                if (
+                    entry.is_file()
+                    and not entry.name.startswith(".")
+                    and entry.suffix.lower() not in {".part", ".tmp", ".crdownload"}
+                ):
                     disk_video_count += 1
         metadata_dir = app_settings.metadata_dir
         sprites_dir = app_settings.sprites_dir
@@ -264,19 +273,20 @@ async def get_storage_breakdown(request: Request) -> Dict[str, Any]:
                     src = str(item.get("source") or "").upper()
                     lp = str(item.get("local_path") or "")
                     has_local = bool(lp) and Path(lp).is_file()
-                    if has_local or item.get("status") in ("LOCAL_READY", "READY"):
+                    if has_local:
                         l_ready += 1
-                        if src in ("GDRIVE", "DRIVE") and has_local:
+                        if src in ("GDRIVE", "DRIVE"):
                             c_count += 1
                             try:
                                 c_bytes += Path(lp).stat().st_size
                             except OSError:
                                 pass
-                        elif src not in ("GDRIVE", "DRIVE"):
+                        else:
                             l_only += 1
                 return c_bytes, c_count, l_ready, l_only
 
             cloud_cached_bytes, cloud_cached_count, local_ready_count, local_only_count = await asyncio.to_thread(_stat_items)
+            measured["catalog_count"] = len([it for it in items if not it.get("is_hidden")])
         except Exception:
             pass
 

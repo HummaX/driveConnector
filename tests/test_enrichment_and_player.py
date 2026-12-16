@@ -454,6 +454,128 @@ class EnrichmentAndPlayerTests(unittest.TestCase):
             )
             self.assertEqual(bad_resp.status_code, 401)
 
+    def test_reconcile_and_admin_reset_catalog_prunes_ghosts_and_rescans_disk(self):
+        from backend.auth import hash_password, rate_limiter
+
+        rate_limiter.reset("testclient")
+        auth_cfg = Settings(
+            _env_file=None,
+            STORAGE_DIR=self.tmp.name,
+            DISABLE_AUTH=False,
+            ADMIN_USERNAME="admin",
+            ADMIN_PASSWORD="StrongPassword123!",
+            SECRET_KEY="test-reset-catalog-secret-at-least-32-bytes",
+            RESERVED_DISK_RATIO=0.0,
+        )
+        auth_cfg.videos_dir.mkdir(parents=True, exist_ok=True)
+        real_file = auth_cfg.videos_dir / "Real.Movie.2026.1080p.mp4"
+        real_file.write_bytes(b"REALVIDEO" * 32)
+
+        asyncio.run(
+            self.repo.save_user(
+                {
+                    "username": "admin",
+                    "password_hash": hash_password("StrongPassword123!"),
+                    "role": "admin",
+                    "created_at": "2026-12-16T10:00:00Z",
+                }
+            )
+        )
+        # Seed a ghost local record (file deleted from disk) + a real-file record + a stale CW profile
+        asyncio.run(
+            self.repo.create_video(
+                VideoModel(
+                    video_id="ghost_local_1",
+                    title="Missing.Old.Film.mp4",
+                    source="UPLOAD",
+                    status="LOCAL_READY",
+                    local_path=str(auth_cfg.videos_dir / "deleted_file.mp4"),
+                    owner_username="admin",
+                ).model_dump()
+            )
+        )
+        asyncio.run(
+            self.repo.create_video(
+                VideoModel(
+                    video_id="real_local_1",
+                    title="Real.Movie.2026.1080p.mp4",
+                    source="LOCAL",
+                    status="LOCAL_READY",
+                    local_path=str(real_file),
+                    file_size_bytes=real_file.stat().st_size,
+                    owner_username="admin",
+                ).model_dump()
+            )
+        )
+        asyncio.run(
+            self.repo.save_setting(
+                "client_sessions_index",
+                {"client_ids": ["admin:browser1"]},
+            )
+        )
+        asyncio.run(
+            self.repo.save_setting(
+                "client_profile:admin:browser1",
+                {
+                    "client_id": "admin:browser1",
+                    "continue_watching": [
+                        {"item_id": "ghost_local_1", "title": "Missing.Old.Film.mp4", "position_seconds": 120}
+                    ],
+                },
+            )
+        )
+
+        app = create_app(settings=auth_cfg, db=self.repo, testing=True)
+        with TestClient(app) as client:
+            tok_resp = client.post(
+                "/api/auth/token",
+                json={"username": "admin", "password": "StrongPassword123!"},
+            )
+            self.assertEqual(tok_resp.status_code, 200)
+            headers = {"Authorization": f"Bearer {tok_resp.json()['access_token']}"}
+
+            # 1. Storage breakdown only counts the 1 real video file on disk, ignoring ghost_local_1
+            brk = client.get("/api/health/storage-breakdown", headers=headers).json()
+            self.assertEqual(brk["video_count"], 1)
+
+            # 2. scan-local prunes ghost_local_1 automatically and leaves real_local_1 intact
+            scan = client.post("/api/media/scan-local", headers=headers)
+            self.assertEqual(scan.status_code, 200, scan.text)
+            self.assertEqual(scan.json()["pruned"], 1)
+            self.assertIsNone(asyncio.run(self.repo.get_by_id("ghost_local_1")))
+            self.assertIsNotNone(asyncio.run(self.repo.get_by_id("real_local_1")))
+
+            # 3. Reset & Rebuild DB wipes catalog & Continue Watching, preserves users, and rescans disk
+            asyncio.run(
+                self.repo.create_video(
+                    VideoModel(
+                        video_id="stale_cloud_61",
+                        title="Stale Cloud Ghost",
+                        source="GDRIVE",
+                        drive_file_id="stale_drv_id",
+                        status="REMOTE_ONLY",
+                        owner_username="admin",
+                    ).model_dump()
+                )
+            )
+            reset = client.post(
+                "/api/media/admin/reset-catalog",
+                headers=headers,
+                json={"rescan_local": True, "clear_transfers": True, "clear_continue_watching": True},
+            )
+            self.assertEqual(reset.status_code, 200, reset.text)
+            body = reset.json()
+            self.assertTrue(body["reset"])
+            self.assertEqual(body["deleted_videos"], 2)
+            self.assertEqual(body["rescanned_added"], 1)
+            self.assertEqual(body["current_video_count"], 1)
+            self.assertIsNotNone(asyncio.run(self.repo.get_user_by_username("admin")))
+
+            cw_res = client.get("/api/client/continue-watching?client_id=browser1", headers=headers).json()
+            self.assertEqual(cw_res["items"], [])
+            health_res = client.get("/api/health", headers=headers).json()
+            self.assertEqual(health_res["media_count"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

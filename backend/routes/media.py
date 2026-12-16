@@ -61,6 +61,11 @@ try:
     )
     from backend.providers.gdrive import GoogleDriveProvider
     from backend.providers.local import LocalFileSystemProvider
+    from backend.routes.client_sessions import (
+        clear_all_continue_watching,
+        remove_videos_from_all_continue_watching,
+    )
+    from backend.routes.health import invalidate_storage_cache
     from backend.transfer_jobs import (
         _sanitize_http_headers,
         run_download_drive_job,
@@ -117,6 +122,11 @@ except ImportError:
     )
     from providers.gdrive import GoogleDriveProvider
     from providers.local import LocalFileSystemProvider
+    from routes.client_sessions import (  # type: ignore
+        clear_all_continue_watching,
+        remove_videos_from_all_continue_watching,
+    )
+    from routes.health import invalidate_storage_cache  # type: ignore
     from transfer_jobs import (  # type: ignore
         _sanitize_http_headers,
         run_download_drive_job,
@@ -697,12 +707,86 @@ async def list_media(
     }
 
 
+async def reconcile_catalog_with_disk(
+    repo: Any,
+    app_settings: Any,
+    active_transfers: Optional[Dict[str, Any]] = None,
+) -> Dict[str, int]:
+    """Prune orphan non-Drive records missing on disk and downgrade missing Drive cache entries."""
+    if repo is None:
+        return {"pruned_orphans": 0, "downgraded_cloud": 0}
+
+    active_statuses = {"DOWNLOADING", "PROCESSING", "UPLOADING", "QUEUED", "PAUSED"}
+    active_ids: Set[str] = set()
+    if isinstance(active_transfers, dict):
+        for t in active_transfers.values():
+            if not isinstance(t, dict):
+                continue
+            if str(t.get("status") or "").upper() in active_statuses:
+                vid = str(t.get("video_id") or "").strip()
+                if vid:
+                    active_ids.add(vid)
+
+    all_items: List[Dict[str, Any]] = []
+    skip_idx = 0
+    while True:
+        try:
+            page_items, total_cnt = await repo.list_videos(skip=skip_idx, limit=500, include_hidden=True)
+        except TypeError:
+            page_items, total_cnt = await repo.list_videos(skip=skip_idx, limit=500)
+        if not page_items:
+            break
+        all_items.extend(page_items)
+        skip_idx += len(page_items)
+        if skip_idx >= int(total_cnt or 0) or len(page_items) < 500:
+            break
+
+    pruned_orphans = 0
+    downgraded_cloud = 0
+    removed_ids: Set[str] = set()
+
+    for item in all_items:
+        vid = str(item.get("video_id") or "").strip()
+        if not vid or vid in active_ids:
+            continue
+        local_file = _resolve_local_media_path(item, app_settings)
+        is_drive = bool(item.get("drive_file_id")) or str(item.get("source") or "").upper() == "GDRIVE"
+        status_val = str(item.get("status") or "").upper()
+        if is_drive:
+            if local_file is None and (item.get("local_path") or status_val in {"LOCAL_READY", "READY"}):
+                await repo.update_video(vid, {"status": "REMOTE_ONLY", "local_path": None})
+                downgraded_cloud += 1
+        else:
+            has_declared_path = bool(str(item.get("local_path") or "").strip())
+            if status_val in {"FAILED", "CANCELLED"} or (
+                has_declared_path
+                and local_file is None
+                and status_val in {"LOCAL_READY", "READY", "DOWNLOADING", "PROCESSING"}
+            ):
+                if await repo.delete_video(vid):
+                    pruned_orphans += 1
+                    removed_ids.add(vid)
+
+    if removed_ids:
+        try:
+            await remove_videos_from_all_continue_watching(repo, removed_ids)
+        except Exception as exc:
+            logger.debug("Continue Watching cleanup after reconcile skipped: %s", exc)
+
+    if pruned_orphans > 0 or downgraded_cloud > 0:
+        invalidate_storage_cache()
+
+    return {"pruned_orphans": pruned_orphans, "downgraded_cloud": downgraded_cloud}
+
+
 @router.post("/scan-local", dependencies=[Depends(require_admin)])
 async def scan_local_media(request: Request) -> Dict[str, Any]:
-    """Scan local videos directory and catalog any unregistered media files."""
+    """Reconcile missing files, scan local videos directory, and catalog unregistered media files."""
     app_settings = _get_settings(request)
     repo = getattr(request.app.state, "repository", None) or get_repository()
     videos_dir = app_settings.videos_dir
+    transfers = _get_transfers(request)
+    reconciled = await reconcile_catalog_with_disk(repo, app_settings, active_transfers=transfers)
 
     existing_items: List[Dict[str, Any]] = []
     skip_idx = 0
@@ -734,7 +818,6 @@ async def scan_local_media(request: Request) -> Dict[str, Any]:
 
     disk_files = await asyncio.to_thread(_find_files)
     added_items: List[Dict[str, Any]] = []
-    transfers = _get_transfers(request)
     scan_sem = asyncio.Semaphore(max(1, int(getattr(app_settings, "MAX_CONCURRENT_FFMPEG", 2) or 2)))
 
     for fpath in disk_files:
@@ -804,12 +887,84 @@ async def scan_local_media(request: Request) -> Dict[str, Any]:
         asyncio.create_task(_scan_meta())
 
     recovery = await recover_interrupted_jobs(repo, app_settings, transfers, resume_metadata=True)
+    invalidate_storage_cache()
 
     return {
         "scanned": len(disk_files),
         "added": len(added_items),
+        "pruned": reconciled.get("pruned_orphans", 0),
+        "downgraded_cloud": reconciled.get("downgraded_cloud", 0),
         "items": added_items,
         "recovered": recovery,
+    }
+
+
+class ResetCatalogRequest(BaseModel):
+    rescan_local: bool = True
+    clear_transfers: bool = True
+    clear_continue_watching: bool = True
+
+
+@router.post("/admin/reset-catalog", dependencies=[Depends(require_admin)])
+async def reset_media_catalog(
+    request: Request,
+    payload: Optional[ResetCatalogRequest] = None,
+) -> Dict[str, Any]:
+    """Wipe stale catalog records in MongoDB/repo and rebuild cleanly from files present on disk."""
+    opts = payload or ResetCatalogRequest()
+    repo = getattr(request.app.state, "repository", None) or get_repository()
+
+    deleted_videos = 0
+    if hasattr(repo, "videos_col") and repo.videos_col is not None:
+        res = await repo.videos_col.delete_many({})
+        deleted_videos = int(getattr(res, "deleted_count", 0) or 0)
+    else:
+        all_ids: List[str] = []
+        skip_idx = 0
+        while True:
+            try:
+                page_items, total_cnt = await repo.list_videos(skip=skip_idx, limit=500, include_hidden=True)
+            except TypeError:
+                page_items, total_cnt = await repo.list_videos(skip=skip_idx, limit=500)
+            if not page_items:
+                break
+            for it in page_items:
+                vid = str(it.get("video_id") or "").strip()
+                if vid:
+                    all_ids.append(vid)
+            skip_idx += len(page_items)
+            if skip_idx >= int(total_cnt or 0) or len(page_items) < 500:
+                break
+        for vid in all_ids:
+            if await repo.delete_video(vid):
+                deleted_videos += 1
+
+    cw_cleared = 0
+    if opts.clear_continue_watching:
+        cw_cleared = await clear_all_continue_watching(repo)
+
+    cleared_transfers = 0
+    if opts.clear_transfers:
+        transfers = _get_transfers(request)
+        cleared_transfers = len(transfers)
+        transfers.clear()
+
+    invalidate_storage_cache()
+
+    scan_res: Dict[str, Any] = {"scanned": 0, "added": 0}
+    if opts.rescan_local:
+        scan_res = await scan_local_media(request)
+
+    invalidate_storage_cache()
+    _, current_count = await repo.list_videos(skip=0, limit=1)
+    return {
+        "reset": True,
+        "deleted_videos": deleted_videos,
+        "cleared_continue_watching": cw_cleared,
+        "cleared_transfers": cleared_transfers,
+        "scanned_files": int(scan_res.get("scanned", 0) or 0),
+        "rescanned_added": int(scan_res.get("added", 0) or 0),
+        "current_video_count": int(current_count or 0),
     }
 
 
@@ -1301,6 +1456,7 @@ async def bulk_media_action(
     repo = getattr(request.app.state, "repository", None) or get_repository()
     processed = 0
     failed: List[str] = []
+    deleted_ids: Set[str] = set()
 
     for raw_id in payload.video_ids:
         try:
@@ -1319,6 +1475,7 @@ async def bulk_media_action(
                             p.unlink()
                     except Exception:
                         pass
+                deleted_ids.add(clean_id)
                 processed += 1
             elif action in ("favorite", "unfavorite"):
                 if await repo.update_video(clean_id, {"is_favorite": action == "favorite"}):
@@ -1334,6 +1491,13 @@ async def bulk_media_action(
                 processed += 1
         except Exception:
             failed.append(raw_id)
+
+    if deleted_ids:
+        try:
+            await remove_videos_from_all_continue_watching(repo, deleted_ids)
+        except Exception:
+            pass
+        invalidate_storage_cache()
 
     return {"action": action, "processed": processed, "failed": failed}
 
@@ -1377,6 +1541,9 @@ async def clear_cloud_local_cache(
             cleared_count += 1
         except Exception:
             pass
+
+    if cleared_count > 0:
+        invalidate_storage_cache()
 
     return {"cleared_count": cleared_count, "freed_bytes": freed_bytes}
 
@@ -1908,6 +2075,12 @@ async def delete_media_item(
             shutil.rmtree(meta_dir, ignore_errors=True)
     except Exception:
         pass
+
+    try:
+        await remove_videos_from_all_continue_watching(repo, {clean_id})
+    except Exception:
+        pass
+    invalidate_storage_cache()
 
     return {"deleted": True, "video_id": clean_id}
 
@@ -3136,13 +3309,19 @@ async def admin_playback_analytics(
                     "quota_bytes": default_quota,
                 },
             )
-            sz = max(0, int(item.get("file_size_bytes") or 0))
-            bucket["video_count"] += 1
-            bucket["total_bytes"] += sz
-            if item.get("status") == "LOCAL_READY":
+            lp = str(item.get("local_path") or "")
+            has_local = bool(lp) and Path(lp).is_file()
+            is_cloud = str(item.get("status") or "").upper() == "REMOTE_ONLY"
+            if has_local:
+                sz = max(0, int(item.get("file_size_bytes") or 0))
+                bucket["video_count"] += 1
                 bucket["local_bytes"] += sz
-            else:
+                bucket["total_bytes"] += sz
+            elif is_cloud:
+                sz = max(0, int(item.get("file_size_bytes") or 0))
+                bucket["video_count"] += 1
                 bucket["cloud_bytes"] += sz
+                bucket["total_bytes"] += sz
     except Exception:
         pass
 
@@ -3368,6 +3547,13 @@ async def deduplicate_library(
             await repo.delete_video(dup_id)
             _cleanup_video_disk_artifacts(app_settings, dup_id)
             removed_ids.append(dup_id)
+
+    if removed_ids:
+        try:
+            await remove_videos_from_all_continue_watching(repo, set(removed_ids))
+        except Exception:
+            pass
+        invalidate_storage_cache()
 
     return {
         "removed_count": len(removed_ids),

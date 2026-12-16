@@ -187,6 +187,28 @@ async def remove_videos_from_all_continue_watching(repo: Any, video_ids: Set[str
     return removed_entries
 
 
+async def clear_all_continue_watching(repo: Any) -> int:
+    """Clear all Continue Watching entries across every recorded browser profile."""
+    if repo is None:
+        return 0
+    cleared_entries = 0
+    async with _SESSION_LOCK:
+        idx_doc = await repo.get_setting(_INDEX_KEY) or {}
+        client_ids = list(idx_doc.get("client_ids") or [])
+        for cid in client_ids:
+            profile = await repo.get_setting(f"{_PROFILE_PREFIX}{cid}")
+            if not isinstance(profile, dict):
+                continue
+            raw = list(profile.get("continue_watching") or [])
+            if not raw:
+                continue
+            cleared_entries += len(raw)
+            updated = dict(profile)
+            updated["continue_watching"] = []
+            await repo.save_setting(f"{_PROFILE_PREFIX}{cid}", updated)
+    return cleared_entries
+
+
 async def _load_or_create_profile(
     repo: Any,
     client_id: str,

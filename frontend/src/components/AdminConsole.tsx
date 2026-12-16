@@ -76,6 +76,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
   const [wireguard, setWireguard] = useState<WireguardStatus | null>(null);
   const [transfers, setTransfers] = useState<TransferItem[]>([]);
   const [media, setMedia] = useState<VideoItem[]>([]);
+  const [mediaTotal, setMediaTotal] = useState(0);
   const [sessions, setSessions] = useState<ClientSessionInfo[]>([]);
   const [deviceSessions, setDeviceSessions] = useState<DeviceSessionItem[]>([]);
   const [analytics, setAnalytics] = useState<PlaybackAnalyticsData | null>(null);
@@ -92,6 +93,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
   const [mediaSearch, setMediaSearch] = useState('');
   const [ownerFilter, setOwnerFilter] = useState('');
   const [uploadingWg, setUploadingWg] = useState(false);
+  const [resettingDb, setResettingDb] = useState(false);
   const wgInputRef = useRef<HTMLInputElement>(null);
 
   const loadHealth = useCallback(async () => {
@@ -140,6 +142,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
     try {
       const res = await api.listMedia({ page: 1, limit: 100 });
       setMedia(res.items || []);
+      setMediaTotal(Number(res.total ?? (res.items ? res.items.length : 0)));
     } catch {
       // ignore
     }
@@ -654,7 +657,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                   try {
                     const res = await api.scanLocal();
                     onNotify(`Scan complete (${res.added ?? res.added_count ?? 0} new)`, 'success');
-                    refreshAll();
+                    await refreshAll();
                   } catch (err: unknown) {
                     onNotify(err instanceof Error ? err.message : 'Local scan failed', 'error');
                   }
@@ -675,8 +678,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                         : 'No duplicate items found',
                       'success'
                     );
-                    loadStorage();
-                    loadMedia();
+                    await refreshAll();
                   } catch (err: unknown) {
                     onNotify(err instanceof Error ? err.message : 'Deduplication failed', 'error');
                   }
@@ -698,8 +700,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                   try {
                     const res = await api.clearCloudCache();
                     onNotify(`Cleared ${res.cleared_count} cached files (${formatBytes(res.freed_bytes)} freed)`, 'success');
-                    loadStorage();
-                    loadMedia();
+                    await refreshAll();
                   } catch (err: unknown) {
                     onNotify(err instanceof Error ? err.message : 'Clear cache failed', 'error');
                   }
@@ -721,8 +722,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                   try {
                     const res = await api.purgeDisconnectedCloudVideos(true);
                     onNotify(`Removed ${res.removed_count} cloud-only catalog entries`, 'success');
-                    loadStorage();
-                    loadMedia();
+                    await refreshAll();
                   } catch (err: unknown) {
                     onNotify(err instanceof Error ? err.message : 'Clear cloud catalog failed', 'error');
                   }
@@ -731,6 +731,40 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
               >
                 <Trash2 className="w-3.5 h-3.5" />
                 <span>Clear Cloud Catalog</span>
+              </button>
+              <button
+                type="button"
+                disabled={resettingDb}
+                onClick={async () => {
+                  const ok = await onRequestConfirm({
+                    title: 'Reset & Rebuild MongoDB Catalog',
+                    message:
+                      'Wipe all catalog records, stale transfers, and Continue Watching history in MongoDB, then re-index only real video files currently saved on disk? User accounts and local video files remain safe.',
+                    confirmLabel: 'Reset & Rebuild',
+                  });
+                  if (!ok) return;
+                  setResettingDb(true);
+                  try {
+                    const res = await api.resetMediaCatalog({
+                      rescan_local: true,
+                      clear_transfers: true,
+                      clear_continue_watching: true,
+                    });
+                    onNotify(
+                      `Database reset: removed ${res.deleted_videos} old entries, indexed ${res.scanned_files} local files`,
+                      'success'
+                    );
+                    await refreshAll();
+                  } catch (err: unknown) {
+                    onNotify(err instanceof Error ? err.message : 'Database reset failed', 'error');
+                  } finally {
+                    setResettingDb(false);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-rose-500/15 hover:bg-rose-500/25 text-rose-200 border border-rose-400/35 transition disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${resettingDb ? 'animate-spin' : ''}`} />
+                <span>{resettingDb ? 'Resetting DB...' : 'Reset & Rebuild DB'}</span>
               </button>
             </div>
           </section>
@@ -877,7 +911,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
               <Film className="w-4 h-4 text-accent shrink-0" />
               <h2 className="text-sm font-bold text-white truncate">All Media Library (All Users)</h2>
               <span className="px-2 py-0.5 rounded-full bg-white/10 border border-white/15 text-[10px] font-mono text-white shrink-0">
-                {filteredMedia.length}
+                {mediaSearch || ownerFilter ? filteredMedia.length : mediaTotal || media.length}
               </span>
             </div>
 
@@ -895,7 +929,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                 onChange={(e) => setOwnerFilter(e.target.value)}
                 className="py-1.5 px-2.5 leading-normal rounded-lg bg-white/5 border border-white/10 text-xs text-neutral-200 focus:outline-none"
               >
-                <option value="">All Users ({media.length})</option>
+                <option value="">All Users ({mediaTotal || media.length})</option>
                 {distinctOwners.map((owner) => (
                   <option key={owner} value={owner}>
                     @{owner}
@@ -977,8 +1011,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                           try {
                             await api.deleteMedia(m.video_id);
                             onNotify('Media deleted', 'success');
-                            loadMedia();
-                            loadHealth();
+                            await refreshAll();
                           } catch (err: unknown) {
                             onNotify(err instanceof Error ? err.message : 'Delete failed', 'error');
                           }

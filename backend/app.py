@@ -47,7 +47,11 @@ from backend.redis_queue import TransferJobBroker
 from backend.routes.auth import router as auth_router
 from backend.routes.client_sessions import router as client_sessions_router
 from backend.routes.health import router as health_router
-from backend.routes.media import recover_interrupted_jobs, router as media_router
+from backend.routes.media import (
+    reconcile_catalog_with_disk,
+    recover_interrupted_jobs,
+    router as media_router,
+)
 from backend.routes.playlists import router as playlists_router
 from backend.routes.discover import recover_torrent_transfers_on_startup, router as discover_router
 from backend.routes.sync import (
@@ -141,6 +145,21 @@ def create_app(
                     logger.info("Startup recovery summary: %s", recovery)
             except Exception as e:
                 logger.warning(f"Startup recovery notice: {e}")
+
+            try:
+                reconciled = await reconcile_catalog_with_disk(
+                    app.state.repository,
+                    app_settings,
+                    active_transfers=app.state.transfers,
+                )
+                if reconciled.get("pruned_orphans") or reconciled.get("downgraded_cloud"):
+                    logger.info(
+                        "Startup catalog reconciliation: pruned %d orphan records, downgraded %d missing cloud cache items",
+                        reconciled.get("pruned_orphans", 0),
+                        reconciled.get("downgraded_cloud", 0),
+                    )
+            except Exception as e:
+                logger.warning(f"Startup catalog reconciliation notice: {e}")
 
             try:
                 removed_cloud, _ = await _purge_disconnected_drive_videos(

@@ -860,6 +860,29 @@ export const api = {
     return await request('/api/media/deduplicate', { method: 'POST' });
   },
 
+  async resetMediaCatalog(opts?: {
+    rescan_local?: boolean;
+    clear_transfers?: boolean;
+    clear_continue_watching?: boolean;
+  }): Promise<{
+    reset: boolean;
+    deleted_videos: number;
+    cleared_continue_watching: number;
+    cleared_transfers: number;
+    scanned_files: number;
+    rescanned_added: number;
+    current_video_count: number;
+  }> {
+    return await request('/api/media/admin/reset-catalog', {
+      method: 'POST',
+      body: JSON.stringify({
+        rescan_local: opts?.rescan_local ?? true,
+        clear_transfers: opts?.clear_transfers ?? true,
+        clear_continue_watching: opts?.clear_continue_watching ?? true,
+      }),
+    });
+  },
+
   async deduplicateMedia(
     includeHidden = true
   ): Promise<{ removed_count: number; kept_count: number }> {
