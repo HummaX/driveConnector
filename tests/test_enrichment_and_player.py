@@ -454,8 +454,9 @@ class EnrichmentAndPlayerTests(unittest.TestCase):
             )
             self.assertEqual(bad_resp.status_code, 401)
 
-    def test_reconcile_and_admin_reset_catalog_prunes_ghosts_and_rescans_disk(self):
+    def test_reconcile_and_new_server_auto_reset_preserves_users_and_drive(self):
         from backend.auth import hash_password, rate_limiter
+        from backend.routes.media import auto_reset_catalog_on_new_server
 
         rate_limiter.reset("testclient")
         auth_cfg = Settings(
@@ -464,7 +465,7 @@ class EnrichmentAndPlayerTests(unittest.TestCase):
             DISABLE_AUTH=False,
             ADMIN_USERNAME="admin",
             ADMIN_PASSWORD="StrongPassword123!",
-            SECRET_KEY="test-reset-catalog-secret-at-least-32-bytes",
+            SECRET_KEY="test-auto-reset-secret-at-least-32-bytes",
             RESERVED_DISK_RATIO=0.0,
         )
         auth_cfg.videos_dir.mkdir(parents=True, exist_ok=True)
@@ -479,6 +480,24 @@ class EnrichmentAndPlayerTests(unittest.TestCase):
                     "role": "admin",
                     "created_at": "2026-12-16T10:00:00Z",
                 }
+            )
+        )
+        asyncio.run(
+            self.repo.save_setting(
+                "drive_config",
+                {"auth_type": "oauth", "folder_id": "drv-root-1", "status": "connected"},
+            )
+        )
+        asyncio.run(
+            self.repo.save_setting(
+                "user_browser_data_admin",
+                {"has_saved": True, "bookmarks": [{"id": "bm1", "url": "https://example.com", "title": "Ex", "addedAt": 1}]},
+            )
+        )
+        asyncio.run(
+            self.repo.save_setting(
+                "user_rg_favorites_admin",
+                {"items": [{"id": "rg-1", "hdUrl": "https://media.redgifs.com/Test.mp4", "sdUrl": "https://media.redgifs.com/Test-mobile.mp4"}]},
             )
         )
         # Seed a ghost local record (file deleted from disk) + a real-file record + a stale CW profile
@@ -545,7 +564,17 @@ class EnrichmentAndPlayerTests(unittest.TestCase):
             self.assertIsNone(asyncio.run(self.repo.get_by_id("ghost_local_1")))
             self.assertIsNotNone(asyncio.run(self.repo.get_by_id("real_local_1")))
 
-            # 3. Reset & Rebuild DB wipes catalog & Continue Watching, preserves users, and rescans disk
+            # 3. Same-server startups register & stay unchanged without wiping catalog
+            first_boot = asyncio.run(auto_reset_catalog_on_new_server(self.repo, auth_cfg))
+            self.assertEqual(first_boot["status"], "registered")
+            self.assertFalse(first_boot["reset"])
+            same_boot = asyncio.run(auto_reset_catalog_on_new_server(self.repo, auth_cfg))
+            self.assertEqual(same_boot["status"], "unchanged")
+            self.assertFalse(same_boot["reset"])
+            self.assertIsNotNone(asyncio.run(self.repo.get_by_id("real_local_1")))
+
+            # 4. Moving MongoDB to a new server (new STORAGE_DIR) auto-resets videos + CW,
+            #    while preserving user accounts, Google Drive config, and browser/RG preferences
             asyncio.run(
                 self.repo.create_video(
                     VideoModel(
@@ -558,18 +587,50 @@ class EnrichmentAndPlayerTests(unittest.TestCase):
                     ).model_dump()
                 )
             )
-            reset = client.post(
-                "/api/media/admin/reset-catalog",
-                headers=headers,
-                json={"rescan_local": True, "clear_transfers": True, "clear_continue_watching": True},
-            )
-            self.assertEqual(reset.status_code, 200, reset.text)
-            body = reset.json()
-            self.assertTrue(body["reset"])
-            self.assertEqual(body["deleted_videos"], 2)
-            self.assertEqual(body["rescanned_added"], 1)
-            self.assertEqual(body["current_video_count"], 1)
+            with tempfile.TemporaryDirectory() as new_server_dir:
+                server_b_cfg = Settings(
+                    _env_file=None,
+                    STORAGE_DIR=new_server_dir,
+                    DISABLE_AUTH=False,
+                    ADMIN_USERNAME="admin",
+                    ADMIN_PASSWORD="StrongPassword123!",
+                    SECRET_KEY="test-auto-reset-secret-at-least-32-bytes",
+                    RESERVED_DISK_RATIO=0.0,
+                )
+                migrated = asyncio.run(auto_reset_catalog_on_new_server(self.repo, server_b_cfg))
+                self.assertEqual(migrated["status"], "migrated_reset")
+                self.assertTrue(migrated["reset"])
+                self.assertEqual(migrated["deleted_videos"], 2)
+
+                # Subsequent boot on Server B is unchanged and keeps newly created Server B videos
+                asyncio.run(
+                    self.repo.create_video(
+                        VideoModel(
+                            video_id="server_b_vid",
+                            title="Fresh On Server B.mp4",
+                            source="LOCAL",
+                            status="LOCAL_READY",
+                            owner_username="admin",
+                        ).model_dump()
+                    )
+                )
+                repeat_b = asyncio.run(auto_reset_catalog_on_new_server(self.repo, server_b_cfg))
+                self.assertEqual(repeat_b["status"], "unchanged")
+                self.assertIsNotNone(asyncio.run(self.repo.get_by_id("server_b_vid")))
+
             self.assertIsNotNone(asyncio.run(self.repo.get_user_by_username("admin")))
+            self.assertEqual(
+                (asyncio.run(self.repo.get_setting("drive_config")) or {}).get("folder_id"),
+                "drv-root-1",
+            )
+            self.assertEqual(
+                len((asyncio.run(self.repo.get_setting("user_browser_data_admin")) or {}).get("bookmarks") or []),
+                1,
+            )
+            self.assertEqual(
+                len((asyncio.run(self.repo.get_setting("user_rg_favorites_admin")) or {}).get("items") or []),
+                1,
+            )
 
             cw_res = client.get("/api/client/continue-watching?client_id=browser1", headers=headers).json()
             self.assertEqual(cw_res["items"], [])

@@ -93,7 +93,6 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
   const [mediaSearch, setMediaSearch] = useState('');
   const [ownerFilter, setOwnerFilter] = useState('');
   const [uploadingWg, setUploadingWg] = useState(false);
-  const [resettingDb, setResettingDb] = useState(false);
   const wgInputRef = useRef<HTMLInputElement>(null);
 
   const loadHealth = useCallback(async () => {
@@ -731,40 +730,6 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
               >
                 <Trash2 className="w-3.5 h-3.5" />
                 <span>Clear Cloud Catalog</span>
-              </button>
-              <button
-                type="button"
-                disabled={resettingDb}
-                onClick={async () => {
-                  const ok = await onRequestConfirm({
-                    title: 'Reset & Rebuild MongoDB Catalog',
-                    message:
-                      'Wipe all catalog records, stale transfers, and Continue Watching history in MongoDB, then re-index only real video files currently saved on disk? User accounts and local video files remain safe.',
-                    confirmLabel: 'Reset & Rebuild',
-                  });
-                  if (!ok) return;
-                  setResettingDb(true);
-                  try {
-                    const res = await api.resetMediaCatalog({
-                      rescan_local: true,
-                      clear_transfers: true,
-                      clear_continue_watching: true,
-                    });
-                    onNotify(
-                      `Database reset: removed ${res.deleted_videos} old entries, indexed ${res.scanned_files} local files`,
-                      'success'
-                    );
-                    await refreshAll();
-                  } catch (err: unknown) {
-                    onNotify(err instanceof Error ? err.message : 'Database reset failed', 'error');
-                  } finally {
-                    setResettingDb(false);
-                  }
-                }}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-rose-500/15 hover:bg-rose-500/25 text-rose-200 border border-rose-400/35 transition disabled:opacity-50"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${resettingDb ? 'animate-spin' : ''}`} />
-                <span>{resettingDb ? 'Resetting DB...' : 'Reset & Rebuild DB'}</span>
               </button>
             </div>
           </section>

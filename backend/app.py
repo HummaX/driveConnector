@@ -48,6 +48,7 @@ from backend.routes.auth import router as auth_router
 from backend.routes.client_sessions import router as client_sessions_router
 from backend.routes.health import router as health_router
 from backend.routes.media import (
+    auto_reset_catalog_on_new_server,
     reconcile_catalog_with_disk,
     recover_interrupted_jobs,
     router as media_router,
@@ -131,6 +132,25 @@ def create_app(
 
             device_session_store.attach_repository(app.state.repository)
             refresh_token_store.attach_repository(app.state.repository)
+            try:
+                auto_reset = await auto_reset_catalog_on_new_server(
+                    app.state.repository,
+                    app_settings,
+                    transfers=app.state.transfers,
+                )
+                if auto_reset.get("status") == "migrated_reset":
+                    logger.warning(
+                        "New server detected (%s -> %s): auto-reset catalog (%d old videos & %d continue-watching entries cleared); users and Google Drive data preserved",
+                        auto_reset.get("previous_instance_id"),
+                        auto_reset.get("instance_id"),
+                        auto_reset.get("deleted_videos", 0),
+                        auto_reset.get("cleared_continue_watching", 0),
+                    )
+                elif auto_reset.get("status") == "registered":
+                    logger.info("Registered server instance fingerprint %s", auto_reset.get("instance_id"))
+            except Exception as e:
+                logger.warning(f"Server fingerprint catalog check notice: {e}")
+
             try:
                 collapsed = await device_session_store.consolidate_duplicates()
                 if collapsed:

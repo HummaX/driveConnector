@@ -829,11 +829,117 @@ async def reconcile_catalog_with_disk(
     return {"pruned_orphans": pruned_orphans, "downgraded_cloud": downgraded_cloud}
 
 
-async def _scan_local_media_impl(
-    request: Request,
-    preserved_by_path: Optional[Dict[str, Dict[str, Any]]] = None,
-    preserved_by_vid: Optional[Dict[str, Dict[str, Any]]] = None,
+SERVER_INSTANCE_FILE = ".server_instance_id"
+SERVER_INSTANCE_SETTING_KEY = "server_instance_fingerprint"
+
+
+async def auto_reset_catalog_on_new_server(
+    repo: Any,
+    app_settings: Any,
+    transfers: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
+    """Auto-reset the media catalog when a database moves to a new server, keeping users & Drive data."""
+    if repo is None:
+        return {"status": "unavailable", "reset": False, "deleted_videos": 0, "cleared_continue_watching": 0}
+
+    storage_dir = Path(app_settings.storage_dir)
+    marker_path = storage_dir / SERVER_INSTANCE_FILE
+
+    def _read_or_create_marker() -> str:
+        storage_dir.mkdir(parents=True, exist_ok=True)
+        if marker_path.is_file():
+            existing_id = marker_path.read_text(encoding="utf-8").strip()
+            if existing_id:
+                return existing_id
+        new_id = uuid.uuid4().hex
+        tmp_path = storage_dir / f"{SERVER_INSTANCE_FILE}.tmp"
+        tmp_path.write_text(new_id, encoding="utf-8")
+        os.replace(str(tmp_path), str(marker_path))
+        return new_id
+
+    local_id = await asyncio.to_thread(_read_or_create_marker)
+    stored = await repo.get_setting(SERVER_INSTANCE_SETTING_KEY)
+    prev_id = str(stored.get("instance_id") or "").strip() if isinstance(stored, dict) else ""
+
+    if not prev_id:
+        await repo.save_setting(
+            SERVER_INSTANCE_SETTING_KEY,
+            {
+                "instance_id": local_id,
+                "storage_dir": str(storage_dir.resolve()),
+                "registered_at": datetime.utcnow().isoformat(),
+            },
+        )
+        return {
+            "status": "registered",
+            "reset": False,
+            "instance_id": local_id,
+            "deleted_videos": 0,
+            "cleared_continue_watching": 0,
+        }
+
+    if prev_id == local_id:
+        return {
+            "status": "unchanged",
+            "reset": False,
+            "instance_id": local_id,
+            "deleted_videos": 0,
+            "cleared_continue_watching": 0,
+        }
+
+    deleted_videos = 0
+    if hasattr(repo, "videos_col") and repo.videos_col is not None:
+        res = await repo.videos_col.delete_many({})
+        deleted_videos = int(getattr(res, "deleted_count", 0) or 0)
+    else:
+        all_ids: List[str] = []
+        skip_idx = 0
+        while True:
+            try:
+                page_items, total_cnt = await repo.list_videos(skip=skip_idx, limit=500, include_hidden=True)
+            except TypeError:
+                page_items, total_cnt = await repo.list_videos(skip=skip_idx, limit=500)
+            if not page_items:
+                break
+            for it in page_items:
+                vid = str(it.get("video_id") or "").strip()
+                if vid:
+                    all_ids.append(vid)
+            skip_idx += len(page_items)
+            if skip_idx >= int(total_cnt or 0) or len(page_items) < 500:
+                break
+        for vid in all_ids:
+            if await repo.delete_video(vid):
+                deleted_videos += 1
+
+    cw_cleared = await clear_all_continue_watching(repo)
+    if transfers is not None:
+        transfers.clear()
+    invalidate_storage_cache()
+
+    await repo.save_setting(
+        SERVER_INSTANCE_SETTING_KEY,
+        {
+            "instance_id": local_id,
+            "previous_instance_id": prev_id,
+            "storage_dir": str(storage_dir.resolve()),
+            "registered_at": str(stored.get("registered_at") or datetime.utcnow().isoformat()) if isinstance(stored, dict) else datetime.utcnow().isoformat(),
+            "migrated_at": datetime.utcnow().isoformat(),
+            "last_reset_deleted_videos": deleted_videos,
+        },
+    )
+    return {
+        "status": "migrated_reset",
+        "reset": True,
+        "previous_instance_id": prev_id,
+        "instance_id": local_id,
+        "deleted_videos": deleted_videos,
+        "cleared_continue_watching": cw_cleared,
+    }
+
+
+@router.post("/scan-local", dependencies=[Depends(require_admin)])
+async def scan_local_media(request: Request) -> Dict[str, Any]:
     """Reconcile missing files, scan local videos directory, and catalog unregistered media files."""
     app_settings = _get_settings(request)
     repo = getattr(request.app.state, "repository", None) or get_repository()
@@ -871,8 +977,6 @@ async def _scan_local_media_impl(
 
     disk_files = await asyncio.to_thread(_find_files)
     added_items: List[Dict[str, Any]] = []
-    preserved_count = 0
-    used_preserved_vids: Set[str] = {str(it.get("video_id") or "") for it in existing_items if it.get("video_id")}
     scan_sem = asyncio.Semaphore(max(1, int(getattr(app_settings, "MAX_CONCURRENT_FFMPEG", 2) or 2)))
 
     for fpath in disk_files:
@@ -898,114 +1002,49 @@ async def _scan_local_media_impl(
         except ValueError:
             folder_path = ""
 
-        prev = (preserved_by_path or {}).get(real_f) or (preserved_by_vid or {}).get(fpath.stem)
+        vid_id = str(uuid.uuid4())
         parsed_meta = parse_media_filename(fpath.stem)
-        needs_probe = True
-
-        if prev:
-            candidate_vid = str(prev.get("video_id") or "").strip()
-            if candidate_vid and candidate_vid not in used_preserved_vids:
-                vid_id = candidate_vid
-                used_preserved_vids.add(vid_id)
-            else:
-                vid_id = str(uuid.uuid4())
-
-            prev_title = str(prev.get("title") or "").strip()
-            restored_title = prev_title if (prev_title and not _is_internal_media_title(prev_title)) else fpath.stem
-            prev_duration = float(prev.get("duration_seconds") or 0.0)
-            prev_poster = prev.get("poster_url")
-            needs_probe = bool(prev_duration <= 0 or not prev_poster or _is_internal_media_title(restored_title))
-
-            new_doc = VideoModel(
-                video_id=vid_id,
-                title=restored_title,
-                source=str(prev.get("source") or "LOCAL"),
-                drive_file_id=prev.get("drive_file_id"),
-                drive_account_email=prev.get("drive_account_email"),
-                drive_account_id=prev.get("drive_account_id"),
-                url=prev.get("url"),
-                local_path=str(fpath),
-                file_size_bytes=stat.st_size,
-                status="LOCAL_READY",
-                duration_seconds=prev_duration,
-                width=prev.get("width"),
-                height=prev.get("height"),
-                resolution_tag=prev.get("resolution_tag"),
-                poster_url=prev_poster,
-                preview_url=prev.get("preview_url"),
-                vtt_url=prev.get("vtt_url"),
-                subtitles_url=prev.get("subtitles_url"),
-                codec=prev.get("codec"),
-                audio_codec=prev.get("audio_codec"),
-                folder_path=str(prev.get("folder_path") or "") or folder_path,
-                owner_username=str(prev.get("owner_username") or ""),
-                media_type=prev.get("media_type") or parsed_meta.get("media_type"),
-                series_name=prev.get("series_name") or parsed_meta.get("series_name"),
-                season_number=prev.get("season_number") if prev.get("season_number") is not None else parsed_meta.get("season_number"),
-                episode_number=prev.get("episode_number") if prev.get("episode_number") is not None else parsed_meta.get("episode_number"),
-                release_year=prev.get("release_year") if prev.get("release_year") is not None else parsed_meta.get("release_year"),
-                imdb_id=prev.get("imdb_id"),
-                tmdb_id=prev.get("tmdb_id"),
-                imdb_rating=prev.get("imdb_rating"),
-                network=prev.get("network") or parsed_meta.get("network"),
-                genres=list(prev.get("genres") or []),
-                overview=prev.get("overview"),
-                last_position_seconds=float(prev.get("last_position_seconds") or 0.0),
-                watched=bool(prev.get("watched", False)),
-                is_favorite=bool(prev.get("is_favorite", False)),
-                watch_later=bool(prev.get("watch_later", False)),
-                is_hidden=bool(prev.get("is_hidden", False)),
-                audio_tracks=list(prev.get("audio_tracks") or []),
-                subtitle_tracks=list(prev.get("subtitle_tracks") or []),
-                content_hash=prev.get("content_hash"),
-                visual_dhash=list(prev.get("visual_dhash") or []),
-            ).model_dump()
-            preserved_count += 1
-        else:
-            vid_id = str(uuid.uuid4())
-            new_doc = VideoModel(
-                video_id=vid_id,
-                title=fpath.stem,
-                source="LOCAL",
-                local_path=str(fpath),
-                file_size_bytes=stat.st_size,
-                status="LOCAL_READY",
-                folder_path=folder_path,
-                media_type=parsed_meta.get("media_type"),
-                series_name=parsed_meta.get("series_name"),
-                season_number=parsed_meta.get("season_number"),
-                episode_number=parsed_meta.get("episode_number"),
-                release_year=parsed_meta.get("release_year"),
-            ).model_dump()
-
+        new_doc = VideoModel(
+            video_id=vid_id,
+            title=fpath.stem,
+            source="LOCAL",
+            local_path=str(fpath),
+            file_size_bytes=stat.st_size,
+            status="LOCAL_READY",
+            folder_path=folder_path,
+            media_type=parsed_meta.get("media_type"),
+            series_name=parsed_meta.get("series_name"),
+            season_number=parsed_meta.get("season_number"),
+            episode_number=parsed_meta.get("episode_number"),
+            release_year=parsed_meta.get("release_year"),
+        ).model_dump()
         created = await repo.create_video(new_doc)
         added_items.append(created)
 
-        if needs_probe:
-            transfers[vid_id] = {
-                "video_id": vid_id,
-                "title": created.get("title") or fpath.stem,
-                "source": created.get("source") or "LOCAL",
-                "status": "PROCESSING",
-                "stage": "Queued for metadata probe",
-                "downloaded_bytes": stat.st_size,
-                "total_bytes": stat.st_size,
-                "speed_bytes_sec": 0,
-                "speed_mbs": 0.0,
-                "eta_seconds": 0,
-                "percentage": 5.0,
-                "error": None,
-                "updated_at": datetime.utcnow().isoformat(),
-            }
+        transfers[vid_id] = {
+            "video_id": vid_id,
+            "title": fpath.stem,
+            "source": "LOCAL",
+            "status": "PROCESSING",
+            "stage": "Queued for metadata probe",
+            "downloaded_bytes": stat.st_size,
+            "total_bytes": stat.st_size,
+            "speed_bytes_sec": 0,
+            "speed_mbs": 0.0,
+            "eta_seconds": 0,
+            "percentage": 5.0,
+            "error": None,
+            "updated_at": datetime.utcnow().isoformat(),
+        }
 
-            async def _scan_meta(target_id: str = vid_id, target_path: Path = fpath) -> None:
-                async with scan_sem:
-                    await _extract_and_save_metadata(
-                        repo, app_settings, target_id, target_path, transfer_entry=transfers[target_id]
-                    )
-                transfers[target_id].update({"status": "LOCAL_READY", "stage": "Ready to stream", "percentage": 100.0})
+        async def _scan_meta(target_id: str = vid_id, target_path: Path = fpath) -> None:
+            async with scan_sem:
+                await _extract_and_save_metadata(
+                    repo, app_settings, target_id, target_path, transfer_entry=transfers[target_id]
+                )
+            transfers[target_id].update({"status": "LOCAL_READY", "stage": "Ready to stream", "percentage": 100.0})
 
-            asyncio.create_task(_scan_meta())
+        asyncio.create_task(_scan_meta())
 
     recovery = await recover_interrupted_jobs(repo, app_settings, transfers, resume_metadata=True)
     invalidate_storage_cache()
@@ -1013,97 +1052,10 @@ async def _scan_local_media_impl(
     return {
         "scanned": len(disk_files),
         "added": len(added_items),
-        "preserved": preserved_count,
         "pruned": reconciled.get("pruned_orphans", 0),
         "downgraded_cloud": reconciled.get("downgraded_cloud", 0),
         "items": added_items,
         "recovered": recovery,
-    }
-
-
-@router.post("/scan-local", dependencies=[Depends(require_admin)])
-async def scan_local_media(request: Request) -> Dict[str, Any]:
-    """Reconcile missing files, scan local videos directory, and catalog unregistered media files."""
-    return await _scan_local_media_impl(request)
-
-
-class ResetCatalogRequest(BaseModel):
-    rescan_local: bool = True
-    clear_transfers: bool = True
-    clear_continue_watching: bool = True
-
-
-@router.post("/admin/reset-catalog", dependencies=[Depends(require_admin)])
-async def reset_media_catalog(
-    request: Request,
-    payload: Optional[ResetCatalogRequest] = None,
-) -> Dict[str, Any]:
-    """Wipe stale catalog records in MongoDB/repo and rebuild cleanly, preserving titles/artwork for live disk files."""
-    opts = payload or ResetCatalogRequest()
-    repo = getattr(request.app.state, "repository", None) or get_repository()
-
-    # Snapshot existing records before wiping so files still present on disk keep their titles, posters, & Vault flags
-    preserved_by_path: Dict[str, Dict[str, Any]] = {}
-    preserved_by_vid: Dict[str, Dict[str, Any]] = {}
-    skip_snap = 0
-    while True:
-        try:
-            snap_items, snap_total = await repo.list_videos(skip=skip_snap, limit=500, include_hidden=True)
-        except TypeError:
-            snap_items, snap_total = await repo.list_videos(skip=skip_snap, limit=500)
-        if not snap_items:
-            break
-        for it in snap_items:
-            vid = str(it.get("video_id") or "").strip()
-            lp = str(it.get("local_path") or "").strip()
-            if lp:
-                preserved_by_path[os.path.realpath(lp)] = it
-            if vid:
-                preserved_by_vid[vid] = it
-        skip_snap += len(snap_items)
-        if skip_snap >= int(snap_total or 0) or len(snap_items) < 500:
-            break
-
-    deleted_videos = 0
-    if hasattr(repo, "videos_col") and repo.videos_col is not None:
-        res = await repo.videos_col.delete_many({})
-        deleted_videos = int(getattr(res, "deleted_count", 0) or 0)
-    else:
-        for vid in list(preserved_by_vid.keys()):
-            if await repo.delete_video(vid):
-                deleted_videos += 1
-
-    cw_cleared = 0
-    if opts.clear_continue_watching:
-        cw_cleared = await clear_all_continue_watching(repo)
-
-    cleared_transfers = 0
-    if opts.clear_transfers:
-        transfers = _get_transfers(request)
-        cleared_transfers = len(transfers)
-        transfers.clear()
-
-    invalidate_storage_cache()
-
-    scan_res: Dict[str, Any] = {"scanned": 0, "added": 0, "preserved": 0}
-    if opts.rescan_local:
-        scan_res = await _scan_local_media_impl(
-            request,
-            preserved_by_path=preserved_by_path,
-            preserved_by_vid=preserved_by_vid,
-        )
-
-    invalidate_storage_cache()
-    _, current_count = await repo.list_videos(skip=0, limit=1)
-    return {
-        "reset": True,
-        "deleted_videos": deleted_videos,
-        "cleared_continue_watching": cw_cleared,
-        "cleared_transfers": cleared_transfers,
-        "scanned_files": int(scan_res.get("scanned", 0) or 0),
-        "rescanned_added": int(scan_res.get("added", 0) or 0),
-        "preserved_metadata": int(scan_res.get("preserved", 0) or 0),
-        "current_video_count": int(current_count or 0),
     }
 
 

@@ -680,69 +680,6 @@ class SecretVaultTests(unittest.TestCase):
         self.assertFalse(alice_app["has_saved"])
         self.assertEqual(alice_app["web_theme"], "dark")
 
-    def test_reset_catalog_preserves_metadata_for_disk_files_and_purges_ghosts(self):
-        app_settings = self.client.app.state.settings
-        orig_storage = app_settings.STORAGE_DIR
-        with tempfile.TemporaryDirectory() as tmp:
-            app_settings.STORAGE_DIR = tmp
-            try:
-                disc_file = app_settings.videos_dir / "discover-1234567890abcdef-0.mkv"
-                disc_file.parent.mkdir(parents=True, exist_ok=True)
-                disc_file.write_bytes(b"\x1a\x45\xdf\xa3" + b"0" * 128)
-
-                asyncio.run(
-                    self.repo.create_video(
-                        {
-                            "video_id": "discover-1234567890abcdef-0",
-                            "title": "Blade Runner 2049",
-                            "source": "DISCOVER_VPN",
-                            "local_path": str(disc_file),
-                            "file_size_bytes": disc_file.stat().st_size,
-                            "status": "LOCAL_READY",
-                            "duration_seconds": 9800.0,
-                            "poster_url": "/metadata/discover-1234567890abcdef-0/poster.jpg",
-                            "imdb_id": "tt1856101",
-                            "release_year": 2017,
-                            "folder_path": "PrivateVault",
-                            "is_hidden": True,
-                            "owner_username": "admin",
-                        }
-                    )
-                )
-                # Missing ghost record whose file no longer exists on disk
-                asyncio.run(
-                    self.repo.create_video(
-                        {
-                            "video_id": "ghost-vid-1",
-                            "title": "Deleted Ghost Movie",
-                            "source": "LOCAL",
-                            "local_path": str(app_settings.videos_dir / "nonexistent-ghost.mp4"),
-                            "status": "LOCAL_READY",
-                            "owner_username": "admin",
-                        }
-                    )
-                )
-
-                with patch("backend.routes.media._extract_and_save_metadata", AsyncMock()):
-                    reset_res = self.client.post(
-                        "/api/media/admin/reset-catalog",
-                        json={"rescan_local": True, "clear_transfers": True, "clear_continue_watching": True},
-                    )
-                self.assertEqual(reset_res.status_code, 200, reset_res.text)
-                body = reset_res.json()
-                self.assertTrue(body["reset"])
-                self.assertEqual(body["preserved_metadata"], 1)
-
-                kept = asyncio.run(self.repo.get_by_id("discover-1234567890abcdef-0"))
-                self.assertIsNotNone(kept)
-                self.assertEqual(kept["title"], "Blade Runner 2049")
-                self.assertEqual(kept["imdb_id"], "tt1856101")
-                self.assertEqual(kept["poster_url"], "/metadata/discover-1234567890abcdef-0/poster.jpg")
-                self.assertTrue(kept["is_hidden"])
-                self.assertIsNone(asyncio.run(self.repo.get_by_id("ghost-vid-1")))
-            finally:
-                app_settings.STORAGE_DIR = orig_storage
-
     def test_embedded_title_replaces_internal_discover_id_during_probe(self):
         from backend.metadata import is_usable_embedded_title
         from backend.routes.media import _extract_and_save_metadata
