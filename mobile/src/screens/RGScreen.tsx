@@ -215,46 +215,105 @@ export const RGScreen: React.FC<RGScreenProps> = ({
   }, [panicNonce]);
 
   useEffect(() => {
-    AsyncStorage.getItem(RG_FAVORITES_KEY)
-      .then((raw) => {
-        if (!raw) return;
-        const parsed = JSON.parse(raw) as RgGifItem[];
-        if (Array.isArray(parsed)) setFavorites(parsed);
-      })
-      .catch(() => {});
-    api.getRgFavorites()
-      .then((res) => {
-        const serverFavs = Array.isArray(res?.items) ? (res.items as RgGifItem[]) : [];
+    let mounted = true;
+    (async () => {
+      const [favRes, followRes, appPrefsRes, rawFav, rawFollow, rawFocus] = await Promise.all([
+        api.getRgFavorites().catch(() => null),
+        api.getFollowedCreators().catch(() => null),
+        api.getAppPrefs().catch(() => null),
+        AsyncStorage.getItem(RG_FAVORITES_KEY).catch(() => null),
+        AsyncStorage.getItem(RG_FOLLOWED_KEY).catch(() => null),
+        AsyncStorage.getItem(RG_TRANS_FOCUS_KEY).catch(() => null),
+      ]);
+      if (!mounted) return;
+
+      let migratedFavs = false;
+      if (favRes) {
+        const serverFavs = Array.isArray(favRes.items) ? (favRes.items as RgGifItem[]) : [];
         if (serverFavs.length > 0) {
           setFavorites(serverFavs);
-          AsyncStorage.setItem(RG_FAVORITES_KEY, JSON.stringify(serverFavs)).catch(() => {});
+          migratedFavs = true;
+        } else if (rawFav) {
+          try {
+            const parsed = JSON.parse(rawFav) as RgGifItem[];
+            if (Array.isArray(parsed) && parsed.length > 0) {
+              setFavorites(parsed);
+              await api.saveRgFavorites(parsed).catch(() => {});
+            }
+            migratedFavs = true;
+          } catch {
+            migratedFavs = true;
+          }
+        } else {
+          migratedFavs = true;
         }
-      })
-      .catch(() => {});
-    AsyncStorage.getItem(RG_FOLLOWED_KEY)
-      .then((raw) => {
-        if (!raw) return;
-        const parsed = JSON.parse(raw) as Array<{ handle: string; source: string }>;
-        if (Array.isArray(parsed)) setFollowedHandles(parsed);
-      })
-      .catch(() => {});
-    api.getFollowedCreators()
-      .then((res) => {
-        if (Array.isArray(res?.creators) && res.creators.length > 0) {
-          setFollowedHandles(res.creators);
-          AsyncStorage.setItem(RG_FOLLOWED_KEY, JSON.stringify(res.creators)).catch(() => {});
+      } else if (rawFav) {
+        try {
+          const parsed = JSON.parse(rawFav) as RgGifItem[];
+          if (Array.isArray(parsed)) setFavorites(parsed);
+        } catch {
+          // ignore
         }
-      })
-      .catch(() => {});
-    AsyncStorage.getItem(RG_TRANS_FOCUS_KEY)
-      .then((raw) => {
-        if (userInteractedRef.current) return;
-        if (raw === '0' || raw === 'false') {
-          setTransFocus(false);
-          setActivePresetId('all-rg');
+      }
+
+      let migratedFollows = false;
+      if (followRes) {
+        const serverCreators = Array.isArray(followRes.creators) ? followRes.creators : [];
+        if (serverCreators.length > 0) {
+          setFollowedHandles(serverCreators);
+          migratedFollows = true;
+        } else if (rawFollow) {
+          try {
+            const parsed = JSON.parse(rawFollow) as Array<{ handle: string; source: string }>;
+            if (Array.isArray(parsed) && parsed.length > 0) {
+              setFollowedHandles(parsed);
+              await api.saveFollowedCreators(parsed).catch(() => {});
+            }
+            migratedFollows = true;
+          } catch {
+            migratedFollows = true;
+          }
+        } else {
+          migratedFollows = true;
         }
-      })
-      .catch(() => {});
+      } else if (rawFollow) {
+        try {
+          const parsed = JSON.parse(rawFollow) as Array<{ handle: string; source: string }>;
+          if (Array.isArray(parsed)) setFollowedHandles(parsed);
+        } catch {
+          // ignore
+        }
+      }
+
+      let migratedFocus = false;
+      if (appPrefsRes) {
+        if (!userInteractedRef.current) {
+          if (!appPrefsRes.has_saved && (rawFocus === '0' || rawFocus === 'false')) {
+            setTransFocus(false);
+            setActivePresetId('all-rg');
+            await api.saveAppPrefs({ rg_trans_focus: false }).catch(() => {});
+          } else if (appPrefsRes.has_saved && appPrefsRes.rg_trans_focus === false) {
+            setTransFocus(false);
+            setActivePresetId('all-rg');
+          }
+        }
+        migratedFocus = true;
+      } else if (!userInteractedRef.current && (rawFocus === '0' || rawFocus === 'false')) {
+        setTransFocus(false);
+        setActivePresetId('all-rg');
+      }
+
+      const toPurge: string[] = [];
+      if (migratedFavs && rawFav !== null) toPurge.push(RG_FAVORITES_KEY);
+      if (migratedFollows && rawFollow !== null) toPurge.push(RG_FOLLOWED_KEY);
+      if (migratedFocus && rawFocus !== null) toPurge.push(RG_TRANS_FOCUS_KEY);
+      if (toPurge.length > 0) {
+        AsyncStorage.multiRemove(toPurge).catch(() => {});
+      }
+    })();
+    return () => {
+      mounted = false;
+    };
   }, []);
 
   useEffect(() => {
@@ -299,7 +358,6 @@ export const RGScreen: React.FC<RGScreenProps> = ({
     setFavorites((prev) => {
       const exists = prev.some((x) => x.id === item.id);
       const next = exists ? prev.filter((x) => x.id !== item.id) : [item, ...prev];
-      AsyncStorage.setItem(RG_FAVORITES_KEY, JSON.stringify(next)).catch(() => {});
       api.saveRgFavorites(next).catch(() => {});
       return next;
     });
@@ -321,7 +379,6 @@ export const RGScreen: React.FC<RGScreenProps> = ({
       const next = exists
         ? prev.filter((c) => c.handle.toLowerCase() !== clean.toLowerCase())
         : [{ handle: clean, source: 'rg' }, ...prev].slice(0, 100);
-      AsyncStorage.setItem(RG_FOLLOWED_KEY, JSON.stringify(next)).catch(() => {});
       api.saveFollowedCreators(next).catch(() => {});
       return next;
     });
@@ -460,7 +517,7 @@ export const RGScreen: React.FC<RGScreenProps> = ({
     userInteractedRef.current = true;
     const next = !transFocus;
     setTransFocus(next);
-    AsyncStorage.setItem(RG_TRANS_FOCUS_KEY, next ? '1' : '0').catch(() => {});
+    api.saveAppPrefs({ rg_trans_focus: next }).catch(() => {});
     setActivePresetId(next ? 'all-trans' : 'all-rg');
     setSearchInput('');
     setActiveSearch('');

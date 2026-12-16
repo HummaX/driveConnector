@@ -2,19 +2,14 @@ import { useState, useEffect, useCallback, MouseEvent } from 'react';
 
 export type Theme = 'dark' | 'light';
 
-export function useTheme() {
-  const [theme, setTheme] = useState<Theme>(() => {
-    const saved = localStorage.getItem('dc_theme');
-    if (saved === 'dark' || saved === 'light') return saved;
-    return 'dark';
-  });
+export function useTheme(onThemeChange?: (next: Theme) => void) {
+  const [theme, setTheme] = useState<Theme>('dark');
 
   const commitDom = useCallback((val: Theme) => {
     const root = document.documentElement;
     root.setAttribute('data-theme', val);
     root.classList.toggle('dark', val === 'dark');
     root.classList.toggle('light', val === 'light');
-    localStorage.setItem('dc_theme', val);
     const meta = document.getElementById('meta-theme-color');
     if (meta) {
       meta.setAttribute('content', val === 'light' ? '#f5f5f7' : '#09090b');
@@ -25,9 +20,14 @@ export function useTheme() {
     commitDom(theme);
   }, [theme, commitDom]);
 
+  const setThemeValue = useCallback((val: Theme) => {
+    setTheme(val);
+  }, []);
+
   const toggleTheme = useCallback(
     (evt?: MouseEvent<HTMLElement>) => {
       const next: Theme = theme === 'dark' ? 'light' : 'dark';
+      onThemeChange?.(next);
       const reducedMotion =
         typeof window !== 'undefined' &&
         window.matchMedia &&
@@ -75,8 +75,8 @@ export function useTheme() {
 
       setTheme(next);
     },
-    [theme, commitDom]
+    [theme, commitDom, onThemeChange]
   );
 
-  return { theme, toggleTheme };
+  return { theme, setThemeValue, toggleTheme };
 }

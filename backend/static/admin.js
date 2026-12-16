@@ -254,7 +254,7 @@ async function refreshAdminStorage() {
     document.getElementById('admin-storage-bar-meta').style.width = `${Math.min(100, (s.metadata_bytes / total) * 100)}%`;
     document.getElementById('admin-storage-bar-db').style.width = `${Math.min(100, (s.db_bytes / total) * 100)}%`;
     const backend = String(s.db_backend || '').toLowerCase();
-    const dbLabel = backend === 'mongodb' ? 'Catalog DB (MongoDB)' : 'SQLite Catalog DB';
+    const dbLabel = backend === 'mongodb' ? 'Catalog DB (MongoDB)' : `Catalog DB (${backend || 'MongoDB'})`;
     const dbValue = (backend === 'mongodb' && Number(s.db_bytes || 0) === 0) ? 'Atlas / External' : formatBytes(s.db_bytes);
     listEl.innerHTML = `
       <div class="flex justify-between"><span><span class="inline-block w-2 h-2 rounded-full bg-accent-fill mr-1.5"></span>Videos Folder:</span><span>${formatBytes(s.videos_bytes)}</span></div>

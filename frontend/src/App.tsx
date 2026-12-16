@@ -127,6 +127,7 @@ function renderShelfIcon(shelfId: string): React.ReactNode {
 
 interface AppContentProps {
   theme: Theme;
+  setThemeValue: (val: Theme) => void;
   toggleTheme: (e: React.MouseEvent<HTMLElement>) => void;
   user: UserSession | null;
   setUser: React.Dispatch<React.SetStateAction<UserSession | null>>;
@@ -142,6 +143,7 @@ interface AppContentProps {
 
 const AppContent: React.FC<AppContentProps> = ({
   theme,
+  setThemeValue,
   toggleTheme,
   user,
   setUser,
@@ -177,10 +179,8 @@ const AppContent: React.FC<AppContentProps> = ({
   const [debouncedVaultSearch, setDebouncedVaultSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<FilterType>('all');
   const [sortBy, setSortBy] = useState<SortType>('newest');
-  const [viewMode, setViewMode] = useState<ViewMode>(() => {
-    const saved = localStorage.getItem('dc_view_mode');
-    return saved === 'list' || saved === 'folders' ? saved : 'grid';
-  });
+  const [viewMode, setViewMode] = useState<ViewMode>('grid');
+  const [autoplayNext, setAutoplayNext] = useState<boolean>(true);
   const [currentFolder, setCurrentFolder] = useState('');
 
   useEffect(() => {
@@ -587,11 +587,56 @@ const AppContent: React.FC<AppContentProps> = ({
     setActivePlayerVideo(null);
   }, [routePath]);
 
-  // Initial session registration once signed in
+  // Initial session registration + MongoDB preference hydration once signed in
   useEffect(() => {
     if (!user) return;
     initSession();
-  }, [user, initSession]);
+    let active = true;
+    api.getAppPrefs()
+      .then((prefs) => {
+        if (!active) return;
+        const legacyVm = localStorage.getItem('dc_view_mode');
+        const legacyAuto = localStorage.getItem('dc_autoplay_next');
+        const legacyTheme = localStorage.getItem('dc_theme');
+        if (!prefs.has_saved && (legacyVm || legacyAuto !== null || legacyTheme)) {
+          const patch: {
+            web_view_mode?: 'grid' | 'list' | 'folders';
+            web_autoplay_next?: boolean;
+            web_theme?: 'dark' | 'light';
+          } = {};
+          if (legacyVm === 'grid' || legacyVm === 'list' || legacyVm === 'folders') {
+            patch.web_view_mode = legacyVm;
+            setViewMode(legacyVm);
+          }
+          if (legacyAuto !== null) {
+            patch.web_autoplay_next = legacyAuto !== '0';
+            setAutoplayNext(legacyAuto !== '0');
+          }
+          if (legacyTheme === 'dark' || legacyTheme === 'light') {
+            patch.web_theme = legacyTheme;
+            setThemeValue(legacyTheme);
+          }
+          if (Object.keys(patch).length > 0) {
+            api.saveAppPrefs(patch).catch(() => {});
+          }
+        } else {
+          if (prefs.web_view_mode === 'grid' || prefs.web_view_mode === 'list' || prefs.web_view_mode === 'folders') {
+            setViewMode(prefs.web_view_mode);
+          }
+          setAutoplayNext(prefs.web_autoplay_next !== false);
+          if (prefs.web_theme === 'dark' || prefs.web_theme === 'light') {
+            setThemeValue(prefs.web_theme);
+          }
+        }
+        localStorage.removeItem('dc_view_mode');
+        localStorage.removeItem('dc_autoplay_next');
+        localStorage.removeItem('dc_theme');
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [user, initSession, setThemeValue]);
 
   // Global keyboard shortcuts (Ctrl+K, /, Escape priority stack)
   useEffect(() => {
@@ -753,7 +798,7 @@ const AppContent: React.FC<AppContentProps> = ({
     setPage(1);
     if (viewMode === 'folders') {
       setViewMode('grid');
-      localStorage.setItem('dc_view_mode', 'grid');
+      api.saveAppPrefs({ web_view_mode: 'grid' }).catch(() => {});
     }
   }, [viewMode]);
 
@@ -1245,6 +1290,7 @@ const AppContent: React.FC<AppContentProps> = ({
               video={activePlayerVideo}
               resumeSeconds={activeResumeSeconds}
               nextEpisode={null}
+              autoplayNext={autoplayNext}
               onClose={() => {
                 playSeqRef.current += 1;
                 setActivePlayerVideo(null);
@@ -1558,7 +1604,7 @@ const AppContent: React.FC<AppContentProps> = ({
               viewMode={viewMode}
               onViewModeChange={(vm) => {
                 setViewMode(vm);
-                localStorage.setItem('dc_view_mode', vm);
+                api.saveAppPrefs({ web_view_mode: vm }).catch(() => {});
                 if (vm === 'folders') setCurrentFolder('');
               }}
               currentFolder={currentFolder}
@@ -1763,6 +1809,7 @@ const AppContent: React.FC<AppContentProps> = ({
             video={activePlayerVideo}
             resumeSeconds={activeResumeSeconds}
             nextEpisode={nextEpisode}
+            autoplayNext={autoplayNext}
             onPlayNext={(nextVid) => handlePlay(nextVid, 0)}
             onClose={() => {
               playSeqRef.current += 1;
@@ -1867,6 +1914,11 @@ const AppContent: React.FC<AppContentProps> = ({
         isOpen={devicesModalOpen}
         onClose={() => setDevicesModalOpen(false)}
         onNotify={showToast}
+        autoplayNext={autoplayNext}
+        onToggleAutoplayNext={(next) => {
+          setAutoplayNext(next);
+          api.saveAppPrefs({ web_autoplay_next: next }).catch(() => {});
+        }}
         onCurrentDeviceSignedOut={async () => {
           setDevicesModalOpen(false);
           await api.logout();
@@ -1889,8 +1941,15 @@ const AppContent: React.FC<AppContentProps> = ({
 };
 
 export const App: React.FC = () => {
-  const { theme, toggleTheme } = useTheme();
   const [user, setUser] = useState<UserSession | null>(null);
+  const appUserRef = useRef<UserSession | null>(null);
+  appUserRef.current = user;
+  const handleThemeChanged = useCallback((next: Theme) => {
+    if (appUserRef.current) {
+      api.saveAppPrefs({ web_theme: next }).catch(() => {});
+    }
+  }, []);
+  const { theme, setThemeValue, toggleTheme } = useTheme(handleThemeChanged);
   const [routePath, setRoutePath] = useState<string>(() => window.location.pathname || '/');
   const queryClient = useQueryClient();
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
@@ -1946,6 +2005,7 @@ export const App: React.FC = () => {
     >
       <AppContent
         theme={theme}
+        setThemeValue={setThemeValue}
         toggleTheme={toggleTheme}
         user={user}
         setUser={setUser}

@@ -8,6 +8,8 @@ interface ActiveDevicesModalProps {
   onClose: () => void;
   onNotify: (msg: string, type?: 'info' | 'success' | 'error') => void;
   onCurrentDeviceSignedOut?: () => void;
+  autoplayNext?: boolean;
+  onToggleAutoplayNext?: (next: boolean) => void;
 }
 
 export const ActiveDevicesModal: React.FC<ActiveDevicesModalProps> = ({
@@ -15,10 +17,11 @@ export const ActiveDevicesModal: React.FC<ActiveDevicesModalProps> = ({
   onClose,
   onNotify,
   onCurrentDeviceSignedOut,
+  autoplayNext = true,
+  onToggleAutoplayNext,
 }) => {
   const [devices, setDevices] = useState<DeviceSessionItem[]>([]);
   const [loading, setLoading] = useState(false);
-  const [autoplayNext, setAutoplayNext] = useState<boolean>(() => localStorage.getItem('dc_autoplay_next') !== '0');
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -39,8 +42,7 @@ export const ActiveDevicesModal: React.FC<ActiveDevicesModalProps> = ({
 
   const toggleAutoplay = () => {
     const next = !autoplayNext;
-    setAutoplayNext(next);
-    localStorage.setItem('dc_autoplay_next', next ? '1' : '0');
+    onToggleAutoplayNext?.(next);
     onNotify(next ? 'Auto-Play Next Episode enabled' : 'Auto-Play Next Episode paused', 'info');
   };
 

@@ -262,6 +262,78 @@ export const api = {
     });
   },
 
+  async getBrowserData(): Promise<{
+    has_saved: boolean;
+    bookmarks: Array<{ id: string; url: string; title: string; addedAt: number }>;
+    history: Array<{ id: string; url: string; title: string; visitedAt: number }>;
+    speed_dials: Array<{
+      id: string;
+      label: string;
+      url: string;
+      short: string;
+      color: string;
+      folder?: string;
+    }> | null;
+    prefs: {
+      autoMute: boolean;
+      autoSkipGates: boolean;
+      strictPopupLock: boolean;
+      searchEngine: string;
+    } | null;
+    lifetime_blocked: number;
+  }> {
+    return request('/api/media/user-prefs/browser');
+  },
+
+  async saveBrowserData(patch: {
+    bookmarks?: Array<{ id: string; url: string; title: string; addedAt: number }>;
+    history?: Array<{ id: string; url: string; title: string; visitedAt: number }>;
+    speed_dials?: Array<{
+      id: string;
+      label: string;
+      url: string;
+      short: string;
+      color: string;
+      folder?: string;
+    }>;
+    prefs?: {
+      autoMute: boolean;
+      autoSkipGates: boolean;
+      strictPopupLock: boolean;
+      searchEngine: string;
+    };
+    lifetime_blocked?: number;
+  }): Promise<void> {
+    await request('/api/media/user-prefs/browser', {
+      method: 'PUT',
+      body: JSON.stringify(patch),
+    });
+  },
+
+  async getAppPrefs(): Promise<{
+    has_saved: boolean;
+    rg_trans_focus: boolean;
+    web_view_mode: 'grid' | 'list' | 'folders';
+    web_autoplay_next: boolean;
+    web_theme: 'dark' | 'light';
+    dismissed_update_commit: string;
+  }> {
+    return request('/api/media/user-prefs/app');
+  },
+
+  async saveAppPrefs(patch: {
+    rg_trans_focus?: boolean;
+    web_view_mode?: 'grid' | 'list' | 'folders';
+    web_autoplay_next?: boolean;
+    web_theme?: 'dark' | 'light';
+    dismissed_update_commit?: string;
+  }): Promise<void> {
+    await request('/api/media/user-prefs/app', {
+      method: 'PUT',
+      body: JSON.stringify(patch),
+    });
+  },
+
   async fetchEpornerFeed(params: {
     query?: string;
     page?: number;

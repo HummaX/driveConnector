@@ -126,8 +126,8 @@ def create_app(
                 await init_db()
                 app.state.repository = get_repository()
             except Exception as e:
-                logger.warning(f"Failed to initialize DB: {e}.")
-                set_repository(app.state.repository)
+                logger.error(f"Failed to initialize MongoDB: {e}")
+                raise
 
             device_session_store.attach_repository(app.state.repository)
             refresh_token_store.attach_repository(app.state.repository)

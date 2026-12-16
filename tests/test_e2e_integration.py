@@ -1,4 +1,4 @@
-"""End-to-end integration tests for SQLite persistence, live app routes, streaming, and security."""
+"""End-to-end integration tests for repository contract, live app routes, streaming, and security."""
 
 import asyncio
 from pathlib import Path
@@ -11,47 +11,43 @@ from fastapi.testclient import TestClient
 
 from backend.app import create_app
 from backend.config import Settings
-from backend.database import SQLiteMediaRepository
+from backend.database import InMemoryMediaRepository
 from backend.metadata import extract_tracks_single_pass, format_resolution_tag, is_corrupt_mp4_file
 from backend.providers.local import LocalFileSystemProvider
 from backend.providers.mock import MockStorageProvider
 from backend.routes.media import recover_interrupted_jobs
 
 
-class SQLitePersistenceTests(unittest.IsolatedAsyncioTestCase):
-    async def test_sqlite_persists_across_repository_restarts(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            db_path = Path(tmp) / "driveconnector.db"
-            repo1 = SQLiteMediaRepository(db_path)
+class RepositoryContractTests(unittest.IsolatedAsyncioTestCase):
+    async def test_repository_persists_catalog_and_settings(self):
+        repo = InMemoryMediaRepository()
 
-            await repo1.upsert_drive_video(
-                drive_file_id="drive-abc",
-                title="Persist Movie.mp4",
-                file_size_bytes=987654,
-                poster_url="/metadata/v1/poster.jpg",
-                assigned_video_id="vid-persist-1",
-            )
-            await repo1.update_video(
-                "vid-persist-1", {"last_position_seconds": 42.5, "watched": False}
-            )
-            await repo1.save_setting(
-                "drive_config", {"auth_type": "api_key", "api_key": "secret-key", "folder_id": "fld-1"}
-            )
+        await repo.upsert_drive_video(
+            drive_file_id="drive-abc",
+            title="Persist Movie.mp4",
+            file_size_bytes=987654,
+            poster_url="/metadata/v1/poster.jpg",
+            assigned_video_id="vid-persist-1",
+        )
+        await repo.update_video(
+            "vid-persist-1", {"last_position_seconds": 42.5, "watched": False}
+        )
+        await repo.save_setting(
+            "drive_config", {"auth_type": "api_key", "api_key": "secret-key", "folder_id": "fld-1"}
+        )
 
-            # Re-open a fresh instance pointing at the same SQLite file
-            repo2 = SQLiteMediaRepository(db_path)
-            vid = await repo2.get_by_id("vid-persist-1")
-            self.assertIsNotNone(vid)
-            self.assertEqual(vid["title"], "Persist Movie.mp4")
-            self.assertEqual(vid["last_position_seconds"], 42.5)
+        vid = await repo.get_by_id("vid-persist-1")
+        self.assertIsNotNone(vid)
+        self.assertEqual(vid["title"], "Persist Movie.mp4")
+        self.assertEqual(vid["last_position_seconds"], 42.5)
 
-            items, total = await repo2.list_videos(search="Persist")
-            self.assertEqual(total, 1)
-            self.assertEqual(items[0]["video_id"], "vid-persist-1")
+        items, total = await repo.list_videos(search="Persist")
+        self.assertEqual(total, 1)
+        self.assertEqual(items[0]["video_id"], "vid-persist-1")
 
-            cfg = await repo2.get_setting("drive_config")
-            self.assertIsNotNone(cfg)
-            self.assertEqual(cfg["folder_id"], "fld-1")
+        cfg = await repo.get_setting("drive_config")
+        self.assertIsNotNone(cfg)
+        self.assertEqual(cfg["folder_id"], "fld-1")
 
 
 class EndToEndAppIntegrationTests(unittest.TestCase):
@@ -63,12 +59,13 @@ class EndToEndAppIntegrationTests(unittest.TestCase):
         self.videos_dir.mkdir(parents=True, exist_ok=True)
         self.metadata_dir.mkdir(parents=True, exist_ok=True)
 
-        self.db_path = self.storage / "driveconnector.db"
-        self.repo = SQLiteMediaRepository(self.db_path)
+        self.repo = InMemoryMediaRepository()
         self.settings = Settings(
             STORAGE_DIR=str(self.storage),
             JWT_SECRET_KEY="e2e-test-secret-key-at-least-32-characters",
             DISABLE_AUTH=True,
+            RESERVED_DISK_RATIO=0.0,
+            MIN_FREE_DISK_BYTES=0,
         )
 
     def tearDown(self):
@@ -97,10 +94,10 @@ class EndToEndAppIntegrationTests(unittest.TestCase):
             self.assertEqual(client.get("/").status_code, 200)
             self.assertEqual(client.get("/static/app.js").status_code, 200)
 
-            # 2. Health endpoint reports sqlite & storage
+            # 2. Health endpoint reports repository & storage
             health = client.get("/api/health").json()
             self.assertEqual(health["status"], "healthy")
-            self.assertEqual(health["db_backend"], "sqlite")
+            self.assertEqual(health["db_backend"], "memory")
 
             # 3. Scan local directory
             scan_res = client.post("/api/media/scan-local")

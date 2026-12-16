@@ -6,12 +6,9 @@ for instant zero-dependency testing.
 
 from abc import ABC, abstractmethod
 import asyncio
-from contextlib import closing
 from datetime import datetime
-import json
 from pathlib import Path
 import re
-import sqlite3
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import unquote, urlparse
 import uuid
@@ -623,498 +620,6 @@ class MongoMediaRepository(AbstractMediaRepository):
         return doc_to_save
 
 
-# =====================================================================
-# SQLite Repository (Durable Zero-Config Local Persistence)
-# =====================================================================
-def _sqlite_json_default(obj: Any) -> Any:
-    if isinstance(obj, datetime):
-        return obj.isoformat()
-    if isinstance(obj, Path):
-        return str(obj)
-    return str(obj)
-
-
-class SQLiteMediaRepository(AbstractMediaRepository):
-    """Durable SQLite repository with WAL mode for zero-dependency persistence."""
-
-    def __init__(self, db_path: Path):
-        self.db_path = Path(db_path).resolve()
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        self._lock = asyncio.Lock()
-        self._init_schema()
-
-    def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(str(self.db_path), timeout=30.0)
-        conn.row_factory = sqlite3.Row
-        return conn
-
-    def _init_schema(self) -> None:
-        with closing(self._connect()) as conn:
-            with conn:
-                conn.execute("PRAGMA journal_mode=WAL;")
-                conn.execute("PRAGMA synchronous=NORMAL;")
-                conn.execute(
-                    """
-                    CREATE TABLE IF NOT EXISTS videos (
-                        video_id TEXT PRIMARY KEY,
-                        drive_file_id TEXT,
-                        title TEXT NOT NULL,
-                        status TEXT NOT NULL,
-                        created_at TEXT NOT NULL,
-                        updated_at TEXT NOT NULL,
-                        payload_json TEXT NOT NULL
-                    )
-                    """
-                )
-                conn.execute("CREATE INDEX IF NOT EXISTS idx_videos_drive_id ON videos(drive_file_id);")
-                conn.execute("CREATE INDEX IF NOT EXISTS idx_videos_status ON videos(status);")
-                conn.execute("CREATE INDEX IF NOT EXISTS idx_videos_created ON videos(created_at DESC);")
-                conn.execute(
-                    """
-                    CREATE TABLE IF NOT EXISTS users (
-                        username TEXT PRIMARY KEY,
-                        payload_json TEXT NOT NULL
-                    )
-                    """
-                )
-                conn.execute(
-                    """
-                    CREATE TABLE IF NOT EXISTS settings (
-                        key TEXT PRIMARY KEY,
-                        payload_json TEXT NOT NULL
-                    )
-                    """
-                )
-
-    @staticmethod
-    def _serialize(doc: Dict[str, Any]) -> str:
-        clean = dict(doc)
-        clean.pop("_id", None)
-        return json.dumps(clean, default=_sqlite_json_default)
-
-    @staticmethod
-    def _deserialize(raw: str) -> Dict[str, Any]:
-        return json.loads(raw)
-
-    async def get_by_id(self, video_id: str) -> Optional[Dict[str, Any]]:
-        def _op() -> Optional[Dict[str, Any]]:
-            with closing(self._connect()) as conn:
-                row = conn.execute(
-                    "SELECT payload_json FROM videos WHERE video_id = ?", (video_id,)
-                ).fetchone()
-                return self._deserialize(row["payload_json"]) if row else None
-
-        async with self._lock:
-            return await asyncio.to_thread(_op)
-
-    async def get_by_drive_id(
-        self, drive_file_id: str, owner_username: Optional[str] = None
-    ) -> Optional[Dict[str, Any]]:
-        def _op() -> Optional[Dict[str, Any]]:
-            with closing(self._connect()) as conn:
-                rows = conn.execute(
-                    "SELECT payload_json FROM videos WHERE drive_file_id = ? OR json_extract(payload_json, '$.drive_file_id') = ?",
-                    (drive_file_id, drive_file_id),
-                ).fetchall()
-                if owner_username is None:
-                    return self._deserialize(rows[0]["payload_json"]) if rows else None
-                legacy_match: Optional[Dict[str, Any]] = None
-                for r in rows:
-                    doc = self._deserialize(r["payload_json"])
-                    doc_owner = doc.get("owner_username") or ""
-                    if doc_owner == owner_username:
-                        return doc
-                    if not doc_owner and legacy_match is None:
-                        legacy_match = doc
-                if owner_username == settings.ADMIN_USERNAME and legacy_match is not None:
-                    return legacy_match
-                return None
-
-        async with self._lock:
-            return await asyncio.to_thread(_op)
-
-    async def list_videos(
-        self,
-        skip: int = 0,
-        limit: int = 50,
-        status: Optional[str] = None,
-        search: Optional[str] = None,
-        owner_username: Optional[str] = None,
-        include_unowned: bool = False,
-        include_hidden: bool = False,
-        only_hidden: bool = False,
-    ) -> Tuple[List[Dict[str, Any]], int]:
-        def _op() -> Tuple[List[Dict[str, Any]], int]:
-            clauses: List[str] = []
-            params: List[Any] = []
-            if status:
-                clauses.append("status = ?")
-                params.append(status)
-            if search:
-                escaped = search.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-                clauses.append("LOWER(title) LIKE LOWER(?) ESCAPE '\\'")
-                params.append(f"%{escaped}%")
-
-            where_sql = (" WHERE " + " AND ".join(clauses)) if clauses else ""
-            with closing(self._connect()) as conn:
-                if owner_username is None and include_hidden and not only_hidden:
-                    total_row = conn.execute(
-                        f"SELECT COUNT(*) AS cnt FROM videos{where_sql}", params
-                    ).fetchone()
-                    total = int(total_row["cnt"]) if total_row else 0
-                    rows = conn.execute(
-                        f"SELECT payload_json FROM videos{where_sql} ORDER BY created_at DESC LIMIT ? OFFSET ?",
-                        params + [limit, skip],
-                    ).fetchall()
-                    items = [self._deserialize(r["payload_json"]) for r in rows]
-                    return items, total
-
-                rows = conn.execute(
-                    f"SELECT payload_json FROM videos{where_sql} ORDER BY created_at DESC",
-                    params,
-                ).fetchall()
-                all_items = [self._deserialize(r["payload_json"]) for r in rows]
-                filtered = [
-                    v
-                    for v in all_items
-                    if (
-                        owner_username is None
-                        or (v.get("owner_username") or "") == owner_username
-                        or (include_unowned and not (v.get("owner_username") or ""))
-                    )
-                    and (
-                        bool(v.get("is_hidden"))
-                        if only_hidden
-                        else (True if include_hidden else not bool(v.get("is_hidden")))
-                    )
-                ]
-                return filtered[skip : skip + limit], len(filtered)
-
-        async with self._lock:
-            return await asyncio.to_thread(_op)
-
-    async def upsert_drive_video(
-        self,
-        drive_file_id: str,
-        title: str,
-        file_size_bytes: int,
-        poster_url: Optional[str] = None,
-        assigned_video_id: Optional[str] = None,
-        folder_path: Optional[str] = None,
-        owner_username: Optional[str] = None,
-        drive_account_email: Optional[str] = None,
-        drive_account_id: Optional[str] = None,
-    ) -> Dict[str, Any]:
-        now_iso = datetime.utcnow().isoformat()
-
-        def _op() -> Dict[str, Any]:
-            with closing(self._connect()) as conn:
-                with conn:
-                    rows = conn.execute(
-                        "SELECT video_id, payload_json FROM videos WHERE drive_file_id = ? OR json_extract(payload_json, '$.drive_file_id') = ?",
-                        (drive_file_id, drive_file_id),
-                    ).fetchall()
-                    matched_row = None
-                    legacy_row = None
-                    for r in rows:
-                        d = self._deserialize(r["payload_json"])
-                        doc_owner = d.get("owner_username") or ""
-                        if owner_username is None or doc_owner == owner_username:
-                            matched_row = r
-                            break
-                        if not doc_owner and legacy_row is None:
-                            legacy_row = r
-                    if matched_row is None and owner_username == settings.ADMIN_USERNAME:
-                        matched_row = legacy_row
-                    if matched_row:
-                        doc = self._deserialize(matched_row["payload_json"])
-                        doc["title"] = title
-                        doc["file_size_bytes"] = file_size_bytes
-                        doc["source"] = doc.get("source") or "GDRIVE"
-                        doc["updated_at"] = now_iso
-                        if owner_username and not (doc.get("owner_username") or ""):
-                            doc["owner_username"] = owner_username
-                        if doc.get("status") == "FAILED" and not doc.get("local_path"):
-                            doc["status"] = "REMOTE_ONLY"
-                        if poster_url:
-                            doc["poster_url"] = poster_url
-                        if folder_path is not None:
-                            doc["folder_path"] = folder_path
-                        if drive_account_email is not None:
-                            doc["drive_account_email"] = drive_account_email
-                        if drive_account_id is not None:
-                            doc["drive_account_id"] = drive_account_id
-                        conn.execute(
-                            """
-                            UPDATE videos
-                            SET title = ?, status = ?, updated_at = ?, payload_json = ?
-                            WHERE video_id = ?
-                            """,
-                            (title, doc.get("status", "REMOTE_ONLY"), now_iso, self._serialize(doc), doc["video_id"]),
-                        )
-                        return doc
-
-                    new_vid = assigned_video_id or str(uuid.uuid4())
-                    new_doc: Dict[str, Any] = {
-                        "video_id": new_vid,
-                        "title": title,
-                        "source": "GDRIVE",
-                        "drive_file_id": drive_file_id,
-                        "drive_account_email": drive_account_email,
-                        "drive_account_id": drive_account_id,
-                        "owner_username": owner_username or "",
-                        "file_size_bytes": file_size_bytes,
-                        "status": "REMOTE_ONLY",
-                        "duration_seconds": 0.0,
-                        "last_position_seconds": 0.0,
-                        "watched": False,
-                        "folder_path": folder_path or "",
-                        "is_favorite": False,
-                        "watch_later": False,
-                        "poster_url": poster_url,
-                        "preview_url": None,
-                        "audio_tracks": [],
-                        "subtitle_tracks": [],
-                        "created_at": now_iso,
-                        "updated_at": now_iso,
-                    }
-                    try:
-                        conn.execute(
-                            """
-                            INSERT INTO videos (video_id, drive_file_id, title, status, created_at, updated_at, payload_json)
-                            VALUES (?, ?, ?, ?, ?, ?, ?)
-                            """,
-                            (
-                                new_vid,
-                                drive_file_id,
-                                title,
-                                "REMOTE_ONLY",
-                                now_iso,
-                                now_iso,
-                                self._serialize(new_doc),
-                            ),
-                        )
-                    except sqlite3.IntegrityError:
-                        # Legacy unique constraint on drive_file_id: store with unique video_id without drive_file_id column collision
-                        conn.execute(
-                            """
-                            INSERT INTO videos (video_id, drive_file_id, title, status, created_at, updated_at, payload_json)
-                            VALUES (?, NULL, ?, ?, ?, ?, ?)
-                            """,
-                            (
-                                new_vid,
-                                title,
-                                "REMOTE_ONLY",
-                                now_iso,
-                                now_iso,
-                                self._serialize(new_doc),
-                            ),
-                        )
-                    return new_doc
-
-        async with self._lock:
-            return await asyncio.to_thread(_op)
-
-    async def create_video(self, doc: Dict[str, Any]) -> Dict[str, Any]:
-        now_iso = datetime.utcnow().isoformat()
-        doc_copy = dict(doc)
-        doc_copy.pop("_id", None)
-        if "video_id" not in doc_copy:
-            doc_copy["video_id"] = str(uuid.uuid4())
-        created = doc_copy.get("created_at")
-        doc_copy["created_at"] = created.isoformat() if isinstance(created, datetime) else (created or now_iso)
-        updated = doc_copy.get("updated_at")
-        doc_copy["updated_at"] = updated.isoformat() if isinstance(updated, datetime) else (updated or now_iso)
-        doc_copy.setdefault("last_position_seconds", 0.0)
-        doc_copy.setdefault("watched", False)
-
-        def _op() -> Dict[str, Any]:
-            with closing(self._connect()) as conn:
-                with conn:
-                    params = (
-                        doc_copy["video_id"],
-                        doc_copy.get("drive_file_id"),
-                        doc_copy.get("title", "Untitled"),
-                        doc_copy.get("status", "REMOTE_ONLY"),
-                        str(doc_copy["created_at"]),
-                        str(doc_copy["updated_at"]),
-                        self._serialize(doc_copy),
-                    )
-                    sql = """
-                        INSERT INTO videos (video_id, drive_file_id, title, status, created_at, updated_at, payload_json)
-                        VALUES (?, ?, ?, ?, ?, ?, ?)
-                        ON CONFLICT(video_id) DO UPDATE SET
-                            drive_file_id = excluded.drive_file_id,
-                            title = excluded.title,
-                            status = excluded.status,
-                            updated_at = excluded.updated_at,
-                            payload_json = excluded.payload_json
-                    """
-                    try:
-                        conn.execute(sql, params)
-                    except sqlite3.IntegrityError:
-                        # Legacy unique constraint on drive_file_id: avoid deleting/colliding another owner's row
-                        conn.execute(
-                            sql,
-                            (
-                                params[0],
-                                None,
-                                params[2],
-                                params[3],
-                                params[4],
-                                params[5],
-                                params[6],
-                            ),
-                        )
-            return doc_copy
-
-        async with self._lock:
-            return await asyncio.to_thread(_op)
-
-    async def update_video(
-        self, video_id: str, updates: Dict[str, Any]
-    ) -> Optional[Dict[str, Any]]:
-        now_iso = datetime.utcnow().isoformat()
-
-        def _op() -> Optional[Dict[str, Any]]:
-            with closing(self._connect()) as conn:
-                with conn:
-                    row = conn.execute(
-                        "SELECT payload_json FROM videos WHERE video_id = ?", (video_id,)
-                    ).fetchone()
-                    if not row:
-                        return None
-                    doc = self._deserialize(row["payload_json"])
-                    clean_updates = {
-                        k: (v.isoformat() if isinstance(v, datetime) else v)
-                        for k, v in updates.items()
-                        if k != "_id"
-                    }
-                    doc.update(clean_updates)
-                    doc["updated_at"] = now_iso
-                    update_sql = """
-                        UPDATE videos
-                        SET drive_file_id = ?, title = ?, status = ?, updated_at = ?, payload_json = ?
-                        WHERE video_id = ?
-                    """
-                    ser = self._serialize(doc)
-                    try:
-                        conn.execute(
-                            update_sql,
-                            (
-                                doc.get("drive_file_id"),
-                                doc.get("title", "Untitled"),
-                                doc.get("status", "REMOTE_ONLY"),
-                                now_iso,
-                                ser,
-                                video_id,
-                            ),
-                        )
-                    except sqlite3.IntegrityError:
-                        # Legacy unique constraint on drive_file_id: keep real ID inside payload_json
-                        conn.execute(
-                            update_sql,
-                            (
-                                None,
-                                doc.get("title", "Untitled"),
-                                doc.get("status", "REMOTE_ONLY"),
-                                now_iso,
-                                ser,
-                                video_id,
-                            ),
-                        )
-                    return doc
-
-        async with self._lock:
-            return await asyncio.to_thread(_op)
-
-    async def delete_video(self, video_id: str) -> bool:
-        def _op() -> bool:
-            with closing(self._connect()) as conn:
-                with conn:
-                    cur = conn.execute("DELETE FROM videos WHERE video_id = ?", (video_id,))
-                    return cur.rowcount > 0
-
-        async with self._lock:
-            return await asyncio.to_thread(_op)
-
-    async def get_user_by_username(self, username: str) -> Optional[Dict[str, Any]]:
-        def _op() -> Optional[Dict[str, Any]]:
-            with closing(self._connect()) as conn:
-                row = conn.execute(
-                    "SELECT payload_json FROM users WHERE username = ?", (username,)
-                ).fetchone()
-                return self._deserialize(row["payload_json"]) if row else None
-
-        async with self._lock:
-            return await asyncio.to_thread(_op)
-
-    async def save_user(self, user_doc: Dict[str, Any]) -> Dict[str, Any]:
-        doc = dict(user_doc)
-        doc.pop("_id", None)
-        username = doc["username"]
-
-        def _op() -> Dict[str, Any]:
-            with closing(self._connect()) as conn:
-                with conn:
-                    conn.execute(
-                        "INSERT OR REPLACE INTO users (username, payload_json) VALUES (?, ?)",
-                        (username, self._serialize(doc)),
-                    )
-            return self._deserialize(self._serialize(doc))
-
-        async with self._lock:
-            return await asyncio.to_thread(_op)
-
-    async def list_users(self) -> List[Dict[str, Any]]:
-        def _op() -> List[Dict[str, Any]]:
-            with closing(self._connect()) as conn:
-                rows = conn.execute("SELECT payload_json FROM users ORDER BY username ASC").fetchall()
-                return [self._deserialize(r["payload_json"]) for r in rows]
-
-        async with self._lock:
-            return await asyncio.to_thread(_op)
-
-    async def delete_user(self, username: str) -> bool:
-        def _op() -> bool:
-            with closing(self._connect()) as conn:
-                with conn:
-                    cur = conn.execute("DELETE FROM users WHERE username = ?", (username,))
-                    return cur.rowcount > 0
-
-        async with self._lock:
-            return await asyncio.to_thread(_op)
-
-    async def get_setting(self, key: str) -> Optional[Dict[str, Any]]:
-        def _op() -> Optional[Dict[str, Any]]:
-            with closing(self._connect()) as conn:
-                row = conn.execute(
-                    "SELECT payload_json FROM settings WHERE key = ?", (key,)
-                ).fetchone()
-                return self._deserialize(row["payload_json"]) if row else None
-
-        async with self._lock:
-            return await asyncio.to_thread(_op)
-
-    async def save_setting(self, key: str, value: Dict[str, Any]) -> Dict[str, Any]:
-        doc = dict(value)
-        doc["_id"] = key
-        doc["updated_at"] = datetime.utcnow().isoformat()
-        payload = json.dumps(doc, default=_sqlite_json_default)
-
-        def _op() -> Dict[str, Any]:
-            with closing(self._connect()) as conn:
-                with conn:
-                    conn.execute(
-                        "INSERT OR REPLACE INTO settings (key, payload_json) VALUES (?, ?)",
-                        (key, payload),
-                    )
-            return json.loads(payload)
-
-        async with self._lock:
-            return await asyncio.to_thread(_op)
-
-
 # Global active repository instance
 _active_repository: Optional[AbstractMediaRepository] = None
 
@@ -1171,62 +676,71 @@ async def save_drive_config_to_db(config: Dict[str, Any], username: Optional[str
 
 async def init_db():
     global client, db
-    candidate_client = None
-    try:
-        is_srv = settings.MONGODB_URL.startswith("mongodb+srv://")
-        client_kwargs: Dict[str, Any] = {
-            "serverSelectionTimeoutMS": 10000 if is_srv else 2000,
-            "maxPoolSize": 50,
-            "minPoolSize": 5,
-        }
-        if is_srv:
-            try:
-                import certifi
-                client_kwargs["tlsCAFile"] = certifi.where()
-            except ImportError:
-                pass
-        candidate_client = AsyncIOMotorClient(settings.MONGODB_URL, **client_kwargs)
-        await candidate_client.admin.command("ping")
-        candidate_db = candidate_client[settings.DATABASE_NAME]
-        client = candidate_client
-        candidate_client = None
-        db = candidate_db
-        set_repository(MongoMediaRepository(db))
-        print(f"[Database] Connected to MongoDB ({settings.DATABASE_NAME})")
-
-        # Initialize indexes
-        videos_col = db["videos"]
-        await videos_col.create_index("video_id", unique=True)
-        expected_filter = {"drive_file_id": {"$type": "string"}}
+    is_srv = settings.MONGODB_URL.startswith("mongodb+srv://")
+    client_kwargs: Dict[str, Any] = {
+        "serverSelectionTimeoutMS": 10000 if is_srv else 3000,
+        "maxPoolSize": 50,
+        "minPoolSize": 5,
+    }
+    if is_srv:
         try:
-            indexes = await videos_col.index_information()
-            for name, index in indexes.items():
-                if list(index.get("key", [])) == [("drive_file_id", 1)] and index.get("unique"):
-                    await videos_col.drop_index(name)
-            await videos_col.create_index(
-                [("owner_username", 1), ("drive_file_id", 1)],
-                unique=True,
-                partialFilterExpression=expected_filter,
-            )
-            await videos_col.create_index("status")
-            await videos_col.create_index("created_at")
-            await videos_col.create_index("owner_username")
-            await videos_col.create_index([("owner_username", 1), ("status", 1)])
-            await videos_col.create_index([("owner_username", 1), ("created_at", -1)])
-            users_col = db["users"]
-            await users_col.create_index("username", unique=True)
-        except Exception as e:
-            print(f"[Database] Notice: Index check skipped: {e}")
-    except Exception as e:
-        if candidate_client is not None:
+            import certifi
+            client_kwargs["tlsCAFile"] = certifi.where()
+        except ImportError:
+            pass
+
+    last_err: Optional[Exception] = None
+    max_attempts = 5
+    for attempt in range(1, max_attempts + 1):
+        candidate_client = None
+        try:
+            candidate_client = AsyncIOMotorClient(settings.MONGODB_URL, **client_kwargs)
+            await candidate_client.admin.command("ping")
+            candidate_db = candidate_client[settings.DATABASE_NAME]
+            client = candidate_client
+            candidate_client = None
+            db = candidate_db
+            set_repository(MongoMediaRepository(db))
+            print(f"[Database] Connected to MongoDB ({settings.DATABASE_NAME})")
+
+            # Initialize indexes
+            videos_col = db["videos"]
+            await videos_col.create_index("video_id", unique=True)
+            expected_filter = {"drive_file_id": {"$type": "string"}}
             try:
-                candidate_client.close()
-            except Exception:
-                pass
-        print(f"[Database] MongoDB unavailable, using persistent SQLite repository: {e}")
-        client = None
-        db = None
-        set_repository(SQLiteMediaRepository(settings.storage_dir / "driveconnector.db"))
+                indexes = await videos_col.index_information()
+                for name, index in indexes.items():
+                    if list(index.get("key", [])) == [("drive_file_id", 1)] and index.get("unique"):
+                        await videos_col.drop_index(name)
+                await videos_col.create_index(
+                    [("owner_username", 1), ("drive_file_id", 1)],
+                    unique=True,
+                    partialFilterExpression=expected_filter,
+                )
+                await videos_col.create_index("status")
+                await videos_col.create_index("created_at")
+                await videos_col.create_index("owner_username")
+                await videos_col.create_index([("owner_username", 1), ("status", 1)])
+                await videos_col.create_index([("owner_username", 1), ("created_at", -1)])
+                users_col = db["users"]
+                await users_col.create_index("username", unique=True)
+            except Exception as e:
+                print(f"[Database] Notice: Index check skipped: {e}")
+            return
+        except Exception as e:
+            last_err = e
+            if candidate_client is not None:
+                try:
+                    candidate_client.close()
+                except Exception:
+                    pass
+            client = None
+            db = None
+            if attempt < max_attempts:
+                print(f"[Database] MongoDB connection attempt {attempt}/{max_attempts} failed: {e}; retrying in 1.5s...")
+                await asyncio.sleep(1.5)
+
+    raise RuntimeError(f"MongoDB connection failed ({settings.DATABASE_NAME}): {last_err}")
 
 
 async def close_db():

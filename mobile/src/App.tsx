@@ -39,6 +39,7 @@ import { DownloadsScreen } from './screens/DownloadsScreen';
 
 const DISMISSED_UPDATE_KEY = 'cc_dismissed_update_commit_v1';
 const PRIVACY_PREFS_KEY = 'cc_privacy_lock_v1';
+const LEGACY_TRAVEL_PACK_KEY = 'cc_travel_pack_v1';
 
 const DownloadsTabBadge = React.memo(({ enabled }: { enabled: boolean }) => {
   const { items: localDownloads } = useDownloads();
@@ -200,32 +201,45 @@ export default function App() {
     (async () => {
       await downloadManager.init();
       await loadServerUrl();
-      const rawPriv = await AsyncStorage.getItem(PRIVACY_PREFS_KEY).catch(() => null);
+      const [rawPriv, savedAuth] = await Promise.all([
+        AsyncStorage.getItem(PRIVACY_PREFS_KEY).catch(() => null),
+        loadAuthSession(),
+      ]);
+
+      let legacyPriv: PrivacyLockPrefs | null = null;
       if (rawPriv) {
         try {
           const parsed = JSON.parse(rawPriv) as Partial<PrivacyLockPrefs>;
-          const merged: PrivacyLockPrefs = { ...DEFAULT_PRIVACY_LOCK_PREFS, ...parsed };
-          setPrivacyPrefs(merged);
-          nativeBrowserBridge.setSecureWindow(Boolean(merged.recentsBlackout));
-          if (merged.lockEnabled && merged.pinHash) {
-            setIsLocked(true);
-            setPinSetupOpen(false);
-          }
+          legacyPriv = { ...DEFAULT_PRIVACY_LOCK_PREFS, ...parsed };
         } catch {
-          // ignore corrupted privacy prefs
+          // ignore corrupted legacy privacy prefs
         }
       }
-      const savedAuth = await loadAuthSession();
+
       if (savedAuth.token && savedAuth.user) {
         setUser(savedAuth.user);
-      }
-      setBooted(true);
-      if (savedAuth.token) {
-        try {
-          const freshUser = await api.getMe();
-          setUser(freshUser);
-          const remotePriv = await api.getPrivacyPrefs().catch(() => null);
-          if (remotePriv && !localPrivacyDirtyRef.current) {
+        // Fetch privacy lock prefs from MongoDB with short timeout so lock engages before boot completes
+        const remotePriv = await Promise.race([
+          api.getPrivacyPrefs().catch(() => null),
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), 2500)),
+        ]);
+        if (remotePriv && !localPrivacyDirtyRef.current) {
+          const hasRemoteLock = Boolean(remotePriv.lock_enabled || remotePriv.pin_hash || remotePriv.recents_blackout);
+          if (!hasRemoteLock && legacyPriv && (legacyPriv.lockEnabled || legacyPriv.pinHash || legacyPriv.recentsBlackout)) {
+            setPrivacyPrefs(legacyPriv);
+            nativeBrowserBridge.setSecureWindow(Boolean(legacyPriv.recentsBlackout));
+            if (legacyPriv.lockEnabled && legacyPriv.pinHash) {
+              setIsLocked(true);
+              setPinSetupOpen(false);
+            }
+            await api.savePrivacyPrefs({
+              lock_enabled: legacyPriv.lockEnabled,
+              pin_hash: legacyPriv.pinHash,
+              biometric_enabled: legacyPriv.biometricEnabled,
+              recents_blackout: legacyPriv.recentsBlackout,
+              panic_enabled: legacyPriv.panicEnabled,
+            }).catch(() => {});
+          } else {
             const nextPriv: PrivacyLockPrefs = {
               lockEnabled: Boolean(remotePriv.lock_enabled),
               pinHash: String(remotePriv.pin_hash || ''),
@@ -235,10 +249,50 @@ export default function App() {
             };
             setPrivacyPrefs(nextPriv);
             nativeBrowserBridge.setSecureWindow(nextPriv.recentsBlackout);
-            AsyncStorage.setItem(PRIVACY_PREFS_KEY, JSON.stringify(nextPriv)).catch(() => {});
-            if (nextPriv.lockEnabled && nextPriv.pinHash && !rawPriv) {
+            if (nextPriv.lockEnabled && nextPriv.pinHash) {
               setIsLocked(true);
               setPinSetupOpen(false);
+            }
+          }
+          AsyncStorage.multiRemove([PRIVACY_PREFS_KEY, LEGACY_TRAVEL_PACK_KEY]).catch(() => {});
+        } else if (legacyPriv) {
+          setPrivacyPrefs(legacyPriv);
+          nativeBrowserBridge.setSecureWindow(Boolean(legacyPriv.recentsBlackout));
+          if (legacyPriv.lockEnabled && legacyPriv.pinHash) {
+            setIsLocked(true);
+            setPinSetupOpen(false);
+          }
+        }
+      } else if (legacyPriv) {
+        setPrivacyPrefs(legacyPriv);
+        nativeBrowserBridge.setSecureWindow(Boolean(legacyPriv.recentsBlackout));
+        if (legacyPriv.lockEnabled && legacyPriv.pinHash) {
+          setIsLocked(true);
+          setPinSetupOpen(false);
+        }
+      }
+      setBooted(true);
+      if (savedAuth.token) {
+        try {
+          const freshUser = await api.getMe();
+          setUser(freshUser);
+          if (!localPrivacyDirtyRef.current) {
+            const remotePriv = await api.getPrivacyPrefs().catch(() => null);
+            if (remotePriv) {
+              const nextPriv: PrivacyLockPrefs = {
+                lockEnabled: Boolean(remotePriv.lock_enabled),
+                pinHash: String(remotePriv.pin_hash || ''),
+                biometricEnabled: Boolean(remotePriv.biometric_enabled),
+                recentsBlackout: Boolean(remotePriv.recents_blackout),
+                panicEnabled: remotePriv.panic_enabled !== false,
+              };
+              setPrivacyPrefs(nextPriv);
+              nativeBrowserBridge.setSecureWindow(nextPriv.recentsBlackout);
+              if (nextPriv.lockEnabled && nextPriv.pinHash) {
+                setIsLocked(true);
+                setPinSetupOpen(false);
+              }
+              AsyncStorage.multiRemove([PRIVACY_PREFS_KEY, LEGACY_TRAVEL_PACK_KEY]).catch(() => {});
             }
           }
         } catch {
@@ -348,7 +402,20 @@ export default function App() {
         if (!active || !res.updateAvailable) return;
         setAppUpdate(res);
         const key = res.checkedCommit || res.latestLabel;
-        const dismissed = await AsyncStorage.getItem(DISMISSED_UPDATE_KEY).catch(() => null);
+        const [appPrefs, legacyDismissed] = await Promise.all([
+          api.getAppPrefs().catch(() => null),
+          AsyncStorage.getItem(DISMISSED_UPDATE_KEY).catch(() => null),
+        ]);
+        let dismissed = appPrefs?.dismissed_update_commit || '';
+        if (appPrefs && !dismissed && legacyDismissed) {
+          dismissed = legacyDismissed;
+          await api.saveAppPrefs({ dismissed_update_commit: legacyDismissed }).catch(() => {});
+        }
+        if (appPrefs) {
+          AsyncStorage.removeItem(DISMISSED_UPDATE_KEY).catch(() => {});
+        } else if (legacyDismissed) {
+          dismissed = legacyDismissed;
+        }
         if (active && dismissed !== key) {
           setUpdateModalOpen(true);
         }
@@ -394,7 +461,6 @@ export default function App() {
       const next: PrivacyLockPrefs = { ...privacyPrefsRef.current, ...patch };
       setPrivacyPrefs(next);
       nativeBrowserBridge.setSecureWindow(Boolean(next.recentsBlackout));
-      AsyncStorage.setItem(PRIVACY_PREFS_KEY, JSON.stringify(next)).catch(() => {});
       if (user) {
         api.savePrivacyPrefs({
           lock_enabled: next.lockEnabled,
@@ -421,7 +487,7 @@ export default function App() {
     setUpdateModalOpen(false);
     const key = appUpdate?.checkedCommit || appUpdate?.latestLabel;
     if (key) {
-      AsyncStorage.setItem(DISMISSED_UPDATE_KEY, key).catch(() => {});
+      api.saveAppPrefs({ dismissed_update_commit: key }).catch(() => {});
     }
   }, [appUpdate]);
 

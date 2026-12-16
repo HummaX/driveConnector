@@ -586,3 +586,96 @@ class SecretVaultTests(unittest.TestCase):
         public_list = self.client.get("/api/media")
         self.assertEqual(public_list.status_code, 200)
         self.assertEqual([v["video_id"] for v in public_list.json().get("items", [])], ["pub-vid-1"])
+
+    def test_user_prefs_browser_and_app_endpoints_merge_sanitize_and_isolate(self):
+        # 1. Default browser prefs before any write
+        b_get0 = self.client.get("/api/media/user-prefs/browser")
+        self.assertEqual(b_get0.status_code, 200)
+        self.assertEqual(b_get0.json(), {
+            "has_saved": False,
+            "bookmarks": [],
+            "history": [],
+            "speed_dials": None,
+            "prefs": None,
+            "lifetime_blocked": 0,
+        })
+
+        # 2. Save bookmarks + blocked count, then partial-update history only without clobbering bookmarks
+        b_put1 = self.client.put(
+            "/api/media/user-prefs/browser",
+            json={
+                "bookmarks": [
+                    {"id": "bm-1", "url": "https://example.com", "title": "Example", "addedAt": 123},
+                    {"id": "bad", "url": "", "title": "Empty URL dropped"},
+                ],
+                "lifetime_blocked": -5,
+            },
+        )
+        self.assertEqual(b_put1.status_code, 200)
+        self.assertTrue(b_put1.json()["has_saved"])
+        self.assertEqual(len(b_put1.json()["bookmarks"]), 1)
+        self.assertEqual(b_put1.json()["lifetime_blocked"], 0)
+
+        b_put2 = self.client.put(
+            "/api/media/user-prefs/browser",
+            json={
+                "history": [{"id": "h-1", "url": "https://video.example/watch", "title": "Watch", "visitedAt": 456}],
+                "lifetime_blocked": 42,
+            },
+        )
+        self.assertEqual(b_put2.status_code, 200)
+        self.assertEqual(len(b_put2.json()["bookmarks"]), 1)
+        self.assertEqual(len(b_put2.json()["history"]), 1)
+        self.assertEqual(b_put2.json()["lifetime_blocked"], 42)
+
+        # 3. Default app prefs and partial updates across web + mobile fields
+        a_get0 = self.client.get("/api/media/user-prefs/app")
+        self.assertEqual(a_get0.status_code, 200)
+        self.assertEqual(a_get0.json(), {
+            "has_saved": False,
+            "rg_trans_focus": True,
+            "web_view_mode": "grid",
+            "web_autoplay_next": True,
+            "web_theme": "dark",
+            "dismissed_update_commit": "",
+        })
+
+        a_put1 = self.client.put(
+            "/api/media/user-prefs/app",
+            json={"web_view_mode": "folders", "web_theme": "invalid-clamped", "rg_trans_focus": False},
+        )
+        self.assertEqual(a_put1.status_code, 200)
+        self.assertEqual(a_put1.json()["has_saved"], True)
+        self.assertEqual(a_put1.json()["web_view_mode"], "folders")
+        self.assertEqual(a_put1.json()["web_theme"], "dark")
+        self.assertEqual(a_put1.json()["rg_trans_focus"], False)
+
+        # Partial update web_theme alone preserves rg_trans_focus and web_view_mode
+        a_put2 = self.client.put("/api/media/user-prefs/app", json={"web_theme": "light"})
+        self.assertEqual(a_put2.status_code, 200)
+        self.assertEqual(a_put2.json()["web_theme"], "light")
+        self.assertEqual(a_put2.json()["web_view_mode"], "folders")
+        self.assertEqual(a_put2.json()["rg_trans_focus"], False)
+
+        # 4. Per-user isolation: second user starts with fresh defaults
+        asyncio.run(
+            self.repo.save_user(
+                {
+                    "username": "alice",
+                    "password_hash": hash_password("alice_test_password"),
+                    "role": "viewer",
+                    "created_at": "2026-12-13T10:00:00Z",
+                }
+            )
+        )
+        alice_token = self.client.post(
+            "/api/auth/token",
+            json={"username": "alice", "password": "alice_test_password"},
+        ).json()["access_token"]
+        alice_headers = {"Authorization": f"Bearer {alice_token}"}
+        alice_browser = self.client.get("/api/media/user-prefs/browser", headers=alice_headers).json()
+        alice_app = self.client.get("/api/media/user-prefs/app", headers=alice_headers).json()
+        self.assertFalse(alice_browser["has_saved"])
+        self.assertEqual(alice_browser["bookmarks"], [])
+        self.assertFalse(alice_app["has_saved"])
+        self.assertEqual(alice_app["web_theme"], "dark")

@@ -108,9 +108,7 @@ async def health_check(request: Request) -> Any:
     repo = getattr(request.app.state, "repository", None) or get_repository()
     db_status = "connected" if repo is not None else "unavailable"
     repo_cls = type(repo).__name__.lower() if repo is not None else "none"
-    if "sqlite" in repo_cls:
-        db_backend = "sqlite"
-    elif "mongo" in repo_cls:
+    if "mongo" in repo_cls:
         db_backend = "mongodb"
     elif "memory" in repo_cls:
         db_backend = "memory"
@@ -220,12 +218,6 @@ async def get_storage_breakdown(request: Request) -> Dict[str, Any]:
         except OSError:
             pass
         db_bytes = 0
-        for db_file in storage_dir.glob("driveconnector.db*"):
-            if db_file.is_file():
-                try:
-                    db_bytes += db_file.stat().st_size
-                except OSError:
-                    pass
         total_disk = used_disk = free_disk = 0
         if storage_dir.exists():
             usage = shutil.disk_usage(storage_dir)
@@ -296,9 +288,7 @@ async def get_storage_breakdown(request: Request) -> Dict[str, Any]:
     measured["cloud_cached_count"] = cloud_cached_count
     measured["storage_path"] = str(storage_dir)
     repo_cls = type(repo).__name__.lower() if repo is not None else "none"
-    if "sqlite" in repo_cls:
-        measured["db_backend"] = "sqlite"
-    elif "mongo" in repo_cls:
+    if "mongo" in repo_cls:
         measured["db_backend"] = "mongodb"
     elif "memory" in repo_cls:
         measured["db_backend"] = "memory"

@@ -718,7 +718,7 @@ async def test_drive_connection(
         success_msg = f"Successfully connected to Google Drive API v3 via {auth_method.replace('_', ' ').title()}!{folder_msg}"
 
         # Update cached test status on user config (or global config when no username)
-        target_cfg = _USER_DRIVE_CONFIGS.setdefault(username, dict(cfg)) if username else _ACTIVE_DRIVE_CONFIG
+        target_cfg = _USER_DRIVE_CONFIGS.setdefault(username, dict(cfg_to_test)) if username else _ACTIVE_DRIVE_CONFIG
         target_cfg["status"] = "connected"
         from datetime import datetime
         target_cfg["last_tested_at"] = datetime.utcnow().isoformat()
@@ -761,7 +761,7 @@ async def test_drive_connection(
         else:
             friendly_err = f"Google Drive API error ({status_code}): {detail_msg}"
 
-        target_cfg = _USER_DRIVE_CONFIGS.setdefault(username, dict(cfg)) if username else _ACTIVE_DRIVE_CONFIG
+        target_cfg = _USER_DRIVE_CONFIGS.setdefault(username, dict(cfg_to_test)) if username else _ACTIVE_DRIVE_CONFIG
         target_cfg["status"] = "error"
         target_cfg["last_error"] = friendly_err
         return {
@@ -772,7 +772,7 @@ async def test_drive_connection(
 
     except Exception as e:
         err_str = str(e)
-        target_cfg = _USER_DRIVE_CONFIGS.setdefault(username, dict(cfg)) if username else _ACTIVE_DRIVE_CONFIG
+        target_cfg = _USER_DRIVE_CONFIGS.setdefault(username, dict(cfg_to_test)) if username else _ACTIVE_DRIVE_CONFIG
         target_cfg["status"] = "error"
         target_cfg["last_error"] = err_str
         return {

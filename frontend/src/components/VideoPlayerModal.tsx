@@ -26,6 +26,7 @@ interface VideoPlayerModalProps {
   video: VideoItem;
   resumeSeconds?: number;
   nextEpisode?: VideoItem | null;
+  autoplayNext?: boolean;
   onPlayNext?: (video: VideoItem) => void;
   onClose: () => void;
   onVideoUpdated?: (video: VideoItem) => void;
@@ -103,6 +104,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
   video,
   resumeSeconds = 0,
   nextEpisode = null,
+  autoplayNext = true,
   onPlayNext,
   onClose,
   onDownloadDevice,
@@ -225,13 +227,13 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
 
   useEffect(() => {
     if (!showNextCard || !nextEpisode || !onPlayNext) return;
-    if (localStorage.getItem('dc_autoplay_next') === '0') return;
+    if (!autoplayNext) return;
     setNextCountdown(5);
     const interval = window.setInterval(() => {
       setNextCountdown((prev) => Math.max(0, prev - 1));
     }, 1000);
     return () => window.clearInterval(interval);
-  }, [showNextCard, nextEpisode, onPlayNext]);
+  }, [showNextCard, nextEpisode, onPlayNext, autoplayNext]);
 
   useEffect(() => {
     if (
@@ -240,12 +242,12 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
       nextEpisode &&
       onPlayNext &&
       !autoNextFiredRef.current &&
-      localStorage.getItem('dc_autoplay_next') !== '0'
+      autoplayNext
     ) {
       autoNextFiredRef.current = true;
       onPlayNext(nextEpisode);
     }
-  }, [showNextCard, nextCountdown, nextEpisode, onPlayNext]);
+  }, [showNextCard, nextCountdown, nextEpisode, onPlayNext, autoplayNext]);
 
   const getAbsoluteTime = useCallback(() => {
     const vid = videoRef.current;
@@ -1682,7 +1684,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
               <p className="text-[10px] font-bold uppercase tracking-wider text-neutral-400">
-                {localStorage.getItem('dc_autoplay_next') !== '0'
+                {autoplayNext
                   ? `Next Episode in ${nextCountdown}s`
                   : 'Up Next'}
               </p>

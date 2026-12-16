@@ -956,6 +956,30 @@ export const api = {
     await request(`/api/media/${encodeURIComponent(videoId)}/prewarm`, { method: 'POST' });
   },
 
+  async getAppPrefs(): Promise<{
+    has_saved: boolean;
+    rg_trans_focus: boolean;
+    web_view_mode: 'grid' | 'list' | 'folders';
+    web_autoplay_next: boolean;
+    web_theme: 'dark' | 'light';
+    dismissed_update_commit: string;
+  }> {
+    return await request('/api/media/user-prefs/app');
+  },
+
+  async saveAppPrefs(patch: {
+    rg_trans_focus?: boolean;
+    web_view_mode?: 'grid' | 'list' | 'folders';
+    web_autoplay_next?: boolean;
+    web_theme?: 'dark' | 'light';
+    dismissed_update_commit?: string;
+  }): Promise<void> {
+    await request('/api/media/user-prefs/app', {
+      method: 'PUT',
+      body: JSON.stringify(patch),
+    });
+  },
+
   async downloadSeasonPack(payload: {
     imdb_id: string;
     series_name: string;

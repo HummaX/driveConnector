@@ -45,6 +45,7 @@ import {
   rankAndDedupeSniffedMedia,
 } from '../services/adblock';
 import { nativeBrowserBridge } from '../services/nativeBrowserBridge';
+import { api } from '../services/api';
 import {
   BrowserPrefs,
   buildSearchUrl,
@@ -177,29 +178,105 @@ export function BrowserScreen({
   const lastInterceptedRef = useRef<{ url: string; at: number }>({ url: '', at: 0 });
 
   useEffect(() => {
+    let mounted = true;
     (async () => {
       try {
-        const [bmRaw, hsRaw, blkRaw, prefsRaw, dialsRaw] = await Promise.all([
-          AsyncStorage.getItem(BOOKMARKS_KEY),
-          AsyncStorage.getItem(HISTORY_KEY),
-          AsyncStorage.getItem(BLOCKED_TOTAL_KEY),
-          AsyncStorage.getItem(PREFS_KEY),
-          AsyncStorage.getItem(SPEED_DIALS_KEY),
+        const [remote, legacy] = await Promise.all([
+          api.getBrowserData().catch(() => null),
+          Promise.all([
+            AsyncStorage.getItem(BOOKMARKS_KEY).catch(() => null),
+            AsyncStorage.getItem(HISTORY_KEY).catch(() => null),
+            AsyncStorage.getItem(BLOCKED_TOTAL_KEY).catch(() => null),
+            AsyncStorage.getItem(PREFS_KEY).catch(() => null),
+            AsyncStorage.getItem(SPEED_DIALS_KEY).catch(() => null),
+          ]),
         ]);
-        if (bmRaw) setBookmarks(JSON.parse(bmRaw));
-        if (hsRaw) setHistory(JSON.parse(hsRaw));
-        if (blkRaw) setLifetimeBlocked(Number(blkRaw) || 0);
-        if (prefsRaw) {
-          const parsed = JSON.parse(prefsRaw);
-          if (parsed && typeof parsed === 'object') {
-            setBrowserPrefs({ ...DEFAULT_BROWSER_PREFS, ...parsed });
+        if (!mounted) return;
+        const [bmRaw, hsRaw, blkRaw, prefsRaw, dialsRaw] = legacy;
+
+        const parseLegacy = () => {
+          const patch: {
+            bookmarks?: BookmarkItem[];
+            history?: HistoryEntry[];
+            lifetime_blocked?: number;
+            prefs?: BrowserPrefs;
+            speed_dials?: SpeedDialItem[];
+          } = {};
+          try {
+            if (bmRaw) {
+              const parsed = JSON.parse(bmRaw);
+              if (Array.isArray(parsed) && parsed.length > 0) patch.bookmarks = parsed;
+            }
+            if (hsRaw) {
+              const parsed = JSON.parse(hsRaw);
+              if (Array.isArray(parsed) && parsed.length > 0) patch.history = parsed;
+            }
+            if (blkRaw && Number(blkRaw) > 0) patch.lifetime_blocked = Number(blkRaw);
+            if (prefsRaw) {
+              const parsed = JSON.parse(prefsRaw);
+              if (parsed && typeof parsed === 'object') {
+                patch.prefs = { ...DEFAULT_BROWSER_PREFS, ...parsed };
+              }
+            }
+            if (dialsRaw) {
+              const parsed = JSON.parse(dialsRaw);
+              if (Array.isArray(parsed) && parsed.length > 0) patch.speed_dials = parsed;
+            }
+          } catch {
+            // ignore corrupted legacy data
           }
-        }
-        if (dialsRaw) {
-          const parsed = JSON.parse(dialsRaw);
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            setSpeedDials(parsed);
+          return patch;
+        };
+
+        if (remote) {
+          if (!remote.has_saved) {
+            const legacyPatch = parseLegacy();
+            if (Object.keys(legacyPatch).length > 0) {
+              if (legacyPatch.bookmarks) setBookmarks(legacyPatch.bookmarks);
+              if (legacyPatch.history) setHistory(legacyPatch.history);
+              if (legacyPatch.lifetime_blocked !== undefined) {
+                setLifetimeBlocked(legacyPatch.lifetime_blocked);
+              }
+              if (legacyPatch.prefs) setBrowserPrefs(legacyPatch.prefs);
+              if (legacyPatch.speed_dials) setSpeedDials(legacyPatch.speed_dials);
+              await api.saveBrowserData(legacyPatch).catch(() => {});
+            }
+          } else {
+            if (Array.isArray(remote.bookmarks)) setBookmarks(remote.bookmarks);
+            if (Array.isArray(remote.history)) setHistory(remote.history);
+            if (typeof remote.lifetime_blocked === 'number') {
+              setLifetimeBlocked(remote.lifetime_blocked);
+            }
+            if (remote.prefs && typeof remote.prefs === 'object') {
+              setBrowserPrefs({
+                ...DEFAULT_BROWSER_PREFS,
+                ...remote.prefs,
+                searchEngine: (remote.prefs.searchEngine ||
+                  DEFAULT_BROWSER_PREFS.searchEngine) as BrowserPrefs['searchEngine'],
+              });
+            }
+            if (Array.isArray(remote.speed_dials) && remote.speed_dials.length > 0) {
+              setSpeedDials(remote.speed_dials);
+            }
           }
+          // Purge local browser DB keys now that MongoDB holds them
+          AsyncStorage.multiRemove([
+            BOOKMARKS_KEY,
+            HISTORY_KEY,
+            BLOCKED_TOTAL_KEY,
+            PREFS_KEY,
+            SPEED_DIALS_KEY,
+          ]).catch(() => {});
+        } else {
+          // Temporary offline fallback only if legacy keys haven't been purged yet
+          const fallback = parseLegacy();
+          if (fallback.bookmarks) setBookmarks(fallback.bookmarks);
+          if (fallback.history) setHistory(fallback.history);
+          if (fallback.lifetime_blocked !== undefined) {
+            setLifetimeBlocked(fallback.lifetime_blocked);
+          }
+          if (fallback.prefs) setBrowserPrefs(fallback.prefs);
+          if (fallback.speed_dials) setSpeedDials(fallback.speed_dials);
         }
       } catch {
         // ignore storage hydration failures
@@ -207,13 +284,16 @@ export function BrowserScreen({
         storageHydratedRef.current = true;
       }
     })();
+    return () => {
+      mounted = false;
+    };
   }, []);
 
   useEffect(() => {
     if (!storageHydratedRef.current) return;
     if (blockedSaveTimerRef.current) clearTimeout(blockedSaveTimerRef.current);
     blockedSaveTimerRef.current = setTimeout(() => {
-      AsyncStorage.setItem(BLOCKED_TOTAL_KEY, String(lifetimeBlockedRef.current)).catch(() => {});
+      api.saveBrowserData({ lifetime_blocked: lifetimeBlockedRef.current }).catch(() => {});
     }, 2500);
   }, [lifetimeBlocked]);
 
@@ -289,7 +369,7 @@ export function BrowserScreen({
       if (blockedSaveTimerRef.current) {
         clearTimeout(blockedSaveTimerRef.current);
         if (storageHydratedRef.current) {
-          AsyncStorage.setItem(BLOCKED_TOTAL_KEY, String(lifetimeBlockedRef.current)).catch(() => {});
+          api.saveBrowserData({ lifetime_blocked: lifetimeBlockedRef.current }).catch(() => {});
         }
       }
     };
@@ -465,7 +545,7 @@ export function BrowserScreen({
         { id: `h-${Date.now()}`, url, title: cleanTitle, visitedAt: Date.now() },
         ...filtered,
       ].slice(0, 100);
-      AsyncStorage.setItem(HISTORY_KEY, JSON.stringify(next)).catch(() => {});
+      api.saveBrowserData({ history: next }).catch(() => {});
       return next;
     });
   }, []);
@@ -595,7 +675,7 @@ export function BrowserScreen({
           ...current,
         ];
     setBookmarks(next);
-    AsyncStorage.setItem(BOOKMARKS_KEY, JSON.stringify(next)).catch(() => {});
+    api.saveBrowserData({ bookmarks: next }).catch(() => {});
     onNotify(exists ? 'Bookmark removed' : 'Bookmarked page');
   }, [activeTab, onNotify]);
 
@@ -618,7 +698,7 @@ export function BrowserScreen({
       const prev = browserPrefsRef.current;
       const next: BrowserPrefs = { ...prev, ...patch };
       setBrowserPrefs(next);
-      AsyncStorage.setItem(PREFS_KEY, JSON.stringify(next)).catch(() => {});
+      api.saveBrowserData({ prefs: next }).catch(() => {});
 
       const scriptChanged =
         prev.autoMute !== next.autoMute ||
@@ -644,7 +724,7 @@ export function BrowserScreen({
       };
       setSpeedDials((prev) => {
         const next = [...prev, entry];
-        AsyncStorage.setItem(SPEED_DIALS_KEY, JSON.stringify(next)).catch(() => {});
+        api.saveBrowserData({ speed_dials: next }).catch(() => {});
         return next;
       });
       onNotify(`Added "${entry.label}"`);
@@ -655,7 +735,7 @@ export function BrowserScreen({
   const removeSpeedDial = useCallback((id: string) => {
     setSpeedDials((prev) => {
       const next = prev.filter((d) => d.id !== id);
-      AsyncStorage.setItem(SPEED_DIALS_KEY, JSON.stringify(next)).catch(() => {});
+      api.saveBrowserData({ speed_dials: next }).catch(() => {});
       return next;
     });
   }, []);
@@ -669,7 +749,7 @@ export function BrowserScreen({
       const next = [...prev];
       const [item] = next.splice(idx, 1);
       next.splice(targetIdx, 0, item);
-      AsyncStorage.setItem(SPEED_DIALS_KEY, JSON.stringify(next)).catch(() => {});
+      api.saveBrowserData({ speed_dials: next }).catch(() => {});
       return next;
     });
   }, []);
@@ -689,14 +769,14 @@ export function BrowserScreen({
   const removeBookmark = useCallback((id: string) => {
     setBookmarks((prev) => {
       const next = prev.filter((b) => b.id !== id);
-      AsyncStorage.setItem(BOOKMARKS_KEY, JSON.stringify(next)).catch(() => {});
+      api.saveBrowserData({ bookmarks: next }).catch(() => {});
       return next;
     });
   }, []);
 
   const clearHistory = useCallback(() => {
     setHistory([]);
-    AsyncStorage.removeItem(HISTORY_KEY).catch(() => {});
+    api.saveBrowserData({ history: [] }).catch(() => {});
     onNotify('Browsing history cleared');
   }, [onNotify]);
 
