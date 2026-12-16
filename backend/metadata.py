@@ -124,6 +124,25 @@ def format_vtt_time(seconds: float) -> str:
     return f"{hours:02d}:{minutes:02d}:{secs:02d}.{milli:03d}"
 
 
+def is_usable_embedded_title(raw: Optional[str]) -> bool:
+    """Return True when a container's embedded title tag looks like a real media title."""
+    s = str(raw or "").strip()
+    if len(s) < 2:
+        return False
+    low = s.lower()
+    if low.startswith(("http://", "https://", "www.")):
+        return False
+    if re.fullmatch(r"(?:discover|stremio)-[0-9a-zA-Z_-]{8,}", s, re.IGNORECASE):
+        return False
+    if re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", s, re.IGNORECASE):
+        return False
+    if re.fullmatch(r"[0-9a-f]{16,}", s, re.IGNORECASE):
+        return False
+    if low.startswith("lavf") or low in {"matroska", "mp4", "webm", "untitled", "video", "movie"}:
+        return False
+    return True
+
+
 async def probe_video(video_path: Path) -> Dict[str, Any]:
     """Execute ffprobe to extract container, audio, and subtitle stream metadata."""
     video_path = Path(video_path).resolve()
@@ -142,6 +161,7 @@ async def probe_video(video_path: Path) -> Dict[str, Any]:
             "format_name": video_path.suffix.lstrip("."),
             "size": stat.st_size,
             "bit_rate": 0,
+            "embedded_title": "",
             "audio_tracks": [{"index": 1, "codec": "aac", "channels": 2, "language": "und"}],
             "subtitle_tracks": [],
         }
@@ -216,6 +236,14 @@ async def probe_video(video_path: Path) -> Dict[str, Any]:
             "format_name": fmt.get("format_name", ""),
             "size": int(fmt.get("size") or video_path.stat().st_size),
             "bit_rate": int(fmt.get("bit_rate") or 0),
+            "embedded_title": next(
+                (
+                    str(v).strip()
+                    for k, v in (fmt.get("tags") or {}).items()
+                    if str(k).strip().lower() == "title" and v
+                ),
+                "",
+            ) if isinstance(fmt.get("tags"), dict) else "",
             "audio_tracks": audio_tracks,
             "subtitle_tracks": subtitle_tracks,
         }

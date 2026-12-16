@@ -679,3 +679,161 @@ class SecretVaultTests(unittest.TestCase):
         self.assertEqual(alice_browser["bookmarks"], [])
         self.assertFalse(alice_app["has_saved"])
         self.assertEqual(alice_app["web_theme"], "dark")
+
+    def test_reset_catalog_preserves_metadata_for_disk_files_and_purges_ghosts(self):
+        app_settings = self.client.app.state.settings
+        orig_storage = app_settings.STORAGE_DIR
+        with tempfile.TemporaryDirectory() as tmp:
+            app_settings.STORAGE_DIR = tmp
+            try:
+                disc_file = app_settings.videos_dir / "discover-1234567890abcdef-0.mkv"
+                disc_file.parent.mkdir(parents=True, exist_ok=True)
+                disc_file.write_bytes(b"\x1a\x45\xdf\xa3" + b"0" * 128)
+
+                asyncio.run(
+                    self.repo.create_video(
+                        {
+                            "video_id": "discover-1234567890abcdef-0",
+                            "title": "Blade Runner 2049",
+                            "source": "DISCOVER_VPN",
+                            "local_path": str(disc_file),
+                            "file_size_bytes": disc_file.stat().st_size,
+                            "status": "LOCAL_READY",
+                            "duration_seconds": 9800.0,
+                            "poster_url": "/metadata/discover-1234567890abcdef-0/poster.jpg",
+                            "imdb_id": "tt1856101",
+                            "release_year": 2017,
+                            "folder_path": "PrivateVault",
+                            "is_hidden": True,
+                            "owner_username": "admin",
+                        }
+                    )
+                )
+                # Missing ghost record whose file no longer exists on disk
+                asyncio.run(
+                    self.repo.create_video(
+                        {
+                            "video_id": "ghost-vid-1",
+                            "title": "Deleted Ghost Movie",
+                            "source": "LOCAL",
+                            "local_path": str(app_settings.videos_dir / "nonexistent-ghost.mp4"),
+                            "status": "LOCAL_READY",
+                            "owner_username": "admin",
+                        }
+                    )
+                )
+
+                with patch("backend.routes.media._extract_and_save_metadata", AsyncMock()):
+                    reset_res = self.client.post(
+                        "/api/media/admin/reset-catalog",
+                        json={"rescan_local": True, "clear_transfers": True, "clear_continue_watching": True},
+                    )
+                self.assertEqual(reset_res.status_code, 200, reset_res.text)
+                body = reset_res.json()
+                self.assertTrue(body["reset"])
+                self.assertEqual(body["preserved_metadata"], 1)
+
+                kept = asyncio.run(self.repo.get_by_id("discover-1234567890abcdef-0"))
+                self.assertIsNotNone(kept)
+                self.assertEqual(kept["title"], "Blade Runner 2049")
+                self.assertEqual(kept["imdb_id"], "tt1856101")
+                self.assertEqual(kept["poster_url"], "/metadata/discover-1234567890abcdef-0/poster.jpg")
+                self.assertTrue(kept["is_hidden"])
+                self.assertIsNone(asyncio.run(self.repo.get_by_id("ghost-vid-1")))
+            finally:
+                app_settings.STORAGE_DIR = orig_storage
+
+    def test_embedded_title_replaces_internal_discover_id_during_probe(self):
+        from backend.metadata import is_usable_embedded_title
+        from backend.routes.media import _extract_and_save_metadata
+
+        self.assertFalse(is_usable_embedded_title(""))
+        self.assertFalse(is_usable_embedded_title("https://example.com/v"))
+        self.assertFalse(is_usable_embedded_title("discover-abcdef1234567890-0"))
+        self.assertFalse(is_usable_embedded_title("Lavf60.16.100"))
+        self.assertTrue(is_usable_embedded_title("Game.of.Thrones.S01E01.1080p"))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            app_settings = self.client.app.state.settings
+            fpath = Path(tmp) / "discover-abcdef1234567890-0.mkv"
+            fpath.write_bytes(b"FAKEVIDEO")
+
+            asyncio.run(
+                self.repo.create_video(
+                    {
+                        "video_id": "probe-disc-1",
+                        "title": "discover-abcdef1234567890-0",
+                        "source": "LOCAL",
+                        "local_path": str(fpath),
+                        "status": "LOCAL_READY",
+                        "owner_username": "admin",
+                    }
+                )
+            )
+            fake_probe = {
+                "duration": 3600.0,
+                "width": 1920,
+                "height": 1080,
+                "resolution_tag": "1080p",
+                "codec": "h264",
+                "audio_codec": "aac",
+                "embedded_title": "Andor S01E05 (2022)",
+                "audio_tracks": [],
+                "subtitle_tracks": [],
+            }
+            with (
+                patch("backend.routes.media.probe_video", AsyncMock(return_value=fake_probe)),
+                patch("backend.routes.media.generate_poster", AsyncMock(return_value=False)),
+                patch("backend.routes.media.extract_tracks_single_pass", AsyncMock(return_value=([], []))),
+                patch("backend.routes.media.generate_vtt_sprites", AsyncMock(return_value=(False, "", ""))),
+                patch("backend.routes.media.compute_file_fingerprint", return_value="abc"),
+                patch("backend.routes.media.extract_visual_fingerprint", AsyncMock(return_value=[])),
+            ):
+                tr_entry = {"title": "discover-abcdef1234567890-0"}
+                asyncio.run(
+                    _extract_and_save_metadata(
+                        self.repo, app_settings, "probe-disc-1", fpath, transfer_entry=tr_entry
+                    )
+                )
+
+            updated = asyncio.run(self.repo.get_by_id("probe-disc-1"))
+            self.assertEqual(updated["title"], "Andor S01E05 (2022)")
+            self.assertEqual(updated["media_type"], "series")
+            self.assertEqual(updated["season_number"], 1)
+            self.assertEqual(updated["episode_number"], 5)
+            self.assertEqual(tr_entry["title"], "Andor S01E05 (2022)")
+
+    def test_build_discover_dest_path_creates_readable_safe_filenames(self):
+        from backend.routes.discover import _build_discover_dest_path
+
+        with tempfile.TemporaryDirectory() as tmp:
+            vdir = Path(tmp)
+            p1 = _build_discover_dest_path(
+                vdir,
+                "discover-1111222233334444-0",
+                'Spider-Man: Across the Spider-Verse? <4K>',
+                ".mkv",
+            )
+            self.assertEqual(p1.name, "Spider-Man - Across the Spider-Verse 4K.mkv")
+
+            # Collision disambiguation appends short video ID suffix instead of overwriting
+            p1.write_bytes(b"existing")
+            p2 = _build_discover_dest_path(
+                vdir,
+                "discover-9999aaaabbbbcccc-1",
+                'Spider-Man: Across the Spider-Verse? <4K>',
+                ".mkv",
+            )
+            self.assertNotEqual(p2, p1)
+            self.assertTrue(p2.name.startswith("Spider-Man - Across the Spider-Verse 4K ["))
+            self.assertTrue(p2.name.endswith(".mkv"))
+
+            # When source_path already equals candidate path, no duplicate suffix is added
+            p_same = _build_discover_dest_path(
+                vdir,
+                "discover-9999aaaabbbbcccc-1",
+                'Spider-Man: Across the Spider-Verse? <4K>',
+                ".mkv",
+                source_path=p1,
+            )
+            self.assertEqual(p_same, p1)

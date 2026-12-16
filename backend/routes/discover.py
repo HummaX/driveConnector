@@ -1116,6 +1116,68 @@ def _get_download_tasks(request: Request) -> Dict[str, asyncio.Task]:
     return tasks
 
 
+def _build_discover_dest_path(
+    videos_dir: Path,
+    video_id: str,
+    title: Optional[str],
+    ext: str,
+    filename_hint: Optional[str] = None,
+    source_path: Optional[Path] = None,
+) -> Path:
+    """Choose a human-readable, collision-safe filename inside videos_dir for Discover downloads."""
+    clean_ext = str(ext or ".mkv").strip().lower()
+    if not clean_ext.startswith("."):
+        clean_ext = f".{clean_ext}"
+
+    def _is_internal_or_blank(val: str) -> bool:
+        s = Path(val.strip()).stem.strip()
+        if not s:
+            return True
+        if s.lower().startswith(("media ·", "media -")):
+            return True
+        return bool(
+            re.fullmatch(r"(?:discover|stremio)-[0-9a-zA-Z_-]{8,}", s, re.IGNORECASE)
+            or re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", s, re.IGNORECASE)
+            or re.fullmatch(r"[0-9a-f]{16,}", s, re.IGNORECASE)
+        )
+
+    raw_base = ""
+    for candidate in (title, Path(filename_hint).stem if filename_hint else ""):
+        cand_str = str(candidate or "").strip()
+        cand_stem = re.sub(
+            r"\.(?:mp4|mkv|webm|mov|m4v|avi|ts|mpeg|mpg)$",
+            "",
+            cand_str,
+            flags=re.IGNORECASE,
+        ).strip()
+        if cand_stem and not _is_internal_or_blank(cand_stem):
+            raw_base = cand_stem
+            break
+
+    if not raw_base:
+        return videos_dir / f"{video_id}{clean_ext}"
+
+    sanitized = raw_base.replace(":", " - ")
+    sanitized = re.sub(r'[<>"/\\|?*\x00-\x1f]', " ", sanitized)
+    sanitized = re.sub(r"\s+", " ", sanitized).strip(" .")
+    if len(sanitized) > 140:
+        sanitized = sanitized[:140].rstrip(" .-")
+    if not sanitized or _is_internal_or_blank(sanitized):
+        return videos_dir / f"{video_id}{clean_ext}"
+
+    src_resolved = source_path.resolve() if source_path is not None else None
+    cand_path = videos_dir / f"{sanitized}{clean_ext}"
+    if not cand_path.exists() or (src_resolved is not None and cand_path.resolve() == src_resolved):
+        return cand_path
+
+    short_id = re.sub(r"[^a-zA-Z0-9]", "", video_id)[-8:] or "copy"
+    alt_path = videos_dir / f"{sanitized} [{short_id}]{clean_ext}"
+    if not alt_path.exists() or (src_resolved is not None and alt_path.resolve() == src_resolved):
+        return alt_path
+
+    return videos_dir / f"{video_id}{clean_ext}"
+
+
 async def _finalize_downloaded_video(
     repo: Any,
     app_settings: Any,
@@ -1347,7 +1409,23 @@ def _spawn_torrent_watcher(
                             continue
                         raise RuntimeError("Download finished, but no playable video file was found.")
                     ext = found.suffix.lower() or ".mkv"
-                    final_dest = app_settings.videos_dir / f"{video_id}{ext}"
+                    cur_doc = None
+                    try:
+                        cur_doc = await repo.get_by_id(video_id)
+                    except Exception:
+                        cur_doc = None
+                    cur_title = (
+                        (cur_doc.get("title") if isinstance(cur_doc, dict) else None)
+                        or transfers.get(video_id, {}).get("title")
+                    )
+                    final_dest = _build_discover_dest_path(
+                        app_settings.videos_dir,
+                        video_id,
+                        cur_title,
+                        ext,
+                        filename_hint=found.name,
+                        source_path=found,
+                    )
                     if other_active:
                         if found.resolve() != final_dest.resolve() and not final_dest.exists():
                             try:
@@ -1918,7 +1996,13 @@ async def download_discover_stream(
                         resp.headers.get("content-type", ""),
                         resp.headers.get("content-disposition", ""),
                     )
-                    dest_path = app_settings.videos_dir / f"{video_id}{ext}"
+                    dest_path = _build_discover_dest_path(
+                        app_settings.videos_dir,
+                        video_id,
+                        title,
+                        ext,
+                        filename_hint=payload.filename,
+                    )
                     try:
                         total_bytes = max(0, int(resp.headers.get("content-length") or 0))
                     except (TypeError, ValueError):
@@ -1978,7 +2062,13 @@ async def download_discover_stream(
                         raise RuntimeError("Download engine returned 0 bytes (no sources or invalid file index).")
 
             if dest_path is None:
-                dest_path = app_settings.videos_dir / f"{video_id}.mp4"
+                dest_path = _build_discover_dest_path(
+                    app_settings.videos_dir,
+                    video_id,
+                    title,
+                    ".mp4",
+                    filename_hint=payload.filename,
+                )
             await asyncio.to_thread(os.replace, str(part_path), str(dest_path))
             # Auto-clean temporary stream cache once copied cleanly to permanent storage
             try:
