@@ -774,3 +774,97 @@ class SecretVaultTests(unittest.TestCase):
                 source_path=p1,
             )
             self.assertEqual(p_same, p1)
+
+    def test_vpn_traffic_tracker_accumulates_survives_reset_and_falls_back(self):
+        import json
+        import time
+        from backend.config import Settings
+        from backend.routes.discover import VPNTrafficTracker
+
+        with tempfile.TemporaryDirectory() as tmp:
+            wg_dir = Path(tmp) / "wireguard"
+            wg_dir.mkdir(parents=True, exist_ok=True)
+            cfg = Settings(_env_file=None, STORAGE_DIR=tmp, GLUETUN_WIREGUARD_DIR=str(wg_dir))
+            traffic_file = wg_dir.parent / "vpn_traffic.json"
+            tracker = VPNTrafficTracker()
+
+            # 1. First interface sample (10 MB in, 2 MB out)
+            traffic_file.write_text(
+                json.dumps({"interface": "tun0", "rx_bytes": 10_000_000, "tx_bytes": 2_000_000, "updated_at": time.time()}),
+                encoding="utf-8",
+            )
+            t1 = asyncio.run(tracker.get_traffic(self.repo, cfg))
+            self.assertEqual(t1["source"], "vpn_interface")
+            self.assertEqual(t1["interface"], "tun0")
+            self.assertEqual(t1["rx_bytes"], 10_000_000)
+            self.assertEqual(t1["tx_bytes"], 2_000_000)
+            self.assertEqual(t1["total_bytes"], 12_000_000)
+
+            # 2. Simulate container restart resetting kernel counters to 500 KB in, 100 KB out
+            traffic_file.write_text(
+                json.dumps({"interface": "tun0", "rx_bytes": 500_000, "tx_bytes": 100_000, "updated_at": time.time()}),
+                encoding="utf-8",
+            )
+            tracker2 = VPNTrafficTracker()
+            t2 = asyncio.run(tracker2.get_traffic(self.repo, cfg))
+            self.assertEqual(t2["rx_bytes"], 10_500_000)
+            self.assertEqual(t2["tx_bytes"], 2_100_000)
+            self.assertEqual(t2["total_bytes"], 12_600_000)
+            self.assertEqual(t2["session_rx_bytes"], 500_000)
+
+            # 3. Missing/stale file falls back to torrent engine stats when available
+            traffic_file.unlink()
+            mock_torrent = {
+                "alltime_dl": 25_000_000,
+                "alltime_ul": 4_000_000,
+                "dl_info_data": 3_000_000,
+                "up_info_data": 500_000,
+                "dl_info_speed": 1_500_000,
+                "up_info_speed": 200_000,
+            }
+            with patch("backend.routes.discover.get_torrent_transfer_stats", AsyncMock(return_value=mock_torrent)):
+                t3 = asyncio.run(tracker2.get_traffic(self.repo, cfg, torrent_url="http://gluetun:8080"))
+            self.assertEqual(t3["source"], "torrent_engine")
+            self.assertEqual(t3["rx_bytes"], 25_000_000)
+            self.assertEqual(t3["tx_bytes"], 4_000_000)
+            self.assertEqual(t3["total_bytes"], 29_000_000)
+            self.assertEqual(t3["rx_rate_bps"], 1_500_000)
+
+    def test_vpn_status_endpoint_returns_traffic_and_alias_fields(self):
+        fake_snap = {
+            "connected": True,
+            "tunnel_verified": True,
+            "status": "running",
+            "ip": "86.104.22.147",
+            "vpn_name": "NordVPN WireGuard",
+            "country": "Netherlands",
+            "country_code": "NL",
+            "city": "Amsterdam",
+            "connected_seconds": 120,
+        }
+        fake_traffic = {
+            "source": "vpn_interface",
+            "interface": "tun0",
+            "rx_bytes": 52428800,
+            "tx_bytes": 10485760,
+            "total_bytes": 62914560,
+            "session_rx_bytes": 52428800,
+            "session_tx_bytes": 10485760,
+            "session_total_bytes": 62914560,
+            "rx_rate_bps": 1024000,
+            "tx_rate_bps": 51200,
+            "since": "2026-12-16T19:00:00Z",
+        }
+        with (
+            patch("backend.routes.discover.VPNStatusTracker.get_status", AsyncMock(return_value=dict(fake_snap))),
+            patch("backend.routes.discover.is_torrent_client_available", AsyncMock(return_value=True)),
+            patch("backend.routes.discover.VPNTrafficTracker.get_traffic", AsyncMock(return_value=dict(fake_traffic))),
+        ):
+            res = self.client.get("/api/vpn/status?force=true")
+        self.assertEqual(res.status_code, 200, res.text)
+        data = res.json()
+        self.assertEqual(data["public_ip"], "86.104.22.147")
+        self.assertEqual(data["provider"], "NordVPN WireGuard")
+        self.assertEqual(data["traffic"]["rx_bytes"], 52428800)
+        self.assertEqual(data["traffic"]["tx_bytes"], 10485760)
+        self.assertEqual(data["traffic"]["total_bytes"], 62914560)

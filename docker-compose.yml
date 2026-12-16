@@ -191,6 +191,33 @@ services:
     networks:
       - media_net
 
+  vpn-stats:
+    image: nginx:alpine
+    container_name: media_vpn_stats
+    restart: unless-stopped
+    network_mode: "service:gluetun"
+    depends_on:
+      - gluetun
+    cpus: 0.1
+    mem_limit: 32m
+    volumes:
+      - ./gluetun:/gluetun
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        while true; do
+          line=$$(awk '/^[[:space:]]*(tun|wg)[0-9]+:/{f=$$0; exit} /^[[:space:]]*eth0:/{e=$$0} END{if (f) print f; else if (e) print e}' /proc/net/dev 2>/dev/null || true)
+          if [ -n "$$line" ]; then
+            iface=$$(echo "$$line" | awk -F: '{gsub(/^[[:space:]]+|[[:space:]]+$$/, "", $$1); print $$1}')
+            stats=$$(echo "$$line" | awk -F: '{print $$2}' | awk '{print $$1, $$9}')
+            rx=$$(echo "$$stats" | awk '{print $$1}')
+            tx=$$(echo "$$stats" | awk '{print $$2}')
+            now=$$(date +%s)
+            printf '{"interface":"%s","rx_bytes":%s,"tx_bytes":%s,"updated_at":%s}\n' "$$iface" "$${rx:-0}" "$${tx:-0}" "$$now" > /gluetun/vpn_traffic.json.tmp 2>/dev/null && mv -f /gluetun/vpn_traffic.json.tmp /gluetun/vpn_traffic.json 2>/dev/null || true
+          fi
+          sleep 5
+        done
+
   qbittorrent:
     image: lscr.io/linuxserver/qbittorrent:latest
     container_name: media_qbittorrent

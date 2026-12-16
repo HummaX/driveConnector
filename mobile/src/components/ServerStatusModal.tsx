@@ -20,7 +20,7 @@ import {
 } from 'lucide-react-native';
 import { HealthInfo, StorageBreakdownInfo, VpnStatusInfo } from '../types';
 import { TransferConnectionState } from '../services/transferStream';
-import { formatBytes, formatUptime } from '../utils/format';
+import { formatBytes, formatSpeed, formatUptime } from '../utils/format';
 
 interface ServerStatusModalProps {
   visible: boolean;
@@ -128,7 +128,7 @@ export const ServerStatusModal: React.FC<ServerStatusModalProps> = ({
               <View style={styles.kvGrid}>
                 <View style={styles.kvCell}>
                   <Text style={styles.kvLabel}>Public IP</Text>
-                  <Text style={styles.kvVal}>{vpn?.public_ip || '—'}</Text>
+                  <Text style={styles.kvVal}>{vpn?.public_ip || vpn?.ip || '—'}</Text>
                 </View>
                 <View style={styles.kvCell}>
                   <Text style={styles.kvLabel}>Location</Text>
@@ -139,7 +139,7 @@ export const ServerStatusModal: React.FC<ServerStatusModalProps> = ({
                 <View style={styles.kvCell}>
                   <Text style={styles.kvLabel}>Provider &amp; Uptime</Text>
                   <Text numberOfLines={1} style={styles.kvVal}>
-                    {vpn?.provider || 'WireGuard'} · {formatUptime(vpn?.connected_seconds)}
+                    {vpn?.provider || vpn?.vpn_name || 'WireGuard'} · {formatUptime(vpn?.connected_seconds)}
                   </Text>
                 </View>
                 <View style={styles.kvCell}>
@@ -147,6 +147,49 @@ export const ServerStatusModal: React.FC<ServerStatusModalProps> = ({
                   <Text style={styles.kvVal}>
                     {vpn?.engines?.torrent_engine ? 'Ready via VPN' : 'Stopped'}
                   </Text>
+                </View>
+              </View>
+
+              <View style={styles.trafficBox}>
+                <View style={styles.trafficHeader}>
+                  <Text style={styles.kvLabel}>VPN Data Used</Text>
+                  <Text style={styles.trafficMeta}>
+                    {vpn?.traffic?.interface ? `${vpn.traffic.interface} · ` : ''}
+                    {vpn?.traffic?.session_total_bytes &&
+                    vpn.traffic.session_total_bytes !== vpn.traffic.total_bytes
+                      ? `Session ${formatBytes(vpn.traffic.session_total_bytes)}`
+                      : 'Lifetime'}
+                  </Text>
+                </View>
+                <View style={styles.trafficRow}>
+                  <View style={styles.trafficCell}>
+                    <Text style={styles.kvLabel}>Total</Text>
+                    <Text numberOfLines={1} style={styles.trafficVal}>
+                      {formatBytes(vpn?.traffic?.total_bytes)}
+                    </Text>
+                  </View>
+                  <View style={[styles.trafficCell, styles.trafficIn]}>
+                    <Text style={[styles.kvLabel, { color: '#6ee7b7' }]}>↓ In</Text>
+                    <Text numberOfLines={1} style={[styles.trafficVal, { color: '#a7f3d0' }]}>
+                      {formatBytes(vpn?.traffic?.rx_bytes)}
+                    </Text>
+                    {Number(vpn?.traffic?.rx_rate_bps || 0) > 0 && (
+                      <Text numberOfLines={1} style={styles.trafficRate}>
+                        {formatSpeed(vpn?.traffic?.rx_rate_bps)}
+                      </Text>
+                    )}
+                  </View>
+                  <View style={[styles.trafficCell, styles.trafficOut]}>
+                    <Text style={[styles.kvLabel, { color: '#7dd3fc' }]}>↑ Out</Text>
+                    <Text numberOfLines={1} style={[styles.trafficVal, { color: '#bae6fd' }]}>
+                      {formatBytes(vpn?.traffic?.tx_bytes)}
+                    </Text>
+                    {Number(vpn?.traffic?.tx_rate_bps || 0) > 0 && (
+                      <Text numberOfLines={1} style={styles.trafficRate}>
+                        {formatSpeed(vpn?.traffic?.tx_rate_bps)}
+                      </Text>
+                    )}
+                  </View>
                 </View>
               </View>
             </View>
@@ -386,6 +429,39 @@ const styles = StyleSheet.create({
   },
   kvLabel: { color: '#71717a', fontSize: 10, fontWeight: '700', textTransform: 'uppercase' },
   kvVal: { color: '#e4e4e7', fontSize: 12, fontWeight: '700' },
+  trafficBox: {
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(255,255,255,0.08)',
+    paddingTop: 10,
+    gap: 7,
+  },
+  trafficHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  trafficMeta: { color: '#a1a1aa', fontSize: 10.5, fontWeight: '600' },
+  trafficRow: { flexDirection: 'row', gap: 7 },
+  trafficCell: {
+    flex: 1,
+    paddingVertical: 7,
+    paddingHorizontal: 8,
+    borderRadius: 10,
+    backgroundColor: 'rgba(255,255,255,0.04)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.07)',
+    gap: 2,
+  },
+  trafficIn: {
+    backgroundColor: 'rgba(16,185,129,0.09)',
+    borderColor: 'rgba(52,211,153,0.22)',
+  },
+  trafficOut: {
+    backgroundColor: 'rgba(14,165,233,0.09)',
+    borderColor: 'rgba(56,189,248,0.22)',
+  },
+  trafficVal: { color: '#f4f4f5', fontSize: 12, fontWeight: '800' },
+  trafficRate: { color: '#a1a1aa', fontSize: 10, fontWeight: '600' },
   ssePill: {
     flexDirection: 'row',
     alignItems: 'center',

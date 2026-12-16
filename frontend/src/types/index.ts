@@ -127,17 +127,34 @@ export interface StorageBreakdown {
   local_only_count?: number;
 }
 
+export interface VpnTrafficStats {
+  source?: string;
+  interface?: string;
+  rx_bytes: number;
+  tx_bytes: number;
+  total_bytes: number;
+  session_rx_bytes?: number;
+  session_tx_bytes?: number;
+  session_total_bytes?: number;
+  rx_rate_bps?: number;
+  tx_rate_bps?: number;
+  since?: string | null;
+}
+
 export interface VpnStatus {
   connected?: boolean;
   tunnel_verified?: boolean;
   engines?: { torrent_engine?: boolean };
   status?: string;
   ip?: string | null;
+  public_ip?: string | null;
   vpn_name?: string | null;
+  provider?: string | null;
   country?: string | null;
   country_code?: string | null;
   city?: string | null;
   connected_seconds?: number;
+  traffic?: VpnTrafficStats;
   error?: string | null;
 }
 

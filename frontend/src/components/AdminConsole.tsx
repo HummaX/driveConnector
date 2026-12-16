@@ -50,6 +50,14 @@ interface AdminConsoleProps {
   onRequestConfirm: (opts: { title: string; message: string; confirmLabel?: string }) => Promise<boolean>;
 }
 
+function formatBps(bps?: number | null): string {
+  const v = Number(bps || 0);
+  if (!Number.isFinite(v) || v <= 0) return '';
+  if (v >= 1024 * 1024) return `${(v / (1024 * 1024)).toFixed(1)} MB/s`;
+  if (v >= 1024) return `${Math.round(v / 1024)} KB/s`;
+  return `${Math.round(v)} B/s`;
+}
+
 function formatShortTimestamp(iso?: string): string {
   if (!iso) return '--';
   const d = new Date(iso);
@@ -565,6 +573,51 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                   <p className="font-mono text-neutral-200 truncate">
                     {vpn?.engines?.torrent_engine ? 'Ready' : 'Offline'}
                   </p>
+                </div>
+              </div>
+
+              <div className="pt-2.5 border-t border-white/10 space-y-1.5">
+                <div className="flex items-center justify-between gap-2 text-[10px] font-mono uppercase text-neutral-500">
+                  <span>VPN Data Used</span>
+                  <span className="truncate">
+                    {vpn?.traffic?.interface ? `${vpn.traffic.interface} · ` : ''}
+                    {vpn?.traffic?.session_total_bytes &&
+                    vpn.traffic.session_total_bytes !== vpn.traffic.total_bytes
+                      ? `Session ${formatBytes(vpn.traffic.session_total_bytes)}`
+                      : vpn?.traffic?.source === 'stored'
+                      ? 'Saved Total'
+                      : 'Lifetime'}
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 gap-2.5 text-xs">
+                  <div className="px-2.5 py-2 rounded-lg bg-white/[0.03] border border-white/10">
+                    <p className="text-[10px] font-mono uppercase text-neutral-500">Total</p>
+                    <p className="font-mono font-semibold text-white truncate">
+                      {formatBytes(vpn?.traffic?.total_bytes)}
+                    </p>
+                  </div>
+                  <div className="px-2.5 py-2 rounded-lg bg-emerald-500/10 border border-emerald-400/20">
+                    <p className="text-[10px] font-mono uppercase text-emerald-300/80">In (↓)</p>
+                    <p className="font-mono font-semibold text-emerald-200 truncate">
+                      {formatBytes(vpn?.traffic?.rx_bytes)}
+                    </p>
+                    {Number(vpn?.traffic?.rx_rate_bps || 0) > 0 && (
+                      <p className="text-[10px] font-mono text-emerald-300/80 truncate">
+                        {formatBps(vpn?.traffic?.rx_rate_bps)}
+                      </p>
+                    )}
+                  </div>
+                  <div className="px-2.5 py-2 rounded-lg bg-sky-500/10 border border-sky-400/20">
+                    <p className="text-[10px] font-mono uppercase text-sky-300/80">Out (↑)</p>
+                    <p className="font-mono font-semibold text-sky-200 truncate">
+                      {formatBytes(vpn?.traffic?.tx_bytes)}
+                    </p>
+                    {Number(vpn?.traffic?.tx_rate_bps || 0) > 0 && (
+                      <p className="text-[10px] font-mono text-sky-300/80 truncate">
+                        {formatBps(vpn?.traffic?.tx_rate_bps)}
+                      </p>
+                    )}
+                  </div>
                 </div>
               </div>
             </div>

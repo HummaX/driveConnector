@@ -88,6 +88,47 @@ async def is_torrent_client_available(base_url: str, timeout: float = 2.0) -> bo
         return False
 
 
+async def get_torrent_transfer_stats(
+    base_url: str, timeout: float = 1.5
+) -> Optional[Dict[str, int]]:
+    """Fetch cumulative and session transfer byte counters from the torrent Web API."""
+    clean = (base_url or "").strip().rstrip("/")
+    if not clean:
+        return None
+    try:
+        async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
+            resp = await client.get(f"{clean}/api/v2/sync/maindata", params={"rid": "0"})
+            if resp.status_code == 200:
+                data = resp.json() or {}
+                state = data.get("server_state") if isinstance(data, dict) else None
+                if isinstance(state, dict):
+                    return {
+                        "alltime_dl": max(0, int(state.get("alltime_dl") or 0)),
+                        "alltime_ul": max(0, int(state.get("alltime_ul") or 0)),
+                        "dl_info_data": max(0, int(state.get("dl_info_data") or 0)),
+                        "up_info_data": max(0, int(state.get("up_info_data") or 0)),
+                        "dl_info_speed": max(0, int(state.get("dl_info_speed") or 0)),
+                        "up_info_speed": max(0, int(state.get("up_info_speed") or 0)),
+                    }
+            info_resp = await client.get(f"{clean}/api/v2/transfer/info")
+            if info_resp.status_code == 200:
+                info = info_resp.json() or {}
+                if isinstance(info, dict):
+                    dl = max(0, int(info.get("dl_info_data") or 0))
+                    ul = max(0, int(info.get("up_info_data") or 0))
+                    return {
+                        "alltime_dl": dl,
+                        "alltime_ul": ul,
+                        "dl_info_data": dl,
+                        "up_info_data": ul,
+                        "dl_info_speed": max(0, int(info.get("dl_info_speed") or 0)),
+                        "up_info_speed": max(0, int(info.get("up_info_speed") or 0)),
+                    }
+    except Exception:
+        return None
+    return None
+
+
 async def apply_torrent_speed_preferences(base_url: str, force: bool = False) -> bool:
     """Apply high-throughput TCP-over-VPN libtorrent preferences via torrent Web API."""
     clean = (base_url or "").strip().rstrip("/")

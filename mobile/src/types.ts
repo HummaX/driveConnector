@@ -133,17 +133,34 @@ export interface HealthInfo {
   build?: { version?: string; git_commit?: string };
 }
 
+export interface VpnTrafficInfo {
+  source?: string;
+  interface?: string;
+  rx_bytes: number;
+  tx_bytes: number;
+  total_bytes: number;
+  session_rx_bytes?: number;
+  session_tx_bytes?: number;
+  session_total_bytes?: number;
+  rx_rate_bps?: number;
+  tx_rate_bps?: number;
+  since?: string | null;
+}
+
 export interface VpnStatusInfo {
   connected: boolean;
   status?: string;
-  provider?: string;
+  provider?: string | null;
+  vpn_name?: string | null;
   public_ip?: string | null;
+  ip?: string | null;
   country?: string | null;
   country_code?: string | null;
   city?: string | null;
   connected_seconds?: number;
   wg_configured?: boolean;
   engines?: { torrent_engine?: boolean };
+  traffic?: VpnTrafficInfo;
 }
 
 export interface StorageBreakdownInfo {
