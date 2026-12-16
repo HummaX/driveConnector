@@ -2,6 +2,8 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { UserSession } from '../types';
 
 const AUTH_STORAGE_KEY = 'cc_mobile_auth_v1';
+const DEVICE_ID_KEY = 'cc_mobile_device_id_v1';
+const DEVICE_ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
 
 interface StoredAuthPayload {
   token: string;
@@ -9,6 +11,20 @@ interface StoredAuthPayload {
 }
 
 let _token: string | null = null;
+let _deviceId: string | null = null;
+
+function generateDeviceId(): string {
+  return `mob-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+export function getPersistentDeviceId(): string {
+  if (_deviceId && DEVICE_ID_RE.test(_deviceId)) {
+    return _deviceId;
+  }
+  _deviceId = generateDeviceId();
+  AsyncStorage.setItem(DEVICE_ID_KEY, _deviceId).catch(() => {});
+  return _deviceId;
+}
 
 export function getAuthToken(): string | null {
   return _token;
@@ -16,6 +32,17 @@ export function getAuthToken(): string | null {
 
 export async function loadAuthSession(): Promise<{ token: string | null; user: UserSession | null }> {
   let loadedUser: UserSession | null = null;
+  try {
+    const storedDevId = await AsyncStorage.getItem(DEVICE_ID_KEY);
+    if (storedDevId && DEVICE_ID_RE.test(storedDevId)) {
+      _deviceId = storedDevId;
+    } else {
+      _deviceId = generateDeviceId();
+      await AsyncStorage.setItem(DEVICE_ID_KEY, _deviceId);
+    }
+  } catch {
+    if (!_deviceId) _deviceId = generateDeviceId();
+  }
   try {
     const raw = await AsyncStorage.getItem(AUTH_STORAGE_KEY);
     if (raw) {

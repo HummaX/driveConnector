@@ -8,6 +8,7 @@ import hmac
 import ipaddress
 import json
 import os
+import re
 import secrets
 import time
 from typing import Any, Dict, List, Optional
@@ -284,6 +285,32 @@ def detect_device_info(request: Request) -> tuple[str, str]:
     return f"{browser} · {os_name}", "web"
 
 
+_DEVICE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
+
+
+def extract_device_id(request: Request) -> str:
+    """Return a persistent per-device ID from X-Client-Id header or dc_device_id cookie."""
+    raw = str(request.headers.get("x-client-id") or request.cookies.get("dc_device_id") or "").strip()
+    if _DEVICE_ID_RE.match(raw):
+        return raw
+    return ""
+
+
+def _merge_ip_history(existing: Any, *extra_ips: str) -> List[str]:
+    """Merge unique valid client IPs preserving recency order (up to 10)."""
+    merged: List[str] = []
+    sources = list(existing) if isinstance(existing, list) else []
+    sources.extend(extra_ips)
+    for raw in sources:
+        ip_val = str(raw or "").strip()
+        if not ip_val or ip_val == "unknown":
+            continue
+        if ip_val in merged:
+            merged.remove(ip_val)
+        merged.append(ip_val)
+    return merged[-10:]
+
+
 class DeviceSessionStore:
     """Tracks per-device authenticated sessions in Redis & DB repository (with memory fallback)."""
 
@@ -350,6 +377,90 @@ class DeviceSessionStore:
         except Exception:
             pass
 
+    async def _load_all_active_docs(self) -> Dict[str, Dict[str, Any]]:
+        now = time.time()
+        items: Dict[str, Dict[str, Any]] = {}
+        revoked_ids: set[str] = {sid for sid, exp in self._revoked.items() if exp >= now}
+        if self._repo is not None:
+            sessions, revoked = await self._load_repo_state()
+            for rsid, rexp in revoked.items():
+                if rexp >= now:
+                    revoked_ids.add(rsid)
+            for sid, doc in sessions.items():
+                if sid not in revoked_ids and float(doc.get("exp_ts") or 0) >= now:
+                    items[sid] = dict(doc)
+        for sid, doc in list(self._sessions.items()):
+            if float(doc.get("exp_ts") or 0) >= now and sid not in revoked_ids:
+                items[sid] = dict(doc)
+            elif float(doc.get("exp_ts") or 0) < now:
+                self._sessions.pop(sid, None)
+        if self._redis is not None:
+            try:
+                sids = await self._redis.smembers("dc:sess_ids")
+                for raw_sid in sids or []:
+                    sid = raw_sid.decode("utf-8") if isinstance(raw_sid, bytes) else str(raw_sid)
+                    if sid in revoked_ids:
+                        continue
+                    raw = await self._redis.get(f"dc:sess:{sid}")
+                    if not raw:
+                        await self._redis.srem("dc:sess_ids", sid)
+                        continue
+                    if isinstance(raw, bytes):
+                        raw = raw.decode("utf-8")
+                    doc = json.loads(raw)
+                    if float(doc.get("exp_ts") or 0) >= now:
+                        items[sid] = doc
+            except Exception:
+                pass
+        return items
+
+    @staticmethod
+    def _matches_device(
+        doc: Dict[str, Any],
+        *,
+        device_id: str = "",
+        platform: str = "",
+        device_label: str = "",
+    ) -> bool:
+        clean_plat = str(platform or "").strip().lower()
+        clean_lbl = str(device_label or "").strip().lower()
+        doc_plat = str(doc.get("platform") or "").strip().lower()
+        doc_lbl = str(doc.get("device_label") or "").strip().lower()
+        clean_did = str(device_id or "").strip()
+
+        same_platform = not clean_plat or not doc_plat or doc_plat == clean_plat
+        same_label = not clean_lbl or not doc_lbl or doc_lbl == clean_lbl
+
+        if clean_did and str(doc.get("device_id") or "").strip() == clean_did:
+            return same_platform and same_label
+        if clean_plat and clean_lbl and doc_plat == clean_plat and doc_lbl == clean_lbl:
+            return True
+        return False
+
+    async def find_matching_session(
+        self,
+        username: str,
+        *,
+        device_id: str = "",
+        platform: str = "",
+        device_label: str = "",
+    ) -> Optional[Dict[str, Any]]:
+        """Find the most recent active session belonging to the same physical browser/app device."""
+        clean_user = str(username or "").strip().lower()
+        if not clean_user:
+            return None
+        items = await self._load_all_active_docs()
+        matches = [
+            doc
+            for doc in items.values()
+            if str(doc.get("username") or "").strip().lower() == clean_user
+            and self._matches_device(doc, device_id=device_id, platform=platform, device_label=device_label)
+        ]
+        if not matches:
+            return None
+        matches.sort(key=lambda d: str(d.get("last_seen") or ""), reverse=True)
+        return matches[0]
+
     async def register(
         self,
         *,
@@ -361,25 +472,80 @@ class DeviceSessionStore:
         ip: str,
         refresh_jti: str,
         ttl_seconds: int,
+        device_id: str = "",
+        increment_login: bool = True,
     ) -> Dict[str, Any]:
         now_iso = datetime.utcnow().isoformat()
         exp_ts = time.time() + max(60, int(ttl_seconds))
+        clean_user = str(username or "").strip().lower()
+        clean_label = (device_label or "")[:80] or "Device"
+        clean_platform = platform or "web"
+        clean_did = str(device_id or "").strip()[:64]
+
+        existing_all = await self._load_all_active_docs()
+        matched_docs: List[Dict[str, Any]] = []
+        for sid, prev in existing_all.items():
+            if str(prev.get("username") or "").strip().lower() != clean_user:
+                continue
+            if sid == session_id or self._matches_device(
+                prev,
+                device_id=clean_did,
+                platform=clean_platform,
+                device_label=clean_label,
+            ):
+                matched_docs.append(prev)
+
+        created_candidates = [str(d.get("created_at") or "") for d in matched_docs if d.get("created_at")]
+        earliest_created = min(created_candidates) if created_candidates else now_iso
+
+        prior_ips: List[str] = []
+        prior_logins = 0
+        superseded_sids: List[str] = []
+        for prev in matched_docs:
+            prior_logins += max(1, int(prev.get("login_count") or 1))
+            if isinstance(prev.get("ip_history"), list):
+                prior_ips.extend(str(x) for x in prev["ip_history"])
+            if prev.get("ip"):
+                prior_ips.append(str(prev["ip"]))
+            if not clean_did and prev.get("device_id"):
+                clean_did = str(prev["device_id"])[:64]
+            prev_sid = str(prev.get("session_id") or "")
+            if prev_sid and prev_sid != session_id:
+                superseded_sids.append(prev_sid)
+                if prev.get("refresh_jti"):
+                    await refresh_token_store.revoke(str(prev["refresh_jti"]))
+            elif prev_sid == session_id and increment_login and prev.get("refresh_jti") and prev.get("refresh_jti") != refresh_jti:
+                await refresh_token_store.revoke(str(prev["refresh_jti"]))
+
+        login_count = prior_logins + (1 if (increment_login or prior_logins == 0) else 0)
+        ip_history = _merge_ip_history(prior_ips, ip)
+
         doc: Dict[str, Any] = {
             "session_id": session_id,
+            "device_id": clean_did,
             "username": username,
             "role": role,
-            "device_label": device_label[:80] or "Device",
-            "platform": platform or "web",
+            "device_label": clean_label,
+            "platform": clean_platform,
             "ip": ip or "unknown",
+            "ip_history": ip_history,
+            "login_count": max(1, login_count),
             "refresh_jti": refresh_jti,
-            "created_at": now_iso,
+            "created_at": earliest_created,
             "last_seen": now_iso,
             "exp_ts": exp_ts,
         }
+
+        for old_sid in superseded_sids:
+            self._sessions.pop(old_sid, None)
         self._sessions[session_id] = doc
         self._revoked.pop(session_id, None)
+
         if self._redis is not None:
             try:
+                for old_sid in superseded_sids:
+                    await self._redis.delete(f"dc:sess:{old_sid}")
+                    await self._redis.srem("dc:sess_ids", old_sid)
                 await self._redis.set(f"dc:sess:{session_id}", json.dumps(doc), ex=max(60, int(ttl_seconds)))
                 await self._redis.sadd("dc:sess_ids", session_id)
                 await self._redis.delete(f"dc:sess_revoked:{session_id}")
@@ -387,6 +553,8 @@ class DeviceSessionStore:
                 pass
         if self._repo is not None:
             sessions, revoked = await self._load_repo_state()
+            for old_sid in superseded_sids:
+                sessions.pop(old_sid, None)
             sessions[session_id] = doc
             revoked.pop(session_id, None)
             await self._save_repo_state(sessions, revoked)
@@ -419,33 +587,7 @@ class DeviceSessionStore:
         return None
 
     async def list_all(self) -> List[Dict[str, Any]]:
-        now = time.time()
-        items: Dict[str, Dict[str, Any]] = {}
-        if self._repo is not None:
-            sessions, revoked = await self._load_repo_state()
-            for sid, doc in sessions.items():
-                if sid not in revoked and sid not in self._revoked and float(doc.get("exp_ts") or 0) >= now:
-                    items[sid] = doc
-        for sid, doc in list(self._sessions.items()):
-            if float(doc.get("exp_ts") or 0) >= now and sid not in self._revoked:
-                items[sid] = doc
-            elif float(doc.get("exp_ts") or 0) < now:
-                self._sessions.pop(sid, None)
-        if self._redis is not None:
-            try:
-                sids = await self._redis.smembers("dc:sess_ids")
-                for raw_sid in sids or []:
-                    sid = raw_sid.decode("utf-8") if isinstance(raw_sid, bytes) else str(raw_sid)
-                    raw = await self._redis.get(f"dc:sess:{sid}")
-                    if not raw:
-                        await self._redis.srem("dc:sess_ids", sid)
-                        continue
-                    if isinstance(raw, bytes):
-                        raw = raw.decode("utf-8")
-                    doc = json.loads(raw)
-                    items[sid] = doc
-            except Exception:
-                pass
+        items = await self._load_all_active_docs()
         out = [
             {
                 "session_id": d["session_id"],
@@ -454,6 +596,11 @@ class DeviceSessionStore:
                 "device_label": d.get("device_label", "Device"),
                 "platform": d.get("platform", "web"),
                 "ip": d.get("ip", "unknown"),
+                "ip_history": list(
+                    d.get("ip_history")
+                    or ([d["ip"]] if d.get("ip") and d.get("ip") != "unknown" else [])
+                ),
+                "login_count": max(1, int(d.get("login_count") or 1)),
                 "created_at": d.get("created_at"),
                 "last_seen": d.get("last_seen"),
             }
@@ -466,6 +613,119 @@ class DeviceSessionStore:
         all_items = await self.list_all()
         clean = str(username or "").strip().lower()
         return [d for d in all_items if str(d.get("username") or "").lower() == clean]
+
+    async def consolidate_duplicates(self) -> int:
+        """Collapse duplicate session entries for the same user+device into single accumulated rows."""
+        items = await self._load_all_active_docs()
+        docs = list(items.values())
+        if len(docs) <= 1:
+            return 0
+
+        parent = list(range(len(docs)))
+
+        def _find(i: int) -> int:
+            while parent[i] != i:
+                parent[i] = parent[parent[i]]
+                i = parent[i]
+            return i
+
+        def _union(a: int, b: int) -> None:
+            ra, rb = _find(a), _find(b)
+            if ra != rb:
+                parent[rb] = ra
+
+        by_dev_id: Dict[tuple[str, str], int] = {}
+        by_label: Dict[tuple[str, str, str], int] = {}
+        for idx, doc in enumerate(docs):
+            user_k = str(doc.get("username") or "").strip().lower()
+            dev_id = str(doc.get("device_id") or "").strip()
+            plat_k = str(doc.get("platform") or "").strip().lower()
+            lbl_k = str(doc.get("device_label") or "").strip().lower()
+            if dev_id:
+                dk = (user_k, dev_id)
+                if dk in by_dev_id:
+                    _union(by_dev_id[dk], idx)
+                else:
+                    by_dev_id[dk] = idx
+            if lbl_k:
+                lk = (user_k, plat_k, lbl_k)
+                if lk in by_label:
+                    _union(by_label[lk], idx)
+                else:
+                    by_label[lk] = idx
+
+        groups: Dict[int, List[Dict[str, Any]]] = defaultdict(list)
+        for idx, doc in enumerate(docs):
+            groups[_find(idx)].append(doc)
+
+        removed_sids: List[str] = []
+        updated_keepers: List[Dict[str, Any]] = []
+        for grp in groups.values():
+            if len(grp) <= 1:
+                continue
+            grp.sort(key=lambda d: str(d.get("last_seen") or ""), reverse=True)
+            keeper = dict(grp[0])
+            created_list = [str(d.get("created_at") or "") for d in grp if d.get("created_at")]
+            if created_list:
+                keeper["created_at"] = min(created_list)
+            keeper["login_count"] = sum(max(1, int(d.get("login_count") or 1)) for d in grp)
+            ips: List[str] = []
+            for d in reversed(grp):
+                if isinstance(d.get("ip_history"), list):
+                    ips.extend(str(x) for x in d["ip_history"])
+                if d.get("ip"):
+                    ips.append(str(d["ip"]))
+            keeper["ip_history"] = _merge_ip_history(ips)
+            if not keeper.get("device_id"):
+                keeper["device_id"] = next((str(d["device_id"]) for d in grp if d.get("device_id")), "")
+            keeper_sid = str(keeper["session_id"])
+            self._sessions[keeper_sid] = keeper
+            updated_keepers.append(keeper)
+
+            for dup in grp[1:]:
+                dup_sid = str(dup.get("session_id") or "")
+                if not dup_sid or dup_sid == keeper_sid:
+                    continue
+                removed_sids.append(dup_sid)
+                self._sessions.pop(dup_sid, None)
+                if dup.get("refresh_jti"):
+                    await refresh_token_store.revoke(str(dup["refresh_jti"]))
+
+        if not removed_sids:
+            return 0
+
+        now = time.time()
+        if self._redis is not None:
+            try:
+                for dup_sid in removed_sids:
+                    await self._redis.delete(f"dc:sess:{dup_sid}")
+                    await self._redis.srem("dc:sess_ids", dup_sid)
+                for keeper in updated_keepers:
+                    rem_ttl = max(60, int(float(keeper.get("exp_ts") or now) - now))
+                    await self._redis.set(f"dc:sess:{keeper['session_id']}", json.dumps(keeper), ex=rem_ttl)
+            except Exception:
+                pass
+        if self._repo is not None:
+            sessions, revoked = await self._load_repo_state()
+            for dup_sid in removed_sids:
+                sessions.pop(dup_sid, None)
+            for keeper in updated_keepers:
+                sessions[str(keeper["session_id"])] = keeper
+            await self._save_repo_state(sessions, revoked)
+
+        return len(removed_sids)
+
+    async def revoke_others(self, username: str, keep_session_id: str) -> int:
+        clean = str(username or "").strip().lower()
+        if not clean:
+            return 0
+        items = await self.list_for_user(clean)
+        count = 0
+        for item in items:
+            sid = str(item.get("session_id") or "")
+            if sid and sid != keep_session_id and await self.revoke(sid):
+                count += 1
+        return count
 
     async def revoke(self, session_id: str) -> bool:
         if not session_id:

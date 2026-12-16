@@ -131,6 +131,12 @@ def create_app(
 
             device_session_store.attach_repository(app.state.repository)
             refresh_token_store.attach_repository(app.state.repository)
+            try:
+                collapsed = await device_session_store.consolidate_duplicates()
+                if collapsed:
+                    logger.info("Startup consolidated %d duplicate device login sessions", collapsed)
+            except Exception as e:
+                logger.debug(f"Device session consolidation notice: {e}")
 
             try:
                 await drive_catalog.load_drive_config_from_db()

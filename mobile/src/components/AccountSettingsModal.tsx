@@ -609,7 +609,9 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
                             {d.device_label} {d.is_current ? '(This device)' : ''}
                           </Text>
                           <Text style={styles.deviceMeta}>
-                            {d.platform.toUpperCase()} {d.ip ? `· ${d.ip}` : ''}
+                            {d.platform.toUpperCase()}
+                            {d.ip ? ` · ${d.ip}` : ''}
+                            {(d.login_count || 1) > 1 ? ` · ${d.login_count} logins` : ''}
                           </Text>
                         </View>
                         <TouchableOpacity
@@ -627,6 +629,17 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
                         </TouchableOpacity>
                       </View>
                     ))
+                  )}
+                  {!devicesLoading && devices.length > 1 && (
+                    <TouchableOpacity
+                      onPress={async () => {
+                        await api.revokeOtherDeviceSessions().catch(() => {});
+                        loadDevices();
+                      }}
+                      style={[styles.inlinePillBtn, { alignSelf: 'flex-end', marginTop: 4 }]}
+                    >
+                      <Text style={styles.inlinePillText}>Sign Out Others</Text>
+                    </TouchableOpacity>
                   )}
                 </View>
               )}

@@ -20,6 +20,7 @@ try:
         detect_device_info,
         device_session_store,
         extract_client_ip,
+        extract_device_id,
         generate_csrf_token,
         get_current_user,
         get_current_user_strict,
@@ -43,6 +44,7 @@ except ImportError:
         detect_device_info,
         device_session_store,
         extract_client_ip,
+        extract_device_id,
         generate_csrf_token,
         get_current_user,
         get_current_user_strict,
@@ -148,18 +150,36 @@ async def _issue_session_cookies(
     role: str,
     display_name: str,
     existing_session_id: Optional[str] = None,
+    is_refresh: bool = False,
 ) -> Dict[str, Any]:
     app_state = getattr(getattr(request, "app", None), "state", None)
     current_settings = getattr(app_state, "settings", settings) if app_state else settings
     is_secure = _is_https_request(request)
 
-    session_id = existing_session_id or uuid.uuid4().hex[:24]
+    device_label, platform = detect_device_info(request)
+    client_ip = extract_client_ip(request)
+    raw_device_id = extract_device_id(request)
+    device_id = raw_device_id or uuid.uuid4().hex[:24]
+
+    session_id = existing_session_id or ""
+    if not session_id:
+        matched = await device_session_store.find_matching_session(
+            username,
+            device_id=raw_device_id,
+            platform=platform,
+            device_label=device_label,
+        )
+        if matched:
+            session_id = str(matched["session_id"])
+            if not raw_device_id and matched.get("device_id"):
+                device_id = str(matched["device_id"])
+        else:
+            session_id = uuid.uuid4().hex[:24]
+
     expires_in = current_settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60
     access_token = create_access_token(data={"sub": username, "role": role, "sid": session_id})
     refresh_token, jti, refresh_ttl = create_refresh_token(username, role, session_id=session_id)
     await refresh_token_store.issue(jti, username, refresh_ttl)
-    device_label, platform = detect_device_info(request)
-    client_ip = extract_client_ip(request)
     await device_session_store.register(
         session_id=session_id,
         username=username,
@@ -169,9 +189,19 @@ async def _issue_session_cookies(
         ip=client_ip,
         refresh_jti=jti,
         ttl_seconds=refresh_ttl,
+        device_id=device_id,
+        increment_login=not is_refresh,
     )
 
     csrf_token = generate_csrf_token()
+    response.set_cookie(
+        key="dc_device_id",
+        value=device_id,
+        max_age=365 * 86400,
+        httponly=True,
+        secure=is_secure,
+        samesite="lax",
+    )
     response.set_cookie(
         key="access_token",
         value=access_token,
@@ -391,7 +421,7 @@ async def refresh_session(request: Request, response: Response) -> Dict[str, Any
     role = user.get("role", "user")
     display_name = user.get("display_name") or username
     return await _issue_session_cookies(
-        request, response, username, role, display_name, existing_session_id=sid
+        request, response, username, role, display_name, existing_session_id=sid, is_refresh=True
     )
 
 
@@ -449,6 +479,18 @@ async def list_my_device_sessions(
     }
 
 
+@router.post("/sessions/revoke-others")
+async def revoke_other_device_sessions(
+    request: Request,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(_bearer_optional),
+) -> Dict[str, Any]:
+    """Sign out all other device sessions for the current user except this active device."""
+    caller_sid = _extract_caller_sid(request, credentials)
+    revoked_count = await device_session_store.revoke_others(str(current_user["username"]), caller_sid)
+    return {"revoked_count": revoked_count}
+
+
 @router.delete("/sessions/{session_id}")
 async def revoke_device_session(
     session_id: str,
@@ -482,6 +524,16 @@ async def admin_list_device_sessions(
             for it in items
         ]
     }
+
+
+@router.post("/admin/sessions/cleanup")
+async def admin_cleanup_device_sessions(
+    _admin: Dict[str, Any] = Depends(require_admin),
+) -> Dict[str, Any]:
+    """Merge duplicate device login sessions per user+device into accumulated device rows."""
+    removed = await device_session_store.consolidate_duplicates()
+    remaining = await device_session_store.list_all()
+    return {"removed_duplicates": removed, "remaining": len(remaining)}
 
 
 @router.get("/me")

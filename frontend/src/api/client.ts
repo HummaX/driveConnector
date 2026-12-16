@@ -926,6 +926,14 @@ export const api = {
     await request(`/api/auth/sessions/${encodeURIComponent(sessionId)}`, { method: 'DELETE' });
   },
 
+  async revokeOtherDeviceSessions(): Promise<{ revoked_count: number }> {
+    return await request('/api/auth/sessions/revoke-others', { method: 'POST' });
+  },
+
+  async cleanupAdminDeviceSessions(): Promise<{ removed_duplicates: number; remaining: number }> {
+    return await request('/api/auth/admin/sessions/cleanup', { method: 'POST' });
+  },
+
   async reportPlaybackTelemetry(payload: {
     video_id: string;
     startup_ms?: number;

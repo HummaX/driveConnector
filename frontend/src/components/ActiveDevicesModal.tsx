@@ -91,9 +91,28 @@ export const ActiveDevicesModal: React.FC<ActiveDevicesModalProps> = ({
           </div>
 
           <div className="space-y-2">
-            <p className="text-[10px] font-semibold uppercase tracking-wider text-neutral-400">
-              Signed-In Devices ({devices.length})
-            </p>
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-neutral-400">
+                Signed-In Devices ({devices.length})
+              </p>
+              {devices.length > 1 && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      const res = await api.revokeOtherDeviceSessions();
+                      onNotify(`Signed out ${res.revoked_count} other device session(s)`, 'success');
+                      load();
+                    } catch (err: unknown) {
+                      onNotify(err instanceof Error ? err.message : 'Sign out others failed', 'error');
+                    }
+                  }}
+                  className="text-[10px] font-semibold text-neutral-300 hover:text-white underline underline-offset-2"
+                >
+                  Sign Out Others
+                </button>
+              )}
+            </div>
             {loading ? (
               <div className="py-6 flex justify-center">
                 <Loader2 className="w-5 h-5 animate-spin text-neutral-400" />
@@ -128,6 +147,7 @@ export const ActiveDevicesModal: React.FC<ActiveDevicesModalProps> = ({
                       <p className="text-[11px] text-neutral-400 truncate">
                         {[
                           d.ip || 'Active',
+                          (d.login_count || 1) > 1 ? `${d.login_count} logins` : '',
                           d.last_seen ? new Date(d.last_seen).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '',
                         ]
                           .filter(Boolean)

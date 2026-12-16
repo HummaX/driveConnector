@@ -576,6 +576,130 @@ class EnrichmentAndPlayerTests(unittest.TestCase):
             health_res = client.get("/api/health", headers=headers).json()
             self.assertEqual(health_res["media_count"], 1)
 
+    def test_device_session_accumulates_same_device_and_cleans_duplicates(self):
+        from backend.auth import device_session_store, hash_password, rate_limiter
+
+        rate_limiter.reset("testclient")
+        device_session_store._sessions.clear()
+        device_session_store._revoked.clear()
+        device_session_store.attach_repository(self.repo)
+        asyncio.run(
+            self.repo.save_user(
+                {
+                    "username": "admin",
+                    "password_hash": hash_password("StrongPassword123!"),
+                    "role": "admin",
+                    "created_at": "2026-12-16T10:00:00Z",
+                }
+            )
+        )
+        auth_cfg = Settings(
+            _env_file=None,
+            STORAGE_DIR=self.tmp.name,
+            DISABLE_AUTH=False,
+            ADMIN_USERNAME="admin",
+            ADMIN_PASSWORD="StrongPassword123!",
+            SECRET_KEY="test-device-consolidation-secret-at-least-32-b",
+            RESERVED_DISK_RATIO=0.0,
+        )
+        app = create_app(settings=auth_cfg, db=self.repo, testing=True)
+        with TestClient(app) as client:
+            # 1. Login twice from the same mobile device ID across two IPs -> accumulates into 1 session
+            r1 = client.post(
+                "/api/auth/token",
+                json={"username": "admin", "password": "StrongPassword123!"},
+                headers={
+                    "X-Client-Id": "mob-device-alpha-1",
+                    "X-Device-Name": "Pixel 8 - Cloud Cinema App",
+                    "X-Forwarded-For": "203.0.113.10",
+                },
+            )
+            self.assertEqual(r1.status_code, 200)
+            sid_mob = r1.json()["session_id"]
+
+            r2 = client.post(
+                "/api/auth/token",
+                json={"username": "admin", "password": "StrongPassword123!"},
+                headers={
+                    "X-Client-Id": "mob-device-alpha-1",
+                    "X-Device-Name": "Pixel 8 - Cloud Cinema App",
+                    "X-Forwarded-For": "198.51.100.44",
+                },
+            )
+            self.assertEqual(r2.status_code, 200)
+            tok_mob = r2.json()["access_token"]
+            self.assertEqual(r2.json()["session_id"], sid_mob)
+
+            # 2. Login from a different device (Windows Chrome) -> stays separate
+            r3 = client.post(
+                "/api/auth/token",
+                json={"username": "admin", "password": "StrongPassword123!"},
+                headers={
+                    "X-Client-Id": "web-chrome-beta-2",
+                    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0.0.0",
+                    "X-Forwarded-For": "192.0.2.99",
+                },
+            )
+            self.assertEqual(r3.status_code, 200)
+            tok_web = r3.json()["access_token"]
+            self.assertNotEqual(r3.json()["session_id"], sid_mob)
+
+            sessions = client.get(
+                "/api/auth/sessions",
+                headers={"Authorization": f"Bearer {tok_mob}"},
+            ).json()["sessions"]
+            self.assertEqual(len(sessions), 2)
+            mob_entry = [s for s in sessions if s["session_id"] == sid_mob][0]
+            self.assertEqual(mob_entry["login_count"], 2)
+            self.assertEqual(mob_entry["ip_history"], ["203.0.113.10", "198.51.100.44"])
+
+            # 3. Seed a legacy duplicate session doc and run cleanup
+            asyncio.run(
+                self.repo.save_setting(
+                    "device_sessions_store",
+                    {
+                        "sessions": {
+                            **device_session_store._sessions,
+                            "legacy-dup-1": {
+                                "session_id": "legacy-dup-1",
+                                "username": "admin",
+                                "role": "admin",
+                                "device_label": "Pixel 8 - Cloud Cinema App",
+                                "platform": "web",
+                                "ip": "192.0.2.15",
+                                "created_at": "2026-12-10T00:00:00",
+                                "last_seen": "2026-12-11T00:00:00",
+                                "exp_ts": 2000000000.0,
+                            },
+                        },
+                        "revoked": {},
+                    },
+                )
+            )
+            cleanup = client.post(
+                "/api/auth/admin/sessions/cleanup",
+                headers={"Authorization": f"Bearer {tok_mob}"},
+            )
+            self.assertEqual(cleanup.status_code, 200)
+            self.assertEqual(cleanup.json()["removed_duplicates"], 1)
+            self.assertEqual(cleanup.json()["remaining"], 2)
+
+            # 4. Revoke all other sessions keeps the caller's Chrome session active
+            rev_others = client.post(
+                "/api/auth/sessions/revoke-others",
+                headers={"Authorization": f"Bearer {tok_web}"},
+            )
+            self.assertEqual(rev_others.status_code, 200)
+            self.assertEqual(rev_others.json()["revoked_count"], 1)
+            self.assertEqual(
+                client.get("/api/auth/me?strict=1", headers={"Authorization": f"Bearer {tok_mob}"}).status_code,
+                401,
+            )
+            self.assertEqual(
+                client.get("/api/auth/me?strict=1", headers={"Authorization": f"Bearer {tok_web}"}).status_code,
+                200,
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -13,10 +13,14 @@ import {
   VpnStatusInfo,
   WebLoginCodeInfo,
 } from '../types';
-import { clearAuthSession, getAuthToken, saveAuthSession } from './authStorage';
+import {
+  clearAuthSession,
+  getAuthToken,
+  getPersistentDeviceId,
+  saveAuthSession,
+} from './authStorage';
 import { getServerUrl } from './serverConfig';
 
-let _clientId = `mobile-${Math.random().toString(16).slice(2, 10)}`;
 let _onUnauthorized: (() => void) | null = null;
 
 function getAsciiDeviceHeader(): string {
@@ -39,7 +43,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const token = getAuthToken();
   const headers: Record<string, string> = {
     Accept: 'application/json',
-    'X-Client-Id': _clientId,
+    'X-Client-Id': getPersistentDeviceId(),
     'X-Device-Name': getAsciiDeviceHeader(),
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
     ...(options.headers as Record<string, string> | undefined),
@@ -464,6 +468,12 @@ export const api = {
 
   async revokeDeviceSession(sessionId: string): Promise<void> {
     await request(`/api/auth/sessions/${encodeURIComponent(sessionId)}`, { method: 'DELETE' });
+  },
+
+  async revokeOtherDeviceSessions(): Promise<{ revoked_count: number }> {
+    return request<{ revoked_count: number }>('/api/auth/sessions/revoke-others', {
+      method: 'POST',
+    });
   },
 
   async reportPlaybackTelemetry(payload: {

@@ -244,6 +244,8 @@ export interface DeviceSessionItem {
   device_label: string;
   platform: 'android' | 'ios' | 'web' | string;
   ip?: string;
+  ip_history?: string[];
+  login_count?: number;
   created_at?: string;
   last_seen?: string;
   is_current?: boolean;

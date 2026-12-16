@@ -1327,13 +1327,35 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                 {deviceSessions.length}
               </span>
             </div>
-            <button
-              type="button"
-              onClick={loadDeviceSessions}
-              className="px-3 py-1 rounded-lg bg-white/10 hover:bg-white/15 text-[11px] font-mono text-white border border-white/10 transition"
-            >
-              Refresh
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    const res = await api.cleanupAdminDeviceSessions();
+                    onNotify(
+                      res.removed_duplicates > 0
+                        ? `Merged ${res.removed_duplicates} duplicate device session(s)`
+                        : 'No duplicate device sessions found',
+                      'success'
+                    );
+                    loadDeviceSessions();
+                  } catch (err: unknown) {
+                    onNotify(err instanceof Error ? err.message : 'Device cleanup failed', 'error');
+                  }
+                }}
+                className="px-3 py-1 rounded-lg bg-white/10 hover:bg-white/15 text-[11px] font-mono text-white border border-white/10 transition"
+              >
+                Merge Duplicates
+              </button>
+              <button
+                type="button"
+                onClick={loadDeviceSessions}
+                className="px-3 py-1 rounded-lg bg-white/10 hover:bg-white/15 text-[11px] font-mono text-white border border-white/10 transition"
+              >
+                Refresh
+              </button>
+            </div>
           </div>
 
           {deviceSessions.length === 0 ? (
@@ -1358,7 +1380,15 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                       )}
                     </div>
                     <p className="text-[11px] font-mono text-neutral-400">
-                      {d.platform.toUpperCase()} · IP: {d.ip || '--'} · Last Seen: {formatShortTimestamp(d.last_seen)}
+                      {[
+                        d.platform.toUpperCase(),
+                        `IP: ${d.ip || '--'}`,
+                        (d.ip_history?.length || 0) > 1 ? `${d.ip_history!.length} IPs` : '',
+                        `${Number(d.login_count || 1)} ${Number(d.login_count || 1) === 1 ? 'login' : 'logins'}`,
+                        `Last Seen: ${formatShortTimestamp(d.last_seen)}`,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
                     </p>
                   </div>
                   <button
