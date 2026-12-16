@@ -88,6 +88,7 @@ services:
       - DISABLE_AUTH=${DISABLE_AUTH:-true}
       - REQUIRE_WEB_CODE=${REQUIRE_WEB_CODE:-true}
       - JWT_SECRET_KEY=${JWT_SECRET_KEY:?Configure the original JWT key}
+      - GO_STREAMER_URL=${GO_STREAMER_URL:-http://go-streamer:8090}
       - ADMIN_USERNAME=${ADMIN_USERNAME:-admin}
       - ADMIN_DEFAULT_PASSWORD=${ADMIN_DEFAULT_PASSWORD:?Configure the initial administrator password}
       - GOOGLE_CREDENTIALS_FILE=${GOOGLE_CREDENTIALS_FILE:-/mnt/storage/config/credentials.json}
@@ -291,6 +292,30 @@ services:
     networks:
       - media_net
 
+  go-streamer:
+    build:
+      context: ./go-streamer
+      dockerfile: Dockerfile
+    container_name: media_go_streamer
+    restart: unless-stopped
+    init: true
+    cpus: ${STREAMER_CPUS:-2}
+    mem_limit: ${STREAMER_MEM_LIMIT:-256m}
+    environment:
+      - LISTEN_ADDR=:8090
+      - BACKEND_URL=http://backend:8000
+      - JWT_SECRET_KEY=${JWT_SECRET_KEY:?Configure the original JWT key}
+      - DISABLE_AUTH=${DISABLE_AUTH:-true}
+      - STORAGE_DIR=${STORAGE_DIR:-/mnt/storage}
+      - HLS_RAM_DIR=${HLS_RAM_DIR:-/mnt/hls-ram}
+    volumes:
+      - ${STORAGE_DIR:-/mnt/storage}:${STORAGE_DIR:-/mnt/storage}:ro
+      - ${HLS_RAM_DIR:-/mnt/hls-ram}:${HLS_RAM_DIR:-/mnt/hls-ram}:ro
+    depends_on:
+      - backend
+    networks:
+      - media_net
+
   nginx:
     image: nginx:alpine
     container_name: media_nginx
@@ -301,6 +326,7 @@ services:
       - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
     depends_on:
       - backend
+      - go-streamer
     networks:
       - media_net
 
@@ -321,6 +347,7 @@ services:
       - ${STORAGE_DIR:-/mnt/storage}/caddy/config:/config
     depends_on:
       - backend
+      - go-streamer
     networks:
       - media_net
 

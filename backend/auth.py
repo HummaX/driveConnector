@@ -1021,6 +1021,12 @@ def verify_signed_media_params(
     return hmac.compare_digest(expected, str(sig))
 
 
+def compute_internal_streamer_secret(jwt_secret: Optional[str] = None) -> str:
+    """Derive shared HMAC key used between Nginx/Go streaming sidecar and FastAPI."""
+    key = (jwt_secret or settings.JWT_SECRET_KEY).encode("utf-8")
+    return hmac.new(key, b"driveconnector:go-streamer:v1", hashlib.sha256).hexdigest()
+
+
 def generate_csrf_token() -> str:
     """Generate an opaque random CSRF token for double-submit cookie validation."""
     return secrets.token_urlsafe(24)

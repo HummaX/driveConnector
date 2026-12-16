@@ -355,6 +355,120 @@ class SecurityAndObservabilityTests(unittest.TestCase):
             self.assertEqual(dl_cloud.headers.get("cache-control"), "no-store")
             self.assertEqual(dl_cloud.content, cloud_bytes)
 
+    def test_internal_stream_resolve_auth_tenant_scoping_and_cloud_fallback(self):
+        import hashlib
+        import hmac as std_hmac
+        from backend.auth import compute_internal_streamer_secret, device_session_store
+
+        local_file = Path(self.cfg.videos_dir) / "alice_local.mp4"
+        local_file.parent.mkdir(parents=True, exist_ok=True)
+        local_file.write_bytes(b"ALICELOCALVIDEO")
+
+        meta_dir = Path(self.cfg.metadata_dir) / "alice_local"
+        meta_dir.mkdir(parents=True, exist_ok=True)
+        (meta_dir / "poster.jpg").write_bytes(b"JPG")
+        (meta_dir / "poster.webp").write_bytes(b"WEBP")
+
+        asyncio.run(
+            self.repo.create_video(
+                VideoModel(
+                    video_id="alice_local",
+                    title="Alice Local Film",
+                    source="LOCAL",
+                    status="LOCAL_READY",
+                    owner_username="alice",
+                    local_path=str(local_file),
+                    file_size_bytes=15,
+                ).model_dump()
+            )
+        )
+        asyncio.run(
+            self.repo.create_video(
+                VideoModel(
+                    video_id="alice_cloud",
+                    title="Alice Cloud Film",
+                    source="GDRIVE",
+                    status="REMOTE_ONLY",
+                    owner_username="alice",
+                    drive_file_id="drv-alice-1",
+                ).model_dump()
+            )
+        )
+
+        app = create_app(settings=self.cfg, db=self.repo, testing=True)
+        secret_hdr = {
+            "X-Internal-Auth": compute_internal_streamer_secret(self.cfg.JWT_SECRET_KEY)
+        }
+        # Exact HMAC parity check with Go streamer computeInternalSecret
+        expected_parity = std_hmac.new(
+            self.cfg.JWT_SECRET_KEY.encode("utf-8"),
+            b"driveconnector:go-streamer:v1",
+            hashlib.sha256,
+        ).hexdigest()
+        self.assertEqual(secret_hdr["X-Internal-Auth"], expected_parity)
+
+        with TestClient(app) as client:
+            # 1. Missing or invalid X-Internal-Auth rejected (403)
+            self.assertEqual(
+                client.get("/internal/stream-resolve?kind=video&id=alice_local&auth_mode=signed&username=alice").status_code,
+                403,
+            )
+            self.assertEqual(
+                client.get(
+                    "/internal/stream-resolve?kind=video&id=alice_local&auth_mode=signed&username=alice",
+                    headers={"X-Internal-Auth": "wrong"},
+                ).status_code,
+                403,
+            )
+
+            # 2. Local video resolves path, MIME, ETag, and Content-Disposition
+            r_loc = client.get(
+                "/internal/stream-resolve?kind=video&id=alice_local&auth_mode=signed&username=alice",
+                headers=secret_hdr,
+            )
+            self.assertEqual(r_loc.status_code, 200, r_loc.text)
+            loc_data = r_loc.json()
+            self.assertTrue(loc_data["allowed"])
+            self.assertFalse(loc_data["fallback_proxy"])
+            self.assertEqual(Path(loc_data["local_path"]).resolve(), local_file.resolve())
+            self.assertEqual(loc_data["mime_type"], "video/mp4")
+            self.assertEqual(loc_data["etag"], '"alice_local-15"')
+            self.assertIn("Alice Local Film.mp4", loc_data["content_disposition"])
+
+            # 3. Cloud REMOTE_ONLY video signals transparent fallback_proxy=True
+            r_cld = client.get(
+                "/internal/stream-resolve?kind=video&id=alice_cloud&auth_mode=signed&username=alice",
+                headers=secret_hdr,
+            )
+            self.assertEqual(r_cld.status_code, 200)
+            self.assertTrue(r_cld.json()["allowed"])
+            self.assertTrue(r_cld.json()["fallback_proxy"])
+
+            # 4. Cross-user tenant isolation enforced (bob cannot access alice_local)
+            r_bob = client.get(
+                "/internal/stream-resolve?kind=video&id=alice_local&auth_mode=signed&username=bob",
+                headers=secret_hdr,
+            )
+            self.assertFalse(r_bob.json()["allowed"])
+            self.assertEqual(r_bob.json()["status_code"], 404)
+
+            # 5. Revoked JWT device session rejected
+            asyncio.run(device_session_store.revoke("revoked-sid-1"))
+            r_rev = client.get(
+                "/internal/stream-resolve?kind=video&id=alice_local&auth_mode=jwt&username=alice&sid=revoked-sid-1",
+                headers=secret_hdr,
+            )
+            self.assertFalse(r_rev.json()["allowed"])
+            self.assertEqual(r_rev.json()["status_code"], 401)
+
+            # 6. Metadata poster + WebP variant resolved cleanly
+            r_meta = client.get(
+                "/internal/stream-resolve?kind=metadata&id=alice_local&asset=poster.jpg&auth_mode=signed&username=alice",
+                headers=secret_hdr,
+            )
+            self.assertTrue(r_meta.json()["allowed"])
+            self.assertTrue(r_meta.json()["webp_path"].endswith("poster.webp"))
+
 
 if __name__ == "__main__":
     unittest.main()

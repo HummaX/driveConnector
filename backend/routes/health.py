@@ -145,6 +145,29 @@ async def health_check(request: Request) -> Any:
     broker = getattr(request.app.state, "transfer_broker", None)
     use_redis = bool(getattr(broker, "use_redis", False))
 
+    streamer_info: Dict[str, Any] = {"engine": "python-fastapi", "status": "connected"}
+    streamer_url = (os.getenv("GO_STREAMER_URL") or "").strip().rstrip("/")
+    if streamer_url:
+        try:
+            import httpx
+
+            async with httpx.AsyncClient(timeout=0.4) as client:
+                s_resp = await client.get(f"{streamer_url}/healthz")
+                if s_resp.status_code == 200:
+                    s_data = s_resp.json() or {}
+                    streamer_info = {
+                        "engine": s_data.get("engine") or "go-streamer",
+                        "status": s_data.get("status") or "connected",
+                        "bytes_served": int(s_data.get("bytes_served") or 0),
+                        "direct_serves": int(s_data.get("direct_serves") or 0),
+                        "proxied_fallbacks": int(s_data.get("proxied_fallbacks") or 0),
+                        "active_streams": int(s_data.get("active_streams") or 0),
+                    }
+                else:
+                    streamer_info = {"engine": "go-streamer", "status": f"http_{s_resp.status_code}"}
+        except Exception:
+            streamer_info = {"engine": "go-streamer", "status": "unreachable"}
+
     return {
         "status": "healthy",
         "version": "2.1.0",
@@ -154,6 +177,7 @@ async def health_check(request: Request) -> Any:
         "db_backend": db_backend,
         "media_count": media_count,
         "queue": {"backend": "redis" if use_redis else "memory", "redis_connected": use_redis},
+        "streamer": streamer_info,
         "storage_path": str(storage_dir),
         "storage": storage_stats,
         "system": system_stats,

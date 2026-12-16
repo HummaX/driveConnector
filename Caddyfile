@@ -25,9 +25,23 @@
 		}
 	}
 
-	# Media streaming & HLS endpoints: unbuffered & uncompressed for HTTP Range / seeking
-	@streams path /api/media/*/stream /api/media/*/audio/* /api/hls/* /api/stream/*
+	# Block internal resolver endpoint from public access
+	@internal path /internal/*
+	handle @internal {
+		respond 404
+	}
+
+	# Local video streams, RAM HLS segments, audio tracks, and metadata assets -> Go streaming sidecar
+	@streams path /api/media/*/stream /api/media/*/audio/* /api/hls/* /metadata/*
 	handle @streams {
+		reverse_proxy go-streamer:8090 {
+			flush_interval -1
+		}
+	}
+
+	# Direct torrent stream proxy -> FastAPI unbuffered
+	@torrent_streams path /api/stream/*
+	handle @torrent_streams {
 		reverse_proxy backend:8000 {
 			flush_interval -1
 		}

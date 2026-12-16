@@ -13,12 +13,14 @@ import time
 from typing import Any, Optional
 import uuid
 
-from fastapi import Depends, FastAPI, Request, status
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from backend.auth import (
+    _lookup_user_for_request,
+    compute_internal_streamer_secret,
     device_session_store,
     get_current_user_flexible,
     rate_limiter,
@@ -39,7 +41,8 @@ import backend.drive_catalog as drive_catalog
 from backend.hls_manager import HLSSessionManager
 from backend.legal_pages import PRIVACY_POLICY_HTML, TERMS_OF_SERVICE_HTML
 from backend.media_enrichment import backfill_missing_networks
-from backend.metadata import resolve_metadata_asset
+from backend.metadata import resolve_metadata_asset, validate_storage_path, validate_video_id
+from backend.streaming import get_media_mime_type
 from backend.observability import configure_logging, init_sentry_if_configured, metrics_registry
 from backend.providers.base import StorageProvider
 from backend.providers.local import LocalFileSystemProvider
@@ -596,6 +599,162 @@ def create_app(
             content=TERMS_OF_SERVICE_HTML,
             headers={"Cache-Control": "public, max-age=3600"},
         )
+
+    @app.get("/internal/stream-resolve", include_in_schema=False)
+    async def resolve_internal_stream(
+        request: Request,
+        kind: str = Query(...),
+        id: str = Query(...),
+        username: str = Query(""),
+        sid: str = Query(""),
+        auth_mode: str = Query("anon"),
+        track: int = Query(0),
+        asset: str = Query(""),
+    ):
+        """Internal endpoint for the Go streaming sidecar to authorize & locate local files/HLS segments."""
+        expected_secret = compute_internal_streamer_secret(app_settings.JWT_SECRET_KEY)
+        provided_secret = (request.headers.get("X-Internal-Auth") or "").strip()
+        if not provided_secret or not hmac.compare_digest(provided_secret, expected_secret):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden")
+
+        disable_auth = bool(getattr(app_settings, "DISABLE_AUTH", False))
+        admin_username = str(getattr(app_settings, "ADMIN_USERNAME", "admin") or "admin")
+
+        if auth_mode == "anon":
+            if not disable_auth:
+                return {"allowed": False, "status_code": 401, "detail": "Authentication required"}
+            current_user = {"username": admin_username, "role": "admin"}
+        else:
+            if auth_mode == "jwt" and sid and await device_session_store.is_revoked(sid):
+                return {"allowed": False, "status_code": 401, "detail": "This device session has been signed out"}
+            user = await _lookup_user_for_request(request, username) if username else None
+            if user:
+                if user.get("disabled"):
+                    return {"allowed": False, "status_code": 403, "detail": "Account is disabled"}
+                current_user = user
+            elif disable_auth:
+                current_user = {"username": username or admin_username, "role": "admin"}
+            else:
+                return {"allowed": False, "status_code": 401, "detail": "User not found"}
+
+        from backend.routes.media import (
+            MEDIA_EXTENSIONS,
+            _build_download_disposition,
+            _is_admin_user,
+            _is_audio_m4a_corrupt,
+            _video_belongs_to_user,
+        )
+        from backend.routes.discover import _assert_hls_session_owner, _get_hls_manager
+
+        active_repo = getattr(request.app.state, "repository", None) or get_repository()
+
+        if kind == "video":
+            try:
+                clean_id = validate_video_id(id)
+            except HTTPException as exc:
+                return {"allowed": False, "status_code": exc.status_code, "detail": exc.detail}
+            video = await active_repo.get_by_id(clean_id)
+            if not video or not _video_belongs_to_user(video, current_user, app_settings):
+                return {"allowed": False, "status_code": 404, "detail": f"Video '{clean_id}' not found."}
+
+            local_path: Optional[Path] = None
+            if video.get("local_path"):
+                try:
+                    cand = validate_storage_path(video["local_path"], storage_dir=app_settings.storage_dir)
+                    if cand.is_file():
+                        local_path = cand
+                except HTTPException:
+                    local_path = None
+            if local_path is None:
+                for ext in MEDIA_EXTENSIONS:
+                    cand = app_settings.videos_dir / f"{clean_id}{ext}"
+                    if cand.is_file():
+                        local_path = cand
+                        break
+
+            if local_path and local_path.is_file():
+                file_size = local_path.stat().st_size
+                mime_type = get_media_mime_type(local_path.name)
+                return {
+                    "allowed": True,
+                    "fallback_proxy": False,
+                    "local_path": str(local_path.resolve()),
+                    "mime_type": mime_type,
+                    "etag": f'"{clean_id}-{file_size}"',
+                    "content_disposition": _build_download_disposition(
+                        video, local_path=local_path, mime_type=mime_type
+                    ),
+                }
+            return {"allowed": True, "fallback_proxy": True}
+
+        if kind == "audio":
+            if track < 0:
+                return {"allowed": False, "status_code": 400, "detail": "Invalid audio track index"}
+            try:
+                clean_id = validate_video_id(id)
+                audio_path = resolve_metadata_asset(
+                    clean_id, f"audio_track_{track}.m4a", storage_dir=app_settings.storage_dir
+                )
+            except HTTPException as exc:
+                return {"allowed": False, "status_code": exc.status_code, "detail": exc.detail}
+            video = await active_repo.get_by_id(clean_id) if active_repo is not None else None
+            if video is not None and not _video_belongs_to_user(video, current_user, app_settings):
+                return {"allowed": False, "status_code": 404, "detail": f"Video '{clean_id}' not found."}
+            if video is None and not disable_auth and not _is_admin_user(current_user, app_settings):
+                return {"allowed": False, "status_code": 404, "detail": f"Video '{clean_id}' not found."}
+
+            if audio_path.is_file() and not await _is_audio_m4a_corrupt(audio_path):
+                return {
+                    "allowed": True,
+                    "fallback_proxy": False,
+                    "local_path": str(audio_path.resolve()),
+                    "mime_type": "audio/mp4",
+                    "etag": f'"{clean_id}-audio-{track}-{audio_path.stat().st_size}"',
+                }
+            return {"allowed": True, "fallback_proxy": True}
+
+        if kind == "metadata":
+            try:
+                clean_id = validate_video_id(id)
+                target = resolve_metadata_asset(clean_id, asset, storage_dir=app_settings.storage_dir)
+            except HTTPException as exc:
+                return {"allowed": False, "status_code": exc.status_code, "detail": exc.detail}
+            video = await active_repo.get_by_id(clean_id)
+            is_admin = _is_admin_user(current_user, app_settings)
+            if video is not None:
+                owner = (video.get("owner_username") or "").strip()
+                if not is_admin and (not owner or owner != current_user.get("username")):
+                    return {"allowed": False, "status_code": 404, "detail": "Metadata asset not found"}
+            elif not disable_auth and not is_admin:
+                return {"allowed": False, "status_code": 404, "detail": "Metadata asset not found"}
+
+            if not target.is_file():
+                return {"allowed": False, "status_code": 404, "detail": "Metadata asset not found"}
+            webp_target = target.with_suffix(".webp")
+            webp_path = str(webp_target.resolve()) if (asset == "poster.jpg" and webp_target.is_file()) else ""
+            return {
+                "allowed": True,
+                "fallback_proxy": False,
+                "local_path": str(target.resolve()),
+                "webp_path": webp_path,
+            }
+
+        if kind == "hls":
+            mgr = _get_hls_manager(request)
+            session = mgr.touch_session(id)
+            if session is None:
+                return {"allowed": False, "status_code": 404, "detail": "HLS session not found."}
+            try:
+                await _assert_hls_session_owner(session, current_user, app_settings)
+            except HTTPException as exc:
+                return {"allowed": False, "status_code": exc.status_code, "detail": exc.detail}
+            return {
+                "allowed": True,
+                "fallback_proxy": False,
+                "session_dir": str(session.session_dir.resolve()),
+            }
+
+        return {"allowed": False, "status_code": 400, "detail": "Unsupported stream resolution kind"}
 
     return app
 
