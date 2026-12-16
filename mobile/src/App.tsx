@@ -505,8 +505,6 @@ export default function App() {
                 <View style={activeTab === 'rg' ? { flex: 1 } : { display: 'none' }}>
                   <RGScreen
                     panicNonce={panicNonce}
-                    panicEnabled={privacyPrefs.panicEnabled}
-                    onPanic={triggerPanic}
                     onOpenBrowserUrl={(url) => {
                       setExternalBrowserNav({ url, nonce: Date.now() });
                       switchTab('browser');
@@ -522,8 +520,6 @@ export default function App() {
                   isActive={activeTab === 'browser' && !isLocked && !pinSetupOpen && !playerRequest}
                   externalNavRequest={externalBrowserNav}
                   panicNonce={panicNonce}
-                  panicEnabled={privacyPrefs.panicEnabled}
-                  onPanic={triggerPanic}
                   onLaunchPlayer={launchPlayerClean}
                   onStartDownload={handleStartPhoneDownload}
                   onNotify={notify}

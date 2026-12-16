@@ -175,6 +175,7 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
 
   const hudTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const bannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const bufferShowTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastTapRef = useRef<{ time: number; side: 'left' | 'right' | 'center' }>({ time: 0, side: 'center' });
   const gestureRef = useRef<{
@@ -183,6 +184,19 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
     startVal: number;
     seekTarget: number;
   }>({ mode: 'none', startX: 0, startVal: 0, seekTarget: 0 });
+
+  const hudBannerRef = useRef(hudBanner);
+  hudBannerRef.current = hudBanner;
+  const lastBannerKeyRef = useRef('');
+  const seekSettleUntilRef = useRef(0);
+  const lastCommittedBufRef = useRef(0);
+  const lastUiTimeCommitRef = useRef(0);
+  const hasSubtitleCuesRef = useRef(false);
+  hasSubtitleCuesRef.current = subtitleCues.length > 0;
+  const streamOffsetSecRef = useRef(streamOffsetSec);
+  streamOffsetSecRef.current = streamOffsetSec;
+  const durationRef = useRef(duration);
+  durationRef.current = duration;
 
   const displayTime = hlsSessionId ? streamOffsetSec + currentTime : currentTime;
   const displayDuration = Math.max(duration, knownDurationSec);
@@ -198,6 +212,9 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
       progress?: number
     ) => {
       if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
+      const key = `${kind}|${text}|${typeof progress === 'number' ? Math.round(progress * 100) : ''}`;
+      if (key === lastBannerKeyRef.current) return;
+      lastBannerKeyRef.current = key;
       setHudBanner({ kind, text, progress });
     },
     []
@@ -205,7 +222,10 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
 
   const clearBannerSoon = useCallback((delayMs = 850) => {
     if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
-    bannerTimerRef.current = setTimeout(() => setHudBanner(null), delayMs);
+    bannerTimerRef.current = setTimeout(() => {
+      lastBannerKeyRef.current = '';
+      setHudBanner(null);
+    }, delayMs);
   }, []);
 
   // Play Original URI directly
@@ -245,6 +265,15 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
     setFetchStats({ speedBps: 0, cachedBytes: 0, activeWorkers: 0, fetching: Boolean(request.isCloudStream) });
     setClientSpeedBps(0);
     lastBufSampleRef.current = { t: Date.now(), pos: 0 };
+    lastCommittedBufRef.current = 0;
+    seekSettleUntilRef.current = 0;
+    lastUiTimeCommitRef.current = 0;
+    lastBannerKeyRef.current = '';
+    setHudBanner(null);
+    if (bufferShowTimerRef.current) {
+      clearTimeout(bufferShowTimerRef.current);
+      bufferShowTimerRef.current = null;
+    }
     statusEndpointMissingRef.current = false;
     if (shouldDownloadFirst) {
       setIsBuffering(false);
@@ -328,6 +357,10 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
         api.stopHlsSession(activeSid).catch(() => {});
       }
       if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
+      if (bufferShowTimerRef.current) {
+        clearTimeout(bufferShowTimerRef.current);
+        bufferShowTimerRef.current = null;
+      }
       if (longPressTimerRef.current) {
         clearTimeout(longPressTimerRef.current);
         longPressTimerRef.current = null;
@@ -420,6 +453,10 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
     const s1 = player.addListener('playingChange', (ev) => {
       setIsPlaying(ev.isPlaying);
       if (ev.isPlaying) {
+        if (bufferShowTimerRef.current) {
+          clearTimeout(bufferShowTimerRef.current);
+          bufferShowTimerRef.current = null;
+        }
         setIsBuffering(false);
         const curReq = requestRef.current;
         if (curReq?.videoId && !startupReportedRef.current) {
@@ -439,7 +476,23 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
     const s2 = player.addListener('statusChange', (ev) => {
       const curReq = requestRef.current;
       if (ev.status === 'loading') {
-        setIsBuffering(true);
+        if (bufferShowTimerRef.current) clearTimeout(bufferShowTimerRef.current);
+        bufferShowTimerRef.current = setTimeout(() => {
+          bufferShowTimerRef.current = null;
+          setIsBuffering(true);
+          const curBanner = hudBannerRef.current;
+          if (
+            gestureRef.current.mode === 'none' &&
+            (curBanner?.kind === 'seek' || curBanner?.kind === 'skip')
+          ) {
+            if (bannerTimerRef.current) {
+              clearTimeout(bannerTimerRef.current);
+              bannerTimerRef.current = null;
+            }
+            lastBannerKeyRef.current = '';
+            setHudBanner(null);
+          }
+        }, 180);
         if (curReq?.videoId && startupReportedRef.current) {
           api
             .reportPlaybackTelemetry({
@@ -451,6 +504,11 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
             .catch(() => {});
         }
       } else if (ev.status === 'error' && curReq?.videoId) {
+        if (bufferShowTimerRef.current) {
+          clearTimeout(bufferShowTimerRef.current);
+          bufferShowTimerRef.current = null;
+        }
+        setIsBuffering(false);
         api
           .reportPlaybackTelemetry({
             video_id: curReq.videoId,
@@ -460,6 +518,10 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
           })
           .catch(() => {});
       } else if (ev.status === 'readyToPlay') {
+        if (bufferShowTimerRef.current) {
+          clearTimeout(bufferShowTimerRef.current);
+          bufferShowTimerRef.current = null;
+        }
         setIsBuffering(false);
         if (player.duration > 0) setDuration(player.duration);
         try {
@@ -476,15 +538,35 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
       }
     });
     const s3 = player.addListener('timeUpdate', (ev) => {
-      if (isScrubbingRef.current) return;
-      setCurrentTime(ev.currentTime || 0);
-      if (player.duration > 0) setDuration(player.duration);
+      const now = Date.now();
+      if (
+        isScrubbingRef.current ||
+        gestureRef.current.mode === 'seek' ||
+        now < seekSettleUntilRef.current
+      ) {
+        return;
+      }
+      const nextSec = ev.currentTime || 0;
+      displayTimeRef.current = hlsSessionIdRef.current ? streamOffsetSecRef.current + nextSec : nextSec;
+      if (
+        hudVisibleRef.current ||
+        hasSubtitleCuesRef.current ||
+        now - lastUiTimeCommitRef.current >= 1000
+      ) {
+        lastUiTimeCommitRef.current = now;
+        setCurrentTime(nextSec);
+      }
+      if (player.duration > 0 && Math.abs(player.duration - durationRef.current) > 0.5) {
+        setDuration(player.duration);
+      }
       const bufPos = Math.max(0, Number(ev.bufferedPosition || 0));
-      setBufferedTime(bufPos);
+      if (Math.abs(bufPos - lastCommittedBufRef.current) >= 0.5) {
+        lastCommittedBufRef.current = bufPos;
+        setBufferedTime(bufPos);
+      }
       const curReq = requestRef.current;
       const totalDur = player.duration > 0 ? player.duration : displayDurationRef.current;
       const fileBytes = Number(curReq?.fileSizeBytes || 0);
-      const now = Date.now();
       if (bufPos > lastBufSampleRef.current.pos + 0.12 && totalDur > 0 && fileBytes > 0) {
         const dt = (now - lastBufSampleRef.current.t) / 1000;
         if (dt >= 0.25) {
@@ -948,6 +1030,10 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
         return;
       }
 
+      seekSettleUntilRef.current = Date.now() + 350;
+      displayTimeRef.current = clamped;
+      lastUiTimeCommitRef.current = Date.now();
+      setCurrentTime(clamped);
       try {
         player.currentTime = clamped;
       } catch {}
@@ -1117,17 +1203,19 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
           applyVolumeRef.current(nextV, false);
           flashBannerRef.current('volume', `Volume ${Math.round(nextV * 100)}%`, nextV);
         } else if (gestureRef.current.mode === 'seek') {
+          const dur = displayDurationRef.current;
           const { targetSec, deltaSec } = computeHorizontalSeek(
             gestureRef.current.startVal,
             gs.dx,
             winW,
-            displayDurationRef.current
+            dur
           );
           gestureRef.current.seekTarget = targetSec;
           const sign = deltaSec >= 0 ? '+' : '';
           flashBannerRef.current(
             'seek',
-            `${formatDuration(targetSec) || '0:00'} (${sign}${Math.round(deltaSec)}s)`
+            `${formatDuration(targetSec) || '0:00'} (${sign}${Math.round(deltaSec)}s)`,
+            dur > 0 ? targetSec / dur : undefined
           );
         }
       },
@@ -1158,7 +1246,7 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
         }
         if (mode === 'seek' && !lockedRef.current) {
           seekToAbsoluteRef.current(gestureRef.current.seekTarget);
-          clearBannerSoonRef.current();
+          clearBannerSoonRef.current(300);
           return;
         }
 
@@ -1278,7 +1366,7 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
         <View style={StyleSheet.absoluteFill} {...panResponder.panHandlers} />
 
         {/* Buffering / Drive Fetching Spinner */}
-        {!serverFetch.active && (isBuffering || switchingAudio) && (
+        {!serverFetch.active && !hudBanner && (isBuffering || switchingAudio) && (
           <View style={styles.centerOverlay} pointerEvents="none">
             {request.isCloudStream && !switchingAudio ? (
               <View style={styles.driveFetchCard}>

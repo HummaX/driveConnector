@@ -70,8 +70,6 @@ interface BrowserScreenProps {
   isActive?: boolean;
   externalNavRequest?: { url: string; nonce: number } | null;
   panicNonce?: number;
-  panicEnabled?: boolean;
-  onPanic?: () => void;
   onLaunchPlayer: (req: PlayerLaunchRequest) => void;
   onStartDownload: (url: string, title: string, headers?: Record<string, string>) => void;
   onNotify: (msg: string) => void;
@@ -107,8 +105,6 @@ export function BrowserScreen({
   isActive = true,
   externalNavRequest = null,
   panicNonce = 0,
-  panicEnabled = false,
-  onPanic,
   onLaunchPlayer,
   onStartDownload,
   onNotify,
@@ -991,17 +987,6 @@ export function BrowserScreen({
             </TouchableOpacity>
           ) : null}
         </View>
-
-        {/* Discreet Quick Panic Button on live pages */}
-        {panicEnabled && onPanic && !isNtp && (
-          <TouchableOpacity
-            onPress={onPanic}
-            style={[styles.shieldsBtn, styles.shieldsBtnOff]}
-            accessibilityLabel="Quick Panic"
-          >
-            <EyeOff size={17} color="#fda4af" />
-          </TouchableOpacity>
-        )}
 
         {/* Ad Shield Button */}
         <TouchableOpacity

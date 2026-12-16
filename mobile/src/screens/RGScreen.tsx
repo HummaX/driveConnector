@@ -14,17 +14,13 @@ import {
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
-  Download,
   Eye,
-  EyeOff,
   Flame,
   Heart,
-  Lock,
   Play,
   RefreshCw,
   Search,
   Shuffle,
-  Trash2,
   Volume2,
   X,
 } from 'lucide-react-native';
@@ -32,14 +28,11 @@ import { PlayerLaunchRequest } from '../types';
 import { api } from '../services/api';
 import {
   fetchRgFeed,
-  fetchRgGifById,
   fetchRgSuggestions,
   fetchRgTrendingTags,
   RgSortOrder,
 } from '../services/redgifs';
-import { travelPackManager, useTravelPack } from '../services/travelPack';
-import { formatBytes, formatDuration } from '../utils/format';
-import { travelPackEntryToRgItem } from '../utils/travelPackUtils';
+import { formatDuration } from '../utils/format';
 import {
   formatCompactCount,
   getRgMediaHeaders,
@@ -57,41 +50,16 @@ import { SkeletonLoader } from '../components/SkeletonLoader';
 const RG_FAVORITES_KEY = 'cc_rg_favorites_v1';
 const RG_TRANS_FOCUS_KEY = 'cc_rg_trans_focus_v1';
 const RG_FOLLOWED_KEY = 'cc_rg_followed_v1';
-const REDDIT_SUBS = ['Tgirls', 'TransOnFemale', 'TransOnMale', 'transporn', 'shemales'] as const;
 
 interface RGScreenProps {
   panicNonce?: number;
-  panicEnabled?: boolean;
-  onPanic?: () => void;
   onOpenBrowserUrl?: (url: string) => void;
   onLaunchPlayer: (req: PlayerLaunchRequest) => void;
   onStartDownload: (url: string, title: string, headers?: Record<string, string>) => void;
   onNotify: (msg: string) => void;
 }
 
-type RgMode = RgSortOrder | 'following' | 'reddit' | 'eporner' | 'saved';
-
-type RedditFeedItem = {
-  id: string;
-  title: string;
-  author: string;
-  subreddit: string;
-  score: number;
-  url: string;
-  media_url: string;
-  poster_url: string;
-  rg_id: string;
-};
-
-type EpornerFeedItem = {
-  id: string;
-  title: string;
-  duration_sec: number;
-  views: number;
-  rate: string;
-  poster: string;
-  url: string;
-};
+type RgMode = RgSortOrder | 'following' | 'saved';
 
 const RgGridCard = React.memo(
   ({
@@ -190,8 +158,6 @@ const RgGridCard = React.memo(
 
 export const RGScreen: React.FC<RGScreenProps> = ({
   panicNonce = 0,
-  panicEnabled = false,
-  onPanic,
   onOpenBrowserUrl,
   onLaunchPlayer,
   onStartDownload,
@@ -222,9 +188,6 @@ export const RGScreen: React.FC<RGScreenProps> = ({
   const [showSuggestions, setShowSuggestions] = useState(false);
   const [favorites, setFavorites] = useState<RgGifItem[]>([]);
   const [followedHandles, setFollowedHandles] = useState<Array<{ handle: string; source: string }>>([]);
-  const [redditSub, setRedditSub] = useState<string>('Tgirls');
-  const [redditItems, setRedditItems] = useState<RedditFeedItem[]>([]);
-  const [epornerItems, setEpornerItems] = useState<EpornerFeedItem[]>([]);
 
   const { width: winWidth } = useWindowDimensions();
   const cardWidth = Math.max(120, Math.floor((winWidth - 28 - 12) / 2));
@@ -232,22 +195,22 @@ export const RGScreen: React.FC<RGScreenProps> = ({
   const gridRowStep = posterHeight + 41 + 12;
 
   const [feedOpen, setFeedOpen] = useState(false);
-  const [offlineMode, setOfflineMode] = useState(false);
   const [loungeStart, setLoungeStart] = useState(false);
-  const [overrideFeedItems, setOverrideFeedItems] = useState<RgGifItem[] | null>(null);
   const [feedStartIndex, setFeedStartIndex] = useState(0);
   const [feedStartItemId, setFeedStartItemId] = useState<string | null>(null);
-  const travelPack = useTravelPack();
+  const gridListRef = useRef<FlatList<RgGifItem>>(null);
   const userInteractedRef = useRef(false);
   const feedSeqRef = useRef(0);
   const followedHandlesRef = useRef(followedHandles);
   followedHandlesRef.current = followedHandles;
 
+  const scrollGridToTop = useCallback(() => {
+    gridListRef.current?.scrollToOffset({ offset: 0, animated: false });
+  }, []);
+
   useEffect(() => {
     if (panicNonce > 0) {
       setFeedOpen(false);
-      setOfflineMode(false);
-      setOverrideFeedItems(null);
     }
   }, [panicNonce]);
 
@@ -383,44 +346,10 @@ export const RGScreen: React.FC<RGScreenProps> = ({
         setLoadingMore(true);
       } else {
         setLoading(true);
+        setItems([]);
       }
       setErrorMsg(null);
       try {
-        if (mode === 'reddit') {
-          const rRes = await api.fetchRedditTransFeed({ sub: redditSub, sort: 'hot', limit: 36 });
-          if (seq !== feedSeqRef.current) return;
-          setRedditItems(rRes.items || []);
-          setPage(1);
-          setTotalPages(1);
-          return;
-        }
-        if (mode === 'eporner') {
-          const eRes = await api.fetchEpornerFeed({
-            query: activeSearch || 'trans',
-            page: targetPage,
-            per_page: 24,
-            order: 'top-weekly',
-          });
-          if (seq !== feedSeqRef.current) return;
-          setPage(eRes.page || targetPage);
-          setTotalPages(eRes.total_pages || 1);
-          if (!opts?.append) {
-            setEpornerItems(eRes.items || []);
-          } else {
-            setEpornerItems((prev) => {
-              const seen = new Set(prev.map((x) => x.id));
-              const merged = [...prev];
-              (eRes.items || []).forEach((it) => {
-                if (!seen.has(it.id)) {
-                  seen.add(it.id);
-                  merged.push(it);
-                }
-              });
-              return merged;
-            });
-          }
-          return;
-        }
         if (mode === 'following') {
           const targets = followedHandlesRef.current.slice(0, 5);
           if (targets.length === 0) {
@@ -450,6 +379,7 @@ export const RGScreen: React.FC<RGScreenProps> = ({
           setItems(merged);
           setPage(1);
           setTotalPages(1);
+          requestAnimationFrame(() => gridListRef.current?.scrollToOffset({ offset: 0, animated: false }));
           return;
         }
 
@@ -492,6 +422,9 @@ export const RGScreen: React.FC<RGScreenProps> = ({
           });
         } else {
           setItems(res.items);
+          if (!opts?.refresh) {
+            requestAnimationFrame(() => gridListRef.current?.scrollToOffset({ offset: 0, animated: false }));
+          }
           res.items.slice(0, 12).forEach((it) => {
             const p = it.posterUrl || it.thumbnailUrl;
             if (p) Image.prefetch(p).catch(() => {});
@@ -508,7 +441,7 @@ export const RGScreen: React.FC<RGScreenProps> = ({
         }
       }
     },
-    [mode, redditSub, activeSearch, activeCreator, activeNiche, activeTags, selectedPreset, transFocus]
+    [mode, activeSearch, activeCreator, activeNiche, activeTags, selectedPreset, transFocus]
   );
 
   useEffect(() => {
@@ -517,7 +450,11 @@ export const RGScreen: React.FC<RGScreenProps> = ({
     } else {
       setLoading(false);
     }
-  }, [mode, redditSub, followedHandles, activeSearch, activeCreator, activeNiche, activeTags, activePresetId, transFocus, loadFeed]);
+  }, [mode, followedHandles, activeSearch, activeCreator, activeNiche, activeTags, activePresetId, transFocus, loadFeed]);
+
+  useEffect(() => {
+    scrollGridToTop();
+  }, [mode, activeSearch, activeCreator, activeNiche, activeTags, activePresetId, transFocus, scrollGridToTop]);
 
   const handleToggleTransFocus = useCallback(() => {
     userInteractedRef.current = true;
@@ -532,19 +469,24 @@ export const RGScreen: React.FC<RGScreenProps> = ({
     setActiveTags(null);
     setShowSuggestions(false);
     if (next) setTrendingTags(RG_TRANS_QUICK_TAGS);
-  }, [transFocus]);
+    scrollGridToTop();
+  }, [transFocus, scrollGridToTop]);
 
-  const handleSelectPreset = useCallback((preset: RgPresetCategory) => {
-    userInteractedRef.current = true;
-    setActivePresetId(preset.id);
-    setSearchInput('');
-    setActiveSearch('');
-    setActiveCreator(null);
-    setActiveNiche(null);
-    setActiveTags(null);
-    setShowSuggestions(false);
-    if (mode === 'saved' || mode === 'following' || mode === 'reddit' || mode === 'eporner') setMode('trending');
-  }, [mode]);
+  const handleSelectPreset = useCallback(
+    (preset: RgPresetCategory) => {
+      userInteractedRef.current = true;
+      setActivePresetId(preset.id);
+      setSearchInput('');
+      setActiveSearch('');
+      setActiveCreator(null);
+      setActiveNiche(null);
+      setActiveTags(null);
+      setShowSuggestions(false);
+      if (mode === 'saved' || mode === 'following') setMode('trending');
+      scrollGridToTop();
+    },
+    [mode, scrollGridToTop]
+  );
 
   const handleSubmitSearch = useCallback(() => {
     userInteractedRef.current = true;
@@ -560,8 +502,9 @@ export const RGScreen: React.FC<RGScreenProps> = ({
       setActivePresetId(null);
       setActiveSearch(trimmed);
     }
-    if (mode === 'saved' || mode === 'following' || mode === 'reddit') setMode('trending');
-  }, [searchInput, transFocus, mode]);
+    if (mode === 'saved' || mode === 'following') setMode('trending');
+    scrollGridToTop();
+  }, [searchInput, transFocus, mode, scrollGridToTop]);
 
   const handleSelectTagFilter = useCallback(
     (rawTag: string, toggleOffIfActive = false) => {
@@ -577,6 +520,7 @@ export const RGScreen: React.FC<RGScreenProps> = ({
         setActiveCreator(null);
         setActivePresetId(transFocus ? 'all-trans' : 'all-rg');
         setShowSuggestions(false);
+        scrollGridToTop();
         return;
       }
       const nextTags = transFocus && !isTransScopedTag(tag) ? ['Trans', tag] : [tag];
@@ -587,9 +531,10 @@ export const RGScreen: React.FC<RGScreenProps> = ({
       setSearchInput(tag);
       setActiveTags(nextTags);
       setShowSuggestions(false);
-      if (mode === 'saved' || mode === 'following' || mode === 'reddit' || mode === 'eporner') setMode('trending');
+      if (mode === 'saved' || mode === 'following') setMode('trending');
+      scrollGridToTop();
     },
-    [activeTags, transFocus, mode]
+    [activeTags, transFocus, mode, scrollGridToTop]
   );
 
   const handleSelectNicheFilter = useCallback(
@@ -602,9 +547,10 @@ export const RGScreen: React.FC<RGScreenProps> = ({
       setSearchInput(niche.name);
       setActiveNiche({ id: niche.id, name: niche.name });
       setShowSuggestions(false);
-      if (mode === 'saved' || mode === 'following' || mode === 'reddit' || mode === 'eporner') setMode('trending');
+      if (mode === 'saved' || mode === 'following') setMode('trending');
+      scrollGridToTop();
     },
-    [mode]
+    [mode, scrollGridToTop]
   );
 
   const displayedItems = useMemo(() => {
@@ -628,79 +574,25 @@ export const RGScreen: React.FC<RGScreenProps> = ({
     });
   }, [mode, items, favorites, activeSearch, activeCreator, activeTags]);
 
-  const offlineItems = useMemo(
-    () => travelPack.entries.map(travelPackEntryToRgItem),
-    [travelPack.entries]
-  );
-
   const handleOpenFeedIndex = useCallback((idx: number, itemId?: string) => {
-    setOfflineMode(false);
     setLoungeStart(false);
-    setOverrideFeedItems(null);
     setFeedStartIndex(idx);
     setFeedStartItemId(itemId || null);
     setFeedOpen(true);
   }, []);
 
-  const handleOpenRedditItem = useCallback(
-    async (post: RedditFeedItem) => {
-      if (post.rg_id) {
-        const fetched = await fetchRgGifById(post.rg_id);
-        if (fetched) {
-          setOfflineMode(false);
-          setLoungeStart(false);
-          setOverrideFeedItems([fetched]);
-          setFeedStartIndex(0);
-          setFeedStartItemId(fetched.id);
-          setFeedOpen(true);
-          return;
-        }
-      }
-      if (post.media_url) {
-        const mapped: RgGifItem = {
-          id: post.id,
-          userName: post.author || 'reddit',
-          description: post.title || '',
-          duration: 15,
-          hasAudio: true,
-          width: 720,
-          height: 1280,
-          views: post.score || 0,
-          likes: post.score || 0,
-          tags: [post.subreddit],
-          hdUrl: post.media_url,
-          sdUrl: post.media_url,
-          posterUrl: post.poster_url || '',
-          thumbnailUrl: post.poster_url || '',
-          webUrl: post.url,
-          createDate: Date.now(),
-        };
-        setOfflineMode(false);
-        setLoungeStart(false);
-        setOverrideFeedItems([mapped]);
-        setFeedStartIndex(0);
-        setFeedStartItemId(mapped.id);
-        setFeedOpen(true);
-        return;
-      }
-      if (onOpenBrowserUrl && post.url) {
-        onOpenBrowserUrl(post.url);
-      }
-    },
-    [onOpenBrowserUrl]
-  );
-
   const handleCardCreator = useCallback(
     (creatorName: string) => {
       setActiveCreator(creatorName);
       setActiveNiche(null);
-      if (mode === 'saved' || mode === 'following' || mode === 'reddit' || mode === 'eporner') setMode('trending');
+      if (mode === 'saved' || mode === 'following') setMode('trending');
+      scrollGridToTop();
     },
-    [mode]
+    [mode, scrollGridToTop]
   );
 
   const handleLoadMore = useCallback(() => {
-    if (mode === 'saved' || mode === 'reddit' || mode === 'following' || loading || loadingMore || page >= totalPages) return;
+    if (mode === 'saved' || mode === 'following' || loading || loadingMore || page >= totalPages) return;
     loadFeed(page + 1, { append: true });
   }, [mode, loading, loadingMore, page, totalPages, loadFeed]);
 
@@ -738,16 +630,6 @@ export const RGScreen: React.FC<RGScreenProps> = ({
           <Text style={styles.title}>RG</Text>
         </View>
         <View style={styles.headerActions}>
-          {panicEnabled && onPanic ? (
-            <TouchableOpacity
-              onPress={onPanic}
-              style={styles.panicPillBtn}
-              accessibilityLabel="Quick Panic"
-              hitSlop={6}
-            >
-              <EyeOff size={14} color="#fda4af" />
-            </TouchableOpacity>
-          ) : null}
           <TouchableOpacity
             onPress={handleToggleTransFocus}
             style={[styles.focusToggleBtn, transFocus && styles.focusToggleBtnActive]}
@@ -756,12 +638,10 @@ export const RGScreen: React.FC<RGScreenProps> = ({
               {transFocus ? 'Trans Focus' : 'All RG'}
             </Text>
           </TouchableOpacity>
-          {displayedItems.length > 0 && mode !== 'reddit' && mode !== 'eporner' && (
+          {displayedItems.length > 0 && (
             <>
               <TouchableOpacity
                 onPress={() => {
-                  setOfflineMode(false);
-                  setOverrideFeedItems(null);
                   setLoungeStart(true);
                   setFeedStartIndex(0);
                   setFeedStartItemId(displayedItems[0]?.id || null);
@@ -774,8 +654,6 @@ export const RGScreen: React.FC<RGScreenProps> = ({
               </TouchableOpacity>
               <TouchableOpacity
                 onPress={() => {
-                  setOfflineMode(false);
-                  setOverrideFeedItems(null);
                   setLoungeStart(false);
                   setFeedStartIndex(0);
                   setFeedStartItemId(displayedItems[0]?.id || null);
@@ -825,6 +703,7 @@ export const RGScreen: React.FC<RGScreenProps> = ({
                 setActiveCreator(null);
                 setActivePresetId(transFocus ? 'all-trans' : 'all-rg');
                 setShowSuggestions(false);
+                scrollGridToTop();
               }}
               hitSlop={6}
             >
@@ -898,8 +777,6 @@ export const RGScreen: React.FC<RGScreenProps> = ({
                 id: 'following',
                 label: followedHandles.length > 0 ? `Following (${followedHandles.length})` : 'Following',
               },
-              { id: 'reddit', label: 'Reddit' },
-              { id: 'eporner', label: 'Eporner HD' },
               {
                 id: 'saved',
                 label: favorites.length > 0 ? `Saved (${favorites.length})` : 'Saved',
@@ -910,7 +787,10 @@ export const RGScreen: React.FC<RGScreenProps> = ({
             return (
               <TouchableOpacity
                 key={id}
-                onPress={() => setMode(id)}
+                onPress={() => {
+                  setMode(id);
+                  scrollGridToTop();
+                }}
                 style={[styles.modeChip, active && styles.modeChipActive]}
               >
                 <Text style={[styles.modeChipText, active && styles.modeChipTextActive]}>
@@ -921,29 +801,8 @@ export const RGScreen: React.FC<RGScreenProps> = ({
           })}
         </ScrollView>
 
-        {/* Context-Specific Strip: Subreddits (Reddit) / Creators (Following) / Presets + Tags (RG) */}
-        {mode === 'reddit' ? (
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.chipRow}
-          >
-            {REDDIT_SUBS.map((sub) => {
-              const active = redditSub === sub;
-              return (
-                <TouchableOpacity
-                  key={sub}
-                  onPress={() => setRedditSub(sub)}
-                  style={[styles.presetPill, active && styles.presetPillActive]}
-                >
-                  <Text style={[styles.presetPillText, active && styles.presetPillTextActive]}>
-                    r/{sub}
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
-          </ScrollView>
-        ) : mode === 'following' ? (
+        {/* Context-Specific Strip: Creators (Following) / Presets + Tags (RG) */}
+        {mode === 'following' ? (
           followedHandles.length > 0 ? (
             <ScrollView
               horizontal
@@ -965,7 +824,7 @@ export const RGScreen: React.FC<RGScreenProps> = ({
               ))}
             </ScrollView>
           ) : null
-        ) : mode !== 'eporner' ? (
+        ) : (
           <>
             <ScrollView
               horizontal
@@ -1012,104 +871,19 @@ export const RGScreen: React.FC<RGScreenProps> = ({
               </ScrollView>
             )}
           </>
-        ) : null}
-
-        {/* Offline Travel Pack Strip (Hidden .nomedia Vault) */}
-        <View style={styles.travelStrip}>
-          {travelPack.status === 'caching' ? (
-            <>
-              <View style={styles.travelTopRow}>
-                <View style={styles.travelTitleRow}>
-                  <Lock size={12} color="#34d399" />
-                  <Text style={styles.travelTitle}>
-                    Caching {travelPack.completed} / {travelPack.total} clips ({formatBytes(travelPack.totalBytes)})
-                  </Text>
-                </View>
-                <TouchableOpacity onPress={() => travelPackManager.cancelBuild()} hitSlop={6}>
-                  <Text style={styles.travelCancelText}>Cancel</Text>
-                </TouchableOpacity>
-              </View>
-              <View style={styles.travelBarTrack}>
-                <View
-                  style={[
-                    styles.travelBarFill,
-                    {
-                      width: `${Math.min(
-                        100,
-                        Math.round(((travelPack.completed || 0) / Math.max(1, travelPack.total)) * 100)
-                      )}%`,
-                    },
-                  ]}
-                />
-              </View>
-            </>
-          ) : travelPack.entries.length > 0 ? (
-            <View style={styles.travelTopRow}>
-              <View style={[styles.travelTitleRow, { flex: 1 }]}>
-                <Lock size={12} color="#34d399" />
-                <Text numberOfLines={1} style={styles.travelTitle}>
-                  Offline Vault · {travelPack.entries.length} clips ({formatBytes(travelPack.totalBytes)})
-                </Text>
-              </View>
-              <View style={styles.travelActions}>
-                <TouchableOpacity
-                  onPress={() => {
-                    setOfflineMode(true);
-                    setFeedStartIndex(0);
-                    setFeedStartItemId(offlineItems[0]?.id || null);
-                    setFeedOpen(true);
-                  }}
-                  style={styles.travelWatchBtn}
-                >
-                  <Play size={11} color="#052e16" fill="#052e16" />
-                  <Text style={styles.travelWatchText}>Watch Offline</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  onPress={() => {
-                    travelPackManager.buildPack(40, items.length > 0 ? items : favorites).then((res) => {
-                      if (res.length > 0) onNotify(`Cached ${res.length} clips in Hidden Vault`);
-                    });
-                  }}
-                  style={styles.travelIconBtn}
-                  accessibilityLabel="Refresh Travel Pack"
-                >
-                  <RefreshCw size={12} color="#e4e4e7" />
-                </TouchableOpacity>
-                <TouchableOpacity
-                  onPress={() => {
-                    travelPackManager.clearPack().then(() => onNotify('Cleared Offline Travel Pack'));
-                  }}
-                  style={styles.travelIconBtn}
-                  accessibilityLabel="Clear Travel Pack"
-                >
-                  <Trash2 size={12} color="#fca5a5" />
-                </TouchableOpacity>
-              </View>
-            </View>
-          ) : (
-            <TouchableOpacity
-              onPress={() => {
-                travelPackManager.buildPack(40, items.length > 0 ? items : favorites).then((res) => {
-                  if (res.length > 0) {
-                    onNotify(`Cached ${res.length} clips into hidden offline vault`);
-                  }
-                });
-              }}
-              style={styles.travelEmptyBtn}
-            >
-              <Download size={13} color="#a7f3d0" />
-              <Text style={styles.travelEmptyText}>
-                Cache 40 Top/Liked Clips (Hidden Offline Vault)
-              </Text>
-            </TouchableOpacity>
-          )}
-        </View>
+        )}
 
         {/* Active Creator / Niche Filter */}
         {activeCreator && (
           <View style={styles.creatorFilterBanner}>
             <Text style={styles.creatorFilterText}>Creator: @{activeCreator}</Text>
-            <TouchableOpacity onPress={() => setActiveCreator(null)} hitSlop={8}>
+            <TouchableOpacity
+              onPress={() => {
+                setActiveCreator(null);
+                scrollGridToTop();
+              }}
+              hitSlop={8}
+            >
               <Text style={styles.creatorClearText}>Clear</Text>
             </TouchableOpacity>
           </View>
@@ -1122,6 +896,7 @@ export const RGScreen: React.FC<RGScreenProps> = ({
                 setActiveNiche(null);
                 setSearchInput('');
                 setActivePresetId(transFocus ? 'all-trans' : 'all-rg');
+                scrollGridToTop();
               }}
               hitSlop={8}
             >
@@ -1132,15 +907,9 @@ export const RGScreen: React.FC<RGScreenProps> = ({
       </View>
 
       {/* Main Content */}
-      {loading &&
-      ((mode === 'reddit' && redditItems.length === 0) ||
-        (mode === 'eporner' && epornerItems.length === 0) ||
-        (mode !== 'reddit' && mode !== 'eporner' && displayedItems.length === 0)) ? (
+      {loading && displayedItems.length === 0 ? (
         <SkeletonLoader variant="grid" />
-      ) : errorMsg &&
-        ((mode === 'reddit' && redditItems.length === 0) ||
-          (mode === 'eporner' && epornerItems.length === 0) ||
-          (mode !== 'reddit' && mode !== 'eporner' && displayedItems.length === 0)) ? (
+      ) : errorMsg && displayedItems.length === 0 ? (
         <View style={styles.emptyCard}>
           <Text style={styles.emptyTitle}>Couldn&apos;t load feed</Text>
           <Text style={styles.emptySub}>{errorMsg}</Text>
@@ -1149,130 +918,9 @@ export const RGScreen: React.FC<RGScreenProps> = ({
             <Text style={styles.retryText}>Retry</Text>
           </TouchableOpacity>
         </View>
-      ) : mode === 'reddit' ? (
-        <FlatList
-          data={redditItems}
-          keyExtractor={(item) => item.id}
-          numColumns={2}
-          columnWrapperStyle={styles.gridRow}
-          contentContainerStyle={styles.gridContent}
-          refreshControl={
-            <RefreshControl
-              refreshing={refreshing}
-              onRefresh={() => loadFeed(1, { refresh: true })}
-              tintColor="#fb7185"
-            />
-          }
-          ListEmptyComponent={
-            <View style={styles.emptyCard}>
-              <Text style={styles.emptyTitle}>No Reddit clips found</Text>
-              <Text style={styles.emptySub}>Pull down to refresh or pick another subreddit above.</Text>
-            </View>
-          }
-          renderItem={({ item }) => (
-            <TouchableOpacity
-              activeOpacity={0.86}
-              onPress={() => handleOpenRedditItem(item)}
-              style={[styles.card, { width: cardWidth }]}
-            >
-              <View style={[styles.posterBox, { height: posterHeight }]}>
-                {item.poster_url ? (
-                  <Image
-                    source={{ uri: item.poster_url }}
-                    style={styles.posterImg}
-                    resizeMode="cover"
-                  />
-                ) : (
-                  <View style={styles.posterFallback}>
-                    <Flame size={24} color="#52525b" />
-                  </View>
-                )}
-                <View style={styles.bottomBadges}>
-                  <View style={styles.viewsBadge}>
-                    <Text style={styles.bottomBadgeText}>↑ {formatCompactCount(item.score)}</Text>
-                  </View>
-                  <View style={styles.durBadge}>
-                    <Text style={styles.bottomBadgeText}>{item.rg_id ? 'RG' : 'MP4'}</Text>
-                  </View>
-                </View>
-              </View>
-              <View style={styles.cardFooter}>
-                <Text numberOfLines={1} style={styles.cardCreator}>
-                  {item.title}
-                </Text>
-              </View>
-            </TouchableOpacity>
-          )}
-        />
-      ) : mode === 'eporner' ? (
-        <FlatList
-          data={epornerItems}
-          keyExtractor={(item) => item.id}
-          numColumns={2}
-          columnWrapperStyle={styles.gridRow}
-          contentContainerStyle={styles.gridContent}
-          onEndReached={handleLoadMore}
-          onEndReachedThreshold={0.45}
-          ListEmptyComponent={
-            <View style={styles.emptyCard}>
-              <Text style={styles.emptyTitle}>No Eporner HD videos found</Text>
-              <Text style={styles.emptySub}>Try another search term or pull down to refresh.</Text>
-            </View>
-          }
-          ListFooterComponent={
-            loadingMore ? (
-              <View style={{ paddingVertical: 16 }}>
-                <ActivityIndicator size="small" color="#fb7185" />
-              </View>
-            ) : null
-          }
-          refreshControl={
-            <RefreshControl
-              refreshing={refreshing}
-              onRefresh={() => loadFeed(1, { refresh: true })}
-              tintColor="#fb7185"
-            />
-          }
-          renderItem={({ item }) => (
-            <TouchableOpacity
-              activeOpacity={0.86}
-              onPress={() => onOpenBrowserUrl?.(item.url)}
-              style={[styles.card, { width: cardWidth }]}
-            >
-              <View style={[styles.posterBox, { height: posterHeight }]}>
-                {item.poster ? (
-                  <Image
-                    source={{ uri: item.poster }}
-                    style={styles.posterImg}
-                    resizeMode="cover"
-                  />
-                ) : (
-                  <View style={styles.posterFallback}>
-                    <Play size={24} color="#52525b" />
-                  </View>
-                )}
-                <View style={styles.bottomBadges}>
-                  <View style={styles.viewsBadge}>
-                    <Eye size={10} color="#e4e4e7" />
-                    <Text style={styles.bottomBadgeText}>{formatCompactCount(item.views)}</Text>
-                  </View>
-                  <View style={styles.durBadge}>
-                    <Text style={styles.bottomBadgeText}>
-                      {formatDuration(item.duration_sec) || 'HD'}
-                    </Text>
-                  </View>
-                </View>
-              </View>
-              <View style={styles.cardFooter}>
-                <Text numberOfLines={1} style={styles.cardCreator}>
-                  {item.title}
-                </Text>
-              </View>
-            </TouchableOpacity>
-          )}
-        />
       ) : (
         <FlatList
+          ref={gridListRef}
           data={displayedItems}
           keyExtractor={(item) => item.id}
           numColumns={2}
@@ -1339,7 +987,7 @@ export const RGScreen: React.FC<RGScreenProps> = ({
 
       <RgFeedModal
         visible={feedOpen}
-        items={overrideFeedItems || (offlineMode ? offlineItems : displayedItems)}
+        items={displayedItems}
         initialIndex={feedStartIndex}
         initialItemId={feedStartItemId}
         favoriteIds={favoriteIds}
@@ -1347,9 +995,7 @@ export const RGScreen: React.FC<RGScreenProps> = ({
         initialLoungeMode={loungeStart}
         onClose={() => {
           setFeedOpen(false);
-          setOfflineMode(false);
           setLoungeStart(false);
-          setOverrideFeedItems(null);
           setFeedStartItemId(null);
         }}
         onToggleFavorite={toggleFavorite}
@@ -1359,15 +1005,12 @@ export const RGScreen: React.FC<RGScreenProps> = ({
           onOpenBrowserUrl?.(url);
         }}
         onSelectCreator={(creatorName) => {
-          setOfflineMode(false);
-          setOverrideFeedItems(null);
           setActiveCreator(creatorName);
           setActiveNiche(null);
-          if (mode === 'saved' || mode === 'reddit' || mode === 'eporner') setMode('trending');
+          if (mode === 'saved') setMode('trending');
+          scrollGridToTop();
         }}
         onSelectTag={(tag) => {
-          setOfflineMode(false);
-          setOverrideFeedItems(null);
           handleSelectTagFilter(tag);
         }}
         onStartDownload={onStartDownload}
@@ -1376,7 +1019,7 @@ export const RGScreen: React.FC<RGScreenProps> = ({
           onNotify('Saved to Private Vault behind VPN');
         }}
         onOpenFullPlayer={handleOpenFullPlayer}
-        onEndReached={offlineMode || overrideFeedItems ? undefined : handleLoadMore}
+        onEndReached={handleLoadMore}
       />
     </View>
   );
@@ -1429,78 +1072,6 @@ const styles = StyleSheet.create({
     backgroundColor: '#fb7185',
   },
   swipeFeedText: { color: '#09090b', fontSize: 12, fontWeight: '800' },
-  panicPillBtn: {
-    width: 30,
-    height: 30,
-    borderRadius: 15,
-    backgroundColor: 'rgba(244,63,94,0.14)',
-    borderWidth: 1,
-    borderColor: 'rgba(251,113,133,0.35)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  travelStrip: {
-    marginHorizontal: 14,
-    marginTop: 2,
-    backgroundColor: '#12141f',
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: 'rgba(52,211,153,0.22)',
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    gap: 6,
-  },
-  travelTopRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-  },
-  travelTitleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  travelTitle: { color: '#d4d4d8', fontSize: 11.5, fontWeight: '700' },
-  travelCancelText: { color: '#fca5a5', fontSize: 11.5, fontWeight: '800' },
-  travelBarTrack: {
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: 'rgba(255,255,255,0.08)',
-    overflow: 'hidden',
-  },
-  travelBarFill: {
-    height: '100%',
-    backgroundColor: '#34d399',
-  },
-  travelActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  travelWatchBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: '#34d399',
-    paddingHorizontal: 9,
-    paddingVertical: 5,
-    borderRadius: 8,
-  },
-  travelWatchText: { color: '#052e16', fontSize: 11, fontWeight: '800' },
-  travelIconBtn: {
-    padding: 5,
-    borderRadius: 7,
-    backgroundColor: 'rgba(255,255,255,0.06)',
-  },
-  travelEmptyBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 7,
-    paddingVertical: 2,
-  },
-  travelEmptyText: { color: '#a7f3d0', fontSize: 12, fontWeight: '700' },
   searchRow: {
     flexDirection: 'row',
     gap: 8,

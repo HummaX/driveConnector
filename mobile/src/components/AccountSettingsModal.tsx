@@ -218,8 +218,9 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <Pressable style={styles.backdrop} onPress={onClose}>
-        <Pressable style={styles.sheet} onPress={(e) => e.stopPropagation()}>
+      <View style={styles.backdrop}>
+        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
+        <View style={styles.sheet}>
           <View style={styles.grabHandle} />
 
           <View style={styles.header}>
@@ -229,7 +230,15 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
             </TouchableOpacity>
           </View>
 
-          <ScrollView bounces={false} showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollBody}>
+          <ScrollView
+            style={styles.scrollView}
+            nestedScrollEnabled
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator
+            overScrollMode="always"
+            scrollEventThrottle={16}
+            contentContainerStyle={styles.scrollBody}
+          >
             {/* Profile Hero Card */}
             {user && (
               <View style={styles.heroCard}>
@@ -354,7 +363,7 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.rowTitle}>Quick Panic Gesture</Text>
-                  <Text style={styles.rowSub}>Double-tap Home or Panic icon to mute &amp; hide</Text>
+                  <Text style={styles.rowSub}>Double-tap Home tab to mute &amp; hide</Text>
                 </View>
                 <Switch
                   value={privacyPrefs.panicEnabled}
@@ -688,8 +697,8 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
               <Text style={styles.logoutText}>Sign Out</Text>
             </TouchableOpacity>
           </ScrollView>
-        </Pressable>
-      </Pressable>
+        </View>
+      </View>
     </Modal>
   );
 };
@@ -701,15 +710,15 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
   },
   sheet: {
-    maxHeight: '90%',
+    width: '100%',
+    maxHeight: '88%',
+    overflow: 'hidden',
     backgroundColor: '#101016',
     borderTopLeftRadius: 26,
     borderTopRightRadius: 26,
     borderTopWidth: 1,
     borderColor: 'rgba(255,255,255,0.12)',
     paddingTop: 10,
-    paddingHorizontal: 16,
-    paddingBottom: 24,
   },
   grabHandle: {
     width: 38,
@@ -723,6 +732,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    paddingHorizontal: 16,
     paddingBottom: 12,
   },
   headerTitle: {
@@ -739,9 +749,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  scrollView: {
+    flexGrow: 0,
+    flexShrink: 1,
+  },
   scrollBody: {
     gap: 10,
-    paddingBottom: 12,
+    paddingHorizontal: 16,
+    paddingBottom: 36,
   },
   heroCard: {
     flexDirection: 'row',
