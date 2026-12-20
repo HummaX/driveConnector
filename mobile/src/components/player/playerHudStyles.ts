@@ -1,4 +1,5 @@
 import { StyleSheet } from 'react-native';
+import { FONTS, TABULAR_NUMS } from '../../theme/typography';
 
 export const hudStyles = StyleSheet.create({
   root: {
@@ -130,8 +131,7 @@ export const hudStyles = StyleSheet.create({
     right: 0,
     paddingTop: 18,
     paddingHorizontal: 16,
-    paddingBottom: 16,
-    backgroundColor: 'rgba(7,7,12,0.74)',
+    paddingBottom: 26,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
@@ -167,19 +167,22 @@ export const hudStyles = StyleSheet.create({
   cornerTelemetryText: {
     color: '#e4e4e7',
     fontSize: 11,
-    fontWeight: '700',
+    fontFamily: FONTS.bold,
+    ...TABULAR_NUMS,
   },
   titleWrap: {
     flex: 1,
   },
   title: {
     color: '#fafafa',
-    fontSize: 15,
-    fontWeight: '700',
+    fontSize: 15.5,
+    fontFamily: FONTS.bold,
+    letterSpacing: -0.2,
   },
   subtitle: {
     color: '#a1a1aa',
     fontSize: 11,
+    fontFamily: FONTS.medium,
     marginTop: 2,
   },
   topActions: {
@@ -244,9 +247,8 @@ export const hudStyles = StyleSheet.create({
     left: 0,
     right: 0,
     paddingHorizontal: 16,
-    paddingTop: 10,
+    paddingTop: 24,
     paddingBottom: 18,
-    backgroundColor: 'rgba(7,7,12,0.74)',
     gap: 6,
   },
   bottomControls: {
@@ -269,7 +271,8 @@ export const hudStyles = StyleSheet.create({
   timeText: {
     color: '#e4e4e7',
     fontSize: 12,
-    fontWeight: '600',
+    fontFamily: FONTS.semibold,
+    ...TABULAR_NUMS,
     marginLeft: 2,
   },
   unlockFab: {

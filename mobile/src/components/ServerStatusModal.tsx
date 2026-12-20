@@ -21,6 +21,7 @@ import {
 import { HealthInfo, StorageBreakdownInfo, VpnStatusInfo } from '../types';
 import { TransferConnectionState } from '../services/transferStream';
 import { formatBytes, formatSpeed, formatUptime } from '../utils/format';
+import { FONTS, TABULAR_NUMS } from '../theme/typography';
 
 interface ServerStatusModalProps {
   visible: boolean;
@@ -366,8 +367,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  title: { color: '#fafafa', fontSize: 15, fontWeight: '800' },
-  sub: { color: '#a1a1aa', fontSize: 11, marginTop: 1 },
+  title: { color: '#fafafa', fontSize: 15.5, fontFamily: FONTS.extrabold, letterSpacing: -0.2 },
+  sub: { color: '#a1a1aa', fontSize: 11, fontFamily: FONTS.medium, marginTop: 1, ...TABULAR_NUMS },
   closeBtn: {
     width: 32,
     height: 32,
@@ -413,7 +414,7 @@ const styles = StyleSheet.create({
   },
   statusDot: { width: 6, height: 6, borderRadius: 3 },
   statusPillText: { fontSize: 11, fontWeight: '800' },
-  freeHeadline: { color: '#c4b5fd', fontSize: 12.5, fontWeight: '800' },
+  freeHeadline: { color: '#c4b5fd', fontSize: 12.5, fontFamily: FONTS.extrabold, ...TABULAR_NUMS },
   diskTrack: {
     height: 7,
     borderRadius: 999,
@@ -422,7 +423,7 @@ const styles = StyleSheet.create({
   },
   diskFill: { height: '100%', borderRadius: 999 },
   diskMetaRow: { flexDirection: 'row', justifyContent: 'space-between' },
-  diskMetaText: { color: '#a1a1aa', fontSize: 11.5, fontWeight: '600' },
+  diskMetaText: { color: '#a1a1aa', fontSize: 11.5, fontFamily: FONTS.semibold, ...TABULAR_NUMS },
   kvGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
@@ -436,8 +437,8 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(255,255,255,0.03)',
     gap: 2,
   },
-  kvLabel: { color: '#71717a', fontSize: 10, fontWeight: '700', textTransform: 'uppercase' },
-  kvVal: { color: '#e4e4e7', fontSize: 12, fontWeight: '700' },
+  kvLabel: { color: '#71717a', fontSize: 10, fontFamily: FONTS.bold, textTransform: 'uppercase' },
+  kvVal: { color: '#e4e4e7', fontSize: 12, fontFamily: FONTS.bold, ...TABULAR_NUMS },
   trafficBox: {
     borderTopWidth: 1,
     borderTopColor: 'rgba(255,255,255,0.08)',

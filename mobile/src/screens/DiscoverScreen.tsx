@@ -19,7 +19,9 @@ import { CatalogItem, CatalogStream, VideoItem } from '../types';
 import { api } from '../services/api';
 import { formatDisplayTitle } from '../utils/format';
 import { PlatformBadge } from '../components/PlatformBadge';
-import { SkeletonLoader } from '../components/SkeletonLoader';
+import { LinearFade } from '../components/ui/LinearFade';
+import { PosterSkeletonGrid } from '../components/ui/PosterSkeletonGrid';
+import { FONTS, TABULAR_NUMS } from '../theme/typography';
 
 interface DiscoverScreenProps {
   libraryVideos?: VideoItem[];
@@ -394,7 +396,7 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = React.memo(({
       </View>
 
       {loading ? (
-        <SkeletonLoader variant="grid" />
+        <PosterSkeletonGrid columns={2} count={6} />
       ) : (
         <FlatList
           data={filteredItems}
@@ -444,6 +446,8 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = React.memo(({
                     <Film size={28} color="#52525b" />
                   </View>
                 )}
+                <LinearFade colors={['rgba(0,0,0,0.45)', 'rgba(0,0,0,0)']} style={{ bottom: '68%' }} />
+                <LinearFade colors={['rgba(0,0,0,0)', 'rgba(0,0,0,0.68)']} style={{ top: '58%' }} />
                 <View style={[styles.typeBadge, item.type === 'series' ? styles.typeBadgeSeries : styles.typeBadgeMovie]}>
                   <Text style={styles.typeBadgeText}>{item.type === 'series' ? 'Series' : 'Movie'}</Text>
                 </View>
@@ -472,8 +476,9 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = React.memo(({
         onRequestClose={() => setSelectedTitle(null)}
       >
         {selectedTitle && (
-          <Pressable style={styles.sheetBackdrop} onPress={() => setSelectedTitle(null)}>
-            <Pressable style={styles.sheet} onPress={(e) => e.stopPropagation()}>
+          <View style={styles.sheetBackdrop}>
+            <Pressable style={StyleSheet.absoluteFill} onPress={() => setSelectedTitle(null)} />
+            <View style={styles.sheet}>
               <View style={styles.sheetHeader}>
                 <View style={{ flex: 1 }}>
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
@@ -662,6 +667,8 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = React.memo(({
                 <FlatList
                   data={filteredStreams}
                   keyExtractor={(s, idx) => `${s.infohash || 's'}-${s.file_idx ?? 0}-${idx}`}
+                  nestedScrollEnabled
+                  overScrollMode="always"
                   contentContainerStyle={{ gap: 8, paddingBottom: 8 }}
                   ListEmptyComponent={
                     <View style={{ paddingVertical: 20, alignItems: 'center', gap: 4 }}>
@@ -746,8 +753,8 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = React.memo(({
                   }}
                 />
               )}
-            </Pressable>
-          </Pressable>
+            </View>
+          </View>
         )}
       </Modal>
     </View>
@@ -765,10 +772,10 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: 'rgba(255,255,255,0.07)',
   },
-  title: { color: '#fafafa', fontSize: 18, fontWeight: '800' },
+  title: { color: '#fafafa', fontSize: 18, fontFamily: FONTS.extrabold, letterSpacing: -0.3 },
   toggleActive: { backgroundColor: '#fafafa' },
-  toggleText: { color: '#a1a1aa', fontSize: 12, fontWeight: '600' },
-  toggleTextActive: { color: '#09090b', fontSize: 12, fontWeight: '700' },
+  toggleText: { color: '#a1a1aa', fontSize: 12, fontFamily: FONTS.semibold },
+  toggleTextActive: { color: '#09090b', fontSize: 12, fontFamily: FONTS.bold },
   searchRow: { flexDirection: 'row', gap: 8, padding: 14, paddingBottom: 8 },
   searchBox: {
     flex: 1,

@@ -5,6 +5,7 @@ import { Cloud, Film, Info, Play } from 'lucide-react-native';
 import { VideoItem } from '../../types';
 import { formatBytes, formatDisplayTitle, resolveAbsoluteUrl } from '../../utils/format';
 import { SeriesGroup } from '../../utils/libraryGrouping';
+import { LinearFade } from '../ui/LinearFade';
 import { cinemaStyles as styles } from './cinemaStyles';
 import { cinemaModalStyles as mStyles } from './cinemaModalStyles';
 
@@ -23,6 +24,7 @@ export const SeriesCardItem = React.memo(
               <Film size={24} color="#52525b" />
             </View>
           )}
+          <LinearFade colors={['rgba(0,0,0,0)', 'rgba(0,0,0,0.58)']} style={{ top: '56%' }} />
           <View style={[styles.typeBadge, styles.typeBadgeSeries]}>
             <Text style={styles.typeBadgeText}>Series · {sg.totalCount}</Text>
           </View>
@@ -73,6 +75,7 @@ export const VideoCardItem = React.memo(
               <Film size={isGrid ? 28 : 24} color="#52525b" />
             </View>
           )}
+          <LinearFade colors={['rgba(0,0,0,0)', 'rgba(0,0,0,0.62)']} style={{ top: '56%' }} />
           {isSeries && (
             <View style={[styles.typeBadge, styles.typeBadgeSeries]}>
               <Text style={styles.typeBadgeText}>Series</Text>
@@ -127,7 +130,10 @@ export const CinemaHeroCard = React.memo(
           <Image source={{ uri: heroPoster }} blurRadius={24} style={mStyles.heroBgImg} contentFit="cover" cachePolicy="memory-disk" />
         ) : null}
         <View style={mStyles.heroAmbientGlow} />
-        <View style={mStyles.heroScrim} />
+        <LinearFade
+          direction="diagonal"
+          colors={['rgba(124,58,237,0.22)', 'rgba(11,11,19,0.78)', 'rgba(9,9,15,0.96)']}
+        />
         <View style={mStyles.heroBody}>
           <View style={mStyles.heroInfo}>
             <View style={mStyles.heroBadgeRow}>

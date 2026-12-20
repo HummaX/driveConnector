@@ -14,7 +14,9 @@ import { Eye, EyeOff, Globe, Lock, User } from 'lucide-react-native';
 import { UserSession } from '../types';
 import { api } from '../services/api';
 import { getServerUrl, setServerUrl } from '../services/serverConfig';
+import { FONTS } from '../theme/typography';
 import { BrandLogo } from './BrandLogo';
+import { LinearFade } from './ui/LinearFade';
 
 interface LoginScreenProps {
   onSuccess: (user: UserSession) => void;
@@ -57,6 +59,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess }) => {
       style={styles.root}
       behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
     >
+      <LinearFade colors={['rgba(124,58,237,0.22)', 'rgba(9,9,13,0)']} style={{ height: 320 }} />
       <ScrollView
         contentContainerStyle={styles.scrollContent}
         keyboardShouldPersistTaps="handled"
@@ -213,10 +216,10 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     marginBottom: 6,
   },
-  title: { color: '#fafafa', fontSize: 22, fontWeight: '800' },
-  subtitle: { color: '#a1a1aa', fontSize: 12, textAlign: 'center', lineHeight: 18 },
+  title: { color: '#fafafa', fontSize: 23, fontFamily: FONTS.extrabold, letterSpacing: -0.5 },
+  subtitle: { color: '#a1a1aa', fontSize: 12.5, fontFamily: FONTS.regular, textAlign: 'center', lineHeight: 18 },
   field: { gap: 6 },
-  label: { color: '#d4d4d8', fontSize: 12, fontWeight: '600' },
+  label: { color: '#d4d4d8', fontSize: 12, fontFamily: FONTS.semibold },
   inputRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -232,7 +235,7 @@ const styles = StyleSheet.create({
     borderColor: '#a78bfa',
     backgroundColor: '#12121d',
   },
-  input: { flex: 1, color: '#fafafa', fontSize: 14 },
+  input: { flex: 1, color: '#fafafa', fontSize: 14, fontFamily: FONTS.medium },
   errBox: {
     backgroundColor: 'rgba(239,68,68,0.12)',
     borderWidth: 1,
@@ -249,7 +252,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     marginTop: 4,
   },
-  submitText: { color: '#09090b', fontSize: 14, fontWeight: '800' },
+  submitText: { color: '#09090b', fontSize: 14, fontFamily: FONTS.extrabold },
   serverToggleBtn: {
     flexDirection: 'row',
     alignItems: 'center',

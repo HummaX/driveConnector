@@ -14,7 +14,7 @@ import { api } from '../services/api';
 import { formatDuration } from '../utils/format';
 import { getRgMediaHeaders, RgGifItem } from '../utils/redgifsParser';
 import { RgFeedModal } from '../components/RgFeedModal';
-import { SkeletonLoader } from '../components/SkeletonLoader';
+import { PosterSkeletonGrid } from '../components/ui/PosterSkeletonGrid';
 import { rgPreloadCache } from '../services/rgPreloadCache';
 import { computePreloadTargets } from '../utils/rgPreloadQueue';
 import { RgGridCard } from '../components/rg/RgGridCard';
@@ -179,7 +179,7 @@ export const RGScreen: React.FC<RGScreenProps> = React.memo(({
       />
 
       {st.loading && st.displayedItems.length === 0 ? (
-        <SkeletonLoader variant="grid" />
+        <PosterSkeletonGrid columns={2} count={6} aspectRatio={9 / 14} />
       ) : st.errorMsg && st.displayedItems.length === 0 ? (
         <View style={styles.emptyCard}>
           <Text style={styles.emptyTitle}>Couldn&apos;t load feed</Text>

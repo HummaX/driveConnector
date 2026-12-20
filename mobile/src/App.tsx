@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { StatusBar } from 'expo-status-bar';
+import * as Haptics from 'expo-haptics';
 import { AppState, AppStateStatus, Image, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -37,6 +38,7 @@ import { DiscoverScreen } from './screens/DiscoverScreen';
 import { RGScreen } from './screens/RGScreen';
 import { BrowserScreen } from './screens/BrowserScreen';
 import { DownloadsScreen } from './screens/DownloadsScreen';
+import { FONTS, TABULAR_NUMS, useAppFonts } from './theme/typography';
 
 const DISMISSED_UPDATE_KEY = 'cc_dismissed_update_commit_v1';
 const PRIVACY_PREFS_KEY = 'cc_privacy_lock_v1';
@@ -94,6 +96,7 @@ export default function App() {
   const [booted, setBooted] = useState(false);
   const [introDone, setIntroDone] = useState(false);
   const [user, setUser] = useState<UserSession | null>(null);
+  useAppFonts();
   const [activeTab, setActiveTab] = useState<AppTab>('cinema');
   const allowedTabs = useMemo(() => getAllowedTabs(user), [user]);
   const canCinema = canAccessFeature(user, 'library');
@@ -155,6 +158,7 @@ export default function App() {
   const pendingNotificationVideoRef = useRef<{ videoId: string; title?: string } | null>(null);
 
   const switchTab = useCallback((tab: AppTab) => {
+    Haptics.selectionAsync().catch(() => {});
     setActiveTab(tab);
     setVisitedTabs((prev) => (prev[tab] ? prev : { ...prev, [tab]: true }));
   }, []);
@@ -740,7 +744,12 @@ export default function App() {
                   activeOpacity={0.75}
                 >
                   <View style={[styles.tabIconWrap, activeTab === 'cinema' && styles.tabWrapHome]}>
-                    <House size={19} color={activeTab === 'cinema' ? '#c4b5fd' : '#71717a'} />
+                    <House
+                      size={19}
+                      color={activeTab === 'cinema' ? '#c4b5fd' : '#71717a'}
+                      fill={activeTab === 'cinema' ? 'rgba(196,181,253,0.24)' : 'none'}
+                      strokeWidth={activeTab === 'cinema' ? 2.2 : 1.7}
+                    />
                   </View>
                   <Text
                     numberOfLines={1}
@@ -754,7 +763,12 @@ export default function App() {
                 {canDiscover && (
                 <TouchableOpacity onPress={() => switchTab('discover')} style={styles.tabBtn} activeOpacity={0.75}>
                   <View style={[styles.tabIconWrap, activeTab === 'discover' && styles.tabWrapDiscover]}>
-                    <Compass size={19} color={activeTab === 'discover' ? '#fdba74' : '#71717a'} />
+                    <Compass
+                      size={19}
+                      color={activeTab === 'discover' ? '#fdba74' : '#71717a'}
+                      fill={activeTab === 'discover' ? 'rgba(253,186,116,0.22)' : 'none'}
+                      strokeWidth={activeTab === 'discover' ? 2.2 : 1.7}
+                    />
                   </View>
                   <Text
                     numberOfLines={1}
@@ -768,7 +782,12 @@ export default function App() {
                 {canRg && (
                 <TouchableOpacity onPress={() => switchTab('rg')} style={styles.tabBtn} activeOpacity={0.75}>
                   <View style={[styles.tabIconWrap, activeTab === 'rg' && styles.tabWrapRg]}>
-                    <Flame size={19} color={activeTab === 'rg' ? '#fb7185' : '#71717a'} />
+                    <Flame
+                      size={19}
+                      color={activeTab === 'rg' ? '#fb7185' : '#71717a'}
+                      fill={activeTab === 'rg' ? 'rgba(251,113,133,0.26)' : 'none'}
+                      strokeWidth={activeTab === 'rg' ? 2.2 : 1.7}
+                    />
                   </View>
                   <Text
                     numberOfLines={1}
@@ -782,7 +801,12 @@ export default function App() {
                 {canBrowser && (
                 <TouchableOpacity onPress={() => switchTab('browser')} style={styles.tabBtn} activeOpacity={0.75}>
                   <View style={[styles.tabIconWrap, activeTab === 'browser' && styles.tabWrapBrowser]}>
-                    <Globe size={19} color={activeTab === 'browser' ? '#7dd3fc' : '#71717a'} />
+                    <Globe
+                      size={19}
+                      color={activeTab === 'browser' ? '#7dd3fc' : '#71717a'}
+                      fill={activeTab === 'browser' ? 'rgba(125,211,252,0.2)' : 'none'}
+                      strokeWidth={activeTab === 'browser' ? 2.2 : 1.7}
+                    />
                   </View>
                   <Text
                     numberOfLines={1}
@@ -796,7 +820,11 @@ export default function App() {
                 {canDownloads && (
                 <TouchableOpacity onPress={() => switchTab('downloads')} style={styles.tabBtn} activeOpacity={0.75}>
                   <View style={[styles.tabIconWrap, activeTab === 'downloads' && styles.tabWrapDownloads]}>
-                    <ArrowDownToLine size={19} color={activeTab === 'downloads' ? '#6ee7b7' : '#71717a'} />
+                    <ArrowDownToLine
+                      size={19}
+                      color={activeTab === 'downloads' ? '#6ee7b7' : '#71717a'}
+                      strokeWidth={activeTab === 'downloads' ? 2.25 : 1.7}
+                    />
                     <DownloadsTabBadge enabled={Boolean(user)} />
                   </View>
                   <Text
@@ -949,12 +977,12 @@ const styles = StyleSheet.create({
   tabWrapRg: { backgroundColor: 'rgba(244,63,94,0.16)', borderColor: 'rgba(251,113,133,0.36)' },
   tabWrapBrowser: { backgroundColor: 'rgba(56,189,248,0.16)', borderColor: 'rgba(56,189,248,0.34)' },
   tabWrapDownloads: { backgroundColor: 'rgba(52,211,153,0.16)', borderColor: 'rgba(52,211,153,0.34)' },
-  tabLabel: { fontSize: 10.5, color: '#71717a', fontWeight: '600', letterSpacing: 0.2 },
-  tabLabelHome: { color: '#e9d5ff', fontWeight: '700' },
-  tabLabelDiscover: { color: '#fed7aa', fontWeight: '700' },
-  tabLabelRg: { color: '#fecdd3', fontWeight: '700' },
-  tabLabelBrowser: { color: '#bae6fd', fontWeight: '700' },
-  tabLabelDownloads: { color: '#a7f3d0', fontWeight: '700' },
+  tabLabel: { fontSize: 10.5, color: '#71717a', fontFamily: FONTS.semibold, letterSpacing: 0.1 },
+  tabLabelHome: { color: '#e9d5ff', fontFamily: FONTS.bold },
+  tabLabelDiscover: { color: '#fed7aa', fontFamily: FONTS.bold },
+  tabLabelRg: { color: '#fecdd3', fontFamily: FONTS.bold },
+  tabLabelBrowser: { color: '#bae6fd', fontFamily: FONTS.bold },
+  tabLabelDownloads: { color: '#a7f3d0', fontFamily: FONTS.bold },
   badge: {
     position: 'absolute',
     top: 1,
@@ -969,7 +997,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingHorizontal: 3,
   },
-  badgeText: { color: '#052e16', fontSize: 9.5, fontWeight: '900' },
+  badgeText: { color: '#052e16', fontSize: 9.5, fontFamily: FONTS.extrabold, ...TABULAR_NUMS },
   toast: {
     position: 'absolute',
     bottom: 92,

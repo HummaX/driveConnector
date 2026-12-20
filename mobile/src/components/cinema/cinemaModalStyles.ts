@@ -1,4 +1,5 @@
 import { StyleSheet } from 'react-native';
+import { FONTS, TABULAR_NUMS } from '../../theme/typography';
 
 export const cinemaModalStyles = StyleSheet.create({
   sheetBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.8)', justifyContent: 'flex-end' },
@@ -14,7 +15,7 @@ export const cinemaModalStyles = StyleSheet.create({
   },
   detailHeader: { flexDirection: 'row', gap: 14, alignItems: 'flex-start' },
   detailPoster: { width: 82, aspectRatio: 2 / 3, borderRadius: 12, borderWidth: 1, borderColor: 'rgba(255,255,255,0.14)' },
-  sheetTitle: { color: '#fafafa', fontSize: 17, fontWeight: '700' },
+  sheetTitle: { color: '#fafafa', fontSize: 17, fontFamily: FONTS.bold, letterSpacing: -0.2 },
   overview: { color: '#d4d4d8', fontSize: 12, lineHeight: 17, marginTop: 4 },
   detailActions: { flexDirection: 'row', gap: 10 },
   detailSubActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
@@ -60,9 +61,9 @@ export const cinemaModalStyles = StyleSheet.create({
     borderWidth: 1,
     borderColor: 'rgba(196,181,253,0.4)',
   },
-  heroMetaPill: { color: '#a1a1aa', fontSize: 10, fontWeight: '700' },
-  heroTitle: { color: '#fafafa', fontSize: 17, fontWeight: '800', lineHeight: 22 },
-  heroSub: { color: '#d4d4d8', fontSize: 11, lineHeight: 16 },
+  heroMetaPill: { color: '#a1a1aa', fontSize: 10, fontFamily: FONTS.bold, ...TABULAR_NUMS },
+  heroTitle: { color: '#fafafa', fontSize: 17.5, fontFamily: FONTS.extrabold, lineHeight: 22.5, letterSpacing: -0.3 },
+  heroSub: { color: '#d4d4d8', fontSize: 11.5, fontFamily: FONTS.regular, lineHeight: 16.5 },
   heroBtnRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 2 },
   heroPlayBtn: {
     flexDirection: 'row',
@@ -73,7 +74,7 @@ export const cinemaModalStyles = StyleSheet.create({
     borderRadius: 11,
     backgroundColor: '#fafafa',
   },
-  heroPlayText: { color: '#09090b', fontSize: 12, fontWeight: '800' },
+  heroPlayText: { color: '#09090b', fontSize: 12, fontFamily: FONTS.extrabold },
   heroDetailBtn: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -85,7 +86,7 @@ export const cinemaModalStyles = StyleSheet.create({
     borderWidth: 1,
     borderColor: 'rgba(255,255,255,0.16)',
   },
-  heroDetailText: { color: '#e4e4e7', fontSize: 12, fontWeight: '700' },
+  heroDetailText: { color: '#e4e4e7', fontSize: 12, fontFamily: FONTS.bold },
   heroThumb: {
     width: 88,
     aspectRatio: 2 / 3,

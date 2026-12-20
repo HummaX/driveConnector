@@ -1,4 +1,5 @@
 import { StyleSheet } from 'react-native';
+import { FONTS, TABULAR_NUMS } from '../../theme/typography';
 
 export const cinemaStyles = StyleSheet.create({
   root: { flex: 1, backgroundColor: '#09090d' },
@@ -22,7 +23,7 @@ export const cinemaStyles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  brandTitle: { color: '#fafafa', fontSize: 17, fontWeight: '800', letterSpacing: -0.3 },
+  brandTitle: { color: '#fafafa', fontSize: 17.5, fontFamily: FONTS.extrabold, letterSpacing: -0.4 },
   headerRight: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   vpnQuickPill: {
     flexDirection: 'row',
@@ -37,7 +38,7 @@ export const cinemaStyles = StyleSheet.create({
   vpnQuickPillOk: { backgroundColor: 'rgba(16,185,129,0.12)', borderColor: 'rgba(52,211,153,0.35)' },
   vpnQuickPillOff: { backgroundColor: 'rgba(239,68,68,0.12)', borderColor: 'rgba(248,113,113,0.35)' },
   vpnQuickDot: { width: 6, height: 6, borderRadius: 3 },
-  vpnQuickText: { color: '#e4e4e7', fontSize: 11, fontWeight: '700' },
+  vpnQuickText: { color: '#e4e4e7', fontSize: 11, fontFamily: FONTS.bold, ...TABULAR_NUMS },
   userBtn: {
     width: 34,
     height: 34,
@@ -85,8 +86,8 @@ export const cinemaStyles = StyleSheet.create({
     borderColor: 'rgba(255,255,255,0.09)',
   },
   chipActive: { backgroundColor: '#fafafa', borderColor: '#fafafa' },
-  chipText: { color: '#a1a1aa', fontSize: 12, fontWeight: '600' },
-  chipTextActive: { color: '#09090b', fontWeight: '700' },
+  chipText: { color: '#a1a1aa', fontSize: 12, fontFamily: FONTS.semibold },
+  chipTextActive: { color: '#09090b', fontFamily: FONTS.bold },
   gridContent: { padding: 14, paddingBottom: 76, gap: 14 },
   gridRow: { gap: 12 },
   heroEyebrow: { color: '#ddd6fe', fontSize: 10, fontWeight: '800', letterSpacing: 1 },
@@ -136,8 +137,8 @@ export const cinemaStyles = StyleSheet.create({
   typeBadgeText: { color: '#ffffff', fontSize: 9, fontWeight: '800', textTransform: 'uppercase' },
   progressTrack: { position: 'absolute', bottom: 0, left: 0, right: 0, height: 3, backgroundColor: 'rgba(255,255,255,0.2)' },
   progressFill: { height: '100%', backgroundColor: '#a78bfa' },
-  cardTitle: { color: '#fafafa', fontSize: 13, fontWeight: '600' },
-  cardMeta: { color: '#a1a1aa', fontSize: 11 },
+  cardTitle: { color: '#fafafa', fontSize: 13, fontFamily: FONTS.semibold, letterSpacing: -0.1 },
+  cardMeta: { color: '#a1a1aa', fontSize: 11, fontFamily: FONTS.medium, ...TABULAR_NUMS },
   offlineCard: {
     margin: 18,
     padding: 20,

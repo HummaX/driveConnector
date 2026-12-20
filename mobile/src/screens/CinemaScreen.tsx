@@ -9,7 +9,7 @@ import { useServerTransfers } from '../services/transferStream';
 import { extractLibraryVideoIdFromUrl } from '../utils/downloadQueue';
 import { SeriesGroup } from '../utils/libraryGrouping';
 import { ServerStatusModal } from '../components/ServerStatusModal';
-import { SkeletonLoader } from '../components/SkeletonLoader';
+import { PosterSkeletonGrid } from '../components/ui/PosterSkeletonGrid';
 import { cinemaStyles as styles } from '../components/cinema/cinemaStyles';
 import { VideoCardItem } from '../components/cinema/CinemaCards';
 import { CinemaHeader } from '../components/cinema/CinemaHeader';
@@ -101,7 +101,7 @@ const CinemaScreenInner: React.FC<CinemaScreenProps> = ({
           </View>
         </View>
       ) : lib.loading ? (
-        <SkeletonLoader variant="shelves" />
+        <PosterSkeletonGrid columns={2} count={4} showHero />
       ) : showShelvesMode ? (
         <CinemaShelvesView
           featuredSpotlight={lib.featuredSpotlight}

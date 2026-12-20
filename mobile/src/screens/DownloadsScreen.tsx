@@ -30,6 +30,7 @@ import { ensureLocalVideoThumb, getCachedLocalThumb } from '../services/localThu
 import { useServerTransfers } from '../services/transferStream';
 import { formatBytes, formatDisplayTitle, formatEta, formatSpeed, parseMagnetLink } from '../utils/format';
 import { compileTransferPacks } from '../utils/transferGrouping';
+import { FONTS, TABULAR_NUMS } from '../theme/typography';
 
 interface DownloadsScreenProps {
   isActive?: boolean;
@@ -697,7 +698,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  summaryText: { color: '#e4e4e7', fontSize: 12, fontWeight: '700' },
+  summaryText: { color: '#e4e4e7', fontSize: 12, fontFamily: FONTS.bold, ...TABULAR_NUMS },
   summaryActivePill: {
     paddingHorizontal: 8,
     paddingVertical: 3,
@@ -755,13 +756,13 @@ const styles = StyleSheet.create({
   },
   thumbImg: { width: '100%', height: '100%' },
   cardTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
-  cardTitle: { color: '#fafafa', fontSize: 13, fontWeight: '700', flex: 1 },
-  pctText: { color: '#c4b5fd', fontSize: 12, fontWeight: '800' },
+  cardTitle: { color: '#fafafa', fontSize: 13, fontFamily: FONTS.bold, flex: 1 },
+  pctText: { color: '#c4b5fd', fontSize: 12, fontFamily: FONTS.extrabold, ...TABULAR_NUMS },
   progressTrack: { height: 5, borderRadius: 3, backgroundColor: 'rgba(255,255,255,0.1)', overflow: 'hidden' },
   progressFill: { height: '100%', backgroundColor: '#818cf8' },
   progressFillPhone: { backgroundColor: '#34d399' },
   metaRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
-  metaText: { color: '#a1a1aa', fontSize: 11 },
+  metaText: { color: '#a1a1aa', fontSize: 11, fontFamily: FONTS.medium, ...TABULAR_NUMS },
   statusPill: {
     maxWidth: '58%',
     paddingHorizontal: 8,
