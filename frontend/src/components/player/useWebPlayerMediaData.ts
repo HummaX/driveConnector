@@ -43,6 +43,7 @@ interface UseWebPlayerMediaDataParams {
   setPlaybackError: (err: string | null) => void;
   setIsPlaying: (v: boolean) => void;
   setIsBuffering: (v: boolean) => void;
+  setHasPlayedOnce: (v: boolean) => void;
   setCurrentTime: (v: number) => void;
   setDuration: (v: number) => void;
   setBufferedPct: (v: number) => void;
@@ -149,6 +150,7 @@ export function useWebPlayerMediaData(p: UseWebPlayerMediaDataParams) {
     p.setPlaybackError(null);
     p.setIsPlaying(false);
     p.setIsBuffering(true);
+    p.setHasPlayedOnce(false);
     p.setCurrentTime(0);
     p.setDuration(Number(targetVideo.duration_seconds || 0));
     p.setBufferedPct(0);

@@ -1,11 +1,18 @@
 import React from 'react';
-import { AlertCircle, Loader2, Play, X } from 'lucide-react';
+import { AlertCircle, Play, X } from 'lucide-react';
 import { VideoItem } from '../../types';
 import { formatDisplayTitle } from '../../utils/format';
+import { PlayerBufferingPopup } from './PlayerBufferingPopup';
 
 interface PlayerOverlaysProps {
   playbackError: string | null;
   isBuffering: boolean;
+  hasPlayedOnce: boolean;
+  videoId: string;
+  isCloudStream: boolean;
+  playbackMode: 'direct' | 'hls';
+  qualityLabel: string;
+  bufferedPct: number;
   skipFeedback: 'left' | 'right' | null;
   showNextCard: boolean;
   nextEpisode: VideoItem | null;
@@ -20,6 +27,12 @@ interface PlayerOverlaysProps {
 export const PlayerOverlays: React.FC<PlayerOverlaysProps> = ({
   playbackError,
   isBuffering,
+  hasPlayedOnce,
+  videoId,
+  isCloudStream,
+  playbackMode,
+  qualityLabel,
+  bufferedPct,
   skipFeedback,
   showNextCard,
   nextEpisode,
@@ -56,12 +69,16 @@ export const PlayerOverlays: React.FC<PlayerOverlaysProps> = ({
         </div>
       </div>
     ) : (
-      isBuffering && (
-        <div className="pointer-events-none absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-20 flex items-center gap-2 px-4 py-2 rounded-full bg-black/80 border border-white/20 text-xs font-mono text-white shadow-xl backdrop-blur-md">
-          <Loader2 className="w-4 h-4 animate-spin" />
-          <span>Buffering...</span>
-        </div>
-      )
+      <PlayerBufferingPopup
+        isBuffering={isBuffering}
+        hasPlayedOnce={hasPlayedOnce}
+        videoId={videoId}
+        isCloudStream={isCloudStream}
+        playbackMode={playbackMode}
+        qualityLabel={qualityLabel}
+        bufferedPct={bufferedPct}
+        onRetry={onRetry}
+      />
     )}
 
     {skipFeedback && (

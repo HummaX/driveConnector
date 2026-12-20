@@ -15,6 +15,7 @@ import {
   SeasonPackResult,
   SignedMediaUrls,
   StorageBreakdown,
+  StreamStatusInfo,
   TransferItem,
   UserRole,
   UserSession,
@@ -931,6 +932,10 @@ export const api = {
 
   async prewarmVideo(videoId: string): Promise<void> {
     await request(`/api/media/${encodeURIComponent(videoId)}/prewarm`, { method: 'POST' });
+  },
+
+  async getStreamStatus(videoId: string): Promise<StreamStatusInfo> {
+    return await request<StreamStatusInfo>(`/api/media/${encodeURIComponent(videoId)}/stream-status`);
   },
 
   async getAppPrefs(): Promise<{

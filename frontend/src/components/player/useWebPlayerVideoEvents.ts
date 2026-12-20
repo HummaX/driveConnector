@@ -37,6 +37,7 @@ interface UseWebPlayerVideoEventsParams {
   persistProgress: () => void;
   setIsBuffering: (v: boolean) => void;
   setIsPlaying: (v: boolean) => void;
+  setHasPlayedOnce: (v: boolean) => void;
   setPlaybackError: (err: string | null) => void;
   setCurrentTime: (v: number) => void;
   setDuration: (v: number) => void;
@@ -128,6 +129,7 @@ export function buildWebPlayerVideoEvents(p: UseWebPlayerVideoEventsParams) {
 
     onPlaying: () => {
       p.setIsBuffering(false);
+      p.setHasPlayedOnce(true);
       p.syncCompanionAudio(0.35);
       if (!p.startupReportedRef.current) {
         p.startupReportedRef.current = true;

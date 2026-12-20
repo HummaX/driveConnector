@@ -44,6 +44,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [isBuffering, setIsBuffering] = useState(true);
+  const [hasPlayedOnce, setHasPlayedOnce] = useState(false);
   const [playbackError, setPlaybackError] = useState<string | null>(null);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(Number(video.duration_seconds || 0));
@@ -115,7 +116,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
     hlsOffsetRef: hlsState.hlsOffsetRef, hlsDurationRef: hlsState.hlsDurationRef,
     hlsFallbackAttemptedRef: hlsState.hlsFallbackAttemptedRef, pendingDirectSeekRef: hlsState.pendingDirectSeekRef,
     resumeAppliedRef, progressStateRef, teardownHls: hlsState.teardownHls, startHlsPlayback: hlsState.startHlsPlayback,
-    setPlaybackMode: hlsState.setPlaybackMode, setPlaybackError, setIsPlaying, setIsBuffering,
+    setPlaybackMode: hlsState.setPlaybackMode, setPlaybackError, setIsPlaying, setIsBuffering, setHasPlayedOnce,
     setCurrentTime, setDuration, setBufferedPct, setHoverPreview, setSkipFeedback,
     setSettingsOpen, setActiveVideo, resetTapTimers,
     setSelectedQuality: hlsState.setSelectedQuality, setHlsQualityOptions: hlsState.setHlsQualityOptions,
@@ -163,7 +164,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
     progressStateRef, startupReportedRef, rebufferCountRef, playStartRef, onNotifyRef,
     getAbsoluteTime: hlsState.getAbsoluteTime, startHlsPlayback: hlsState.startHlsPlayback,
     syncCompanionAudio: controls.syncCompanionAudio, persistProgress: mediaData.persistProgress,
-    setIsBuffering, setIsPlaying, setPlaybackError, setCurrentTime, setDuration, setBufferedPct,
+    setIsBuffering, setIsPlaying, setHasPlayedOnce, setPlaybackError, setCurrentTime, setDuration, setBufferedPct,
   });
 
   return (
@@ -198,7 +199,10 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
         onClose={onClose} onDownloadDevice={onDownloadDevice} onDownloadLocal={onDownloadLocal}
       />
       <PlayerOverlays
-        playbackError={playbackError} isBuffering={isBuffering} skipFeedback={skipFeedback}
+        playbackError={playbackError} isBuffering={isBuffering} hasPlayedOnce={hasPlayedOnce}
+        videoId={activeVideo.video_id} isCloudStream={activeVideo.status === 'REMOTE_ONLY'}
+        playbackMode={hlsState.playbackMode} qualityLabel={activeQualityTag} bufferedPct={bufferedPct}
+        skipFeedback={skipFeedback}
         showNextCard={mediaData.showNextCard} nextEpisode={nextEpisode}
         autoplayNext={autoplayNext} nextCountdown={mediaData.nextCountdown}
         onRetry={() => { setPlaybackError(null); setIsBuffering(true); setRetryNonce((n) => n + 1); }}

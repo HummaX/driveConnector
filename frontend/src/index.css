@@ -216,6 +216,11 @@ html[data-theme="light"] .dc-theater-player .dc-glass-popover {
   border-color: rgba(255, 255, 255, 0.16) !important;
   color: #fafafa !important;
 }
+html[data-theme="light"] .dc-theater-player .dc-buffer-card {
+  background-color: rgba(13, 13, 18, 0.9) !important;
+  border-color: rgba(255, 255, 255, 0.16) !important;
+  color: #fafafa !important;
+}
 html[data-theme="light"] .dc-theater-player select {
   background-color: rgba(255, 255, 255, 0.1) !important;
   color: #fafafa !important;
@@ -408,6 +413,34 @@ html[data-theme="light"] .dc-torrent-leech {
   border-color: rgba(220, 38, 38, 0.35) !important;
 }
 
+@keyframes dc-buffer-enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes dc-buffer-shimmer {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(220%);
+  }
+}
+
+.dc-buffer-card {
+  animation: dc-buffer-enter 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.dc-buffer-shimmer {
+  animation: dc-buffer-shimmer 1.4s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   button,
   header,
@@ -421,7 +454,9 @@ html[data-theme="light"] .dc-torrent-leech {
   .dc-modal-panel,
   .dc-drawer-spring,
   .dc-card-enter,
-  .dc-skeleton {
+  .dc-skeleton,
+  .dc-buffer-card,
+  .dc-buffer-shimmer {
     transition: none !important;
     animation: none !important;
     transform: none !important;

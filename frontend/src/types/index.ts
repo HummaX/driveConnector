@@ -69,6 +69,18 @@ export interface SignedMediaUrls {
   subtitle_urls: Record<string, string>;
 }
 
+export interface StreamStatusInfo {
+  video_id: string;
+  fetching: boolean;
+  speed_bytes_sec: number;
+  speed_mbs: number;
+  cached_bytes: number;
+  total_bytes: number;
+  active_workers: number;
+  mode?: 'local' | 'cloud';
+  file_size_bytes?: number;
+}
+
 export type PlaybackQualityMode = 'auto' | 'direct' | 'source' | '1080p' | '720p' | '480p';
 
 export interface HlsQualityOption {
