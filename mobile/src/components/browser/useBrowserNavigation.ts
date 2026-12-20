@@ -1,5 +1,6 @@
 import { useCallback, useEffect } from 'react';
 import { BackHandler } from 'react-native';
+import * as Haptics from 'expo-haptics';
 import WebView from 'react-native-webview';
 import { BrowserTab, SniffedMediaItem } from '../../types';
 import { api } from '../../services/api';
@@ -104,6 +105,7 @@ export function useBrowserNavigation(p: UseBrowserNavigationParams) {
   }, [p.externalNavRequest]);
 
   const openNewTab = useCallback((url: string = NEWTAB_URL, isPrivate = false) => {
+    Haptics.selectionAsync().catch(() => {});
     const nt = makeBrowserTab(url, isPrivate);
     p.setTabs((prev) => [...prev, nt]);
     p.setActiveTabId(nt.id);
@@ -111,6 +113,18 @@ export function useBrowserNavigation(p: UseBrowserNavigationParams) {
     p.setTabsModalOpen(false);
     p.setMenuOpen(false);
   }, []);
+
+  const closeAllTabs = useCallback(() => {
+    p.webViewRefs.current = {};
+    p.pageBaseByTabRef.current = {};
+    p.playingByTabRef.current = {};
+    p.setSniffedByTab({});
+    const fresh = makeBrowserTab(NEWTAB_URL, false);
+    p.setTabs([fresh]);
+    p.setActiveTabId(fresh.id);
+    p.setTabsModalOpen(false);
+    p.onNotify('Closed all tabs');
+  }, [p.onNotify]);
 
   const closeTab = useCallback((id: string) => {
     delete p.webViewRefs.current[id];
@@ -230,5 +244,5 @@ export function useBrowserNavigation(p: UseBrowserNavigationParams) {
     nativeBrowserBridge.setAdblockEnabled(p.activeTab?.adblockEnabled ?? true);
   }, [p.activeTab?.id, p.activeTab?.adblockEnabled]);
 
-  return { showBlockedRedirectBanner, navigateTab, openNewTab, closeTab, toggleAdblock, updatePrefs, addSpeedDial, removeSpeedDial, moveSpeedDial, toggleDesktopMode, runFind };
+  return { showBlockedRedirectBanner, navigateTab, openNewTab, closeTab, closeAllTabs, toggleAdblock, updatePrefs, addSpeedDial, removeSpeedDial, moveSpeedDial, toggleDesktopMode, runFind };
 }

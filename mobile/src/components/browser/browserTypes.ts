@@ -58,6 +58,10 @@ export interface BrowserModalsProps {
   onCloseMediaSheet: () => void;
   addDialOpen: boolean;
   onCloseAddDial: () => void;
+  siteInfoOpen: boolean;
+  onCloseSiteInfo: () => void;
+  longPressLink: { url: string; text: string } | null;
+  onCloseLongPressLink: () => void;
 
   onToggleAdblock: (val: boolean) => void;
   onUpdatePrefs: (patch: Partial<BrowserPrefs>) => void;
@@ -66,6 +70,9 @@ export interface BrowserModalsProps {
   onSelectTab: (id: string) => void;
   onOpenNewTab: (url?: string, isPrivate?: boolean) => void;
   onCloseTab: (id: string) => void;
+  onCloseAllTabs: () => void;
+  onReloadTab: () => void;
+  onClearSiteData: () => void;
   onToggleBookmark: () => void;
   onOpenBookmarks: () => void;
   onOpenHistory: () => void;

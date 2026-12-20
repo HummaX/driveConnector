@@ -5,6 +5,7 @@ import { BrowserTab } from '../../types';
 import { SpeedDialItem } from '../../utils/browserConfig';
 import { formatBytes } from '../../utils/format';
 import { BookmarkItem } from './browserTypes';
+import { FaviconBadge } from './FaviconBadge';
 import { ntpStyles as styles } from './browserNewTabStyles';
 
 interface BrowserNewTabPageProps {
@@ -103,9 +104,7 @@ export const BrowserNewTabPage: React.FC<BrowserNewTabPageProps> = ({
             onLongPress={() => setEditingDials(true)}
             activeOpacity={0.8}
           >
-            <View style={[styles.dialAvatar, { backgroundColor: dial.color }]}>
-              <Text style={styles.dialAvatarText}>{dial.short}</Text>
-            </View>
+            <FaviconBadge url={dial.url} label={dial.short} color={dial.color} size={44} radius={15} />
             <Text style={styles.dialLabel} numberOfLines={1}>{dial.label}</Text>
           </TouchableOpacity>
 
@@ -144,9 +143,7 @@ export const BrowserNewTabPage: React.FC<BrowserNewTabPageProps> = ({
           {bookmarks.slice(0, 8).map((bm) => (
             <View key={bm.id} style={styles.dialTileWrap}>
               <TouchableOpacity style={styles.dialTile} onPress={() => onNavigateTab(tab.id, bm.url)} activeOpacity={0.8}>
-                <View style={[styles.dialAvatar, { backgroundColor: '#27273a' }]}>
-                  <Bookmark size={18} color="#a78bfa" />
-                </View>
+                <FaviconBadge url={bm.url} label={bm.title} color="#27273a" size={44} radius={15} />
                 <Text style={styles.dialLabel} numberOfLines={1}>{bm.title}</Text>
               </TouchableOpacity>
             </View>

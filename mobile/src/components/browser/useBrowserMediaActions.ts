@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react';
+import * as Haptics from 'expo-haptics';
 import WebView, { WebViewMessageEvent } from 'react-native-webview';
 import { BrowserTab, PlayerLaunchRequest, SniffedMediaItem } from '../../types';
 import {
@@ -11,7 +12,7 @@ import {
   rankAndDedupeSniffedMedia,
 } from '../../services/adblock';
 import { nativeBrowserBridge } from '../../services/nativeBrowserBridge';
-import { BrowserPrefs } from '../../utils/browserConfig';
+import { BrowserPrefs, isAppPlayerEnabledForUrl } from '../../utils/browserConfig';
 import { getHostLabel, isNewTabUrl } from './browserTypes';
 
 interface UseBrowserMediaActionsParams {
@@ -31,6 +32,7 @@ interface UseBrowserMediaActionsParams {
   showBlockedRedirectBanner: (url: string) => void;
   syncScreenAwake: () => void;
   openNewTab: (url?: string, isPrivate?: boolean) => void;
+  onLinkLongPress?: (info: { url: string; text: string }) => void;
 }
 
 /** Handles native WebView download/media intercepts, WebView JS bridge messages, and App Player auto-launch. */
@@ -51,6 +53,7 @@ export function useBrowserMediaActions({
   showBlockedRedirectBanner,
   syncScreenAwake,
   openNewTab,
+  onLinkLongPress,
 }: UseBrowserMediaActionsParams) {
   const lastInterceptedRef = useRef<{ url: string; at: number }>({ url: '', at: 0 });
   const lastAutoLaunchRef = useRef<{ url: string; at: number }>({ url: '', at: 0 });
@@ -138,8 +141,8 @@ export function useBrowserMediaActions({
   }, [activeTab, sniffedByTab]);
 
   const tryAutoLaunchAppPlayer = useCallback(async (tabId: string, desktopMode: boolean | undefined, tabUrl: string, msg: Record<string, unknown>) => {
-    if (browserPrefsRef.current.useAppPlayer === false) return;
     const pageUrl = String(msg.pageUrl || tabUrl || '');
+    if (!isAppPlayerEnabledForUrl(browserPrefsRef.current, pageUrl)) return;
     const pageBase = pageUrl.split('#')[0];
     if (!pageBase || sitePlayerBypassRef.current.has(pageBase)) return;
 
@@ -210,6 +213,16 @@ export function useBrowserMediaActions({
           tryAutoLaunchAppPlayer(tabId, desktopMode, tabUrl, msg as Record<string, unknown>);
           return;
         }
+        if (msg.type === 'LINK_LONG_PRESS' && typeof msg.url === 'string') {
+          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+          onLinkLongPress?.({ url: msg.url, text: typeof msg.text === 'string' ? msg.text : '' });
+          return;
+        }
+        if (msg.type === 'PULL_REFRESH') {
+          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+          webViewRefs.current[tabId]?.reload();
+          return;
+        }
         if (msg.type === 'OPEN_TAB' && typeof msg.url === 'string') {
           return openNewTab(msg.url, Boolean(tabs.find((t) => t.id === tabId)?.isPrivate));
         }
@@ -243,7 +256,7 @@ export function useBrowserMediaActions({
         }
       } catch {}
     },
-    [incrementBlocked, openNewTab, showBlockedRedirectBanner, syncScreenAwake, tabs, tryAutoLaunchAppPlayer]
+    [incrementBlocked, onLinkLongPress, openNewTab, showBlockedRedirectBanner, syncScreenAwake, tabs, tryAutoLaunchAppPlayer]
   );
 
   return { rankedSniffed, handleWebViewMessage };

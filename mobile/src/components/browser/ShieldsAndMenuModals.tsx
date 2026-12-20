@@ -16,8 +16,8 @@ import {
   VolumeX,
 } from 'lucide-react-native';
 import { BrowserTab } from '../../types';
-import { BrowserPrefs } from '../../utils/browserConfig';
-import { NEWTAB_URL, isNewTabUrl } from './browserTypes';
+import { BrowserPrefs, isAppPlayerEnabledForUrl, toggleAppPlayerHostException } from '../../utils/browserConfig';
+import { NEWTAB_URL, getHostLabel, isNewTabUrl } from './browserTypes';
 import { modalStyles as styles } from './browserModalStyles';
 import { mediaModalStyles as mStyles } from './browserMediaModalStyles';
 
@@ -111,6 +111,28 @@ export const ShieldsAndMenuModals: React.FC<ShieldsAndMenuModalsProps> = ({
               thumbColor="#ffffff"
             />
           </View>
+
+          {activeTab && !isNewTabUrl(activeTab.url) && browserPrefs.useAppPlayer !== false && (
+            <View style={styles.shieldToggleRow}>
+              <Play size={15} color="#7dd3fc" />
+              <View style={{ flex: 1 }}>
+                <Text style={styles.shieldToggleText} numberOfLines={1}>
+                  App Player on {getHostLabel(activeTab.url)}
+                </Text>
+                <Text style={styles.shieldToggleSub}>Remember player choice for this website</Text>
+              </View>
+              <Switch
+                value={isAppPlayerEnabledForUrl(browserPrefs, activeTab.url)}
+                onValueChange={(v) =>
+                  onUpdatePrefs({
+                    appPlayerExcludedHosts: toggleAppPlayerHostException(browserPrefs, activeTab.url, v),
+                  })
+                }
+                trackColor={{ false: '#3f3f46', true: '#7c3aed' }}
+                thumbColor="#ffffff"
+              />
+            </View>
+          )}
 
           <View style={styles.shieldToggleRow}>
             <Lock size={17} color="#a78bfa" />

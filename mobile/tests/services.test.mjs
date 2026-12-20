@@ -18,9 +18,13 @@ import {
 import { parseReleaseUpdateStatus } from '../src/utils/updateParser.ts';
 import {
   buildFindFullSceneTargets,
+  DEFAULT_BROWSER_PREFS,
   DEFAULT_SPEED_DIALS,
   buildSearchUrl,
+  getFaviconUrl,
+  isAppPlayerEnabledForUrl,
   shouldBlockStrictRedirect,
+  toggleAppPlayerHostException,
 } from '../src/utils/browserConfig.ts';
 import { isPortraitVideoRequest } from '../src/utils/playerGestures.ts';
 import {
@@ -764,7 +768,26 @@ test('isPortraitVideoRequest detects vertical vs horizontal videos and USE_APP_P
   const script = buildAdblockAndSnifferScript({ adblockEnabled: true, useAppPlayer: true });
   assert.match(script, /var USE_APP_PLAYER = true;/);
   assert.match(script, /type:\s*'USER_VIDEO_PLAY'/);
+  assert.match(script, /type:\s*'LINK_LONG_PRESS'/);
+  assert.match(script, /type:\s*'PULL_REFRESH'/);
   assert.doesNotThrow(() => new Function(script));
+
+  assert.equal(getFaviconUrl('https://www.spankbang.com/s/trans/'), 'https://www.google.com/s2/favicons?domain=spankbang.com&sz=64');
+  assert.equal(getFaviconUrl('about:newtab'), '');
+
+  assert.equal(isAppPlayerEnabledForUrl(DEFAULT_BROWSER_PREFS, 'https://www.pornhub.com/watch/1'), true);
+  const excluded = toggleAppPlayerHostException(DEFAULT_BROWSER_PREFS, 'https://www.pornhub.com/watch/1', false);
+  assert.deepEqual(excluded, ['pornhub.com']);
+  assert.equal(
+    isAppPlayerEnabledForUrl({ ...DEFAULT_BROWSER_PREFS, appPlayerExcludedHosts: excluded }, 'https://m.pornhub.com/view'),
+    false
+  );
+  assert.equal(
+    isAppPlayerEnabledForUrl({ ...DEFAULT_BROWSER_PREFS, appPlayerExcludedHosts: excluded }, 'https://spankbang.com/v'),
+    true
+  );
+  const reEnabled = toggleAppPlayerHostException({ ...DEFAULT_BROWSER_PREFS, appPlayerExcludedHosts: excluded }, 'pornhub.com', true);
+  assert.deepEqual(reEnabled, []);
 });
 
 test('rgPreloadQueue builds deterministic cache names, preload windows, stale filtering, and LRU eviction', () => {

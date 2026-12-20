@@ -2,13 +2,9 @@ import React from 'react';
 import { ScrollView, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import {
   ChevronDown,
-  ChevronLeft,
-  ChevronRight,
   ChevronUp,
-  Ellipsis,
   EyeOff,
   Globe,
-  House,
   Lock,
   RotateCw,
   Search,
@@ -18,9 +14,10 @@ import {
 } from 'lucide-react-native';
 import { BrowserTab } from '../../types';
 import { BrowserPrefs, SEARCH_ENGINES, SearchEngineId, SpeedDialItem } from '../../utils/browserConfig';
-import { getHostLabel } from './browserTypes';
+import { BookmarkItem, HistoryEntry, getHostLabel } from './browserTypes';
+import { BrowserOmniboxSuggestions } from './BrowserOmniboxSuggestions';
 import { browserStyles as styles } from './browserScreenStyles';
-import { browserBottomStyles as bStyles } from './browserBottomStyles';
+export { BrowserBottomBar } from './BrowserBottomBar';
 
 interface BrowserTopBarProps {
   activeTab: BrowserTab | undefined;
@@ -36,6 +33,8 @@ interface BrowserTopBarProps {
   setQuickSearchSiteHost: (host: string | null) => void;
   browserPrefs: BrowserPrefs;
   speedDials: SpeedDialItem[];
+  bookmarks: BookmarkItem[];
+  history: HistoryEntry[];
   findOpen: boolean;
   findQuery: string;
   setFindQuery: (v: string) => void;
@@ -44,6 +43,7 @@ interface BrowserTopBarProps {
   onNavigateTab: (tabId: string, url: string, siteHost?: string) => void;
   onStopOrReload: () => void;
   onOpenShields: () => void;
+  onOpenSiteInfo: () => void;
   onUpdatePrefs: (patch: Partial<BrowserPrefs>) => void;
 }
 
@@ -61,6 +61,8 @@ export const BrowserTopBar: React.FC<BrowserTopBarProps> = ({
   setQuickSearchSiteHost,
   browserPrefs,
   speedDials,
+  bookmarks,
+  history,
   findOpen,
   findQuery,
   setFindQuery,
@@ -69,6 +71,7 @@ export const BrowserTopBar: React.FC<BrowserTopBarProps> = ({
   onNavigateTab,
   onStopOrReload,
   onOpenShields,
+  onOpenSiteInfo,
   onUpdatePrefs,
 }) => (
   <>
@@ -80,7 +83,13 @@ export const BrowserTopBar: React.FC<BrowserTopBarProps> = ({
           activeTab?.isPrivate && styles.omniboxPillPrivate,
         ]}
       >
-        <View style={styles.omniboxLeadingIcon}>
+        <TouchableOpacity
+          disabled={isNtp}
+          onPress={onOpenSiteInfo}
+          hitSlop={8}
+          style={styles.omniboxLeadingIcon}
+          accessibilityLabel="Site info"
+        >
           {activeTab?.isPrivate ? (
             <EyeOff size={15} color="#c084fc" />
           ) : isNtp ? (
@@ -90,7 +99,7 @@ export const BrowserTopBar: React.FC<BrowserTopBarProps> = ({
           ) : (
             <Globe size={14} color="#f59e0b" />
           )}
-        </View>
+        </TouchableOpacity>
 
         <TextInput
           ref={omniboxInputRef}
@@ -223,6 +232,20 @@ export const BrowserTopBar: React.FC<BrowserTopBarProps> = ({
       </ScrollView>
     )}
 
+    {omniboxFocused && activeTab && (
+      <BrowserOmniboxSuggestions
+        query={omniboxText}
+        bookmarks={bookmarks}
+        history={history}
+        speedDials={speedDials}
+        onSelectUrl={(url) => {
+          if (omniboxBlurTimerRef.current) clearTimeout(omniboxBlurTimerRef.current);
+          setOmniboxFocused(false);
+          onNavigateTab(activeTab.id, url);
+        }}
+      />
+    )}
+
     {activeTab?.loading && !isNtp && (
       <View style={styles.progressTrack}>
         <View style={[styles.progressFill, { width: `${Math.max(8, Math.min(100, Math.round((activeTab.progress || 0.2) * 100)))}%` }]} />
@@ -254,44 +277,4 @@ export const BrowserTopBar: React.FC<BrowserTopBarProps> = ({
       </View>
     )}
   </>
-);
-
-interface BrowserBottomBarProps {
-  activeTab: BrowserTab | undefined;
-  tabCount: number;
-  onGoBack: () => void;
-  onGoForward: () => void;
-  onGoHome: () => void;
-  onOpenTabs: () => void;
-  onOpenMenu: () => void;
-}
-
-export const BrowserBottomBar: React.FC<BrowserBottomBarProps> = ({
-  activeTab,
-  tabCount,
-  onGoBack,
-  onGoForward,
-  onGoHome,
-  onOpenTabs,
-  onOpenMenu,
-}) => (
-  <View style={[bStyles.bottomBar, activeTab?.isPrivate && bStyles.bottomBarPrivate]}>
-    <TouchableOpacity style={bStyles.bottomBtn} disabled={!activeTab?.canGoBack} onPress={onGoBack}>
-      <ChevronLeft size={22} color={activeTab?.canGoBack ? '#f4f4f5' : '#52525b'} />
-    </TouchableOpacity>
-    <TouchableOpacity style={bStyles.bottomBtn} disabled={!activeTab?.canGoForward} onPress={onGoForward}>
-      <ChevronRight size={22} color={activeTab?.canGoForward ? '#f4f4f5' : '#52525b'} />
-    </TouchableOpacity>
-    <TouchableOpacity style={bStyles.bottomBtn} onPress={onGoHome}>
-      <House size={20} color="#e4e4e7" />
-    </TouchableOpacity>
-    <TouchableOpacity style={bStyles.bottomBtn} onPress={onOpenTabs} accessibilityLabel="Open tabs">
-      <View style={[bStyles.tabCountSquare, activeTab?.isPrivate && { borderColor: '#c084fc' }]}>
-        <Text style={[bStyles.tabCountSquareText, activeTab?.isPrivate && { color: '#e9d5ff' }]}>{tabCount}</Text>
-      </View>
-    </TouchableOpacity>
-    <TouchableOpacity style={bStyles.bottomBtn} onPress={onOpenMenu} accessibilityLabel="Browser menu">
-      <Ellipsis size={21} color="#e4e4e7" />
-    </TouchableOpacity>
-  </View>
 );

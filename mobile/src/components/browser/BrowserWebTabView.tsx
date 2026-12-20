@@ -60,6 +60,7 @@ export const BrowserWebTabView: React.FC<BrowserWebTabViewProps> = ({
       domStorageEnabled
       allowsInlineMediaPlayback
       allowsFullscreenVideo
+      pullToRefreshEnabled
       mediaPlaybackRequiresUserAction={false}
       mixedContentMode="compatibility"
       setSupportMultipleWindows={false}

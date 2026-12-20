@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Text, TextInput, TouchableOpacity, View } from 'react-native';
+import * as Haptics from 'expo-haptics';
 import WebView from 'react-native-webview';
 import { Download } from 'lucide-react-native';
 import { BrowserTab, PlayerLaunchRequest, SniffedMediaItem } from '../types';
@@ -55,6 +56,8 @@ export function BrowserScreen({
   const [editingDials, setEditingDials] = useState(false);
   const [quickSearchSiteHost, setQuickSearchSiteHost] = useState<string | null>(null);
   const [blockedRedirect, setBlockedRedirect] = useState<{ url: string; host: string } | null>(null);
+  const [siteInfoOpen, setSiteInfoOpen] = useState(false);
+  const [longPressLink, setLongPressLink] = useState<{ url: string; text: string } | null>(null);
 
   const omniboxBlurTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const redirectBannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -98,6 +101,7 @@ export function BrowserScreen({
     playingByTabRef, onStartDownloadRef, onNotifyRef, onLaunchPlayer,
     setSniffedByTab, setBottomBarHidden, incrementBlocked: storage.incrementBlocked,
     showBlockedRedirectBanner: nav.showBlockedRedirectBanner, syncScreenAwake, openNewTab: nav.openNewTab,
+    onLinkLongPress: setLongPressLink,
   });
 
   useEffect(() => {
@@ -163,6 +167,7 @@ export function BrowserScreen({
         omniboxBlurTimerRef={omniboxBlurTimerRef} omniboxFocused={omniboxFocused} setOmniboxFocused={setOmniboxFocused}
         omniboxText={omniboxText} setOmniboxText={setOmniboxText} quickSearchSiteHost={quickSearchSiteHost}
         setQuickSearchSiteHost={setQuickSearchSiteHost} browserPrefs={storage.browserPrefs} speedDials={storage.speedDials}
+        bookmarks={storage.bookmarks} history={storage.history}
         findOpen={findOpen} findQuery={findQuery} setFindQuery={setFindQuery} onCloseFind={() => setFindOpen(false)}
         onRunFind={nav.runFind} onNavigateTab={nav.navigateTab}
         onStopOrReload={() => {
@@ -170,7 +175,7 @@ export function BrowserScreen({
           if (activeTab.loading) { webViewRefs.current[activeTab.id]?.stopLoading(); updateTab(activeTab.id, { loading: false }); }
           else webViewRefs.current[activeTab.id]?.reload();
         }}
-        onOpenShields={() => setShieldsOpen(true)} onUpdatePrefs={nav.updatePrefs}
+        onOpenShields={() => setShieldsOpen(true)} onOpenSiteInfo={() => setSiteInfoOpen(true)} onUpdatePrefs={nav.updatePrefs}
       />
 
       <View style={styles.webStage}>
@@ -224,7 +229,10 @@ export function BrowserScreen({
           <TouchableOpacity
             testID="browser-download-fab"
             style={bStyles.compactDlFab}
-            onPress={() => setMediaSheetOpen(true)}
+            onPress={() => {
+              Haptics.selectionAsync().catch(() => {});
+              setMediaSheetOpen(true);
+            }}
             activeOpacity={0.85}
             accessibilityLabel={`${media.rankedSniffed.length} detected videos`}
           >
@@ -257,9 +265,21 @@ export function BrowserScreen({
         historyOpen={historyOpen} onCloseHistory={() => setHistoryOpen(false)}
         mediaSheetOpen={mediaSheetOpen} onCloseMediaSheet={() => setMediaSheetOpen(false)}
         addDialOpen={addDialOpen} onCloseAddDial={() => setAddDialOpen(false)}
+        siteInfoOpen={siteInfoOpen} onCloseSiteInfo={() => setSiteInfoOpen(false)}
+        longPressLink={longPressLink} onCloseLongPressLink={() => setLongPressLink(null)}
         onToggleAdblock={nav.toggleAdblock} onUpdatePrefs={nav.updatePrefs} onAddSpeedDial={nav.addSpeedDial}
         onToggleDesktopMode={nav.toggleDesktopMode} onSelectTab={setActiveTabId} onOpenNewTab={nav.openNewTab}
-        onCloseTab={nav.closeTab} onToggleBookmark={storage.toggleBookmark}
+        onCloseTab={nav.closeTab} onCloseAllTabs={nav.closeAllTabs}
+        onReloadTab={() => activeTab && webViewRefs.current[activeTab.id]?.reload()}
+        onClearSiteData={() => {
+          if (!activeTab) return;
+          webViewRefs.current[activeTab.id]?.injectJavaScript(
+            'try{localStorage.clear();sessionStorage.clear();document.cookie.split(";").forEach(function(c){document.cookie=c.replace(/^ +/,"").replace(/=.*/,"=;expires=Thu, 01 Jan 1970 00:00:00 GMT;path=/");});}catch(e){};true;'
+          );
+          webViewRefs.current[activeTab.id]?.reload();
+          onNotify('Cleared site storage & reloaded');
+        }}
+        onToggleBookmark={() => { Haptics.selectionAsync().catch(() => {}); storage.toggleBookmark(); }}
         onOpenBookmarks={() => setBookmarksOpen(true)} onOpenHistory={() => setHistoryOpen(true)}
         onOpenFind={() => setFindOpen(true)} onNavigateTab={nav.navigateTab}
         onRemoveBookmark={storage.removeBookmark} onClearHistory={storage.clearHistory}

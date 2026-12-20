@@ -72,6 +72,46 @@ export function getInjectedInlineScrollJs(): string {
         }, 120);
       }, { passive: true });
     } catch (e) {}
+
+    // Long-press link context menu & top-of-page pull-to-refresh gesture
+    try {
+      document.addEventListener('contextmenu', function(ev) {
+        try {
+          var a = ev.target && ev.target.closest ? ev.target.closest('a[href]') : null;
+          if (!a) return;
+          var href = a.getAttribute('href') || '';
+          if (!href || href.charAt(0) === '#' || /^javascript:/i.test(href)) return;
+          var abs = new URL(href, location.href).href;
+          if (!/^https?:/i.test(abs) || isAdUrl(abs)) return;
+          ev.preventDefault();
+          var txt = (a.textContent || a.getAttribute('title') || a.getAttribute('aria-label') || '').replace(/\\s+/g, ' ').trim();
+          post({ type: 'LINK_LONG_PRESS', url: abs, text: txt.slice(0, 80) });
+        } catch (e) {}
+      }, true);
+
+      var pullStartY = -1;
+      var pullStartX = 0;
+      window.addEventListener('touchstart', function(ev) {
+        if (!ev.touches || ev.touches.length !== 1) { pullStartY = -1; return; }
+        var sy = window.scrollY || document.documentElement.scrollTop || 0;
+        if (sy <= 0) {
+          pullStartY = ev.touches[0].clientY;
+          pullStartX = ev.touches[0].clientX;
+        } else {
+          pullStartY = -1;
+        }
+      }, { passive: true });
+      window.addEventListener('touchend', function(ev) {
+        if (pullStartY < 0 || !ev.changedTouches || ev.changedTouches.length === 0) return;
+        var sy = window.scrollY || document.documentElement.scrollTop || 0;
+        var dy = ev.changedTouches[0].clientY - pullStartY;
+        var dx = Math.abs(ev.changedTouches[0].clientX - pullStartX);
+        pullStartY = -1;
+        if (sy <= 0 && dy > 115 && dx < 50) {
+          post({ type: 'PULL_REFRESH' });
+        }
+      }, { passive: true });
+    } catch (e) {}
   }
 `;
 }

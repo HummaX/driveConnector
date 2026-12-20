@@ -95,6 +95,7 @@ export interface BrowserPrefs {
   autoSkipGates: boolean;
   strictPopupLock: boolean;
   useAppPlayer: boolean;
+  appPlayerExcludedHosts?: string[];
   searchEngine: SearchEngineId;
 }
 
@@ -103,6 +104,7 @@ export const DEFAULT_BROWSER_PREFS: BrowserPrefs = {
   autoSkipGates: true,
   strictPopupLock: true,
   useAppPlayer: true,
+  appPlayerExcludedHosts: [],
   searchEngine: 'ddg',
 };
 
@@ -133,6 +135,40 @@ export function getRootDomain(urlOrHost: string): string {
   const parts = host.split('.').filter(Boolean);
   if (parts.length <= 2) return host;
   return parts.slice(-2).join('.');
+}
+
+export function getFaviconUrl(urlOrHost: string): string {
+  const raw = String(urlOrHost || '').trim();
+  if (!raw || raw.startsWith('about:') || raw.startsWith('brave://')) return '';
+  let host = '';
+  try {
+    host = raw.includes('://') ? new URL(raw).hostname : raw.split('/')[0];
+  } catch {
+    host = '';
+  }
+  host = host.trim().toLowerCase().replace(/^www\./, '').split(':')[0];
+  if (!host || !host.includes('.')) return '';
+  return `https://www.google.com/s2/favicons?domain=${encodeURIComponent(host)}&sz=64`;
+}
+
+export function isAppPlayerEnabledForUrl(prefs: BrowserPrefs, url: string): boolean {
+  if (prefs.useAppPlayer === false) return false;
+  const root = getRootDomain(url);
+  if (!root) return true;
+  const excluded = Array.isArray(prefs.appPlayerExcludedHosts) ? prefs.appPlayerExcludedHosts : [];
+  return !excluded.some((h) => getRootDomain(h) === root);
+}
+
+export function toggleAppPlayerHostException(
+  prefs: BrowserPrefs,
+  urlOrHost: string,
+  enableForSite: boolean
+): string[] {
+  const root = getRootDomain(urlOrHost);
+  const existing = Array.isArray(prefs.appPlayerExcludedHosts) ? prefs.appPlayerExcludedHosts : [];
+  const filtered = existing.filter((h) => getRootDomain(h) !== root);
+  if (!root || enableForSite) return filtered;
+  return [root, ...filtered].slice(0, 100);
 }
 
 export function isSearchEngineHost(urlOrHost: string): boolean {

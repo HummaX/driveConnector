@@ -14,6 +14,7 @@ import { ShieldsAndMenuModals } from './browser/ShieldsAndMenuModals';
 import { TabsAndLibraryModals } from './browser/TabsAndLibraryModals';
 import { DetectedVideosSheet } from './browser/DetectedVideosSheet';
 import { DialEditorModal } from './browser/DialEditorModal';
+import { BrowserContextModals } from './browser/BrowserContextModals';
 
 export { NEWTAB_URL, isNewTabUrl, getHostLabel };
 export type { BookmarkItem, HistoryEntry };
@@ -82,6 +83,7 @@ export const BrowserModals: React.FC<BrowserModalsProps> = (props) => {
         onSelectTab={props.onSelectTab}
         onOpenNewTab={props.onOpenNewTab}
         onCloseTab={props.onCloseTab}
+        onCloseAllTabs={props.onCloseAllTabs}
         onNavigateTab={props.onNavigateTab}
         onRemoveBookmark={props.onRemoveBookmark}
         onClearHistory={props.onClearHistory}
@@ -106,6 +108,20 @@ export const BrowserModals: React.FC<BrowserModalsProps> = (props) => {
         visible={props.addDialOpen}
         onClose={props.onCloseAddDial}
         onAddSpeedDial={props.onAddSpeedDial}
+        onNotify={props.onNotify}
+      />
+
+      <BrowserContextModals
+        activeTab={props.activeTab}
+        browserPrefs={props.browserPrefs}
+        siteInfoOpen={props.siteInfoOpen}
+        onCloseSiteInfo={props.onCloseSiteInfo}
+        longPressLink={props.longPressLink}
+        onCloseLongPressLink={props.onCloseLongPressLink}
+        onUpdatePrefs={props.onUpdatePrefs}
+        onOpenNewTab={props.onOpenNewTab}
+        onReloadTab={props.onReloadTab}
+        onClearSiteData={props.onClearSiteData}
         onNotify={props.onNotify}
       />
     </>

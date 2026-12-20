@@ -1,9 +1,11 @@
 import React from 'react';
 import { FlatList, Modal, Text, TouchableOpacity, View } from 'react-native';
-import { Bookmark, Download, EyeOff, Globe, History, Plus, Trash2, X } from 'lucide-react-native';
+import * as Haptics from 'expo-haptics';
+import { Download, EyeOff, Plus, Trash2, X } from 'lucide-react-native';
 import { BrowserTab, SniffedMediaItem } from '../../types';
 import { rankAndDedupeSniffedMedia } from '../../services/adblock';
 import { BookmarkItem, HistoryEntry, NEWTAB_URL, isNewTabUrl } from './browserTypes';
+import { FaviconBadge } from './FaviconBadge';
 import { modalStyles as styles } from './browserModalStyles';
 import { mediaModalStyles as mStyles } from './browserMediaModalStyles';
 
@@ -22,6 +24,7 @@ interface TabsAndLibraryModalsProps {
   onSelectTab: (id: string) => void;
   onOpenNewTab: (url?: string, isPrivate?: boolean) => void;
   onCloseTab: (id: string) => void;
+  onCloseAllTabs: () => void;
   onNavigateTab: (tabId: string, url: string) => void;
   onRemoveBookmark: (id: string) => void;
   onClearHistory: () => void;
@@ -42,6 +45,7 @@ export const TabsAndLibraryModals: React.FC<TabsAndLibraryModalsProps> = ({
   onSelectTab,
   onOpenNewTab,
   onCloseTab,
+  onCloseAllTabs,
   onNavigateTab,
   onRemoveBookmark,
   onClearHistory,
@@ -51,20 +55,32 @@ export const TabsAndLibraryModals: React.FC<TabsAndLibraryModalsProps> = ({
       <View style={styles.fullscreenModal}>
         <View style={styles.modalHeader}>
           <Text style={styles.modalTitle}>Tabs ({tabs.length})</Text>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            {tabs.length > 1 && (
+              <TouchableOpacity
+                onPress={() => {
+                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+                  onCloseAllTabs();
+                }}
+                style={[styles.tabCreatePill, { borderColor: 'rgba(248,113,113,0.35)' }]}
+              >
+                <Trash2 size={12} color="#f87171" />
+                <Text style={{ color: '#fca5a5', fontSize: 11.5, fontWeight: '700' }}>Close All</Text>
+              </TouchableOpacity>
+            )}
             <TouchableOpacity
               onPress={() => onOpenNewTab(NEWTAB_URL, true)}
               style={[styles.tabCreatePill, { borderColor: 'rgba(192,132,252,0.4)' }]}
             >
-              <EyeOff size={14} color="#c084fc" />
-              <Text style={{ color: '#e9d5ff', fontSize: 12, fontWeight: '700' }}>Private</Text>
+              <EyeOff size={13} color="#c084fc" />
+              <Text style={{ color: '#e9d5ff', fontSize: 11.5, fontWeight: '700' }}>Private</Text>
             </TouchableOpacity>
             <TouchableOpacity
               onPress={() => onOpenNewTab(NEWTAB_URL, false)}
               style={[styles.tabCreatePill, { backgroundColor: '#7c3aed', borderColor: '#8b5cf6' }]}
             >
-              <Plus size={14} color="#ffffff" />
-              <Text style={{ color: '#ffffff', fontSize: 12, fontWeight: '700' }}>New Tab</Text>
+              <Plus size={13} color="#ffffff" />
+              <Text style={{ color: '#ffffff', fontSize: 11.5, fontWeight: '700' }}>New</Text>
             </TouchableOpacity>
             <TouchableOpacity onPress={onCloseTabsModal} style={styles.closeIconBtn}>
               <X size={20} color="#e4e4e7" />
@@ -89,7 +105,13 @@ export const TabsAndLibraryModals: React.FC<TabsAndLibraryModalsProps> = ({
                 style={[styles.tabCard, selected && styles.tabCardActive, item.isPrivate && styles.tabCardPrivate]}
               >
                 <View style={styles.tabCardTop}>
-                  {item.isPrivate ? <EyeOff size={14} color="#c084fc" /> : <Globe size={14} color="#a78bfa" />}
+                  {item.isPrivate ? (
+                    <EyeOff size={14} color="#c084fc" />
+                  ) : isNewTabUrl(item.url) ? (
+                    <Plus size={14} color="#a78bfa" />
+                  ) : (
+                    <FaviconBadge url={item.url} size={20} radius={6} />
+                  )}
                   <Text style={styles.tabCardTitle} numberOfLines={1}>
                     {item.title || 'New Tab'}
                   </Text>
@@ -136,7 +158,7 @@ export const TabsAndLibraryModals: React.FC<TabsAndLibraryModalsProps> = ({
                 if (activeTab) onNavigateTab(activeTab.id, item.url);
               }}
             >
-              <Bookmark size={16} color="#a78bfa" />
+              <FaviconBadge url={item.url} label={item.title} size={28} radius={8} />
               <View style={{ flex: 1 }}>
                 <Text style={mStyles.listRowTitle} numberOfLines={1}>{item.title}</Text>
                 <Text style={mStyles.listRowUrl} numberOfLines={1}>{item.url}</Text>
@@ -178,7 +200,7 @@ export const TabsAndLibraryModals: React.FC<TabsAndLibraryModalsProps> = ({
                 if (activeTab) onNavigateTab(activeTab.id, item.url);
               }}
             >
-              <History size={16} color="#38bdf8" />
+              <FaviconBadge url={item.url} label={item.title} size={28} radius={8} />
               <View style={{ flex: 1 }}>
                 <Text style={mStyles.listRowTitle} numberOfLines={1}>{item.title}</Text>
                 <Text style={mStyles.listRowUrl} numberOfLines={1}>{item.url}</Text>
