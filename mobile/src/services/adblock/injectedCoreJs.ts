@@ -128,6 +128,7 @@ export function getInjectedCoreJs(): string {
       title: document.title || 'Web Video',
       pageUrl: location.href,
       pageOrigin: location.origin || '',
+      width: (extra && extra.width) ? extra.width : undefined,
       height: h || undefined,
       qualityLabel: ql || undefined,
       bitrateKbps: br || undefined,

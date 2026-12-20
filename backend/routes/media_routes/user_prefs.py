@@ -13,7 +13,12 @@ except ImportError:
     from database import get_repository
 
 from .helpers import _assert_can_write, _get_settings
-from .schemas import FollowedCreatorsPayload, PrivacyPrefsPayload, RgFavoritesPayload
+from .schemas import (
+    FollowedCreatorsPayload,
+    PrivacyPrefsPayload,
+    RgFavoriteItemPayload,
+    RgFavoritesPayload,
+)
 
 router = APIRouter()
 
@@ -21,27 +26,37 @@ router = APIRouter()
 def _sanitize_rg_favorite_item(raw: Any) -> Optional[Dict[str, Any]]:
     if not isinstance(raw, dict):
         return None
-    gif_id = str(raw.get("id") or "").strip()
+    gif_id = str(raw.get("id") or "").strip()[:64]
     hd_url = str(raw.get("hdUrl") or raw.get("hd_url") or "").strip()
     sd_url = str(raw.get("sdUrl") or raw.get("sd_url") or "").strip()
-    if not gif_id or (not hd_url and not sd_url):
+    raw_page_url = str(raw.get("pageUrl") or raw.get("page_url") or raw.get("webUrl") or "").strip()
+    page_url = raw_page_url or (f"https://www.redgifs.com/watch/{gif_id}" if gif_id else "")
+    if not gif_id or (not hd_url and not sd_url and not page_url):
         return None
     tags_raw = raw.get("tags")
     tags = [str(t).strip()[:40] for t in tags_raw[:10] if str(t).strip()] if isinstance(tags_raw, list) else []
+    now_ms = int(time.time() * 1000)
     return {
-        "id": gif_id[:64],
-        "hdUrl": hd_url[:512],
-        "sdUrl": sd_url[:512],
-        "posterUrl": str(raw.get("posterUrl") or "")[:512],
-        "thumbnailUrl": str(raw.get("thumbnailUrl") or "")[:512],
+        "id": gif_id,
+        "pageUrl": page_url[:2048],
+        "webUrl": page_url[:2048],
+        "hdUrl": hd_url[:2048],
+        "sdUrl": sd_url[:2048],
+        "posterUrl": str(raw.get("posterUrl") or "")[:2048],
+        "thumbnailUrl": str(raw.get("thumbnailUrl") or "")[:2048],
         "duration": float(raw.get("duration") or 0),
+        "width": int(raw.get("width") or 0),
+        "height": int(raw.get("height") or 0),
         "views": int(raw.get("views") or 0),
         "likes": int(raw.get("likes") or 0),
         "hasAudio": bool(raw.get("hasAudio")),
         "userName": str(raw.get("userName") or "")[:80],
+        "description": str(raw.get("description") or "")[:300],
         "tags": tags,
         "niches": [str(n).strip()[:40] for n in (raw.get("niches") or [])[:6] if str(n).strip()],
+        "createDate": int(raw.get("createDate") or 0),
         "createdAt": int(raw.get("createdAt") or 0),
+        "savedAt": int(raw.get("savedAt") or now_ms),
     }
 
 
@@ -119,7 +134,7 @@ async def save_user_rg_favorites(
     repo = getattr(request.app.state, "repository", None) or get_repository()
     seen_ids: Set[str] = set()
     cleaned: List[Dict[str, Any]] = []
-    for entry in (payload.items or [])[:300]:
+    for entry in (payload.items or [])[:500]:
         clean = _sanitize_rg_favorite_item(entry)
         if clean is None or clean["id"] in seen_ids:
             continue
@@ -127,6 +142,56 @@ async def save_user_rg_favorites(
         cleaned.append(clean)
     await repo.save_setting(f"user_rg_favorites_{current_user['username']}", {"items": cleaned})
     return {"items": cleaned, "count": len(cleaned)}
+
+
+@router.post("/rg-favorites/item", include_in_schema=False)
+async def add_user_rg_favorite_item(
+    payload: RgFavoriteItemPayload,
+    request: Request,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Atomically upsert one RG link into the user's saved DB list without overwriting others."""
+    clean = _sanitize_rg_favorite_item(payload.item)
+    if clean is None:
+        return {"item": None, "count": 0}
+    repo = getattr(request.app.state, "repository", None) or get_repository()
+    key = f"user_rg_favorites_{current_user['username']}"
+    stored = await repo.get_setting(key)
+    existing_raw = stored.get("items") if isinstance(stored, dict) else []
+    updated: List[Dict[str, Any]] = [clean]
+    if isinstance(existing_raw, list):
+        for entry in existing_raw:
+            san = _sanitize_rg_favorite_item(entry)
+            if san is None or san["id"] == clean["id"]:
+                continue
+            updated.append(san)
+            if len(updated) >= 500:
+                break
+    await repo.save_setting(key, {"items": updated})
+    return {"item": clean, "count": len(updated)}
+
+
+@router.delete("/rg-favorites/{gif_id}", include_in_schema=False)
+async def remove_user_rg_favorite_item(
+    gif_id: str,
+    request: Request,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Atomically remove one RG link by ID from the user's saved DB list."""
+    clean_id = str(gif_id or "").strip()[:64]
+    repo = getattr(request.app.state, "repository", None) or get_repository()
+    key = f"user_rg_favorites_{current_user['username']}"
+    stored = await repo.get_setting(key)
+    existing_raw = stored.get("items") if isinstance(stored, dict) else []
+    updated: List[Dict[str, Any]] = []
+    if isinstance(existing_raw, list):
+        for entry in existing_raw:
+            san = _sanitize_rg_favorite_item(entry)
+            if san is None or san["id"] == clean_id:
+                continue
+            updated.append(san)
+    await repo.save_setting(key, {"items": updated})
+    return {"removed": clean_id, "count": len(updated)}
 
 
 @router.get("/followed-creators", include_in_schema=False)

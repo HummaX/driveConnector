@@ -1,13 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Text, TextInput, TouchableOpacity, View } from 'react-native';
 import WebView from 'react-native-webview';
-import { Download, Lock, Play, X } from 'lucide-react-native';
+import { Download } from 'lucide-react-native';
 import { BrowserTab, PlayerLaunchRequest, SniffedMediaItem } from '../types';
 import { buildAdblockAndSnifferScript } from '../services/adblock';
 import { nativeBrowserBridge } from '../services/nativeBrowserBridge';
 import { BrowserModals, isNewTabUrl, NEWTAB_URL } from '../components/BrowserModals';
 import { browserStyles as styles } from '../components/browser/browserScreenStyles';
 import { browserBottomStyles as bStyles } from '../components/browser/browserBottomStyles';
+import { BlockedRedirectToast } from '../components/browser/BlockedRedirectToast';
 import { makeBrowserTab, useBrowserStorage } from '../components/browser/useBrowserStorage';
 import { useBrowserNavigation } from '../components/browser/useBrowserNavigation';
 import { useBrowserMediaActions } from '../components/browser/useBrowserMediaActions';
@@ -93,7 +94,8 @@ export function BrowserScreen({
   });
 
   const media = useBrowserMediaActions({
-    activeTab, tabs, sniffedByTab, activeTabRef, playingByTabRef, onStartDownloadRef, onNotifyRef,
+    activeTab, tabs, sniffedByTab, activeTabRef, browserPrefsRef: storage.browserPrefsRef, webViewRefs,
+    playingByTabRef, onStartDownloadRef, onNotifyRef, onLaunchPlayer,
     setSniffedByTab, setBottomBarHidden, incrementBlocked: storage.incrementBlocked,
     showBlockedRedirectBanner: nav.showBlockedRedirectBanner, syncScreenAwake, openNewTab: nav.openNewTab,
   });
@@ -147,8 +149,8 @@ export function BrowserScreen({
   const hasCustomFolders = useMemo(() => folderTabs.some((f) => f !== 'All' && f !== 'Videos' && f !== 'General'), [folderTabs]);
   const visibleSpeedDials = useMemo(() => (!hasCustomFolders || selectedFolder === 'All' ? storage.speedDials : storage.speedDials.filter((d) => (d.folder || 'General') === selectedFolder)), [hasCustomFolders, selectedFolder, storage.speedDials]);
 
-  const injectedScriptOn = useMemo(() => buildAdblockAndSnifferScript({ adblockEnabled: true, autoMute: storage.browserPrefs.autoMute, autoSkipGates: storage.browserPrefs.autoSkipGates, strictPopupLock: storage.browserPrefs.strictPopupLock }), [storage.browserPrefs.autoMute, storage.browserPrefs.autoSkipGates, storage.browserPrefs.strictPopupLock]);
-  const injectedScriptOff = useMemo(() => buildAdblockAndSnifferScript({ adblockEnabled: false, autoMute: storage.browserPrefs.autoMute, autoSkipGates: storage.browserPrefs.autoSkipGates, strictPopupLock: storage.browserPrefs.strictPopupLock }), [storage.browserPrefs.autoMute, storage.browserPrefs.autoSkipGates, storage.browserPrefs.strictPopupLock]);
+  const injectedScriptOn = useMemo(() => buildAdblockAndSnifferScript({ adblockEnabled: true, autoMute: storage.browserPrefs.autoMute, autoSkipGates: storage.browserPrefs.autoSkipGates, strictPopupLock: storage.browserPrefs.strictPopupLock, useAppPlayer: storage.browserPrefs.useAppPlayer !== false }), [storage.browserPrefs.autoMute, storage.browserPrefs.autoSkipGates, storage.browserPrefs.strictPopupLock, storage.browserPrefs.useAppPlayer]);
+  const injectedScriptOff = useMemo(() => buildAdblockAndSnifferScript({ adblockEnabled: false, autoMute: storage.browserPrefs.autoMute, autoSkipGates: storage.browserPrefs.autoSkipGates, strictPopupLock: storage.browserPrefs.strictPopupLock, useAppPlayer: storage.browserPrefs.useAppPlayer !== false }), [storage.browserPrefs.autoMute, storage.browserPrefs.autoSkipGates, storage.browserPrefs.strictPopupLock, storage.browserPrefs.useAppPlayer]);
 
   const isHttps = Boolean(activeTab && /^https:\/\//i.test(activeTab.url));
   const isNtp = !activeTab || isNewTabUrl(activeTab.url);
@@ -205,39 +207,32 @@ export function BrowserScreen({
         })}
 
         {blockedRedirect && (
-          <View style={[styles.redirectBanner, media.rankedSniffed.length > 0 && { bottom: 68, right: 12 }]}>
-            <Lock size={14} color="#c4b5fd" />
-            <Text style={styles.redirectBannerText} numberOfLines={1}>Blocked redirect to {blockedRedirect.host}</Text>
-            <TouchableOpacity onPress={() => { const t = blockedRedirect.url; setBlockedRedirect(null); allowOnceUrlRef.current = t; if (activeTab) nav.navigateTab(activeTab.id, t); }} style={styles.redirectOpenBtn}>
-              <Text style={styles.redirectOpenText}>Open</Text>
-            </TouchableOpacity>
-            <TouchableOpacity onPress={() => setBlockedRedirect(null)} hitSlop={8}><X size={14} color="#a1a1aa" /></TouchableOpacity>
-          </View>
+          <BlockedRedirectToast
+            host={blockedRedirect.host}
+            hasMediaFab={media.rankedSniffed.length > 0}
+            onAllow={() => {
+              const t = blockedRedirect.url;
+              setBlockedRedirect(null);
+              allowOnceUrlRef.current = t;
+              if (activeTab) nav.navigateTab(activeTab.id, t);
+            }}
+            onDismiss={() => setBlockedRedirect(null)}
+          />
         )}
 
         {media.rankedSniffed.length > 0 && (
-          <View style={bStyles.mediaSplitPill}>
-            <TouchableOpacity
-              style={bStyles.mediaSplitPlayHalf} activeOpacity={0.85}
-              onPress={async () => {
-                const top = media.rankedSniffed[0];
-                if (!top) return;
-                const cookieStr = await nativeBrowserBridge.getCookiesForUrl(top.pageUrl || top.url);
-                const headers: Record<string, string> = { ...(top.headers || {}) };
-                if (cookieStr) headers.Cookie = cookieStr;
-                onLaunchPlayer({ uri: top.url, title: top.title || 'Web Video', subtitle: top.qualityLabel || top.kind.toUpperCase(), downloadUrl: top.url, headers });
-              }}
-              accessibilityLabel="Watch detected video in native App Player"
-            >
-              <Play size={13} color="#09090b" fill="#09090b" />
-              <Text style={bStyles.mediaSplitPlayText}>{media.rankedSniffed[0]?.qualityLabel ? `Watch ${media.rankedSniffed[0].qualityLabel}` : 'Play'}</Text>
-            </TouchableOpacity>
-            <View style={bStyles.mediaSplitDivider} />
-            <TouchableOpacity testID="browser-download-fab" style={bStyles.mediaSplitDlHalf} onPress={() => setMediaSheetOpen(true)} activeOpacity={0.85} accessibilityLabel={`${media.rankedSniffed.length} downloadable videos detected`}>
-              <Download size={16} color="#ffffff" />
-              <View style={bStyles.mediaSplitCountBadge}><Text style={bStyles.mediaSplitCountText}>{media.rankedSniffed.length}</Text></View>
-            </TouchableOpacity>
-          </View>
+          <TouchableOpacity
+            testID="browser-download-fab"
+            style={bStyles.compactDlFab}
+            onPress={() => setMediaSheetOpen(true)}
+            activeOpacity={0.85}
+            accessibilityLabel={`${media.rankedSniffed.length} detected videos`}
+          >
+            <Download size={17} color="#e4e4e7" />
+            <View style={bStyles.compactDlBadge}>
+              <Text style={bStyles.compactDlBadgeText}>{media.rankedSniffed.length}</Text>
+            </View>
+          </TouchableOpacity>
         )}
       </View>
 

@@ -38,7 +38,8 @@ export function getInjectedExtractorsJs(): string {
           var kind = /\\.m3u8\\/?(?:[?#]|$)/i.test(src) ? 'hls' : /\\.mpd\\/?(?:[?#]|$)/i.test(src) ? 'dash' : /\\.(?:mp4|m4v|webm|mkv|mov)\\/?(?:[?#]|$)/i.test(src) ? 'mp4' : 'video';
           var vh = parseHeightHint(el.getAttribute('res') || el.getAttribute('data-res') || el.getAttribute('size') || el.getAttribute('label') || el.getAttribute('title') || '');
           if (!vh && el.tagName === 'VIDEO' && el.videoHeight >= 240) vh = el.videoHeight;
-          emitMedia(src, kind, vh > 0 ? { height: vh, qualityLabel: labelForHeight(vh) } : undefined);
+          var vw = (el.tagName === 'VIDEO' && el.videoWidth >= 100) ? el.videoWidth : 0;
+          emitMedia(src, kind, vh > 0 ? { width: vw || undefined, height: vh, qualityLabel: labelForHeight(vh) } : (vw > 0 ? { width: vw } : undefined));
         }
       }
     } catch (e) {}

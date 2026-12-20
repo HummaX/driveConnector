@@ -3,6 +3,7 @@ import { Image } from 'expo-image';
 import { api } from '../../services/api';
 import { fetchRgFeed, fetchRgSuggestions, fetchRgTrendingTags } from '../../services/redgifs';
 import {
+  buildRgWatchUrl,
   isTransScopedTag,
   RG_TRANS_PRESETS,
   RG_TRANS_QUICK_TAGS,
@@ -81,17 +82,10 @@ export function useRgFeedState(scrollGridToTop: () => void) {
     let cancelled = false;
     const timer = setTimeout(() => {
       fetchRgSuggestions(clean)
-        .then((res) => {
-          if (!cancelled) setSuggestions(res);
-        })
-        .catch(() => {
-          if (!cancelled) setSuggestions({ tags: [], niches: [] });
-        });
+        .then((res) => { if (!cancelled) setSuggestions(res); })
+        .catch(() => { if (!cancelled) setSuggestions({ tags: [], niches: [] }); });
     }, 280);
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
+    return () => { cancelled = true; clearTimeout(timer); };
   }, [searchInput, showSuggestions]);
 
   const favoriteIds = useMemo(() => {
@@ -100,12 +94,24 @@ export function useRgFeedState(scrollGridToTop: () => void) {
     return map;
   }, [favorites]);
 
+  const saveRgLinkToDb = useCallback((item: RgGifItem) => {
+    const pageUrl = item.pageUrl || item.webUrl || buildRgWatchUrl(item.id);
+    const enriched: RgGifItem = { ...item, pageUrl, webUrl: pageUrl };
+    setFavorites((prev) => (prev.some((x) => x.id === item.id) ? prev : [enriched, ...prev]));
+    api.addRgFavorite(enriched).catch(() => {});
+  }, []);
+
   const toggleFavorite = useCallback((item: RgGifItem) => {
     setFavorites((prev) => {
       const exists = prev.some((x) => x.id === item.id);
-      const next = exists ? prev.filter((x) => x.id !== item.id) : [item, ...prev];
-      api.saveRgFavorites(next).catch(() => {});
-      return next;
+      if (exists) {
+        api.removeRgFavorite(item.id).catch(() => {});
+        return prev.filter((x) => x.id !== item.id);
+      }
+      const pageUrl = item.pageUrl || item.webUrl || buildRgWatchUrl(item.id);
+      const enriched: RgGifItem = { ...item, pageUrl, webUrl: pageUrl };
+      api.addRgFavorite(enriched).catch(() => {});
+      return [enriched, ...prev];
     });
   }, []);
 
@@ -284,7 +290,7 @@ export function useRgFeedState(scrollGridToTop: () => void) {
     activeCreator, setActiveCreator, activeNiche, setActiveNiche, activeTags,
     loading, refreshing, loadingMore, errorMsg, trendingTags, suggestions, showSuggestions, setShowSuggestions,
     favorites, favoriteIds, followedHandles, followedMap, displayedItems, page, totalPages,
-    loadFeed, toggleFavorite, toggleFollowCreator, handleToggleTransFocus, handleSelectPreset,
+    loadFeed, toggleFavorite, saveRgLinkToDb, toggleFollowCreator, handleToggleTransFocus, handleSelectPreset,
     handleSubmitSearch, handleSelectTagFilter, handleSelectNicheFilter,
     clearSearch: () => { userInteractedRef.current = true; resetFiltersToDefault(transFocus); },
   };

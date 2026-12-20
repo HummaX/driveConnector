@@ -8,6 +8,7 @@ interface UseRgFeedActionsArgs {
   flashNotice: (msg: string) => void;
   onClose: () => void;
   onToggleFavorite: (item: RgGifItem) => void;
+  onSaveLinkToDb?: (item: RgGifItem) => void;
   onToggleFollowCreator?: (username: string) => void;
   onSelectCreator: (username: string) => void;
   onSelectTag: (tag: string) => void;
@@ -22,6 +23,7 @@ export function useRgFeedActions({
   flashNotice,
   onClose,
   onToggleFavorite,
+  onSaveLinkToDb,
   onToggleFollowCreator,
   onSelectCreator,
   onSelectTag,
@@ -65,13 +67,15 @@ export function useRgFeedActions({
 
   const handleDownloadItem = useCallback((item: RgGifItem) => {
     const dlUrl = quality === 'hd' ? item.hdUrl || item.sdUrl : item.sdUrl || item.hdUrl;
+    onSaveLinkToDb?.(item);
     onStartDownload(dlUrl, `${item.userName}_${item.id}.mp4`, headersForRgMediaUrl(dlUrl));
-    flashNotice('Added to Downloads');
-  }, [quality, onStartDownload, flashNotice]);
+    flashNotice('Saved link & added to Downloads');
+  }, [quality, onSaveLinkToDb, onStartDownload, flashNotice]);
 
   const handleSaveCloudItem = useCallback(async (item: RgGifItem) => {
     setSavingId(item.id);
     try {
+      onSaveLinkToDb?.(item);
       await onSaveToCloud(item);
       setSavedIds((prev) => ({ ...prev, [item.id]: true }));
       flashNotice('Saved to Cloud Library');
@@ -80,7 +84,7 @@ export function useRgFeedActions({
     } finally {
       setSavingId(null);
     }
-  }, [onSaveToCloud, flashNotice]);
+  }, [onSaveLinkToDb, onSaveToCloud, flashNotice]);
 
   const handleOpenFullItem = useCallback((item: RgGifItem) => {
     onOpenFullPlayer(item, quality);

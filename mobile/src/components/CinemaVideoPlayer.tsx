@@ -173,7 +173,7 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
     isScrubbingRef, seekSettleUntilRef, streamOffsetSecRef, durationRef, displayTimeRef,
     displayDurationRef, hudVisibleRef, hasSubtitleCuesRef, lastUiTimeCommitRef, lastCommittedBufRef,
     lastBufSampleRef, requestRef, playerRef, setIsLandscape, setDimOverlayOpacity, setIsPlaying,
-    setIsBuffering, setHudBanner, setDuration, setCurrentTime, setBufferedTime, setClientSpeedBps,
+    setIsBuffering, setHudBanner, setDuration, setCurrentTime, setBufferedTime, setClientSpeedBps, onClose,
   });
 
   useDriveServerFetch({
@@ -237,7 +237,7 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
         />
 
         <PlayerHudOverlay
-          request={request} hudOpacity={hudOpacity} locked={locked} hudVisible={hudVisible} isPlaying={isPlaying}
+          request={request} hudOpacity={hudOpacity} locked={locked} hudVisible={hudVisible} isLandscape={isLandscape} isPlaying={isPlaying}
           displayTime={displayTime} displayDuration={displayDuration} effectiveBufferedSec={effectiveBufferedSec}
           loadedPct={loadedPct} drivePillText={drivePillText} spriteCues={spriteCues} spriteHeaders={spriteHeaders}
           canOpenTrackMenu={canOpenTrackMenu} loadingSubtitle={loadingSubtitle} selectedSubtitleTrack={selectedSubtitleTrack}
@@ -254,6 +254,12 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
         {moreMenuOpen && (
           <MoreOptionsOverlay
             aspectIdx={aspectIdx} isLandscape={isLandscape} canDownloadOffline={Boolean(request.downloadUrl && onStartDownload)}
+            onUseWebsitePlayer={request.onFallbackToWebPlayer ? () => {
+              const fallback = request.onFallbackToWebPlayer;
+              setMoreMenuOpen(false);
+              onClose();
+              fallback?.();
+            } : undefined}
             onSelectAspect={setAspectIdx} onRotateScreen={() => { tracksSprites.toggleOrientation(); setMoreMenuOpen(false); }}
             onDownloadOffline={() => {
               if (!request.downloadUrl || !onStartDownload) return;

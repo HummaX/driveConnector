@@ -64,3 +64,13 @@ export function computeScrubRatio(x: number, barWidth: number): number {
   const safeWidth = Math.max(1, barWidth || 1);
   return clamp(x / safeWidth, 0, 1);
 }
+
+export function isPortraitVideoRequest(
+  req?: { width?: number | null; height?: number | null; isPortrait?: boolean } | null
+): boolean {
+  if (!req) return false;
+  if (req.isPortrait === true) return true;
+  const w = Number(req.width || 0);
+  const h = Number(req.height || 0);
+  return w > 0 && h > 0 && h > w;
+}

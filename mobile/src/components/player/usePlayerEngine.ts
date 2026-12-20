@@ -7,7 +7,7 @@ import { api } from '../../services/api';
 import { getAuthToken } from '../../services/authStorage';
 import { getServerUrl } from '../../services/serverConfig';
 import { nativeBrowserBridge } from '../../services/nativeBrowserBridge';
-import { resolveInitialBrightness } from '../../utils/playerGestures';
+import { resolveInitialBrightness, isPortraitVideoRequest } from '../../utils/playerGestures';
 import { HudBannerState, SPEED_OPTIONS } from './playerTypes';
 
 interface UsePlayerEngineParams {
@@ -49,18 +49,25 @@ interface UsePlayerEngineParams {
   setCurrentTime: (v: number) => void;
   setBufferedTime: (v: number) => void;
   setClientSpeedBps: React.Dispatch<React.SetStateAction<number>>;
+  onClose?: () => void;
 }
 
 /** Manages expo-video player initialization, listeners, screen orientation, wake lock, and HLS cleanup. */
 export function usePlayerEngine(p: UsePlayerEngineParams) {
   const isPlayerOpen = Boolean(p.request);
+  const isPortrait = isPortraitVideoRequest(p.request);
+  const reqUri = p.request?.uri || '';
 
   useEffect(() => {
     if (!isPlayerOpen) return;
     let activeInit = true;
     nativeBrowserBridge.setKeepScreenOn(true);
-    ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.LANDSCAPE).catch(() => {});
-    p.setIsLandscape(true);
+    ScreenOrientation.lockAsync(
+      isPortrait
+        ? ScreenOrientation.OrientationLock.PORTRAIT_UP
+        : ScreenOrientation.OrientationLock.LANDSCAPE
+    ).catch(() => {});
+    p.setIsLandscape(!isPortrait);
     p.setDimOverlayOpacity(0);
     p.brightnessFallbackActiveRef.current = false;
 
@@ -87,7 +94,7 @@ export function usePlayerEngine(p: UsePlayerEngineParams) {
       ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP).catch(() => {});
       Brightness.restoreSystemBrightnessAsync().catch(() => {});
     };
-  }, [isPlayerOpen]);
+  }, [isPlayerOpen, reqUri, isPortrait]);
 
   useEffect(() => {
     if (!p.request) return;
@@ -200,13 +207,21 @@ export function usePlayerEngine(p: UsePlayerEngineParams) {
         if (curReq?.videoId && p.startupReportedRef.current) {
           api.reportPlaybackTelemetry({ video_id: curReq.videoId, rebuffer_count: 1, quality: 'source', platform: 'android' }).catch(() => {});
         }
-      } else if (ev.status === 'error' && curReq?.videoId) {
+      } else if (ev.status === 'error') {
         if (p.bufferShowTimerRef.current) {
           clearTimeout(p.bufferShowTimerRef.current);
           p.bufferShowTimerRef.current = null;
         }
         p.setIsBuffering(false);
-        api.reportPlaybackTelemetry({ video_id: curReq.videoId, error_message: 'Android player error', quality: 'source', platform: 'android' }).catch(() => {});
+        if (curReq?.videoId) {
+          api.reportPlaybackTelemetry({ video_id: curReq.videoId, error_message: 'Android player error', quality: 'source', platform: 'android' }).catch(() => {});
+        }
+        if (curReq?.onFallbackToWebPlayer && !p.startupReportedRef.current) {
+          const fallback = curReq.onFallbackToWebPlayer;
+          p.onClose?.();
+          fallback();
+          return;
+        }
       } else if (ev.status === 'readyToPlay') {
         if (p.bufferShowTimerRef.current) {
           clearTimeout(p.bufferShowTimerRef.current);

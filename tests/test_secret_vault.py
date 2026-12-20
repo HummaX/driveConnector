@@ -209,6 +209,34 @@ class SecretVaultTests(unittest.TestCase):
         )
         self.assertEqual(fav_put.status_code, 200)
         self.assertEqual(fav_put.json()["count"], 1)
+        self.assertEqual(fav_put.json()["items"][0]["pageUrl"], "https://www.redgifs.com/watch/rg-fav-1")
+
+        # Atomic POST preserves existing item and persists canonical pageUrl, width, height
+        fav_add = self.client.post(
+            "/api/media/rg-favorites/item",
+            json={
+                "item": {
+                    "id": "rg-fav-2",
+                    "hdUrl": "https://media.redgifs.com/Fav2.mp4",
+                    "sdUrl": "https://media.redgifs.com/Fav2-mobile.mp4",
+                    "width": 720,
+                    "height": 1280,
+                    "userName": "bob",
+                }
+            },
+        )
+        self.assertEqual(fav_add.status_code, 200)
+        self.assertEqual(fav_add.json()["count"], 2)
+        self.assertEqual(fav_add.json()["item"]["width"], 720)
+        self.assertEqual(fav_add.json()["item"]["height"], 1280)
+        self.assertEqual(fav_add.json()["item"]["pageUrl"], "https://www.redgifs.com/watch/rg-fav-2")
+
+        # Atomic DELETE removes only targeted item
+        fav_del = self.client.delete("/api/media/rg-favorites/rg-fav-2")
+        self.assertEqual(fav_del.status_code, 200)
+        self.assertEqual(fav_del.json()["count"], 1)
+        fav_get_after = self.client.get("/api/media/rg-favorites")
+        self.assertEqual([it["id"] for it in fav_get_after.json()["items"]], ["rg-fav-1"])
 
         # Travel pack manifest prioritizes saved RG favs + hidden ready vault clips
         manifest = self.client.get("/api/media/travel-pack-manifest?limit=40")

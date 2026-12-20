@@ -27,6 +27,7 @@ interface MoreOptionsOverlayProps {
   onSelectAspect: (idx: number) => void;
   onRotateScreen: () => void;
   onDownloadOffline?: () => void;
+  onUseWebsitePlayer?: () => void;
   onOpenHelp: () => void;
   onClose: () => void;
 }
@@ -38,6 +39,7 @@ export const MoreOptionsOverlay: React.FC<MoreOptionsOverlayProps> = ({
   onSelectAspect,
   onRotateScreen,
   onDownloadOffline,
+  onUseWebsitePlayer,
   onOpenHelp,
   onClose,
 }) => (
@@ -93,6 +95,16 @@ export const MoreOptionsOverlay: React.FC<MoreOptionsOverlayProps> = ({
             <View style={{ flex: 1 }}>
               <Text style={styles.qualityLabel}>Download Offline</Text>
               <Text style={styles.qualityDesc}>Save privately inside app Downloads</Text>
+            </View>
+          </TouchableOpacity>
+        )}
+
+        {onUseWebsitePlayer && (
+          <TouchableOpacity onPress={onUseWebsitePlayer} style={styles.qualityRow}>
+            <Play size={16} color="#7dd3fc" />
+            <View style={{ flex: 1 }}>
+              <Text style={styles.qualityLabel}>Use Website Player</Text>
+              <Text style={styles.qualityDesc}>Switch back to this page&apos;s built-in player</Text>
             </View>
           </TouchableOpacity>
         )}

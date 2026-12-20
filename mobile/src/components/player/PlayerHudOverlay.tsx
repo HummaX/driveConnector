@@ -1,5 +1,6 @@
 import React from 'react';
 import { Animated, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ArrowLeft, Captions, ChevronDown, Cloud, EllipsisVertical, Lock, Pause, Play } from 'lucide-react-native';
 import { PlayerLaunchRequest } from '../../types';
 import { SpriteCue } from '../../utils/spriteParser';
@@ -12,6 +13,7 @@ interface PlayerHudOverlayProps {
   hudOpacity: Animated.Value;
   locked: boolean;
   hudVisible: boolean;
+  isLandscape?: boolean;
   isPlaying: boolean;
   displayTime: number;
   displayDuration: number;
@@ -43,6 +45,7 @@ export const PlayerHudOverlay: React.FC<PlayerHudOverlayProps> = ({
   hudOpacity,
   locked,
   hudVisible,
+  isLandscape = true,
   isPlaying,
   displayTime,
   displayDuration,
@@ -67,10 +70,15 @@ export const PlayerHudOverlay: React.FC<PlayerHudOverlayProps> = ({
   onScrubStart,
   onScrubEnd,
   onScrubCancel,
-}) => (
+}) => {
+  const insets = useSafeAreaInsets();
+  const topPad = isLandscape ? undefined : Math.max(insets.top + 8, 20);
+  const bottomPad = isLandscape ? undefined : Math.max(insets.bottom + 10, 18);
+
+  return (
   <>
     <Animated.View pointerEvents={!locked && hudVisible ? 'box-none' : 'none'} style={[StyleSheet.absoluteFill, { opacity: hudOpacity }]}>
-      <View style={styles.topBar}>
+      <View style={[styles.topBar, topPad !== undefined && { paddingTop: topPad }]}>
         <TouchableOpacity onPress={onClose} style={styles.iconPill} accessibilityLabel="Close player">
           <ArrowLeft size={20} color="#fafafa" />
         </TouchableOpacity>
@@ -109,7 +117,7 @@ export const PlayerHudOverlay: React.FC<PlayerHudOverlayProps> = ({
         </View>
       </View>
 
-      <View style={styles.bottomBar}>
+      <View style={[styles.bottomBar, bottomPad !== undefined && { paddingBottom: bottomPad }]}>
         <PlayerSeekBar
           currentTime={displayTime}
           bufferedTime={effectiveBufferedSec}
@@ -162,4 +170,5 @@ export const PlayerHudOverlay: React.FC<PlayerHudOverlayProps> = ({
       </View>
     ) : null}
   </>
-);
+  );
+};

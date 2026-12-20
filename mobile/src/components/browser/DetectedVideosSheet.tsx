@@ -116,6 +116,8 @@ export const DetectedVideosSheet: React.FC<DetectedVideosSheetProps> = ({
                         subtitle: item.qualityLabel || item.kind.toUpperCase(),
                         downloadUrl: item.url,
                         headers,
+                        width: item.width,
+                        height: item.height,
                       });
                     }}
                   >

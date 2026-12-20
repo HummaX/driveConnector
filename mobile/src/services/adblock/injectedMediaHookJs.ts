@@ -119,6 +119,33 @@ export function getInjectedMediaHookJs(): string {
     document.addEventListener('ended', reportVideoPlayingState, true);
   } catch (e) {}
 
+  if (USE_APP_PLAYER) {
+    try {
+      document.addEventListener('play', function(ev) {
+        try {
+          if (window.__ccSitePlayerBypass) return;
+          var v = ev.target;
+          if (!v || v.tagName !== 'VIDEO') return;
+          if (v.clientWidth > 0 && v.clientWidth < 160 && v.clientHeight < 100) return;
+          if (v.muted && v.loop && v.autoplay) return;
+          if (v.closest && v.closest('a[href]')) return;
+          var rawSrc = v.currentSrc || v.src || '';
+          var validSrc = /^https?:/i.test(rawSrc) && !isAdUrl(rawSrc) && !isNoiseUrl(rawSrc) ? rawSrc : '';
+          post({
+            type: 'USER_VIDEO_PLAY',
+            src: validSrc,
+            title: document.title || 'Web Video',
+            pageUrl: location.href,
+            pageOrigin: location.origin || '',
+            width: v.videoWidth || 0,
+            height: v.videoHeight || 0,
+            currentTime: v.currentTime || 0
+          });
+        } catch (e) {}
+      }, true);
+    } catch (e) {}
+  }
+
   if (AUTO_SKIP_GATES) {
     var SAFE_GATE_RE = /^(?:i\\s*am\\s*(?:18|21)\\+?|yes,?\\s*i\\s*(?:am|agree).*|enter|continue|proceed|accept(?:\\s*all)?(?:\\s*cookies)?|i\\s*agree|agree|allow\\s*all|got\\s*it|ok(?:ay)?|confirm)$/i;
     var UNSAFE_GATE_RE = /(?:leave|exit|cancel|decline|reject|under\\s*18|logout|sign\\s*out|download|install|register|sign\\s*up|subscribe|buy|upgrade|chat|cam|live)/i;

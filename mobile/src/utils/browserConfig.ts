@@ -80,32 +80,12 @@ export function buildFindFullSceneTargets(
     .slice(0, 2)
     .join(' ');
   const q = [cleanCreator, tagHint].filter(Boolean).join(' ').trim() || 'trans';
-  const enc = encodeURIComponent(q);
-  const slug = encodeURIComponent(q.replace(/\s+/g, '-').toLowerCase());
   return [
     {
-      id: 'trannyteca',
-      label: 'Trannyteca',
-      url: `https://www.trannyteca.com/?s=${enc}`,
-      color: '#a855f7',
-    },
-    {
-      id: 'spankbang',
-      label: 'SpankBang',
-      url: `https://spankbang.com/s/${slug}/`,
-      color: '#f59e0b',
-    },
-    {
-      id: 'eporner',
-      label: 'Eporner',
-      url: `https://www.eporner.com/search/${slug}/`,
-      color: '#ef4444',
-    },
-    {
-      id: 'yandex',
-      label: 'Yandex (All)',
-      url: `https://yandex.com/search/?family=no&text=${encodeURIComponent(`${q} full video`)}`,
-      color: '#38bdf8',
+      id: 'google',
+      label: 'Google',
+      url: `https://www.google.com/search?safe=off&q=${encodeURIComponent(`${q} full video`)}`,
+      color: '#3b82f6',
     },
   ];
 }
@@ -114,6 +94,7 @@ export interface BrowserPrefs {
   autoMute: boolean;
   autoSkipGates: boolean;
   strictPopupLock: boolean;
+  useAppPlayer: boolean;
   searchEngine: SearchEngineId;
 }
 
@@ -121,6 +102,7 @@ export const DEFAULT_BROWSER_PREFS: BrowserPrefs = {
   autoMute: true,
   autoSkipGates: true,
   strictPopupLock: true,
+  useAppPlayer: true,
   searchEngine: 'ddg',
 };
 

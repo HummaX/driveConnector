@@ -10,6 +10,7 @@ export interface AdblockScriptOptions {
   autoMute?: boolean;
   autoSkipGates?: boolean;
   strictPopupLock?: boolean;
+  useAppPlayer?: boolean;
 }
 
 /**
@@ -25,6 +26,7 @@ export function buildAdblockAndSnifferScript(input: boolean | AdblockScriptOptio
   const autoMute = opts.autoMute ?? false;
   const autoSkipGates = opts.autoSkipGates ?? false;
   const strictPopupLock = opts.strictPopupLock ?? false;
+  const useAppPlayer = opts.useAppPlayer ?? false;
   const adDomainsJson = JSON.stringify(Array.from(AD_TRACKER_DOMAINS));
 
   return (
@@ -35,6 +37,7 @@ export function buildAdblockAndSnifferScript(input: boolean | AdblockScriptOptio
     `  var AUTO_MUTE = ${autoMute ? 'true' : 'false'};\n` +
     `  var AUTO_SKIP_GATES = ${autoSkipGates ? 'true' : 'false'};\n` +
     `  var STRICT_POPUP_LOCK = ${strictPopupLock ? 'true' : 'false'};\n` +
+    `  var USE_APP_PLAYER = ${useAppPlayer ? 'true' : 'false'};\n` +
     `  var AD_HOSTS = new Set(${adDomainsJson});\n` +
     getInjectedCoreJs() +
     getInjectedAdblockJs() +

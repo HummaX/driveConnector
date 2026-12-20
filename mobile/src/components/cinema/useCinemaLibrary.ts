@@ -181,6 +181,8 @@ export function useCinemaLibrary({ isActive, onLaunchPlayer, onNotify }: UseCine
         videoId: v.video_id,
         resumeSeconds: resumeSec ?? Number(v.last_position_seconds || 0),
         posterUrl: resolveAbsoluteUrl(serverBase, v.poster_url),
+        width: v.width || null,
+        height: v.height || null,
         isCloudStream,
         fileSizeBytes: Number(v.file_size_bytes || 0),
         downloadUrl: dlUrl,

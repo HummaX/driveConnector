@@ -229,6 +229,19 @@ export const api = {
     });
   },
 
+  async addRgFavorite(item: unknown): Promise<void> {
+    await request('/api/media/rg-favorites/item', {
+      method: 'POST',
+      body: JSON.stringify({ item }),
+    });
+  },
+
+  async removeRgFavorite(gifId: string): Promise<void> {
+    await request(`/api/media/rg-favorites/${encodeURIComponent(gifId)}`, {
+      method: 'DELETE',
+    });
+  },
+
   async getTravelPackManifest(limit = 40): Promise<{
     items: Array<{
       id: string;

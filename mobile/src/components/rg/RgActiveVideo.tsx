@@ -10,7 +10,7 @@ import {
 } from 'react-native';
 import { Image } from 'expo-image';
 import { VideoView } from 'expo-video';
-import { Heart, Play, RotateCw, Volume2, VolumeX } from 'lucide-react-native';
+import { Heart, Play, RotateCw } from 'lucide-react-native';
 import { formatDuration } from '../../utils/format';
 import { PlayerSeekBar } from '../PlayerSeekBar';
 import { rgFeedStyles as styles } from './rgFeedStyles';
@@ -18,28 +18,26 @@ import { rgFeedSheetStyles as sheetStyles } from './rgFeedSheetStyles';
 import { headersForRgMediaUrl, useRgActivePlayer } from './useRgActivePlayer';
 
 interface RgActiveVideoProps {
+  gifId?: string;
   streamUrl: string;
   fallbackUrl: string;
   posterUrl: string;
   isActive: boolean;
   muted: boolean;
-  hasAudio?: boolean;
   fallbackDuration: number;
   bottomSafe: number;
-  onToggleMute: () => void;
   onDoubleTapLike: () => void;
 }
 
 export const RgActiveVideo: React.FC<RgActiveVideoProps> = ({
+  gifId,
   streamUrl,
   fallbackUrl,
   posterUrl,
   isActive,
   muted,
-  hasAudio = true,
   fallbackDuration,
   bottomSafe,
-  onToggleMute,
   onDoubleTapLike,
 }) => {
   const {
@@ -55,6 +53,7 @@ export const RgActiveVideo: React.FC<RgActiveVideoProps> = ({
     handleRetry,
     seekTo,
   } = useRgActivePlayer({
+    gifId,
     streamUrl,
     fallbackUrl,
     isActive,
@@ -184,23 +183,6 @@ export const RgActiveVideo: React.FC<RgActiveVideoProps> = ({
               <Text style={sheetStyles.progressTimeText}>
                 {formatDuration(currentTime) || '0:00'} / {formatDuration(effectiveDuration) || '0:00'}
               </Text>
-              {!hasAudio ? (
-                <View style={sheetStyles.muteStatusChip}>
-                  <VolumeX size={11} color="#a1a1aa" />
-                  <Text style={sheetStyles.muteStatusText}>Silent clip</Text>
-                </View>
-              ) : (
-                <TouchableOpacity onPress={onToggleMute} style={sheetStyles.muteStatusChip} hitSlop={8}>
-                  {muted ? (
-                    <VolumeX size={11} color="#fda4af" />
-                  ) : (
-                    <Volume2 size={11} color="#e4e4e7" />
-                  )}
-                  <Text style={sheetStyles.muteStatusText}>
-                    {muted ? 'Muted · Tap to unmute' : 'Sound on'}
-                  </Text>
-                </TouchableOpacity>
-              )}
             </View>
           </View>
         </>

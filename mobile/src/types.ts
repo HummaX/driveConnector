@@ -201,6 +201,7 @@ export interface SniffedMediaItem {
   detectedAt: number;
   headers?: Record<string, string>;
   qualityLabel?: string;
+  width?: number;
   height?: number;
   bitrateKbps?: number;
   sizeBytes?: number;
@@ -233,6 +234,9 @@ export interface PlayerLaunchRequest {
   videoId?: string;
   resumeSeconds?: number;
   posterUrl?: string | null;
+  width?: number | null;
+  height?: number | null;
+  isPortrait?: boolean;
   isLocalFile?: boolean;
   isCloudStream?: boolean;
   fileSizeBytes?: number;
@@ -242,6 +246,7 @@ export interface PlayerLaunchRequest {
   subtitleTracks?: SubtitleTrack[];
   nextEpisode?: VideoItem | null;
   onPlayNext?: (video: VideoItem) => void;
+  onFallbackToWebPlayer?: () => void;
 }
 
 export interface StreamFetchStatus {

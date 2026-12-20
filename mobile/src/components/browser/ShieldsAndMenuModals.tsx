@@ -6,6 +6,7 @@ import {
   History,
   Lock,
   Monitor,
+  Play,
   Plus,
   Search,
   Share2,
@@ -96,6 +97,20 @@ export const ShieldsAndMenuModals: React.FC<ShieldsAndMenuModalsProps> = ({
             <Text style={[styles.shieldToggleText, { flex: 1 }]}>Desktop site mode</Text>
             <Text style={styles.shieldToggleState}>{activeTab?.desktopMode ? 'ON' : 'OFF'}</Text>
           </TouchableOpacity>
+
+          <View style={styles.shieldToggleRow}>
+            <Play size={17} color="#c4b5fd" />
+            <View style={{ flex: 1 }}>
+              <Text style={styles.shieldToggleText}>Use App Player</Text>
+              <Text style={styles.shieldToggleSub}>Play web videos in native player (auto-fallback if unsupported)</Text>
+            </View>
+            <Switch
+              value={browserPrefs.useAppPlayer !== false}
+              onValueChange={(v) => onUpdatePrefs({ useAppPlayer: v })}
+              trackColor={{ false: '#3f3f46', true: '#7c3aed' }}
+              thumbColor="#ffffff"
+            />
+          </View>
 
           <View style={styles.shieldToggleRow}>
             <Lock size={17} color="#a78bfa" />

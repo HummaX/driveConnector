@@ -94,15 +94,14 @@ export const RgSlide: React.FC<RgSlideProps> = React.memo(
         {shouldMountVideo ? (
           <RgActiveVideo
             key={item.id}
+            gifId={item.id}
             streamUrl={streamUrl}
             fallbackUrl={fallbackUrl}
             posterUrl={poster}
             isActive={isActive}
             muted={muted}
-            hasAudio={item.hasAudio}
             fallbackDuration={item.duration}
             bottomSafe={bottomSafe}
-            onToggleMute={onToggleMute}
             onDoubleTapLike={() => onDoubleTapLikeItem(item)}
           />
         ) : poster ? (

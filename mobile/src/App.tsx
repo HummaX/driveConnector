@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { StatusBar } from 'expo-status-bar';
 import { AppState, AppStateStatus, Image, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ArrowDownToLine, Compass, Flame, Globe, House, Play, X } from 'lucide-react-native';
 import { AppTab, PlayerLaunchRequest, UserSession, VideoItem } from './types';
 import { api, setApiUnauthorizedHandler } from './services/api';
@@ -64,6 +64,31 @@ const DownloadsTabBadge = React.memo(({ enabled }: { enabled: boolean }) => {
   );
 });
 
+const ReadyToWatchBanner: React.FC<{
+  banner: { videoId: string; title: string };
+  onWatch: (videoId: string, title: string) => void;
+  onDismiss: () => void;
+}> = ({ banner, onWatch, onDismiss }) => {
+  const insets = useSafeAreaInsets();
+  return (
+    <View style={[styles.readyBanner, { top: Math.max(insets.top + 8, 14), zIndex: 60 }]}>
+      <TouchableOpacity onPress={() => onWatch(banner.videoId, banner.title)} style={styles.readyBannerHit}>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.readyBannerEyebrow}>READY TO WATCH</Text>
+          <Text numberOfLines={1} style={styles.readyBannerTitle}>{banner.title}</Text>
+        </View>
+        <View style={styles.readyWatchBtn}>
+          <Play size={12} color="#09090b" />
+          <Text style={styles.readyWatchText}>Watch Now</Text>
+        </View>
+      </TouchableOpacity>
+      <TouchableOpacity onPress={onDismiss} hitSlop={8} style={styles.readyDismissBtn} accessibilityLabel="Dismiss notification">
+        <X size={15} color="#a1a1aa" />
+      </TouchableOpacity>
+    </View>
+  );
+};
+
 export default function App() {
   const [booted, setBooted] = useState(false);
   const [introDone, setIntroDone] = useState(false);
@@ -86,6 +111,14 @@ export default function App() {
   const [externalBrowserNav, setExternalBrowserNav] = useState<{ url: string; nonce: number } | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [readyBanner, setReadyBanner] = useState<{ videoId: string; title: string } | null>(null);
+  useEffect(() => {
+    if (!readyBanner) return;
+    const t = setTimeout(() => setReadyBanner(null), 6000);
+    return () => clearTimeout(t);
+  }, [readyBanner]);
+  useEffect(() => {
+    if (playerRequest) setReadyBanner(null);
+  }, [playerRequest]);
   const activeTransfersMapRef = useRef<
     Map<string, { title: string; representativeVideoId: string; itemIds: string[]; count: number }>
   >(new Map());
@@ -737,35 +770,14 @@ export default function App() {
 
         {/* Interactive Download-Complete Watch Now Banner */}
         {readyBanner && (
-          <View style={styles.readyBanner}>
-            <TouchableOpacity
-              onPress={() => {
-                const target = readyBanner;
-                setReadyBanner(null);
-                launchVideoById(target.videoId, target.title);
-              }}
-              style={styles.readyBannerHit}
-            >
-              <View style={{ flex: 1 }}>
-                <Text style={styles.readyBannerEyebrow}>READY TO WATCH</Text>
-                <Text numberOfLines={1} style={styles.readyBannerTitle}>
-                  {readyBanner.title}
-                </Text>
-              </View>
-              <View style={styles.readyWatchBtn}>
-                <Play size={12} color="#09090b" />
-                <Text style={styles.readyWatchText}>Watch Now</Text>
-              </View>
-            </TouchableOpacity>
-            <TouchableOpacity
-              onPress={() => setReadyBanner(null)}
-              hitSlop={8}
-              style={styles.readyDismissBtn}
-              accessibilityLabel="Dismiss notification"
-            >
-              <X size={15} color="#a1a1aa" />
-            </TouchableOpacity>
-          </View>
+          <ReadyToWatchBanner
+            banner={readyBanner}
+            onWatch={(videoId, title) => {
+              setReadyBanner(null);
+              launchVideoById(videoId, title);
+            }}
+            onDismiss={() => setReadyBanner(null)}
+          />
         )}
 
         {/* Subtle Floating Toast */}

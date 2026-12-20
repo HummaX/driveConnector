@@ -105,6 +105,9 @@ export const RGScreen: React.FC<RGScreenProps> = ({
         posterUrl: item.posterUrl || item.thumbnailUrl || null,
         downloadUrl: url,
         headers: getRgMediaHeaders(),
+        width: item.width || undefined,
+        height: item.height || undefined,
+        isPortrait: item.height > item.width,
       });
     },
     [onLaunchPlayer]
@@ -264,6 +267,7 @@ export const RGScreen: React.FC<RGScreenProps> = ({
           setFeedStartItemId(null);
         }}
         onToggleFavorite={st.toggleFavorite}
+        onSaveLinkToDb={st.saveRgLinkToDb}
         onToggleFollowCreator={st.toggleFollowCreator}
         onFindFullScene={(url, label) => {
           onNotify(`Searching ${label}`);

@@ -145,7 +145,7 @@ export function usePlayerGestures(p: UsePlayerGesturesParams) {
           });
         return;
       }
-      p.seekSettleUntilRef.current = Date.now() + 350;
+      p.seekSettleUntilRef.current = Date.now() + 600;
       p.displayTimeRef.current = clamped;
       p.lastUiTimeCommitRef.current = Date.now();
       p.setCurrentTime(clamped);

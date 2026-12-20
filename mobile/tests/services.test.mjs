@@ -17,11 +17,12 @@ import {
 } from '../src/services/adblock.ts';
 import { parseReleaseUpdateStatus } from '../src/utils/updateParser.ts';
 import {
-  DEFAULT_SPEED_DIALS,
   buildFindFullSceneTargets,
+  DEFAULT_SPEED_DIALS,
   buildSearchUrl,
   shouldBlockStrictRedirect,
 } from '../src/utils/browserConfig.ts';
+import { isPortraitVideoRequest } from '../src/utils/playerGestures.ts';
 import {
   hashPin,
   isValidPin,
@@ -738,23 +739,32 @@ test('travelPackUtils deduplicates server vault + RG candidates and maps offline
   assert.equal(mapped.userName, 'bob');
 });
 
-test('DEFAULT_SPEED_DIALS and buildFindFullSceneTargets include trans portals and valid HTTPS search targets', () => {
+test('DEFAULT_SPEED_DIALS and buildFindFullSceneTargets search Google full video only with safe=off', () => {
   const labels = DEFAULT_SPEED_DIALS.map((d) => d.label);
   for (const expected of ['SpankBang', 'Eporner', 'ShemaleZ', 'TgirlTube', 'Erome']) {
     assert.equal(labels.includes(expected), true, `Missing speed dial: ${expected}`);
   }
   const targets = buildFindFullSceneTargets('@AliceTS', ['trans', 'solo', 'gif']);
-  assert.equal(targets.length >= 4, true);
-  assert.deepEqual(targets.map((t) => t.id), ['trannyteca', 'spankbang', 'eporner', 'yandex']);
-  for (const t of targets) {
-    assert.equal(t.url.startsWith('https://'), true, `Non-HTTPS URL: ${t.url}`);
-    assert.equal(
-      t.url.toLowerCase().includes('alicets'),
-      true,
-      `Creator query missing in ${t.id}: ${t.url}`
-    );
-    assert.equal(t.url.toLowerCase().includes('gif'), false, 'Noise tag "gif" should be filtered');
-  }
+  assert.equal(targets.length, 1);
+  assert.equal(targets[0].id, 'google');
+  assert.equal(targets[0].label, 'Google');
+  assert.equal(targets[0].url.startsWith('https://www.google.com/search?safe=off&q='), true);
+  assert.equal(targets[0].url.toLowerCase().includes('alicets'), true);
+  assert.equal(targets[0].url.toLowerCase().includes('full%20video'), true);
+  assert.equal(targets[0].url.toLowerCase().includes('gif'), false, 'Noise tag "gif" should be filtered');
+});
+
+test('isPortraitVideoRequest detects vertical vs horizontal videos and USE_APP_PLAYER compiles cleanly', () => {
+  assert.equal(isPortraitVideoRequest({ width: 720, height: 1280 }), true);
+  assert.equal(isPortraitVideoRequest({ width: 1920, height: 1080 }), false);
+  assert.equal(isPortraitVideoRequest({ isPortrait: true, width: 1920, height: 1080 }), true);
+  assert.equal(isPortraitVideoRequest({}), false);
+  assert.equal(isPortraitVideoRequest(null), false);
+
+  const script = buildAdblockAndSnifferScript({ adblockEnabled: true, useAppPlayer: true });
+  assert.match(script, /var USE_APP_PLAYER = true;/);
+  assert.match(script, /type:\s*'USER_VIDEO_PLAY'/);
+  assert.doesNotThrow(() => new Function(script));
 });
 
 test('rgPreloadQueue builds deterministic cache names, preload windows, stale filtering, and LRU eviction', () => {

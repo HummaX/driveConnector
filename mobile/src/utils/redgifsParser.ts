@@ -14,7 +14,13 @@ export interface RgGifItem {
   posterUrl: string;
   thumbnailUrl: string;
   webUrl: string;
+  pageUrl?: string;
   createDate: number;
+}
+
+export function buildRgWatchUrl(id: string): string {
+  const clean = String(id || '').trim();
+  return clean ? `https://www.redgifs.com/watch/${encodeURIComponent(clean)}` : '';
 }
 
 export interface RgTagItem {
@@ -269,7 +275,8 @@ export function parseRgGifList(payload: unknown): {
       sdUrl,
       posterUrl,
       thumbnailUrl,
-      webUrl: pickStr(urls.html) || `https://www.redgifs.com/watch/${id}`,
+      webUrl: pickStr(urls.html) || buildRgWatchUrl(id),
+      pageUrl: pickStr(urls.html) || buildRgWatchUrl(id),
       createDate: Math.max(0, pickNum(g.createDate)),
     });
   }

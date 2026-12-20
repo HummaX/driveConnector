@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react';
-import { WebViewMessageEvent } from 'react-native-webview';
-import { BrowserTab, SniffedMediaItem } from '../../types';
+import WebView, { WebViewMessageEvent } from 'react-native-webview';
+import { BrowserTab, PlayerLaunchRequest, SniffedMediaItem } from '../../types';
 import {
   classifySniffedMediaKind,
   DESKTOP_CHROME_UA,
@@ -11,6 +11,7 @@ import {
   rankAndDedupeSniffedMedia,
 } from '../../services/adblock';
 import { nativeBrowserBridge } from '../../services/nativeBrowserBridge';
+import { BrowserPrefs } from '../../utils/browserConfig';
 import { getHostLabel, isNewTabUrl } from './browserTypes';
 
 interface UseBrowserMediaActionsParams {
@@ -18,9 +19,12 @@ interface UseBrowserMediaActionsParams {
   tabs: BrowserTab[];
   sniffedByTab: Record<string, SniffedMediaItem[]>;
   activeTabRef: React.MutableRefObject<BrowserTab | undefined>;
+  browserPrefsRef: React.MutableRefObject<BrowserPrefs>;
+  webViewRefs: React.MutableRefObject<Record<string, WebView | null>>;
   playingByTabRef: React.MutableRefObject<Record<string, boolean>>;
   onStartDownloadRef: React.MutableRefObject<(url: string, title: string, headers?: Record<string, string>) => void>;
   onNotifyRef: React.MutableRefObject<(msg: string) => void>;
+  onLaunchPlayer: (req: PlayerLaunchRequest) => void;
   setSniffedByTab: React.Dispatch<React.SetStateAction<Record<string, SniffedMediaItem[]>>>;
   setBottomBarHidden: (v: boolean) => void;
   incrementBlocked: (tabId: string, delta?: number) => void;
@@ -29,15 +33,18 @@ interface UseBrowserMediaActionsParams {
   openNewTab: (url?: string, isPrivate?: boolean) => void;
 }
 
-/** Handles native WebView download/media intercepts, WebView JS bridge messages, and quality ranking. */
+/** Handles native WebView download/media intercepts, WebView JS bridge messages, and App Player auto-launch. */
 export function useBrowserMediaActions({
   activeTab,
   tabs,
   sniffedByTab,
   activeTabRef,
+  browserPrefsRef,
+  webViewRefs,
   playingByTabRef,
   onStartDownloadRef,
   onNotifyRef,
+  onLaunchPlayer,
   setSniffedByTab,
   setBottomBarHidden,
   incrementBlocked,
@@ -46,8 +53,14 @@ export function useBrowserMediaActions({
   openNewTab,
 }: UseBrowserMediaActionsParams) {
   const lastInterceptedRef = useRef<{ url: string; at: number }>({ url: '', at: 0 });
+  const lastAutoLaunchRef = useRef<{ url: string; at: number }>({ url: '', at: 0 });
+  const sitePlayerBypassRef = useRef<Set<string>>(new Set());
+  const sniffedByTabRef = useRef(sniffedByTab);
+  sniffedByTabRef.current = sniffedByTab;
   const incrementBlockedRef = useRef(incrementBlocked);
   incrementBlockedRef.current = incrementBlocked;
+  const onLaunchPlayerRef = useRef(onLaunchPlayer);
+  onLaunchPlayerRef.current = onLaunchPlayer;
 
   useEffect(() => {
     return nativeBrowserBridge.addWebViewDownloadListener((ev) => {
@@ -72,11 +85,7 @@ export function useBrowserMediaActions({
       const dlHeaders: Record<string, string> = { 'User-Agent': ua, Accept: '*/*' };
       if (pageUrl && /^https?:\/\//i.test(pageUrl)) {
         dlHeaders.Referer = pageUrl;
-        try {
-          dlHeaders.Origin = new URL(pageUrl).origin;
-        } catch {
-          // ignore malformed page URL
-        }
+        try { dlHeaders.Origin = new URL(pageUrl).origin; } catch {}
       }
 
       const rawName = (ev.fileName || '').trim();
@@ -87,7 +96,6 @@ export function useBrowserMediaActions({
       if (genericName && pageTitle && extMatch && !cleanTitle.toLowerCase().endsWith(extMatch[0].toLowerCase())) {
         cleanTitle = `${cleanTitle}${extMatch[0]}`;
       }
-
       onStartDownloadRef.current(url, cleanTitle, dlHeaders);
     });
   }, []);
@@ -103,11 +111,7 @@ export function useBrowserMediaActions({
 
       let origin = (ev.origin || '').trim();
       if (!origin && refUrl) {
-        try {
-          origin = new URL(refUrl).origin;
-        } catch {
-          origin = '';
-        }
+        try { origin = new URL(refUrl).origin; } catch { origin = ''; }
       }
       const headers: Record<string, string> = {
         'User-Agent': (ev.userAgent || '').trim() || (curTab.desktopMode ? DESKTOP_CHROME_UA : MOBILE_CHROME_UA),
@@ -117,13 +121,8 @@ export function useBrowserMediaActions({
       if (origin) headers.Origin = origin;
 
       const item: SniffedMediaItem = {
-        url,
-        kind: ev.kind,
-        title: (curTab.title || getHostLabel(curTab.url) || 'Web Video').trim(),
-        pageUrl: refUrl || curTab.url,
-        detectedAt: Date.now(),
-        headers,
-        isPrimaryPlayer: true,
+        url, kind: ev.kind, title: (curTab.title || getHostLabel(curTab.url) || 'Web Video').trim(),
+        pageUrl: refUrl || curTab.url, detectedAt: Date.now(), headers, isPrimaryPlayer: true,
       };
       setSniffedByTab((prev) => {
         const existing = prev[curTab.id] || [];
@@ -137,6 +136,57 @@ export function useBrowserMediaActions({
     if (!activeTab || isNewTabUrl(activeTab.url)) return [];
     return rankAndDedupeSniffedMedia(sniffedByTab[activeTab.id] || []);
   }, [activeTab, sniffedByTab]);
+
+  const tryAutoLaunchAppPlayer = useCallback(async (tabId: string, desktopMode: boolean | undefined, tabUrl: string, msg: Record<string, unknown>) => {
+    if (browserPrefsRef.current.useAppPlayer === false) return;
+    const pageUrl = String(msg.pageUrl || tabUrl || '');
+    const pageBase = pageUrl.split('#')[0];
+    if (!pageBase || sitePlayerBypassRef.current.has(pageBase)) return;
+
+    const topSniffed = rankAndDedupeSniffedMedia(sniffedByTabRef.current[tabId] || [])[0];
+    const directSrc = typeof msg.src === 'string' && /^https?:\/\//i.test(msg.src) && !isNoiseMediaUrl(msg.src) ? msg.src : '';
+    const streamUrl = topSniffed?.url || directSrc;
+    if (!streamUrl) return;
+
+    const now = Date.now();
+    if (lastAutoLaunchRef.current.url === streamUrl && now - lastAutoLaunchRef.current.at < 3500) return;
+    lastAutoLaunchRef.current = { url: streamUrl, at: now };
+
+    try {
+      webViewRefs.current[tabId]?.injectJavaScript('try{document.querySelectorAll("video").forEach(function(v){v.pause();});}catch(e){};true;');
+    } catch {}
+    const cookieStr = await nativeBrowserBridge.getCookiesForUrl(pageUrl).catch(() => '');
+    const ua = desktopMode ? DESKTOP_CHROME_UA : MOBILE_CHROME_UA;
+    let origin = typeof msg.pageOrigin === 'string' ? msg.pageOrigin : '';
+    if (!origin) {
+      try { origin = new URL(pageUrl).origin; } catch { origin = ''; }
+    }
+    const headers: Record<string, string> = { ...(topSniffed?.headers || {}), Referer: pageUrl, 'User-Agent': ua, Accept: '*/*' };
+    if (origin) headers.Origin = origin;
+    if (cookieStr) headers.Cookie = cookieStr;
+
+    const width = Number(msg.width || topSniffed?.width || 0) || undefined;
+    const height = Number(msg.height || topSniffed?.height || 0) || undefined;
+    const resumeSec = Number(msg.currentTime || 0) > 2 ? Math.floor(Number(msg.currentTime)) : undefined;
+
+    onLaunchPlayerRef.current({
+      uri: streamUrl,
+      title: String(msg.title || topSniffed?.title || getHostLabel(tabUrl) || 'Web Video'),
+      subtitle: topSniffed?.qualityLabel || (topSniffed?.kind ? topSniffed.kind.toUpperCase() : 'WEB'),
+      downloadUrl: streamUrl,
+      headers,
+      width,
+      height,
+      resumeSeconds: resumeSec,
+      onFallbackToWebPlayer: () => {
+        sitePlayerBypassRef.current.add(pageBase);
+        try {
+          webViewRefs.current[tabId]?.injectJavaScript('window.__ccSitePlayerBypass=true;try{var v=document.querySelector("video");if(v)v.play();}catch(e){};true;');
+        } catch {}
+        onNotifyRef.current('Switched to website player');
+      },
+    });
+  }, []);
 
   const handleWebViewMessage = useCallback(
     (tabId: string, desktopMode: boolean | undefined, tabUrl: string, ev: WebViewMessageEvent) => {
@@ -156,6 +206,10 @@ export function useBrowserMediaActions({
           playingByTabRef.current[tabId] = Boolean(msg.playing);
           return syncScreenAwake();
         }
+        if (msg.type === 'USER_VIDEO_PLAY') {
+          tryAutoLaunchAppPlayer(tabId, desktopMode, tabUrl, msg as Record<string, unknown>);
+          return;
+        }
         if (msg.type === 'OPEN_TAB' && typeof msg.url === 'string') {
           return openNewTab(msg.url, Boolean(tabs.find((t) => t.id === tabId)?.isPrivate));
         }
@@ -166,21 +220,14 @@ export function useBrowserMediaActions({
           const resolvedPageUrl = String(msg.pageUrl || tabUrl);
           let resolvedOrigin = typeof msg.pageOrigin === 'string' ? msg.pageOrigin : '';
           if (!resolvedOrigin) {
-            try {
-              resolvedOrigin = new URL(resolvedPageUrl).origin;
-            } catch {
-              resolvedOrigin = '';
-            }
+            try { resolvedOrigin = new URL(resolvedPageUrl).origin; } catch { resolvedOrigin = ''; }
           }
           const headers: Record<string, string> = { Referer: resolvedPageUrl, 'User-Agent': ua, Accept: '*/*' };
           if (resolvedOrigin) headers.Origin = resolvedOrigin;
           const item: SniffedMediaItem = {
-            url: msg.url,
-            kind,
-            title: String(msg.title || getHostLabel(tabUrl) || 'Web Video'),
-            pageUrl: resolvedPageUrl,
-            detectedAt: Date.now(),
-            headers,
+            url: msg.url, kind, title: String(msg.title || getHostLabel(tabUrl) || 'Web Video'),
+            pageUrl: resolvedPageUrl, detectedAt: Date.now(), headers,
+            width: typeof msg.width === 'number' ? msg.width : undefined,
             height: typeof msg.height === 'number' ? msg.height : undefined,
             qualityLabel: typeof msg.qualityLabel === 'string' ? msg.qualityLabel : undefined,
             bitrateKbps: typeof msg.bitrateKbps === 'number' ? msg.bitrateKbps : undefined,
@@ -194,11 +241,9 @@ export function useBrowserMediaActions({
             return { ...prev, [tabId]: [...existing, item] };
           });
         }
-      } catch {
-        // ignore non-JSON WebView messages
-      }
+      } catch {}
     },
-    [incrementBlocked, openNewTab, showBlockedRedirectBanner, syncScreenAwake, tabs]
+    [incrementBlocked, openNewTab, showBlockedRedirectBanner, syncScreenAwake, tabs, tryAutoLaunchAppPlayer]
   );
 
   return { rankedSniffed, handleWebViewMessage };

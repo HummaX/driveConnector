@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { VideoSource, useVideoPlayer } from 'expo-video';
 import { rgPreloadCache } from '../../services/rgPreloadCache';
+import { fetchRgGifById } from '../../services/redgifs';
 import { getRgMediaHeaders } from '../../utils/redgifsParser';
 
 export function headersForRgMediaUrl(url?: string): Record<string, string> | undefined {
@@ -9,6 +10,7 @@ export function headersForRgMediaUrl(url?: string): Record<string, string> | und
 }
 
 interface UseRgActivePlayerArgs {
+  gifId?: string;
   streamUrl: string;
   fallbackUrl: string;
   isActive: boolean;
@@ -17,6 +19,7 @@ interface UseRgActivePlayerArgs {
 }
 
 export function useRgActivePlayer({
+  gifId,
   streamUrl,
   fallbackUrl,
   isActive,
@@ -33,6 +36,9 @@ export function useRgActivePlayer({
   const [duration, setDuration] = useState(fallbackDuration);
 
   const triedFallbackRef = useRef(false);
+  const triedRefreshRef = useRef(false);
+  const gifIdRef = useRef(gifId);
+  gifIdRef.current = gifId;
   const isActiveRef = useRef(isActive);
   isActiveRef.current = isActive;
   const mutedRef = useRef(muted);
@@ -64,6 +70,7 @@ export function useRgActivePlayer({
       setBufferedTime(0);
     }
     triedFallbackRef.current = false;
+    triedRefreshRef.current = false;
     setActiveUrl(rgPreloadCache.getCachedUri(streamUrl) || streamUrl);
     setHasStarted(false);
     setPlaybackError(null);
@@ -157,6 +164,25 @@ export function useRgActivePlayer({
           setIsBuffering(true);
           setHasStarted(false);
           setActiveUrl(fb);
+        } else if (gifIdRef.current && !triedRefreshRef.current) {
+          triedRefreshRef.current = true;
+          setPlaybackError(null);
+          setIsBuffering(true);
+          fetchRgGifById(gifIdRef.current)
+            .then((fresh) => {
+              const freshUrl = fresh?.sdUrl || fresh?.hdUrl || '';
+              if (freshUrl && freshUrl !== activeUrlRef.current) {
+                setHasStarted(false);
+                setActiveUrl(freshUrl);
+              } else {
+                setIsBuffering(false);
+                setPlaybackError('Unable to load video');
+              }
+            })
+            .catch(() => {
+              setIsBuffering(false);
+              setPlaybackError('Unable to load video');
+            });
         } else {
           setIsBuffering(false);
           setPlaybackError('Unable to load video');

@@ -32,7 +32,7 @@ const PlayerSeekBarInner: React.FC<PlayerSeekBarProps> = ({
   const trackWrapRef = useRef<View>(null);
   const [barWidth, setBarWidth] = useState(260);
   const barWidthRef = useRef(260);
-  const barLeftRef = useRef(0);
+  const grantLocalXRef = useRef(0);
 
   const [isDragging, setIsDragging] = useState(false);
   const [scrubTimeSec, setScrubTimeSec] = useState(0);
@@ -99,16 +99,6 @@ const PlayerSeekBarInner: React.FC<PlayerSeekBarProps> = ({
     progressAnim.setValue(liveRatio);
   }, [liveRatio, progressAnim]);
 
-  const measureBarWindow = () => {
-    trackWrapRef.current?.measureInWindow((x, _y, width) => {
-      if (Number.isFinite(x)) barLeftRef.current = x;
-      if (Number.isFinite(width) && width > 1) {
-        barWidthRef.current = width;
-        setBarWidth(width);
-      }
-    });
-  };
-
   const applyRatio = (ratio: number) => {
     scrubRatioRef.current = ratio;
     progressAnim.setValue(ratio);
@@ -139,15 +129,13 @@ const PlayerSeekBarInner: React.FC<PlayerSeekBarProps> = ({
           friction: 14,
         }).start();
 
-        const localX = evt.nativeEvent.locationX;
-        const pageX = evt.nativeEvent.pageX;
-        const xPos = Number.isFinite(pageX) && barLeftRef.current > 0 ? pageX - barLeftRef.current : localX;
-        applyRatio(computeScrubRatio(xPos, barWidthRef.current));
-        measureBarWindow();
+        const startX = Number.isFinite(evt.nativeEvent.locationX) ? evt.nativeEvent.locationX : 0;
+        grantLocalXRef.current = startX;
+        applyRatio(computeScrubRatio(startX, barWidthRef.current));
       },
-      onPanResponderMove: (evt) => {
+      onPanResponderMove: (_evt, gestureState) => {
         if (!isDraggingRef.current) return;
-        const xPos = evt.nativeEvent.pageX - barLeftRef.current;
+        const xPos = grantLocalXRef.current + (gestureState.dx || 0);
         applyRatio(computeScrubRatio(xPos, barWidthRef.current));
       },
       onPanResponderRelease: () => {
@@ -160,7 +148,7 @@ const PlayerSeekBarInner: React.FC<PlayerSeekBarProps> = ({
           tension: 180,
           friction: 16,
         }).start();
-        settleUntilRef.current = Date.now() + 350;
+        settleUntilRef.current = Date.now() + 600;
         const target = scrubRatioRef.current * Math.max(0, durationRef.current);
         onScrubEndRef.current(target);
       },
@@ -201,28 +189,30 @@ const PlayerSeekBarInner: React.FC<PlayerSeekBarProps> = ({
   return (
     <View
       ref={trackWrapRef}
+      collapsable={false}
       onLayout={(e) => {
         const w = e.nativeEvent.layout.width;
         if (w > 1) {
           barWidthRef.current = w;
           setBarWidth(w);
         }
-        measureBarWindow();
       }}
       style={styles.hitArea}
       {...panResponder.panHandlers}
     >
       {spriteUrl ? (
-        <Image
-          source={{ uri: spriteUrl, headers: spriteHeaders }}
-          style={styles.spritePreload}
-          onLoad={(e) => {
-            const src = e.nativeEvent?.source;
-            if (src?.width > 0 && src?.height > 0) {
-              setSheetSize({ w: src.width, h: src.height });
-            }
-          }}
-        />
+        <View pointerEvents="none" style={styles.spritePreload}>
+          <Image
+            source={{ uri: spriteUrl, headers: spriteHeaders }}
+            style={{ width: 1, height: 1 }}
+            onLoad={(e) => {
+              const src = e.nativeEvent?.source;
+              if (src?.width > 0 && src?.height > 0) {
+                setSheetSize({ w: src.width, h: src.height });
+              }
+            }}
+          />
+        </View>
       ) : null}
 
       {isDragging && duration > 0 && activeSpriteCue && sheetSize && sheetSize.w > 0 && sheetSize.h > 0 ? (
@@ -271,7 +261,7 @@ const PlayerSeekBarInner: React.FC<PlayerSeekBarProps> = ({
         )
       )}
 
-      <View style={[styles.track, isDragging && styles.trackActive]}>
+      <View pointerEvents="none" style={[styles.track, isDragging && styles.trackActive]}>
         {bufferedRatio > 0 && (
           <View
             style={[

@@ -16,9 +16,9 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { nativeBrowserBridge } from '../services/nativeBrowserBridge';
 import { rgPreloadCache } from '../services/rgPreloadCache';
 import { computePreloadTargets } from '../utils/rgPreloadQueue';
+import { buildFindFullSceneTargets } from '../utils/browserConfig';
 import { getRgMediaHeaders, resolveInitialFeedIndex, RgGifItem } from '../utils/redgifsParser';
 import { RgSlide } from './rg/RgSlide';
-import { RgFindFullSceneModal } from './rg/RgFindFullSceneModal';
 import { headersForRgMediaUrl } from './rg/useRgActivePlayer';
 import { useRgFeedActions } from './rg/useRgFeedActions';
 import { rgFeedStyles as styles } from './rg/rgFeedStyles';
@@ -34,6 +34,7 @@ interface RgFeedModalProps {
   initialLoungeMode?: boolean;
   onClose: () => void;
   onToggleFavorite: (item: RgGifItem) => void;
+  onSaveLinkToDb?: (item: RgGifItem) => void;
   onToggleFollowCreator?: (username: string) => void;
   onFindFullScene?: (url: string, label: string) => void;
   onSelectCreator: (username: string) => void;
@@ -54,6 +55,7 @@ export const RgFeedModal: React.FC<RgFeedModalProps> = ({
   initialLoungeMode = false,
   onClose,
   onToggleFavorite,
+  onSaveLinkToDb,
   onToggleFollowCreator,
   onFindFullScene,
   onSelectCreator,
@@ -75,7 +77,6 @@ export const RgFeedModal: React.FC<RgFeedModalProps> = ({
   const [openSessionId, setOpenSessionId] = useState(0);
   const [activeIndex, setActiveIndex] = useState(safeInitialIndex);
   const [loungeMode, setLoungeMode] = useState(initialLoungeMode);
-  const [findFullItem, setFindFullItem] = useState<RgGifItem | null>(null);
   const [inlineNotice, setInlineNotice] = useState<string | null>(null);
 
   const flatListRef = useRef<FlatList<RgGifItem>>(null);
@@ -100,6 +101,7 @@ export const RgFeedModal: React.FC<RgFeedModalProps> = ({
     flashNotice,
     onClose,
     onToggleFavorite,
+    onSaveLinkToDb,
     onToggleFollowCreator,
     onSelectCreator,
     onSelectTag,
@@ -121,7 +123,6 @@ export const RgFeedModal: React.FC<RgFeedModalProps> = ({
       act.setMuted(true);
       setActiveIndex(safeInitialIndex);
       setLoungeMode(Boolean(initialLoungeMode));
-      setFindFullItem(null);
       setInlineNotice(null);
     }
     return () => {
@@ -137,7 +138,7 @@ export const RgFeedModal: React.FC<RgFeedModalProps> = ({
   }, [visible]);
 
   useEffect(() => {
-    if (!visible || !loungeMode || findFullItem || items.length <= 1 || containerHeight <= 0) return;
+    if (!visible || !loungeMode || items.length <= 1 || containerHeight <= 0) return;
     const timer = setInterval(() => {
       const cur = activeIndexRef.current;
       const nextIdx = items.length > 2 ? Math.floor(Math.random() * items.length) : (cur + 1) % items.length;
@@ -146,7 +147,7 @@ export const RgFeedModal: React.FC<RgFeedModalProps> = ({
       flatListRef.current?.scrollToOffset({ offset: resolved * containerHeight, animated: true });
     }, 12_000);
     return () => clearInterval(timer);
-  }, [visible, loungeMode, findFullItem, items.length, containerHeight]);
+  }, [visible, loungeMode, items.length, containerHeight]);
 
   useEffect(() => {
     if (!visible) {
@@ -188,6 +189,13 @@ export const RgFeedModal: React.FC<RgFeedModalProps> = ({
     });
   }, [flashNotice]);
 
+  const handleOpenFindFullItem = useCallback((item: RgGifItem) => {
+    const [googleTarget] = buildFindFullSceneTargets(item.userName, item.tags);
+    if (!googleTarget) return;
+    onClose();
+    onFindFullScene?.(googleTarget.url, googleTarget.label);
+  }, [onClose, onFindFullScene]);
+
   if (!visible || items.length === 0) return null;
 
   const initialPoster = items[safeInitialIndex]?.posterUrl || items[safeInitialIndex]?.thumbnailUrl || '';
@@ -199,7 +207,7 @@ export const RgFeedModal: React.FC<RgFeedModalProps> = ({
       animationType="fade"
       presentationStyle="fullScreen"
       statusBarTranslucent
-      onRequestClose={() => (findFullItem ? setFindFullItem(null) : onClose())}
+      onRequestClose={onClose}
     >
       <StatusBar hidden />
       <View
@@ -268,7 +276,7 @@ export const RgFeedModal: React.FC<RgFeedModalProps> = ({
                 loungeMode={loungeMode} savingCloud={act.savingId === item.id} savedCloud={Boolean(act.savedIds[item.id])}
                 onToggleMute={act.handleToggleMute} onToggleQuality={act.handleToggleQuality} onToggleLounge={handleToggleLounge}
                 onClose={onClose} onToggleFavoriteItem={onToggleFavorite} onDoubleTapLikeItem={act.handleDoubleTapLikeItem}
-                onToggleFollowCreatorName={act.handleToggleFollowName} onOpenFindFullItem={setFindFullItem}
+                onToggleFollowCreatorName={act.handleToggleFollowName} onOpenFindFullItem={handleOpenFindFullItem}
                 onSelectCreatorName={act.handleSelectCreatorName} onSelectTag={act.handleSelectTagAndClose}
                 onDownloadItem={act.handleDownloadItem} onSaveCloudItem={act.handleSaveCloudItem} onOpenFullItem={act.handleOpenFullItem}
               />
@@ -281,16 +289,6 @@ export const RgFeedModal: React.FC<RgFeedModalProps> = ({
             <Text style={sheetStyles.inlineToastText}>{inlineNotice}</Text>
           </View>
         )}
-
-        <RgFindFullSceneModal
-          item={findFullItem}
-          onDismiss={() => setFindFullItem(null)}
-          onSelectTarget={(url, label) => {
-            setFindFullItem(null);
-            onClose();
-            onFindFullScene?.(url, label);
-          }}
-        />
       </View>
     </Modal>
   );

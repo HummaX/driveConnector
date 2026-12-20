@@ -43,6 +43,10 @@ class RgFavoritesPayload(BaseModel):
     items: List[Dict[str, Any]] = Field(default_factory=list)
 
 
+class RgFavoriteItemPayload(BaseModel):
+    item: Dict[str, Any] = Field(default_factory=dict)
+
+
 class BrowserDataPayload(BaseModel):
     bookmarks: Optional[List[Dict[str, Any]]] = None
     history: Optional[List[Dict[str, Any]]] = None
