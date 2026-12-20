@@ -41,7 +41,14 @@ import {
   parseMagnetLink,
   parseNativeWebViewDownloadPayload,
   parseNativeWebViewMediaPayload,
+  summarizeActiveDownloadsForNotification,
 } from '../src/utils/format.ts';
+import {
+  buildRgPreloadCacheFilename,
+  computePreloadTargets,
+  RgLruIndex,
+  selectStaleActiveUrls,
+} from '../src/utils/rgPreloadQueue.ts';
 import {
   formatCompactCount,
   getRgMediaHeaders,
@@ -742,4 +749,98 @@ test('DEFAULT_SPEED_DIALS and buildFindFullSceneTargets include trans portals an
     );
     assert.equal(t.url.toLowerCase().includes('gif'), false, 'Noise tag "gif" should be filtered');
   }
+});
+
+test('rgPreloadQueue builds deterministic cache names, preload windows, stale filtering, and LRU eviction', () => {
+  const f1 = buildRgPreloadCacheFilename('https://media.redgifs.com/ClipOne-mobile.mp4');
+  const f2 = buildRgPreloadCacheFilename('https://media.redgifs.com/ClipOne-mobile.mp4');
+  const f3 = buildRgPreloadCacheFilename('https://media.redgifs.com/ClipOne.mp4');
+  assert.equal(f1, f2);
+  assert.notEqual(f1, f3);
+  assert.match(f1, /^rg_[0-9a-f]{16}\.mp4$/);
+
+  const items = [
+    { id: '0', sdUrl: 'https://cdn.example/0.mp4', hdUrl: 'https://cdn.example/0-hd.mp4' },
+    { id: '1', sdUrl: 'https://cdn.example/1.mp4', hdUrl: 'https://cdn.example/1-hd.mp4' },
+    { id: '2', sdUrl: 'https://cdn.example/2.mp4', hdUrl: 'https://cdn.example/2-hd.mp4' },
+    { id: '3', sdUrl: 'https://cdn.example/3.mp4', hdUrl: 'https://cdn.example/3-hd.mp4' },
+  ];
+  assert.deepEqual(computePreloadTargets(items, 1, 'sd', 2), [
+    'https://cdn.example/2.mp4',
+    'https://cdn.example/3.mp4',
+    'https://cdn.example/1.mp4',
+  ]);
+  assert.deepEqual(computePreloadTargets(items, 3, 'hd', 2), [
+    'https://cdn.example/3-hd.mp4',
+  ]);
+
+  assert.deepEqual(
+    selectStaleActiveUrls(
+      ['https://cdn.example/0.mp4', 'https://cdn.example/2.mp4'],
+      ['https://cdn.example/2.mp4', 'https://cdn.example/3.mp4']
+    ),
+    ['https://cdn.example/0.mp4']
+  );
+
+  // Evict oldest when exceeding maxFiles
+  const lruCount = new RgLruIndex(2, 10_000_000);
+  assert.deepEqual(lruCount.put('a', 'file:///a.mp4', 1000, 10), []);
+  assert.deepEqual(lruCount.put('b', 'file:///b.mp4', 1000, 20), []);
+  lruCount.touch('a', 30); // a is now newer than b
+  const evictedCount = lruCount.put('c', 'file:///c.mp4', 1000, 40);
+  assert.deepEqual(evictedCount, [{ url: 'b', fileUri: 'file:///b.mp4' }]);
+  assert.equal(lruCount.has('a'), true);
+  assert.equal(lruCount.has('b'), false);
+  assert.equal(lruCount.has('c'), true);
+
+  // Evict oldest when exceeding maxBytes
+  const lruBytes = new RgLruIndex(10, 5000);
+  assert.deepEqual(lruBytes.put('x', 'file:///x.mp4', 3000, 1), []);
+  const evictedBytes = lruBytes.put('y', 'file:///y.mp4', 3000, 2);
+  assert.deepEqual(evictedBytes, [{ url: 'x', fileUri: 'file:///x.mp4' }]);
+  assert.equal(lruBytes.getStats().totalBytes, 3000);
+});
+
+test('summarizeActiveDownloadsForNotification aggregates count, progress, and speed cleanly', () => {
+  assert.deepEqual(
+    summarizeActiveDownloadsForNotification([{ status: 'completed', title: 'Done' }]),
+    { activeCount: 0, title: '', progressPct: 0, detailText: '' }
+  );
+
+  const single = summarizeActiveDownloadsForNotification([
+    {
+      status: 'downloading',
+      title: 'Clip Alpha.mp4',
+      downloadedBytes: 5 * 1024 * 1024,
+      totalBytes: 10 * 1024 * 1024,
+      speedBps: 2.5 * 1024 * 1024,
+    },
+  ]);
+  assert.equal(single.activeCount, 1);
+  assert.equal(single.title, 'Clip Alpha.mp4');
+  assert.equal(single.progressPct, 50);
+  assert.match(single.detailText, /50%/);
+  assert.match(single.detailText, /MB\/s/);
+
+  const multi = summarizeActiveDownloadsForNotification([
+    { status: 'downloading', title: 'A', downloadedBytes: 2, totalBytes: 10, speedBps: 1024 * 1024 },
+    { status: 'downloading', title: 'B', downloadedBytes: 6, totalBytes: 10, speedBps: 3 * 1024 * 1024 },
+    { status: 'paused', title: 'C', downloadedBytes: 100, totalBytes: 100, speedBps: 0 },
+  ]);
+  assert.equal(multi.activeCount, 2);
+  assert.equal(multi.title, 'Downloading 2 files');
+  assert.equal(multi.progressPct, 40);
+  assert.match(multi.detailText, /2 active/);
+});
+
+test('withNativeAdblock plugin registers Android foreground download service with wake/wifi lock cleanup', () => {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const pluginSrc = fs.readFileSync(path.join(here, '..', 'plugins', 'withNativeAdblock.js'), 'utf8');
+  assert.match(pluginSrc, /class CCDownloadService : Service\(\)/);
+  assert.match(pluginSrc, /FOREGROUND_SERVICE_TYPE_DATA_SYNC/);
+  assert.match(pluginSrc, /android:foregroundServiceType': 'dataSync'/);
+  assert.match(pluginSrc, /fun updateDownloadService\(/);
+  assert.match(pluginSrc, /releaseLocks\(\)/);
+  assert.match(pluginSrc, /onTaskRemoved\(/);
+  assert.match(pluginSrc, /startForegroundService\(intent\)/);
 });

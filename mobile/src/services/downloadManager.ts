@@ -7,7 +7,10 @@ import { LocalDownloadItem } from '../types';
 import { getAuthToken } from './authStorage';
 import { nativeBrowserBridge } from './nativeBrowserBridge';
 import { getServerUrl } from './serverConfig';
-import { looksLikeHtmlOrPlaylistPayload } from '../utils/format';
+import {
+  looksLikeHtmlOrPlaylistPayload,
+  summarizeActiveDownloadsForNotification,
+} from '../utils/format';
 
 const DOWNLOADS_STORAGE_KEY = 'cc_mobile_downloads_v1';
 const DOWNLOAD_DIR = `${FileSystem.documentDirectory || ''}downloads/`;
@@ -24,6 +27,8 @@ class DownloadManager {
   private nativePollTimer: ReturnType<typeof setInterval> | null = null;
   private watchdogTimer: ReturnType<typeof setInterval> | null = null;
   private persistTimer: ReturnType<typeof setTimeout> | null = null;
+  private lastFgSyncAt = 0;
+  private lastFgActiveCount = 0;
   private initialized = false;
 
   async init(): Promise<void> {
@@ -59,6 +64,7 @@ class DownloadManager {
         this.pollNativeDownloads();
       }
       this.ensureWatchdog();
+      this.syncForegroundService(true);
       AppState.addEventListener('change', (state: AppStateStatus) => {
         if (state === 'active') {
           if (this.items.some((it) => it.nativeDownloadId && it.status === 'downloading')) {
@@ -115,10 +121,28 @@ class DownloadManager {
     this.persistTimer = setTimeout(flush, 1500);
   }
 
+  private syncForegroundService(force = false): void {
+    const summary = summarizeActiveDownloadsForNotification(this.items);
+    const now = Date.now();
+    const transitioned = (summary.activeCount > 0) !== (this.lastFgActiveCount > 0);
+    if (!force && !transitioned && now - this.lastFgSyncAt < 1000) {
+      return;
+    }
+    this.lastFgSyncAt = now;
+    this.lastFgActiveCount = summary.activeCount;
+    nativeBrowserBridge.updateDownloadService(
+      summary.activeCount,
+      summary.title,
+      summary.progressPct,
+      summary.detailText
+    );
+  }
+
   private emit(immediate = false): void {
     const snap = [...this.items];
     this.listeners.forEach((fn) => fn(snap));
     this.schedulePersist(immediate);
+    this.syncForegroundService(immediate);
   }
 
   private sanitizeFilename(title: string, url: string): string {

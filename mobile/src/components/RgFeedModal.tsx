@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Animated,
   FlatList,
   Image,
   Modal,
@@ -36,7 +37,9 @@ import {
 } from 'lucide-react-native';
 import { formatDuration } from '../utils/format';
 import { nativeBrowserBridge } from '../services/nativeBrowserBridge';
+import { rgPreloadCache } from '../services/rgPreloadCache';
 import { buildFindFullSceneTargets } from '../utils/browserConfig';
+import { computePreloadTargets } from '../utils/rgPreloadQueue';
 import {
   formatCompactCount,
   getRgMediaHeaders,
@@ -80,6 +83,7 @@ interface ActiveVideoProps {
   fallbackDuration: number;
   bottomSafe: number;
   onToggleMute: () => void;
+  onDoubleTapLike: () => void;
 }
 
 const RgActiveVideo: React.FC<ActiveVideoProps> = ({
@@ -92,8 +96,9 @@ const RgActiveVideo: React.FC<ActiveVideoProps> = ({
   fallbackDuration,
   bottomSafe,
   onToggleMute,
+  onDoubleTapLike,
 }) => {
-  const [activeUrl, setActiveUrl] = useState(streamUrl);
+  const [activeUrl, setActiveUrl] = useState(() => rgPreloadCache.getCachedUri(streamUrl) || streamUrl);
   const [userPaused, setUserPaused] = useState(false);
   const [isBuffering, setIsBuffering] = useState(true);
   const [hasStarted, setHasStarted] = useState(false);
@@ -101,6 +106,11 @@ const RgActiveVideo: React.FC<ActiveVideoProps> = ({
   const [currentTime, setCurrentTime] = useState(0);
   const [bufferedTime, setBufferedTime] = useState(0);
   const [duration, setDuration] = useState(fallbackDuration);
+  const [showHeartPop, setShowHeartPop] = useState(false);
+  const heartScale = useRef(new Animated.Value(0)).current;
+  const heartOpacity = useRef(new Animated.Value(0)).current;
+  const lastTapAtRef = useRef(0);
+  const singleTapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const triedFallbackRef = useRef(false);
   const isActiveRef = useRef(isActive);
@@ -134,11 +144,54 @@ const RgActiveVideo: React.FC<ActiveVideoProps> = ({
       setBufferedTime(0);
     }
     triedFallbackRef.current = false;
-    setActiveUrl(streamUrl);
+    setActiveUrl(rgPreloadCache.getCachedUri(streamUrl) || streamUrl);
     setHasStarted(false);
     setPlaybackError(null);
     setIsBuffering(!userPausedRef.current);
   }, [streamUrl]);
+
+  useEffect(() => () => {
+    if (singleTapTimerRef.current) clearTimeout(singleTapTimerRef.current);
+  }, []);
+
+  const triggerHeartPop = useCallback(() => {
+    setShowHeartPop(true);
+    heartScale.setValue(0.4);
+    heartOpacity.setValue(1);
+    Animated.sequence([
+      Animated.spring(heartScale, {
+        toValue: 1.15,
+        friction: 4,
+        tension: 120,
+        useNativeDriver: true,
+      }),
+      Animated.timing(heartOpacity, {
+        toValue: 0,
+        duration: 280,
+        useNativeDriver: true,
+      }),
+    ]).start(() => setShowHeartPop(false));
+  }, [heartScale, heartOpacity]);
+
+  const handleSurfaceTap = useCallback(() => {
+    const now = Date.now();
+    if (now - lastTapAtRef.current < 260) {
+      if (singleTapTimerRef.current) {
+        clearTimeout(singleTapTimerRef.current);
+        singleTapTimerRef.current = null;
+      }
+      lastTapAtRef.current = 0;
+      triggerHeartPop();
+      onDoubleTapLike();
+      return;
+    }
+    lastTapAtRef.current = now;
+    if (singleTapTimerRef.current) clearTimeout(singleTapTimerRef.current);
+    singleTapTimerRef.current = setTimeout(() => {
+      singleTapTimerRef.current = null;
+      setUserPaused((p) => !p);
+    }, 220);
+  }, [triggerHeartPop, onDoubleTapLike]);
 
   const videoSource: VideoSource = useMemo(() => {
     if (!activeUrl) return null;
@@ -153,7 +206,7 @@ const RgActiveVideo: React.FC<ActiveVideoProps> = ({
     p.timeUpdateEventInterval = 0.25;
     try {
       p.bufferOptions = {
-        preferredForwardBufferDuration: isActiveRef.current ? 6 : 3,
+        preferredForwardBufferDuration: isActiveRef.current ? 8 : 3,
         minBufferForPlayback: 0.15,
         maxBufferBytes: 8 * 1024 * 1024,
         prioritizeTimeOverSizeThreshold: false,
@@ -321,6 +374,7 @@ const RgActiveVideo: React.FC<ActiveVideoProps> = ({
         style={StyleSheet.absoluteFill}
         contentFit="contain"
         nativeControls={false}
+        allowsPictureInPicture={false}
       />
 
       {(!isActive || !hasStarted || Boolean(playbackError)) && posterUrl ? (
@@ -341,8 +395,20 @@ const RgActiveVideo: React.FC<ActiveVideoProps> = ({
         <>
           <Pressable
             style={StyleSheet.absoluteFill}
-            onPress={() => setUserPaused((p) => !p)}
+            onPress={handleSurfaceTap}
           />
+
+          {showHeartPop ? (
+            <Animated.View
+              pointerEvents="none"
+              style={[
+                styles.centerSpinner,
+                { opacity: heartOpacity, transform: [{ scale: heartScale }] },
+              ]}
+            >
+              <Heart size={88} color="#fb7185" fill="#fb7185" />
+            </Animated.View>
+          ) : null}
 
           {isBuffering && !userPaused && !playbackError ? (
             <View style={styles.centerSpinner} pointerEvents="none">
@@ -433,6 +499,7 @@ interface SlideProps {
   onToggleLounge: () => void;
   onClose: () => void;
   onToggleFavoriteItem: (item: RgGifItem) => void;
+  onDoubleTapLikeItem: (item: RgGifItem) => void;
   onToggleFollowCreatorName: (userName: string) => void;
   onOpenFindFullItem: (item: RgGifItem) => void;
   onSelectCreatorName: (userName: string) => void;
@@ -464,6 +531,7 @@ const RgSlide: React.FC<SlideProps> = React.memo(
     onToggleLounge,
     onClose,
     onToggleFavoriteItem,
+    onDoubleTapLikeItem,
     onToggleFollowCreatorName,
     onOpenFindFullItem,
     onSelectCreatorName,
@@ -491,6 +559,7 @@ const RgSlide: React.FC<SlideProps> = React.memo(
             fallbackDuration={item.duration}
             bottomSafe={bottomSafe}
             onToggleMute={onToggleMute}
+            onDoubleTapLike={() => onDoubleTapLikeItem(item)}
           />
         ) : poster ? (
           <Image
@@ -730,9 +799,12 @@ export const RgFeedModal: React.FC<RgFeedModalProps> = ({
     return () => clearInterval(timer);
   }, [visible, loungeMode, findFullItem, items.length, containerHeight]);
 
-  // Keep activeIndex in bounds if Saved items shrink, and prefetch upcoming posters
+  // Keep activeIndex in bounds if Saved items shrink, prefetch upcoming posters, and disk pre-cache next clips
   useEffect(() => {
-    if (!visible) return;
+    if (!visible) {
+      rgPreloadCache.cancelPending();
+      return;
+    }
     if (items.length > 0 && activeIndex >= items.length) {
       setActiveIndex(items.length - 1);
     }
@@ -743,7 +815,11 @@ export const RgFeedModal: React.FC<RgFeedModalProps> = ({
         Image.prefetch(nextPoster).catch(() => {});
       }
     }
-  }, [visible, activeIndex, items]);
+    const targets = computePreloadTargets(items, activeIndex, quality, 2);
+    if (targets.length > 0) {
+      rgPreloadCache.preloadWindow(targets, getRgMediaHeaders());
+    }
+  }, [visible, activeIndex, quality, items]);
 
   const onViewableItemsChanged = useRef(
     ({ viewableItems }: { viewableItems: Array<ViewToken> }) => {
@@ -790,6 +866,14 @@ export const RgFeedModal: React.FC<RgFeedModalProps> = ({
       return next;
     });
   }, [flashNotice]);
+  const handleDoubleTapLikeItem = useCallback(
+    (item: RgGifItem) => {
+      if (!favoriteIds[item.id]) {
+        onToggleFavorite(item);
+      }
+    },
+    [favoriteIds, onToggleFavorite]
+  );
   const handleToggleFollowName = useCallback(
     (userName: string) => {
       onToggleFollowCreator?.(userName);
@@ -940,7 +1024,7 @@ export const RgFeedModal: React.FC<RgFeedModalProps> = ({
                 topInset={topInset}
                 bottomSafe={bottomSafe}
                 isActive={index === activeIndex}
-                shouldMountVideo={index === activeIndex || index === activeIndex + 1}
+                shouldMountVideo={Math.abs(index - activeIndex) <= 1}
                 muted={muted}
                 quality={quality}
                 isFavorited={Boolean(favoriteIds[item.id])}
@@ -953,6 +1037,7 @@ export const RgFeedModal: React.FC<RgFeedModalProps> = ({
                 onToggleLounge={handleToggleLounge}
                 onClose={onClose}
                 onToggleFavoriteItem={onToggleFavorite}
+                onDoubleTapLikeItem={handleDoubleTapLikeItem}
                 onToggleFollowCreatorName={handleToggleFollowName}
                 onOpenFindFullItem={setFindFullItem}
                 onSelectCreatorName={handleSelectCreatorName}

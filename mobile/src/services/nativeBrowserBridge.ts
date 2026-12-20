@@ -35,6 +35,12 @@ interface CCBrowserBridgeNative {
   setSecureWindow?(enabled: boolean): void;
   canUseBiometrics?(): Promise<boolean>;
   authenticateBiometric?(title: string, subtitle: string): Promise<boolean>;
+  updateDownloadService?(
+    activeCount: number,
+    title: string,
+    progressPct: number,
+    detailText: string
+  ): void;
 }
 
 const nativeBridge: CCBrowserBridgeNative | undefined =
@@ -144,6 +150,24 @@ export const nativeBrowserBridge = {
   setSecureWindow(enabled: boolean): void {
     try {
       nativeBridge?.setSecureWindow?.(Boolean(enabled));
+    } catch {
+      // ignore when native module is absent
+    }
+  },
+
+  updateDownloadService(
+    activeCount: number,
+    title: string,
+    progressPct: number,
+    detailText: string
+  ): void {
+    try {
+      nativeBridge?.updateDownloadService?.(
+        Math.max(0, Math.floor(activeCount)),
+        String(title || ''),
+        Math.max(0, Math.min(100, Math.round(progressPct || 0))),
+        String(detailText || '')
+      );
     } catch {
       // ignore when native module is absent
     }

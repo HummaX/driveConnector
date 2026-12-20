@@ -274,3 +274,41 @@ export function hasCatalogTrailer(
   const tmdb = video.tmdb_id != null ? String(video.tmdb_id).trim() : '';
   return Boolean(imdb || tmdb);
 }
+
+export interface DownloadNotificationSummary {
+  activeCount: number;
+  title: string;
+  progressPct: number;
+  detailText: string;
+}
+
+export function summarizeActiveDownloadsForNotification(
+  items: Array<{
+    status: string;
+    title?: string;
+    downloadedBytes?: number;
+    totalBytes?: number;
+    speedBps?: number;
+  }>
+): DownloadNotificationSummary {
+  const active = (items || []).filter((it) => it && it.status === 'downloading');
+  if (active.length === 0) {
+    return { activeCount: 0, title: '', progressPct: 0, detailText: '' };
+  }
+  const totalSpeed = active.reduce((sum, it) => sum + Math.max(0, Number(it.speedBps || 0)), 0);
+  const totalDone = active.reduce((sum, it) => sum + Math.max(0, Number(it.downloadedBytes || 0)), 0);
+  const totalSize = active.reduce((sum, it) => sum + Math.max(0, Number(it.totalBytes || 0)), 0);
+  const progressPct =
+    totalSize > 0 ? Math.max(0, Math.min(100, Math.round((totalDone / totalSize) * 100))) : 0;
+  const speedStr = formatSpeed(totalSpeed);
+  const title =
+    active.length === 1
+      ? (active[0].title || 'Downloading video').trim()
+      : `Downloading ${active.length} files`;
+  const parts: string[] = [];
+  if (active.length > 1) parts.push(`${active.length} active`);
+  if (progressPct > 0) parts.push(`${progressPct}%`);
+  if (speedStr) parts.push(speedStr);
+  const detailText = parts.length > 0 ? parts.join(' · ') : 'Keeping download alive in background...';
+  return { activeCount: active.length, title, progressPct, detailText };
+}

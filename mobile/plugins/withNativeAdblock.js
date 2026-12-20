@@ -778,6 +778,211 @@ class CCBrowserBridgeModule(private val reactContext: ReactApplicationContext) :
             promise.resolve(false)
         }
     }
+
+    @ReactMethod
+    fun updateDownloadService(activeCount: Int, title: String, progressPct: Int, detailText: String) {
+        try {
+            val intent = Intent(reactContext, CCDownloadService::class.java)
+            if (activeCount > 0) {
+                intent.action = CCDownloadService.ACTION_UPDATE
+                intent.putExtra(CCDownloadService.EXTRA_COUNT, activeCount)
+                intent.putExtra(CCDownloadService.EXTRA_TITLE, title)
+                intent.putExtra(CCDownloadService.EXTRA_PROGRESS, progressPct.coerceIn(0, 100))
+                intent.putExtra(CCDownloadService.EXTRA_DETAIL, detailText)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    reactContext.startForegroundService(intent)
+                } else {
+                    reactContext.startService(intent)
+                }
+            } else {
+                intent.action = CCDownloadService.ACTION_STOP
+                reactContext.stopService(intent)
+            }
+        } catch (_: Throwable) {
+            // Avoid Android 12+ ForegroundServiceStartNotAllowedException crashing JS caller
+        }
+    }
+}
+`;
+}
+
+function buildDownloadServiceKt(androidPackage) {
+  return `package ${androidPackage}
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.net.wifi.WifiManager
+import android.os.Build
+import android.os.IBinder
+import android.os.PowerManager
+import androidx.core.app.NotificationCompat
+
+class CCDownloadService : Service() {
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var wifiLock: WifiManager.WifiLock? = null
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val action = intent?.action ?: ACTION_UPDATE
+        if (action == ACTION_STOP) {
+            stopAndRelease()
+            return START_NOT_STICKY
+        }
+
+        val count = (intent?.getIntExtra(EXTRA_COUNT, 1) ?: 1).coerceAtLeast(1)
+        val title = intent?.getStringExtra(EXTRA_TITLE).orEmpty().ifBlank {
+            if (count == 1) "Downloading video" else "Downloading " + count + " files"
+        }
+        val progress = (intent?.getIntExtra(EXTRA_PROGRESS, 0) ?: 0).coerceIn(0, 100)
+        val detail = intent?.getStringExtra(EXTRA_DETAIL).orEmpty().ifBlank {
+            if (progress > 0) progress.toString() + "%" else "Downloading in background..."
+        }
+
+        acquireLocks()
+        val notif = buildNotification(title, detail, progress)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            } else {
+                startForeground(NOTIF_ID, notif)
+            }
+        } catch (_: Throwable) {
+            stopAndRelease()
+            return START_NOT_STICKY
+        }
+        return START_NOT_STICKY
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        stopAndRelease()
+        super.onTaskRemoved(rootIntent)
+    }
+
+    override fun onDestroy() {
+        releaseLocks()
+        super.onDestroy()
+    }
+
+    private fun stopAndRelease() {
+        releaseLocks()
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+            } else {
+                @Suppress("DEPRECATION")
+                stopForeground(true)
+            }
+        } catch (_: Throwable) {
+        }
+        stopSelf()
+    }
+
+    private fun acquireLocks() {
+        try {
+            if (wakeLock == null) {
+                val pm = applicationContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                wakeLock = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "CloudCinema:DownloadWakeLock")?.apply {
+                    setReferenceCounted(false)
+                }
+            }
+            if (wakeLock?.isHeld != true) {
+                wakeLock?.acquire(60 * 60 * 1000L)
+            }
+        } catch (_: Throwable) {
+        }
+
+        try {
+            if (wifiLock == null) {
+                val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+                val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                } else {
+                    @Suppress("DEPRECATION")
+                    WifiManager.WIFI_MODE_FULL_HIGH_PERF
+                }
+                wifiLock = wm?.createWifiLock(mode, "CloudCinema:DownloadWifiLock")?.apply {
+                    setReferenceCounted(false)
+                }
+            }
+            if (wifiLock?.isHeld != true) {
+                wifiLock?.acquire()
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun releaseLocks() {
+        try {
+            if (wakeLock?.isHeld == true) wakeLock?.release()
+        } catch (_: Throwable) {
+        }
+        try {
+            if (wifiLock?.isHeld == true) wifiLock?.release()
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun buildNotification(title: String, detail: String, progress: Int): Notification {
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                "Cloud Cinema Downloads",
+                NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                setShowBadge(false)
+                enableVibration(false)
+                setSound(null, null)
+            }
+            nm.createNotificationChannel(channel)
+        }
+
+        val launchIntent = packageManager.getLaunchIntentForPackage(packageName)?.apply {
+            addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        }
+        val piFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        } else {
+            PendingIntent.FLAG_UPDATE_CURRENT
+        }
+        val contentIntent = if (launchIntent != null) {
+            PendingIntent.getActivity(this, 0, launchIntent, piFlags)
+        } else {
+            null
+        }
+
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setContentTitle(title)
+            .setContentText(detail)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setProgress(100, progress, progress <= 0)
+            .apply {
+                if (contentIntent != null) setContentIntent(contentIntent)
+            }
+            .build()
+    }
+
+    companion object {
+        const val CHANNEL_ID = "cc_downloads_bg"
+        const val NOTIF_ID = 4401
+        const val ACTION_UPDATE = "com.cloudcinema.app.action.DOWNLOAD_UPDATE"
+        const val ACTION_STOP = "com.cloudcinema.app.action.DOWNLOAD_STOP"
+        const val EXTRA_COUNT = "extra_count"
+        const val EXTRA_TITLE = "extra_title"
+        const val EXTRA_PROGRESS = "extra_progress"
+        const val EXTRA_DETAIL = "extra_detail"
+    }
 }
 `;
 }
@@ -932,6 +1137,11 @@ const withNativeAdblock = (config) => {
         'utf8'
       );
       fs.writeFileSync(
+        path.join(appPkgDir, 'CCDownloadService.kt'),
+        buildDownloadServiceKt(androidPackage),
+        'utf8'
+      );
+      fs.writeFileSync(
         path.join(appPkgDir, 'CCBrowserBridgePackage.kt'),
         buildBridgePackageKt(androidPackage),
         'utf8'
@@ -981,6 +1191,20 @@ const withNativeAdblock = (config) => {
               },
             },
           ],
+        });
+      }
+
+      app.service = app.service || [];
+      const svcExists = app.service.some(
+        (s) => s.$ && s.$['android:name'] === '.CCDownloadService'
+      );
+      if (!svcExists) {
+        app.service.push({
+          $: {
+            'android:name': '.CCDownloadService',
+            'android:foregroundServiceType': 'dataSync',
+            'android:exported': 'false',
+          },
         });
       }
     }

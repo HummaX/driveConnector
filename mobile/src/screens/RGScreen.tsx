@@ -46,6 +46,8 @@ import {
 } from '../utils/redgifsParser';
 import { RgFeedModal } from '../components/RgFeedModal';
 import { SkeletonLoader } from '../components/SkeletonLoader';
+import { rgPreloadCache } from '../services/rgPreloadCache';
+import { computePreloadTargets } from '../utils/rgPreloadQueue';
 
 const RG_FAVORITES_KEY = 'cc_rg_favorites_v1';
 const RG_TRANS_FOCUS_KEY = 'cc_rg_trans_focus_v1';
@@ -631,12 +633,19 @@ export const RGScreen: React.FC<RGScreenProps> = ({
     });
   }, [mode, items, favorites, activeSearch, activeCreator, activeTags]);
 
-  const handleOpenFeedIndex = useCallback((idx: number, itemId?: string) => {
-    setLoungeStart(false);
-    setFeedStartIndex(idx);
-    setFeedStartItemId(itemId || null);
-    setFeedOpen(true);
-  }, []);
+  const handleOpenFeedIndex = useCallback(
+    (idx: number, itemId?: string) => {
+      const targets = computePreloadTargets(displayedItems, idx, 'sd', 2);
+      if (targets.length > 0) {
+        rgPreloadCache.preloadWindow(targets, getRgMediaHeaders());
+      }
+      setLoungeStart(false);
+      setFeedStartIndex(idx);
+      setFeedStartItemId(itemId || null);
+      setFeedOpen(true);
+    },
+    [displayedItems]
+  );
 
   const handleCardCreator = useCallback(
     (creatorName: string) => {
