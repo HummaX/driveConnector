@@ -1,10 +1,8 @@
 import React from 'react';
 import {
-  Cast,
   Maximize,
   Minimize,
   Pause,
-  PictureInPicture2,
   Play,
   SlidersHorizontal,
   Volume2,
@@ -51,8 +49,6 @@ interface PlayerControlsBarProps {
   onPlaybackRateChange: (rate: number) => void;
   onAudioChange: (trackIndex: number) => void;
   onSubChange: (val: string) => void;
-  onTogglePiP: () => void;
-  onCast: () => void;
   onToggleFullscreen: () => void;
 }
 
@@ -92,8 +88,6 @@ export const PlayerControlsBar: React.FC<PlayerControlsBarProps> = ({
   onPlaybackRateChange,
   onAudioChange,
   onSubChange,
-  onTogglePiP,
-  onCast,
   onToggleFullscreen,
 }) => (
   <div
@@ -255,24 +249,6 @@ export const PlayerControlsBar: React.FC<PlayerControlsBarProps> = ({
           {playbackRate !== 1 && <span>{playbackRate}x</span>}
         </button>
 
-        <button
-          type="button"
-          aria-label="Picture in Picture"
-          title="Picture in Picture"
-          onClick={onTogglePiP}
-          className="p-2 rounded-full hover:bg-white/15 shrink-0 transition"
-        >
-          <PictureInPicture2 className="w-4 h-4" />
-        </button>
-        <button
-          type="button"
-          aria-label="Cast or AirPlay"
-          title="Cast / AirPlay"
-          onClick={onCast}
-          className="p-2 rounded-full hover:bg-white/15 shrink-0 transition"
-        >
-          <Cast className="w-4 h-4" />
-        </button>
         <button
           type="button"
           aria-label="Fullscreen"

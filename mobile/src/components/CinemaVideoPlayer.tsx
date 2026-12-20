@@ -32,7 +32,6 @@ import { PlayerHudOverlay } from './player/PlayerHudOverlay';
 export type { CinemaVideoPlayerProps };
 
 export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, onClose, onMinimize, onStartDownload }) => {
-  const videoViewRef = useRef<VideoView>(null);
   const [resolvedUri, setResolvedUri] = useState<string>('');
   const [hlsSessionId, setHlsSessionId] = useState<string | null>(null);
   const hlsSessionIdRef = useRef<string | null>(null);
@@ -221,7 +220,7 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
     <Modal visible animationType="fade" presentationStyle="fullScreen" statusBarTranslucent onRequestClose={gestures.handleRequestClose}>
       <StatusBar hidden />
       <View style={styles.root}>
-        <VideoView ref={videoViewRef} player={player} style={StyleSheet.absoluteFill} contentFit={aspect.key} nativeControls={false} allowsPictureInPicture />
+        <VideoView player={player} style={StyleSheet.absoluteFill} contentFit={aspect.key} nativeControls={false} allowsPictureInPicture={false} />
         {dimOverlayOpacity > 0 && <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: '#000000', opacity: dimOverlayOpacity }]} />}
         <View style={StyleSheet.absoluteFill} {...gestures.panResponder.panHandlers} />
 
@@ -249,7 +248,6 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
           onTogglePlayPause={() => { try { isPlaying ? player.pause() : player.play(); } catch {} gestures.wakeHud(); }}
           onOpenAudioMenu={() => { setHelpOpen(false); setMoreMenuOpen(false); setAudioMenuOpen(true); setHudVisible(true); }}
           onCycleSpeed={() => { const nextIdx = (speedIdx + 1) % SPEED_OPTIONS.length; setSpeedIdx(nextIdx); try { player.playbackRate = SPEED_OPTIONS[nextIdx]; } catch {} gestures.wakeHud(); }}
-          onPiP={() => { videoViewRef.current?.startPictureInPicture().catch(() => {}); }}
           onScrubStart={gestures.handleScrubStart} onScrubEnd={gestures.handleScrubEnd} onScrubCancel={gestures.handleScrubCancel}
         />
 

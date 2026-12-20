@@ -55,10 +55,9 @@ interface UseWebPlayerControlsParams {
   }) => Promise<void>;
   seekHls: (sec: number, vid: HTMLVideoElement) => void;
   onClose: () => void;
-  onNotify?: (message: string, type?: 'info' | 'success' | 'error') => void;
 }
 
-/** Handles web player audio track switching, quality mode changes, volume, seeking, fullscreen, PiP, Cast, and input hooks. */
+/** Handles web player audio track switching, quality mode changes, volume, seeking, fullscreen, and input hooks. */
 export function useWebPlayerControls(p: UseWebPlayerControlsParams) {
   const syncCompanionAudio = useCallback(
     (driftThreshold = 0.35) => {
@@ -216,33 +215,6 @@ export function useWebPlayerControls(p: UseWebPlayerControlsParams) {
     }
   }, [p.containerRef, p.videoRef]);
 
-  const togglePictureInPicture = async () => {
-    const vid = p.videoRef.current;
-    if (!vid) return;
-    try {
-      if (document.pictureInPictureElement) await document.exitPictureInPicture();
-      else if (typeof vid.requestPictureInPicture === 'function') await vid.requestPictureInPicture();
-      else p.onNotify?.('Picture-in-Picture is not supported on this browser.', 'info');
-    } catch {
-      p.onNotify?.('Could not start Picture-in-Picture.', 'info');
-    }
-  };
-
-  const triggerCastPrompt = async () => {
-    const vid = p.videoRef.current as (HTMLVideoElement & {
-      webkitShowPlaybackTargetPicker?: () => void;
-      remote?: { prompt?: () => Promise<void> };
-    }) | null;
-    if (!vid) return;
-    try {
-      if (typeof vid.webkitShowPlaybackTargetPicker === 'function') return vid.webkitShowPlaybackTargetPicker();
-      if (vid.remote && typeof vid.remote.prompt === 'function') return await vid.remote.prompt();
-      p.onNotify?.('Use Chrome Cast or Safari AirPlay from your browser menu to cast this video.', 'info');
-    } catch {
-      p.onNotify?.('No wireless cast targets available right now.', 'info');
-    }
-  };
-
   const { wakeHud, handleViewportTap } = useWebPlayerInput({
     videoRef: p.videoRef,
     settingsRef: p.settingsRef,
@@ -273,8 +245,6 @@ export function useWebPlayerControls(p: UseWebPlayerControlsParams) {
     applyVolume,
     seekTo,
     toggleFullscreen,
-    togglePictureInPicture,
-    triggerCastPrompt,
     handleViewportTap,
   };
 }

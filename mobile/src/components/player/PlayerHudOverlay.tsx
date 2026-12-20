@@ -1,6 +1,6 @@
 import React from 'react';
 import { Animated, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import { ArrowLeft, Captions, ChevronDown, Cloud, EllipsisVertical, Lock, Pause, PictureInPicture2, Play } from 'lucide-react-native';
+import { ArrowLeft, Captions, ChevronDown, Cloud, EllipsisVertical, Lock, Pause, Play } from 'lucide-react-native';
 import { PlayerLaunchRequest } from '../../types';
 import { SpriteCue } from '../../utils/spriteParser';
 import { formatCleanTitle, formatDuration } from '../../utils/format';
@@ -33,7 +33,6 @@ interface PlayerHudOverlayProps {
   onTogglePlayPause: () => void;
   onOpenAudioMenu: () => void;
   onCycleSpeed: () => void;
-  onPiP: () => void;
   onScrubStart: () => void;
   onScrubEnd: (targetSeconds: number) => void;
   onScrubCancel: () => void;
@@ -65,7 +64,6 @@ export const PlayerHudOverlay: React.FC<PlayerHudOverlayProps> = ({
   onTogglePlayPause,
   onOpenAudioMenu,
   onCycleSpeed,
-  onPiP,
   onScrubStart,
   onScrubEnd,
   onScrubCancel,
@@ -152,10 +150,6 @@ export const PlayerHudOverlay: React.FC<PlayerHudOverlayProps> = ({
 
             <TouchableOpacity onPress={onCycleSpeed} style={styles.chipBtn}>
               <Text style={styles.chipText}>{speed}x</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity onPress={onPiP} style={styles.iconPill} accessibilityLabel="Picture in Picture">
-              <PictureInPicture2 size={17} color="#fafafa" />
             </TouchableOpacity>
           </View>
         </View>

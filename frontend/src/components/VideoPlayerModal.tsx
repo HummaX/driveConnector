@@ -132,7 +132,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
     setSelectedQuality: hlsState.setSelectedQuality, setPlaybackMode: hlsState.setPlaybackMode,
     setPlaybackError, setIsBuffering, setVolume, setIsMuted, setCurrentTime, setSkipFeedback,
     getAbsoluteTime: hlsState.getAbsoluteTime, teardownHls: hlsState.teardownHls,
-    startHlsPlayback: hlsState.startHlsPlayback, seekHls: hlsState.seekHls, onClose, onNotify,
+    startHlsPlayback: hlsState.startHlsPlayback, seekHls: hlsState.seekHls, onClose,
   });
 
   const activeTrackUrl = useMemo(() => {
@@ -183,6 +183,8 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
         playsInline
         autoPlay
         preload="auto"
+        disablePictureInPicture
+        disableRemotePlayback
         onClick={controls.handleViewportTap}
         {...videoEvents}
       >
@@ -222,7 +224,6 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
           if (audioRef.current) audioRef.current.playbackRate = rate;
         }}
         onAudioChange={controls.handleAudioChange} onSubChange={mediaData.setActiveSubVal}
-        onTogglePiP={controls.togglePictureInPicture} onCast={controls.triggerCastPrompt}
         onToggleFullscreen={controls.toggleFullscreen}
       />
     </div>
