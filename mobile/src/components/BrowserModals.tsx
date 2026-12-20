@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { SniffedMediaItem } from '../types';
 import { api } from '../services/api';
+import { countCustomAdRules } from '../services/adblock';
 import { nativeBrowserBridge } from '../services/nativeBrowserBridge';
 import {
   BookmarkItem,
@@ -11,6 +12,7 @@ import {
   isNewTabUrl,
 } from './browser/browserTypes';
 import { ShieldsAndMenuModals } from './browser/ShieldsAndMenuModals';
+import { CustomAdRulesModal } from './browser/CustomAdRulesModal';
 import { TabsAndLibraryModals } from './browser/TabsAndLibraryModals';
 import { DetectedVideosSheet } from './browser/DetectedVideosSheet';
 import { DialEditorModal } from './browser/DialEditorModal';
@@ -54,8 +56,10 @@ export const BrowserModals: React.FC<BrowserModalsProps> = (props) => {
         bookmarkCount={props.bookmarks.length}
         historyCount={props.history.length}
         browserPrefs={props.browserPrefs}
+        customRuleCount={countCustomAdRules(props.customAdRules)}
         shieldsOpen={props.shieldsOpen}
         onCloseShields={props.onCloseShields}
+        onOpenCustomRules={props.onOpenCustomRules}
         menuOpen={props.menuOpen}
         onCloseMenu={props.onCloseMenu}
         onToggleAdblock={props.onToggleAdblock}
@@ -119,9 +123,21 @@ export const BrowserModals: React.FC<BrowserModalsProps> = (props) => {
         longPressLink={props.longPressLink}
         onCloseLongPressLink={props.onCloseLongPressLink}
         onUpdatePrefs={props.onUpdatePrefs}
+        onBlockAdElement={props.onBlockAdElement}
+        onBlockAdDomain={props.onBlockAdDomain}
         onOpenNewTab={props.onOpenNewTab}
         onReloadTab={props.onReloadTab}
         onClearSiteData={props.onClearSiteData}
+        onNotify={props.onNotify}
+      />
+
+      <CustomAdRulesModal
+        visible={props.customRulesOpen}
+        onClose={props.onCloseCustomRules}
+        rules={props.customAdRules}
+        onRemoveDomain={props.onRemoveBlockedDomain}
+        onRemoveCosmetic={props.onRemoveCosmeticRule}
+        onImportRules={props.onImportCustomAdRules}
         onNotify={props.onNotify}
       />
     </>

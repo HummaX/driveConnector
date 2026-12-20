@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { ActivityIndicator, Modal, Pressable, Share, Switch, Text, TouchableOpacity, View } from 'react-native';
 import {
+  Ban,
   Cloud,
   EyeOff,
   Globe,
@@ -9,6 +10,7 @@ import {
   Plus,
   RotateCw,
   Share2,
+  ShieldAlert,
   Trash2,
   X,
 } from 'lucide-react-native';
@@ -16,24 +18,21 @@ import { BrowserTab } from '../../types';
 import { api } from '../../services/api';
 import { nativeBrowserBridge } from '../../services/nativeBrowserBridge';
 import { BrowserPrefs, isAppPlayerEnabledForUrl, toggleAppPlayerHostException } from '../../utils/browserConfig';
-import { getHostLabel, isNewTabUrl } from './browserTypes';
+import { getHostLabel, isNewTabUrl, LongPressTarget } from './browserTypes';
 import { FaviconBadge } from './FaviconBadge';
 import { modalStyles as styles } from './browserModalStyles';
 import { mediaModalStyles as mStyles } from './browserMediaModalStyles';
-
-export interface LongPressLinkInfo {
-  url: string;
-  text: string;
-}
 
 interface BrowserContextModalsProps {
   activeTab: BrowserTab | undefined;
   browserPrefs: BrowserPrefs;
   siteInfoOpen: boolean;
   onCloseSiteInfo: () => void;
-  longPressLink: LongPressLinkInfo | null;
+  longPressLink: LongPressTarget | null;
   onCloseLongPressLink: () => void;
   onUpdatePrefs: (patch: Partial<BrowserPrefs>) => void;
+  onBlockAdElement: (pageHost: string, selector: string, adDomain?: string) => void;
+  onBlockAdDomain: (domain: string) => void;
   onOpenNewTab: (url?: string, isPrivate?: boolean) => void;
   onReloadTab: () => void;
   onClearSiteData: () => void;
@@ -48,6 +47,8 @@ export const BrowserContextModals: React.FC<BrowserContextModalsProps> = ({
   longPressLink,
   onCloseLongPressLink,
   onUpdatePrefs,
+  onBlockAdElement,
+  onBlockAdDomain,
   onOpenNewTab,
   onReloadTab,
   onClearSiteData,
@@ -148,77 +149,113 @@ export const BrowserContextModals: React.FC<BrowserContextModalsProps> = ({
             {longPressLink && (
               <>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 10, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: 'rgba(255,255,255,0.08)' }}>
-                  <FaviconBadge url={longPressLink.url} size={30} radius={9} />
+                  <FaviconBadge url={longPressLink.url || currentUrl} size={30} radius={9} />
                   <View style={{ flex: 1, minWidth: 0 }}>
                     <Text style={{ color: '#fafafa', fontSize: 13, fontWeight: '700' }} numberOfLines={1}>
-                      {longPressLink.text || getHostLabel(longPressLink.url)}
+                      {longPressLink.text || longPressLink.label || getHostLabel(longPressLink.url || currentUrl)}
                     </Text>
                     <Text style={{ color: '#71717a', fontSize: 11 }} numberOfLines={1}>
-                      {longPressLink.url}
+                      {longPressLink.url || longPressLink.adDomain || longPressLink.selector || currentHost}
                     </Text>
                   </View>
                 </View>
 
-                <TouchableOpacity
-                  style={mStyles.menuRow}
-                  onPress={() => {
-                    const u = longPressLink.url;
-                    onCloseLongPressLink();
-                    onOpenNewTab(u, false);
-                  }}
-                >
-                  <Plus size={18} color="#e4e4e7" />
-                  <Text style={mStyles.menuRowText}>Open in new tab</Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={mStyles.menuRow}
-                  onPress={() => {
-                    const u = longPressLink.url;
-                    onCloseLongPressLink();
-                    onOpenNewTab(u, true);
-                  }}
-                >
-                  <EyeOff size={18} color="#c084fc" />
-                  <Text style={mStyles.menuRowText}>Open in private tab</Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={mStyles.menuRow}
-                  onPress={async () => {
-                    const u = longPressLink.url;
-                    onCloseLongPressLink();
-                    try { await Share.share({ message: u }); } catch {}
-                  }}
-                >
-                  <Share2 size={18} color="#7dd3fc" />
-                  <Text style={mStyles.menuRowText}>Share / Copy link</Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={mStyles.menuRow}
-                  disabled={sendingToCloud}
-                  onPress={async () => {
-                    const u = longPressLink.url;
-                    const label = longPressLink.text || getHostLabel(u) || 'Web Video';
-                    setSendingToCloud(true);
-                    try {
-                      const cookieStr = await nativeBrowserBridge.getCookiesForUrl(u).catch(() => '');
-                      const hdrs: Record<string, string> = { Referer: currentUrl || u };
-                      if (cookieStr) hdrs.Cookie = cookieStr;
-                      await api.ingestUrl(u, label, hdrs, { isHidden: true });
+                {Boolean(longPressLink.selector) && (
+                  <TouchableOpacity
+                    style={mStyles.menuRow}
+                    onPress={() => {
+                      const host = longPressLink.pageHost || currentHost;
+                      const sel = longPressLink.selector || '';
+                      const adDom = longPressLink.adDomain;
                       onCloseLongPressLink();
-                      onNotify('Queued on server behind VPN (yt-dlp)');
-                    } catch (err: unknown) {
-                      onNotify(err instanceof Error ? err.message : 'Server extraction failed');
-                    } finally {
-                      setSendingToCloud(false);
-                    }
-                  }}
-                >
-                  {sendingToCloud ? <ActivityIndicator size="small" color="#c4b5fd" /> : <Cloud size={18} color="#a78bfa" />}
-                  <Text style={mStyles.menuRowText}>Send to Server (yt-dlp)</Text>
-                </TouchableOpacity>
+                      if (host && sel) onBlockAdElement(host, sel, adDom);
+                    }}
+                  >
+                    <Ban size={18} color="#f87171" />
+                    <Text style={[mStyles.menuRowText, { color: '#fca5a5', fontWeight: '700' }]}>
+                      Block This Ad{longPressLink.adDomain ? ` & ${longPressLink.adDomain}` : ''}
+                    </Text>
+                  </TouchableOpacity>
+                )}
+
+                {Boolean(longPressLink.adDomain) && (
+                  <TouchableOpacity
+                    style={mStyles.menuRow}
+                    onPress={() => {
+                      const dom = longPressLink.adDomain || '';
+                      onCloseLongPressLink();
+                      if (dom) onBlockAdDomain(dom);
+                    }}
+                  >
+                    <ShieldAlert size={18} color="#fb923c" />
+                    <Text style={mStyles.menuRowText} numberOfLines={1}>Block domain {longPressLink.adDomain}</Text>
+                  </TouchableOpacity>
+                )}
+
+                {Boolean(longPressLink.url) && (
+                  <>
+                    <TouchableOpacity
+                      style={mStyles.menuRow}
+                      onPress={() => {
+                        const u = longPressLink.url || '';
+                        onCloseLongPressLink();
+                        onOpenNewTab(u, false);
+                      }}
+                    >
+                      <Plus size={18} color="#e4e4e7" />
+                      <Text style={mStyles.menuRowText}>Open in new tab</Text>
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                      style={mStyles.menuRow}
+                      onPress={() => {
+                        const u = longPressLink.url || '';
+                        onCloseLongPressLink();
+                        onOpenNewTab(u, true);
+                      }}
+                    >
+                      <EyeOff size={18} color="#c084fc" />
+                      <Text style={mStyles.menuRowText}>Open in private tab</Text>
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                      style={mStyles.menuRow}
+                      onPress={async () => {
+                        const u = longPressLink.url || '';
+                        onCloseLongPressLink();
+                        try { await Share.share({ message: u }); } catch {}
+                      }}
+                    >
+                      <Share2 size={18} color="#7dd3fc" />
+                      <Text style={mStyles.menuRowText}>Share / Copy link</Text>
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                      style={mStyles.menuRow}
+                      disabled={sendingToCloud}
+                      onPress={async () => {
+                        const u = longPressLink.url || '';
+                        const label = longPressLink.text || getHostLabel(u) || 'Web Video';
+                        setSendingToCloud(true);
+                        try {
+                          const cookieStr = await nativeBrowserBridge.getCookiesForUrl(u).catch(() => '');
+                          const hdrs: Record<string, string> = { Referer: currentUrl || u };
+                          if (cookieStr) hdrs.Cookie = cookieStr;
+                          await api.ingestUrl(u, label, hdrs, { isHidden: true });
+                          onCloseLongPressLink();
+                          onNotify('Queued on server behind VPN (yt-dlp)');
+                        } catch (err: unknown) {
+                          onNotify(err instanceof Error ? err.message : 'Server extraction failed');
+                        } finally {
+                          setSendingToCloud(false);
+                        }
+                      }}
+                    >
+                      {sendingToCloud ? <ActivityIndicator size="small" color="#c4b5fd" /> : <Cloud size={18} color="#a78bfa" />}
+                      <Text style={mStyles.menuRowText}>Send to Server (yt-dlp)</Text>
+                    </TouchableOpacity>
+                  </>
+                )}
               </>
             )}
           </Pressable>

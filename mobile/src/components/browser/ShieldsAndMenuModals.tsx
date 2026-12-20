@@ -10,6 +10,7 @@ import {
   Plus,
   Search,
   Share2,
+  ShieldAlert,
   ShieldCheck,
   ShieldOff,
   Sparkles,
@@ -28,8 +29,10 @@ interface ShieldsAndMenuModalsProps {
   bookmarkCount: number;
   historyCount: number;
   browserPrefs: BrowserPrefs;
+  customRuleCount: number;
   shieldsOpen: boolean;
   onCloseShields: () => void;
+  onOpenCustomRules: () => void;
   menuOpen: boolean;
   onCloseMenu: () => void;
   onToggleAdblock: (val: boolean) => void;
@@ -49,8 +52,10 @@ export const ShieldsAndMenuModals: React.FC<ShieldsAndMenuModalsProps> = ({
   bookmarkCount,
   historyCount,
   browserPrefs,
+  customRuleCount,
   shieldsOpen,
   onCloseShields,
+  onOpenCustomRules,
   menuOpen,
   onCloseMenu,
   onToggleAdblock,
@@ -175,6 +180,21 @@ export const ShieldsAndMenuModals: React.FC<ShieldsAndMenuModalsProps> = ({
               thumbColor="#ffffff"
             />
           </View>
+
+          <TouchableOpacity
+            style={styles.shieldToggleRow}
+            onPress={() => {
+              onCloseShields();
+              onOpenCustomRules();
+            }}
+          >
+            <ShieldAlert size={17} color="#f87171" />
+            <View style={{ flex: 1 }}>
+              <Text style={styles.shieldToggleText}>Custom Blocked Ads ({customRuleCount})</Text>
+              <Text style={styles.shieldToggleSub}>Long-press ads to block · synced to MongoDB</Text>
+            </View>
+            <Text style={styles.shieldToggleState}>Manage</Text>
+          </TouchableOpacity>
         </Pressable>
       </Pressable>
     </Modal>

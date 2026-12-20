@@ -14,6 +14,16 @@ import {
   rankAndDedupeSniffedMedia,
   classifySniffedMediaKind,
   buildAdblockAndSnifferScript,
+  EMPTY_CUSTOM_AD_RULES,
+  addCustomCosmeticRule,
+  removeCustomCosmeticRule,
+  addCustomBlockedDomain,
+  removeCustomBlockedDomain,
+  countCustomAdRules,
+  mergeCustomAdRules,
+  parseCustomAdRulesJson,
+  buildLiveHideRuleJs,
+  setCustomBlockedDomains,
 } from '../src/services/adblock.ts';
 import { parseReleaseUpdateStatus } from '../src/utils/updateParser.ts';
 import {
@@ -768,7 +778,7 @@ test('isPortraitVideoRequest detects vertical vs horizontal videos and USE_APP_P
   const script = buildAdblockAndSnifferScript({ adblockEnabled: true, useAppPlayer: true });
   assert.match(script, /var USE_APP_PLAYER = true;/);
   assert.match(script, /type:\s*'USER_VIDEO_PLAY'/);
-  assert.match(script, /type:\s*'LINK_LONG_PRESS'/);
+  assert.match(script, /type:\s*'ELEMENT_LONG_PRESS'/);
   assert.match(script, /type:\s*'PULL_REFRESH'/);
   assert.doesNotThrow(() => new Function(script));
 
@@ -918,4 +928,47 @@ test('downloadQueue caps concurrent downloads, promotes oldest queued FIFO, and 
   assert.equal(findCompletedDownloadForVideo(items, 'vid-2')?.fileUri, 'file:///2.mp4');
   assert.equal(findCompletedDownloadForVideo(items, 'vid-3'), null);
   assert.equal(findCompletedDownloadForVideo(items, 'missing'), null);
+});
+
+test('custom adblock rules sanitize selectors, block custom domains live, merge JSON, and inject into WebView script', () => {
+  let rules = EMPTY_CUSTOM_AD_RULES;
+  rules = addCustomCosmeticRule(rules, 'https://www.example.com/watch', '#top-promo-banner');
+  rules = addCustomCosmeticRule(rules, 'example.com', 'div { display: block }'); // rejected unsafe CSS
+  rules = addCustomBlockedDomain(rules, 'https://ads.customtracker.xyz/banner.js');
+
+  assert.deepEqual(rules.cosmetic['example.com'], ['#top-promo-banner']);
+  assert.deepEqual(rules.domains, ['ads.customtracker.xyz']);
+  assert.equal(countCustomAdRules(rules), 2);
+
+  setCustomBlockedDomains(rules.domains);
+  assert.equal(isDomainBlocked('ads.customtracker.xyz'), true);
+  assert.equal(isDomainBlocked('sub.ads.customtracker.xyz'), true);
+  assert.equal(isBlockedRequest('https://ads.customtracker.xyz/pop.js', 'example.com'), true);
+  setCustomBlockedDomains([]);
+  assert.equal(isDomainBlocked('ads.customtracker.xyz'), false);
+
+  const imported = parseCustomAdRulesJson(JSON.stringify({
+    domains: ['popup.evilads.net'],
+    cosmetic: { 'example.com': ['.sticky-ad'] },
+  }));
+  assert.ok(imported);
+  const merged = mergeCustomAdRules(rules, imported);
+  assert.equal(countCustomAdRules(merged), 4);
+  assert.equal(parseCustomAdRulesJson('not-json'), null);
+
+  const script = buildAdblockAndSnifferScript({
+    adblockEnabled: true,
+    customBlockedDomains: merged.domains,
+    customCosmeticRules: merged.cosmetic,
+  });
+  assert.match(script, /ads\.customtracker\.xyz/);
+  assert.match(script, /#top-promo-banner/);
+  assert.match(script, /ELEMENT_LONG_PRESS/);
+
+  const liveJs = buildLiveHideRuleJs('#top-promo-banner', 'ads.customtracker.xyz');
+  assert.match(liveJs, /__cc_custom_adblock/);
+  assert.match(liveJs, /__ccAddBlockedHost/);
+
+  const cleaned = removeCustomBlockedDomain(removeCustomCosmeticRule(rules, 'example.com', '#top-promo-banner'), 'ads.customtracker.xyz');
+  assert.equal(countCustomAdRules(cleaned), 0);
 });

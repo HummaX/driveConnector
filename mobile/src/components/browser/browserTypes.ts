@@ -1,5 +1,16 @@
 import { BrowserTab, PlayerLaunchRequest, SniffedMediaItem } from '../../types';
+import { CustomAdRules } from '../../services/adblock';
 import { BrowserPrefs, SpeedDialItem } from '../../utils/browserConfig';
+
+export interface LongPressTarget {
+  url?: string;
+  text?: string;
+  selector?: string;
+  adDomain?: string;
+  tag?: string;
+  label?: string;
+  pageHost?: string;
+}
 
 export interface BookmarkItem {
   id: string;
@@ -43,9 +54,13 @@ export interface BrowserModalsProps {
   history: HistoryEntry[];
   isBookmarked: boolean;
   browserPrefs: BrowserPrefs;
+  customAdRules: CustomAdRules;
 
   shieldsOpen: boolean;
   onCloseShields: () => void;
+  customRulesOpen: boolean;
+  onOpenCustomRules: () => void;
+  onCloseCustomRules: () => void;
   tabsModalOpen: boolean;
   onCloseTabsModal: () => void;
   menuOpen: boolean;
@@ -60,11 +75,16 @@ export interface BrowserModalsProps {
   onCloseAddDial: () => void;
   siteInfoOpen: boolean;
   onCloseSiteInfo: () => void;
-  longPressLink: { url: string; text: string } | null;
+  longPressLink: LongPressTarget | null;
   onCloseLongPressLink: () => void;
 
   onToggleAdblock: (val: boolean) => void;
   onUpdatePrefs: (patch: Partial<BrowserPrefs>) => void;
+  onBlockAdElement: (pageHost: string, selector: string, adDomain?: string) => void;
+  onBlockAdDomain: (domain: string) => void;
+  onRemoveCosmeticRule: (host: string, selector: string) => void;
+  onRemoveBlockedDomain: (domain: string) => void;
+  onImportCustomAdRules: (incoming: CustomAdRules) => void;
   onAddSpeedDial: (dial: Omit<SpeedDialItem, 'id' | 'short'>) => void;
   onToggleDesktopMode: () => void;
   onSelectTab: (id: string) => void;

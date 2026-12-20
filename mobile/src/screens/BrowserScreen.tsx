@@ -4,9 +4,10 @@ import * as Haptics from 'expo-haptics';
 import WebView from 'react-native-webview';
 import { Download } from 'lucide-react-native';
 import { BrowserTab, PlayerLaunchRequest, SniffedMediaItem } from '../types';
-import { buildAdblockAndSnifferScript } from '../services/adblock';
+import { buildAdblockAndSnifferScript, buildLiveHideRuleJs } from '../services/adblock';
 import { nativeBrowserBridge } from '../services/nativeBrowserBridge';
 import { BrowserModals, isNewTabUrl, NEWTAB_URL } from '../components/BrowserModals';
+import { LongPressTarget } from '../components/browser/browserTypes';
 import { browserStyles as styles } from '../components/browser/browserScreenStyles';
 import { browserBottomStyles as bStyles } from '../components/browser/browserBottomStyles';
 import { BlockedRedirectToast } from '../components/browser/BlockedRedirectToast';
@@ -43,21 +44,15 @@ export function BrowserScreen({
   const [omniboxFocused, setOmniboxFocused] = useState(false);
   const [bottomBarHidden, setBottomBarHidden] = useState(false);
   const [sniffedByTab, setSniffedByTab] = useState<Record<string, SniffedMediaItem[]>>({});
-  const [mediaSheetOpen, setMediaSheetOpen] = useState(false);
-  const [shieldsOpen, setShieldsOpen] = useState(false);
-  const [tabsModalOpen, setTabsModalOpen] = useState(false);
-  const [menuOpen, setMenuOpen] = useState(false);
-  const [bookmarksOpen, setBookmarksOpen] = useState(false);
-  const [historyOpen, setHistoryOpen] = useState(false);
-  const [addDialOpen, setAddDialOpen] = useState(false);
-  const [findOpen, setFindOpen] = useState(false);
-  const [findQuery, setFindQuery] = useState('');
-  const [selectedFolder, setSelectedFolder] = useState<string>('All');
-  const [editingDials, setEditingDials] = useState(false);
-  const [quickSearchSiteHost, setQuickSearchSiteHost] = useState<string | null>(null);
+  const [mediaSheetOpen, setMediaSheetOpen] = useState(false); const [shieldsOpen, setShieldsOpen] = useState(false);
+  const [tabsModalOpen, setTabsModalOpen] = useState(false); const [menuOpen, setMenuOpen] = useState(false);
+  const [bookmarksOpen, setBookmarksOpen] = useState(false); const [historyOpen, setHistoryOpen] = useState(false);
+  const [addDialOpen, setAddDialOpen] = useState(false); const [findOpen, setFindOpen] = useState(false);
+  const [findQuery, setFindQuery] = useState(''); const [selectedFolder, setSelectedFolder] = useState<string>('All');
+  const [editingDials, setEditingDials] = useState(false); const [quickSearchSiteHost, setQuickSearchSiteHost] = useState<string | null>(null);
   const [blockedRedirect, setBlockedRedirect] = useState<{ url: string; host: string } | null>(null);
-  const [siteInfoOpen, setSiteInfoOpen] = useState(false);
-  const [longPressLink, setLongPressLink] = useState<{ url: string; text: string } | null>(null);
+  const [siteInfoOpen, setSiteInfoOpen] = useState(false); const [customRulesOpen, setCustomRulesOpen] = useState(false);
+  const [longPressLink, setLongPressLink] = useState<LongPressTarget | null>(null);
 
   const omniboxBlurTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const redirectBannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -134,6 +129,7 @@ export function BrowserScreen({
     nativeBrowserBridge.setKeepScreenOn(false);
     setMediaSheetOpen(false); setShieldsOpen(false); setTabsModalOpen(false); setMenuOpen(false);
     setBookmarksOpen(false); setHistoryOpen(false); setAddDialOpen(false); setFindOpen(false);
+    setSiteInfoOpen(false); setCustomRulesOpen(false); setLongPressLink(null);
     setSniffedByTab({});
     setTabs((prev) => prev.map((t) => ({ ...t, url: NEWTAB_URL, initialUrl: NEWTAB_URL, title: t.isPrivate ? 'Private Tab' : 'New Tab', loading: false, error: null, canGoBack: false, canGoForward: false })));
   }, [panicNonce]);
@@ -153,7 +149,7 @@ export function BrowserScreen({
   const hasCustomFolders = useMemo(() => folderTabs.some((f) => f !== 'All' && f !== 'Videos' && f !== 'General'), [folderTabs]);
   const visibleSpeedDials = useMemo(() => (!hasCustomFolders || selectedFolder === 'All' ? storage.speedDials : storage.speedDials.filter((d) => (d.folder || 'General') === selectedFolder)), [hasCustomFolders, selectedFolder, storage.speedDials]);
 
-  const injectedScriptOn = useMemo(() => buildAdblockAndSnifferScript({ adblockEnabled: true, autoMute: storage.browserPrefs.autoMute, autoSkipGates: storage.browserPrefs.autoSkipGates, strictPopupLock: storage.browserPrefs.strictPopupLock, useAppPlayer: storage.browserPrefs.useAppPlayer !== false }), [storage.browserPrefs.autoMute, storage.browserPrefs.autoSkipGates, storage.browserPrefs.strictPopupLock, storage.browserPrefs.useAppPlayer]);
+  const injectedScriptOn = useMemo(() => buildAdblockAndSnifferScript({ adblockEnabled: true, autoMute: storage.browserPrefs.autoMute, autoSkipGates: storage.browserPrefs.autoSkipGates, strictPopupLock: storage.browserPrefs.strictPopupLock, useAppPlayer: storage.browserPrefs.useAppPlayer !== false, customBlockedDomains: storage.customAdRules.domains, customCosmeticRules: storage.customAdRules.cosmetic }), [storage.browserPrefs.autoMute, storage.browserPrefs.autoSkipGates, storage.browserPrefs.strictPopupLock, storage.browserPrefs.useAppPlayer, storage.customAdRules]);
   const injectedScriptOff = useMemo(() => buildAdblockAndSnifferScript({ adblockEnabled: false, autoMute: storage.browserPrefs.autoMute, autoSkipGates: storage.browserPrefs.autoSkipGates, strictPopupLock: storage.browserPrefs.strictPopupLock, useAppPlayer: storage.browserPrefs.useAppPlayer !== false }), [storage.browserPrefs.autoMute, storage.browserPrefs.autoSkipGates, storage.browserPrefs.strictPopupLock, storage.browserPrefs.useAppPlayer]);
 
   const isHttps = Boolean(activeTab && /^https:\/\//i.test(activeTab.url));
@@ -258,7 +254,9 @@ export function BrowserScreen({
         tabs={tabs} activeTab={activeTab} lifetimeBlocked={storage.lifetimeBlocked}
         sniffedByTab={sniffedByTab} rankedSniffed={media.rankedSniffed} bookmarks={storage.bookmarks}
         history={storage.history} isBookmarked={storage.isBookmarked} browserPrefs={storage.browserPrefs}
+        customAdRules={storage.customAdRules}
         shieldsOpen={shieldsOpen} onCloseShields={() => setShieldsOpen(false)}
+        customRulesOpen={customRulesOpen} onOpenCustomRules={() => setCustomRulesOpen(true)} onCloseCustomRules={() => setCustomRulesOpen(false)}
         tabsModalOpen={tabsModalOpen} onCloseTabsModal={() => setTabsModalOpen(false)}
         menuOpen={menuOpen} onCloseMenu={() => setMenuOpen(false)}
         bookmarksOpen={bookmarksOpen} onCloseBookmarks={() => setBookmarksOpen(false)}
@@ -268,6 +266,19 @@ export function BrowserScreen({
         siteInfoOpen={siteInfoOpen} onCloseSiteInfo={() => setSiteInfoOpen(false)}
         longPressLink={longPressLink} onCloseLongPressLink={() => setLongPressLink(null)}
         onToggleAdblock={nav.toggleAdblock} onUpdatePrefs={nav.updatePrefs} onAddSpeedDial={nav.addSpeedDial}
+        onBlockAdElement={(host, sel, dom) => {
+          storage.addCosmeticBlock(host, sel, dom);
+          if (activeTab) { webViewRefs.current[activeTab.id]?.injectJavaScript(buildLiveHideRuleJs(sel, dom)); storage.incrementBlocked(activeTab.id); }
+          onNotify(dom ? `Blocked ad & ${dom} (saved to MongoDB)` : `Blocked ad on ${host} (saved to MongoDB)`);
+        }}
+        onBlockAdDomain={(dom) => {
+          storage.addDomainBlock(dom);
+          if (activeTab) { webViewRefs.current[activeTab.id]?.injectJavaScript(buildLiveHideRuleJs(undefined, dom)); storage.incrementBlocked(activeTab.id); }
+          onNotify(`Blocked ${dom} everywhere (saved to MongoDB)`);
+        }}
+        onRemoveCosmeticRule={(h, s) => { storage.removeCosmeticBlock(h, s); activeTab && webViewRefs.current[activeTab.id]?.reload(); onNotify('Removed hidden ad rule'); }}
+        onRemoveBlockedDomain={(d) => { storage.removeDomainBlock(d); onNotify(`Unblocked ${d}`); }}
+        onImportCustomAdRules={storage.importAdRules}
         onToggleDesktopMode={nav.toggleDesktopMode} onSelectTab={setActiveTabId} onOpenNewTab={nav.openNewTab}
         onCloseTab={nav.closeTab} onCloseAllTabs={nav.closeAllTabs}
         onReloadTab={() => activeTab && webViewRefs.current[activeTab.id]?.reload()}

@@ -2,6 +2,17 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { BrowserTab } from '../../types';
 import { api } from '../../services/api';
+import {
+  CustomAdRules,
+  EMPTY_CUSTOM_AD_RULES,
+  addCustomBlockedDomain,
+  addCustomCosmeticRule,
+  mergeCustomAdRules,
+  removeCustomBlockedDomain,
+  removeCustomCosmeticRule,
+  sanitizeCustomAdRules,
+  setCustomBlockedDomains,
+} from '../../services/adblock';
 import { nativeBrowserBridge } from '../../services/nativeBrowserBridge';
 import { BrowserPrefs, DEFAULT_BROWSER_PREFS, DEFAULT_SPEED_DIALS, SpeedDialItem } from '../../utils/browserConfig';
 import { BookmarkItem, HistoryEntry, NEWTAB_URL, getHostLabel, isNewTabUrl } from './browserTypes';
@@ -43,6 +54,7 @@ export function useBrowserStorage(
   const [lifetimeBlocked, setLifetimeBlocked] = useState(0);
   const [browserPrefs, setBrowserPrefs] = useState<BrowserPrefs>(DEFAULT_BROWSER_PREFS);
   const [speedDials, setSpeedDials] = useState<SpeedDialItem[]>(DEFAULT_SPEED_DIALS);
+  const [customAdRules, setCustomAdRules] = useState<CustomAdRules>(EMPTY_CUSTOM_AD_RULES);
 
   const storageHydratedRef = useRef(false);
   const blockedSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -51,8 +63,14 @@ export function useBrowserStorage(
   bookmarksRef.current = bookmarks;
   const browserPrefsRef = useRef(browserPrefs);
   browserPrefsRef.current = browserPrefs;
+  const customAdRulesRef = useRef(customAdRules);
+  customAdRulesRef.current = customAdRules;
   const lifetimeBlockedRef = useRef(0);
   lifetimeBlockedRef.current = lifetimeBlocked;
+
+  useEffect(() => {
+    setCustomBlockedDomains(customAdRules.domains);
+  }, [customAdRules.domains]);
 
   useEffect(() => {
     let mounted = true;
@@ -106,14 +124,20 @@ export function useBrowserStorage(
         if (remote) {
           if (!remote.has_saved) {
             const legacyPatch = parseLegacy();
-            if (Object.keys(legacyPatch).length > 0) {
-              if (legacyPatch.bookmarks) setBookmarks(legacyPatch.bookmarks);
-              if (legacyPatch.history) setHistory(legacyPatch.history);
-              if (legacyPatch.lifetime_blocked !== undefined) setLifetimeBlocked(legacyPatch.lifetime_blocked);
-              if (legacyPatch.prefs) setBrowserPrefs(legacyPatch.prefs);
-              if (legacyPatch.speed_dials) setSpeedDials(legacyPatch.speed_dials);
-              await api.saveBrowserData(legacyPatch).catch(() => {});
-            }
+            const initialPatch = {
+              bookmarks: legacyPatch.bookmarks || [],
+              history: legacyPatch.history || [],
+              speed_dials: legacyPatch.speed_dials || DEFAULT_SPEED_DIALS,
+              prefs: legacyPatch.prefs || DEFAULT_BROWSER_PREFS,
+              lifetime_blocked: legacyPatch.lifetime_blocked || 0,
+              custom_ad_rules: EMPTY_CUSTOM_AD_RULES,
+            };
+            if (legacyPatch.bookmarks) setBookmarks(legacyPatch.bookmarks);
+            if (legacyPatch.history) setHistory(legacyPatch.history);
+            if (legacyPatch.lifetime_blocked !== undefined) setLifetimeBlocked(legacyPatch.lifetime_blocked);
+            if (legacyPatch.prefs) setBrowserPrefs(legacyPatch.prefs);
+            if (legacyPatch.speed_dials) setSpeedDials(legacyPatch.speed_dials);
+            await api.saveBrowserData(initialPatch).catch(() => {});
           } else {
             if (Array.isArray(remote.bookmarks)) setBookmarks(remote.bookmarks);
             if (Array.isArray(remote.history)) setHistory(remote.history);
@@ -127,6 +151,11 @@ export function useBrowserStorage(
             }
             if (Array.isArray(remote.speed_dials) && remote.speed_dials.length > 0) {
               setSpeedDials(remote.speed_dials);
+            } else {
+              api.saveBrowserData({ speed_dials: DEFAULT_SPEED_DIALS }).catch(() => {});
+            }
+            if (remote.custom_ad_rules) {
+              setCustomAdRules(sanitizeCustomAdRules(remote.custom_ad_rules));
             }
           }
           AsyncStorage.multiRemove([BOOKMARKS_KEY, HISTORY_KEY, BLOCKED_TOTAL_KEY, PREFS_KEY, SPEED_DIALS_KEY]).catch(() => {});
@@ -228,9 +257,37 @@ export function useBrowserStorage(
     onNotify('Browsing history cleared');
   }, [onNotify]);
 
+  const saveCustomAdRules = useCallback((next: CustomAdRules) => {
+    setCustomAdRules(next);
+    api.saveBrowserData({ custom_ad_rules: next }).catch(() => {});
+  }, []);
+
+  const addCosmeticBlock = useCallback((host: string, selector: string, adDomain?: string) => {
+    let next = addCustomCosmeticRule(customAdRulesRef.current, host, selector);
+    if (adDomain) next = addCustomBlockedDomain(next, adDomain);
+    saveCustomAdRules(next);
+  }, [saveCustomAdRules]);
+
+  const addDomainBlock = useCallback((domain: string) => {
+    saveCustomAdRules(addCustomBlockedDomain(customAdRulesRef.current, domain));
+  }, [saveCustomAdRules]);
+
+  const removeCosmeticBlock = useCallback((host: string, selector: string) => {
+    saveCustomAdRules(removeCustomCosmeticRule(customAdRulesRef.current, host, selector));
+  }, [saveCustomAdRules]);
+
+  const removeDomainBlock = useCallback((domain: string) => {
+    saveCustomAdRules(removeCustomBlockedDomain(customAdRulesRef.current, domain));
+  }, [saveCustomAdRules]);
+
+  const importAdRules = useCallback((incoming: CustomAdRules) => {
+    saveCustomAdRules(mergeCustomAdRules(customAdRulesRef.current, incoming));
+  }, [saveCustomAdRules]);
+
   return {
     bookmarks, history, lifetimeBlocked, browserPrefs, setBrowserPrefs, browserPrefsRef,
-    speedDials, setSpeedDials, incrementBlocked, syncNativeBlockedDelta,
+    speedDials, setSpeedDials, customAdRules, incrementBlocked, syncNativeBlockedDelta,
     pushHistory, isBookmarked, toggleBookmark, removeBookmark, clearHistory,
+    addCosmeticBlock, addDomainBlock, removeCosmeticBlock, removeDomainBlock, importAdRules,
   };
 }

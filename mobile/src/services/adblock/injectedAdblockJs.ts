@@ -46,6 +46,21 @@ export function getInjectedAdblockJs(): string {
         'a[href*="adtng.com"], a[href*="trafficjunky"], a[href*="hubtraffic"], a[href*="exoclick"]'
       ].join(', ') + ' { display: none !important; visibility: hidden !important; width: 0 !important; height: 0 !important; pointer-events: none !important; }';
       (document.head || document.documentElement).appendChild(style);
+      if (CUSTOM_COSMETIC && typeof CUSTOM_COSMETIC === 'object') {
+        var curH = (location.hostname || '').toLowerCase().replace(/^www\\./, '');
+        var rootH = curH.split('.').slice(-2).join('.');
+        var customList = [];
+        if (curH && Array.isArray(CUSTOM_COSMETIC[curH])) customList = customList.concat(CUSTOM_COSMETIC[curH]);
+        if (rootH && rootH !== curH && Array.isArray(CUSTOM_COSMETIC[rootH])) customList = customList.concat(CUSTOM_COSMETIC[rootH]);
+        if (customList.length > 0) {
+          var cStyle = document.createElement('style');
+          cStyle.id = '__cc_custom_adblock';
+          cStyle.textContent = customList.map(function(s) {
+            return s + ' { display: none !important; visibility: hidden !important; width: 0 !important; height: 0 !important; pointer-events: none !important; }';
+          }).join('\\n');
+          (document.head || document.documentElement).appendChild(cStyle);
+        }
+      }
     } catch (e) {}
 
     var AD_BOX_SEL = '[class^="ad-"], [class*=" ad-"], [class^="ad_"], [class*=" ad_"], [id^="ad-"], [id^="ad_"], [class*="trafficjunky"], [id*="trafficjunky"], [class*="preroll"], [class*="mgp_ad"], [class*="ad-banner"], [class*="ad_banner"], .promo-banner, .ads-box, .adContainer, .underplayerAd, .abovePlayer';

@@ -13,7 +13,7 @@ import {
 } from '../../services/adblock';
 import { nativeBrowserBridge } from '../../services/nativeBrowserBridge';
 import { BrowserPrefs, isAppPlayerEnabledForUrl } from '../../utils/browserConfig';
-import { getHostLabel, isNewTabUrl } from './browserTypes';
+import { getHostLabel, isNewTabUrl, LongPressTarget } from './browserTypes';
 
 interface UseBrowserMediaActionsParams {
   activeTab: BrowserTab | undefined;
@@ -32,7 +32,7 @@ interface UseBrowserMediaActionsParams {
   showBlockedRedirectBanner: (url: string) => void;
   syncScreenAwake: () => void;
   openNewTab: (url?: string, isPrivate?: boolean) => void;
-  onLinkLongPress?: (info: { url: string; text: string }) => void;
+  onLinkLongPress?: (info: LongPressTarget) => void;
 }
 
 /** Handles native WebView download/media intercepts, WebView JS bridge messages, and App Player auto-launch. */
@@ -213,9 +213,17 @@ export function useBrowserMediaActions({
           tryAutoLaunchAppPlayer(tabId, desktopMode, tabUrl, msg as Record<string, unknown>);
           return;
         }
-        if (msg.type === 'LINK_LONG_PRESS' && typeof msg.url === 'string') {
+        if (msg.type === 'ELEMENT_LONG_PRESS' || (msg.type === 'LINK_LONG_PRESS' && typeof msg.url === 'string')) {
           Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-          onLinkLongPress?.({ url: msg.url, text: typeof msg.text === 'string' ? msg.text : '' });
+          onLinkLongPress?.({
+            url: typeof msg.url === 'string' ? msg.url : undefined,
+            text: typeof msg.text === 'string' ? msg.text : undefined,
+            selector: typeof msg.selector === 'string' ? msg.selector : undefined,
+            adDomain: typeof msg.adDomain === 'string' ? msg.adDomain : undefined,
+            tag: typeof msg.tag === 'string' ? msg.tag : undefined,
+            label: typeof msg.label === 'string' ? msg.label : undefined,
+            pageHost: typeof msg.pageHost === 'string' ? msg.pageHost : getHostLabel(tabUrl),
+          });
           return;
         }
         if (msg.type === 'PULL_REFRESH') {

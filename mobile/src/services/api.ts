@@ -291,9 +291,15 @@ export const api = {
       autoMute: boolean;
       autoSkipGates: boolean;
       strictPopupLock: boolean;
+      useAppPlayer?: boolean;
+      appPlayerExcludedHosts?: string[];
       searchEngine: string;
     } | null;
     lifetime_blocked: number;
+    custom_ad_rules?: {
+      domains: string[];
+      cosmetic: Record<string, string[]>;
+    };
   }> {
     return request('/api/media/user-prefs/browser');
   },
@@ -313,9 +319,15 @@ export const api = {
       autoMute: boolean;
       autoSkipGates: boolean;
       strictPopupLock: boolean;
+      useAppPlayer?: boolean;
+      appPlayerExcludedHosts?: string[];
       searchEngine: string;
     };
     lifetime_blocked?: number;
+    custom_ad_rules?: {
+      domains: string[];
+      cosmetic: Record<string, string[]>;
+    };
   }): Promise<void> {
     await request('/api/media/user-prefs/browser', {
       method: 'PUT',

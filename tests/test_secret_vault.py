@@ -626,6 +626,7 @@ class SecretVaultTests(unittest.TestCase):
             "speed_dials": None,
             "prefs": None,
             "lifetime_blocked": 0,
+            "custom_ad_rules": {"domains": [], "cosmetic": {}},
         })
 
         # 2. Save bookmarks + blocked count, then partial-update history only without clobbering bookmarks

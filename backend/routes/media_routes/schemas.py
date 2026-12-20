@@ -53,6 +53,7 @@ class BrowserDataPayload(BaseModel):
     speed_dials: Optional[List[Dict[str, Any]]] = None
     prefs: Optional[Dict[str, Any]] = None
     lifetime_blocked: Optional[int] = None
+    custom_ad_rules: Optional[Dict[str, Any]] = None
 
 
 class AppPrefsPayload(BaseModel):

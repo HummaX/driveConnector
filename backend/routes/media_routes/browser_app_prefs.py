@@ -79,14 +79,71 @@ def _sanitize_browser_speed_dials(raw: Any) -> List[Dict[str, Any]]:
     return out
 
 
+def _sanitize_host_token(raw: Any) -> str:
+    s = str(raw or "").strip().lower()
+    if "://" in s:
+        s = s.split("://", 1)[1]
+    s = s.split("/", 1)[0].split("?", 1)[0].split("#", 1)[0].split(":", 1)[0]
+    if s.startswith("www."):
+        s = s[4:]
+    if not s or "." not in s or len(s) > 120:
+        return ""
+    return s
+
+
 def _sanitize_browser_prefs(raw: Any) -> Dict[str, Any]:
     data = raw if isinstance(raw, dict) else {}
+    excluded_raw = data.get("appPlayerExcludedHosts")
+    excluded: List[str] = []
+    if isinstance(excluded_raw, list):
+        seen = set()
+        for entry in excluded_raw[:100]:
+            h = _sanitize_host_token(entry)
+            if h and h not in seen:
+                seen.add(h)
+                excluded.append(h)
     return {
         "autoMute": bool(data.get("autoMute", True)),
         "autoSkipGates": bool(data.get("autoSkipGates", True)),
         "strictPopupLock": bool(data.get("strictPopupLock", True)),
+        "useAppPlayer": bool(data.get("useAppPlayer", True)),
+        "appPlayerExcludedHosts": excluded,
         "searchEngine": str(data.get("searchEngine") or "ddg").strip()[:32] or "ddg",
     }
+
+
+def _sanitize_custom_ad_rules(raw: Any) -> Dict[str, Any]:
+    data = raw if isinstance(raw, dict) else {}
+    domains: List[str] = []
+    seen_domains = set()
+    raw_domains = data.get("domains")
+    if isinstance(raw_domains, list):
+        for entry in raw_domains[:500]:
+            h = _sanitize_host_token(entry)
+            if h and h not in seen_domains:
+                seen_domains.add(h)
+                domains.append(h)
+
+    cosmetic: Dict[str, List[str]] = {}
+    raw_cosmetic = data.get("cosmetic")
+    if isinstance(raw_cosmetic, dict):
+        for host_key, sels in list(raw_cosmetic.items())[:200]:
+            h = _sanitize_host_token(host_key)
+            if not h or not isinstance(sels, list):
+                continue
+            clean_sels: List[str] = []
+            seen_sels = set()
+            for sel in sels[:60]:
+                s = str(sel or "").strip()[:240]
+                if not s or any(ch in s for ch in ("{", "}", "<", ">", "\n", "\r")):
+                    continue
+                if s not in seen_sels:
+                    seen_sels.add(s)
+                    clean_sels.append(s)
+            if clean_sels:
+                cosmetic[h] = clean_sels
+
+    return {"domains": domains, "cosmetic": cosmetic}
 
 
 def _normalize_browser_doc(stored: Any) -> Dict[str, Any]:
@@ -98,6 +155,7 @@ def _normalize_browser_doc(stored: Any) -> Dict[str, Any]:
         "speed_dials": _sanitize_browser_speed_dials(doc["speed_dials"]) if doc.get("speed_dials") is not None else None,
         "prefs": _sanitize_browser_prefs(doc["prefs"]) if isinstance(doc.get("prefs"), dict) else None,
         "lifetime_blocked": max(0, int(doc.get("lifetime_blocked") or 0)),
+        "custom_ad_rules": _sanitize_custom_ad_rules(doc.get("custom_ad_rules")),
     }
 
 
@@ -148,6 +206,8 @@ async def save_user_browser_data(
         current["prefs"] = _sanitize_browser_prefs(payload.prefs)
     if payload.lifetime_blocked is not None:
         current["lifetime_blocked"] = max(0, int(payload.lifetime_blocked))
+    if payload.custom_ad_rules is not None:
+        current["custom_ad_rules"] = _sanitize_custom_ad_rules(payload.custom_ad_rules)
     current["has_saved"] = True
     await repo.save_setting(key, current)
     return current
