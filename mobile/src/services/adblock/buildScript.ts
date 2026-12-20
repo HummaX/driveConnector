@@ -1,0 +1,46 @@
+import { AD_TRACKER_DOMAINS } from './blocklist';
+import { getInjectedCoreJs } from './injectedCoreJs';
+import { getInjectedAdblockJs } from './injectedAdblockJs';
+import { getInjectedMediaHookJs } from './injectedMediaHookJs';
+import { getInjectedExtractorsJs } from './injectedExtractorsJs';
+import { getInjectedInlineScrollJs } from './injectedInlineScrollJs';
+
+export interface AdblockScriptOptions {
+  adblockEnabled: boolean;
+  autoMute?: boolean;
+  autoSkipGates?: boolean;
+  strictPopupLock?: boolean;
+}
+
+/**
+ * Generates pre-content JavaScript injected into the WebView:
+ * - Ad Blocker: blocks popup `window.open`, cosmetic ad containers, and known ad/tracker fetches
+ * - Comfort & Privacy: auto-mutes media on load, auto-skips 18+/cookie gates, and locks cross-domain redirects
+ * - Video Sniffer: hooks `<video>`, `fetch`, `XHR`, and DOM mutations to capture direct `.mp4`/`.m3u8` URLs
+ */
+export function buildAdblockAndSnifferScript(input: boolean | AdblockScriptOptions): string {
+  const opts: AdblockScriptOptions =
+    typeof input === 'boolean' ? { adblockEnabled: input } : input;
+  const adblockEnabled = Boolean(opts.adblockEnabled);
+  const autoMute = opts.autoMute ?? false;
+  const autoSkipGates = opts.autoSkipGates ?? false;
+  const strictPopupLock = opts.strictPopupLock ?? false;
+  const adDomainsJson = JSON.stringify(Array.from(AD_TRACKER_DOMAINS));
+
+  return (
+    `(function() {\n` +
+    `  if (window.__ccInjected) return;\n` +
+    `  window.__ccInjected = true;\n` +
+    `  var ADBLOCK_ENABLED = ${adblockEnabled ? 'true' : 'false'};\n` +
+    `  var AUTO_MUTE = ${autoMute ? 'true' : 'false'};\n` +
+    `  var AUTO_SKIP_GATES = ${autoSkipGates ? 'true' : 'false'};\n` +
+    `  var STRICT_POPUP_LOCK = ${strictPopupLock ? 'true' : 'false'};\n` +
+    `  var AD_HOSTS = new Set(${adDomainsJson});\n` +
+    getInjectedCoreJs() +
+    getInjectedAdblockJs() +
+    getInjectedMediaHookJs() +
+    getInjectedExtractorsJs() +
+    getInjectedInlineScrollJs() +
+    `})();true;`
+  );
+}

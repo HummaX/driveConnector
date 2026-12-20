@@ -1,0 +1,171 @@
+import React from 'react';
+import { Animated, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { ArrowLeft, Captions, ChevronDown, Cloud, EllipsisVertical, Lock, Pause, PictureInPicture2, Play } from 'lucide-react-native';
+import { PlayerLaunchRequest } from '../../types';
+import { SpriteCue } from '../../utils/spriteParser';
+import { formatCleanTitle, formatDuration } from '../../utils/format';
+import { PlayerSeekBar } from '../PlayerSeekBar';
+import { hudStyles as styles } from './playerHudStyles';
+
+interface PlayerHudOverlayProps {
+  request: PlayerLaunchRequest;
+  hudOpacity: Animated.Value;
+  locked: boolean;
+  hudVisible: boolean;
+  isPlaying: boolean;
+  displayTime: number;
+  displayDuration: number;
+  effectiveBufferedSec: number;
+  loadedPct: number;
+  drivePillText: string;
+  spriteCues: SpriteCue[];
+  spriteHeaders?: Record<string, string>;
+  canOpenTrackMenu: boolean;
+  loadingSubtitle: boolean;
+  selectedSubtitleTrack: number | null;
+  selectedAudioTrack: number;
+  speed: number;
+  activeSubtitleText: string | null;
+  onClose: () => void;
+  onMinimize?: (currentPositionSec: number) => void;
+  onLock: () => void;
+  onOpenMore: () => void;
+  onTogglePlayPause: () => void;
+  onOpenAudioMenu: () => void;
+  onCycleSpeed: () => void;
+  onPiP: () => void;
+  onScrubStart: () => void;
+  onScrubEnd: (targetSeconds: number) => void;
+  onScrubCancel: () => void;
+}
+
+export const PlayerHudOverlay: React.FC<PlayerHudOverlayProps> = ({
+  request,
+  hudOpacity,
+  locked,
+  hudVisible,
+  isPlaying,
+  displayTime,
+  displayDuration,
+  effectiveBufferedSec,
+  loadedPct,
+  drivePillText,
+  spriteCues,
+  spriteHeaders,
+  canOpenTrackMenu,
+  loadingSubtitle,
+  selectedSubtitleTrack,
+  selectedAudioTrack,
+  speed,
+  activeSubtitleText,
+  onClose,
+  onMinimize,
+  onLock,
+  onOpenMore,
+  onTogglePlayPause,
+  onOpenAudioMenu,
+  onCycleSpeed,
+  onPiP,
+  onScrubStart,
+  onScrubEnd,
+  onScrubCancel,
+}) => (
+  <>
+    <Animated.View pointerEvents={!locked && hudVisible ? 'box-none' : 'none'} style={[StyleSheet.absoluteFill, { opacity: hudOpacity }]}>
+      <View style={styles.topBar}>
+        <TouchableOpacity onPress={onClose} style={styles.iconPill} accessibilityLabel="Close player">
+          <ArrowLeft size={20} color="#fafafa" />
+        </TouchableOpacity>
+        {onMinimize ? (
+          <TouchableOpacity onPress={() => onMinimize(Math.floor(displayTime || 0))} style={styles.iconPill} accessibilityLabel="Minimize player">
+            <ChevronDown size={20} color="#fafafa" />
+          </TouchableOpacity>
+        ) : null}
+
+        <View style={styles.titleWrap}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <Text numberOfLines={1} style={[styles.title, { flexShrink: 1 }]}>
+              {formatCleanTitle(request.title)}
+            </Text>
+            {request.isCloudStream && (
+              <View style={styles.driveHudPill}>
+                <Cloud size={11} color="#c4b5fd" />
+                <Text style={styles.driveHudPillText}>{drivePillText}</Text>
+              </View>
+            )}
+          </View>
+          {request.subtitle ? (
+            <Text numberOfLines={1} style={styles.subtitle}>
+              {request.subtitle}
+            </Text>
+          ) : null}
+        </View>
+
+        <View style={styles.topActions}>
+          <TouchableOpacity onPress={onLock} style={styles.iconPill} accessibilityLabel="Lock screen">
+            <Lock size={17} color="#fafafa" />
+          </TouchableOpacity>
+          <TouchableOpacity onPress={onOpenMore} style={styles.iconPill} accessibilityLabel="More player options">
+            <EllipsisVertical size={18} color="#fafafa" />
+          </TouchableOpacity>
+        </View>
+      </View>
+
+      <View style={styles.bottomBar}>
+        <PlayerSeekBar
+          currentTime={displayTime}
+          bufferedTime={effectiveBufferedSec}
+          duration={displayDuration}
+          disabled={locked}
+          spriteCues={spriteCues}
+          spriteHeaders={spriteHeaders}
+          onScrubStart={onScrubStart}
+          onScrubEnd={onScrubEnd}
+          onScrubCancel={onScrubCancel}
+        />
+
+        <View style={styles.bottomControls}>
+          <View style={styles.bottomLeft}>
+            <TouchableOpacity onPress={onTogglePlayPause} style={styles.iconPill} accessibilityLabel={isPlaying ? 'Pause' : 'Play'}>
+              {isPlaying ? <Pause size={18} color="#fafafa" /> : <Play size={18} color="#fafafa" />}
+            </TouchableOpacity>
+
+            <Text style={styles.timeText}>
+              {formatDuration(displayTime) || '0:00'} / {formatDuration(displayDuration) || '0:00'}
+              {displayDuration > 0 ? ` · ${loadedPct}%` : ''}
+            </Text>
+          </View>
+
+          <View style={styles.bottomRight}>
+            {canOpenTrackMenu && (
+              <TouchableOpacity
+                onPress={onOpenAudioMenu}
+                style={[styles.chipBtn, (selectedSubtitleTrack !== null || selectedAudioTrack >= 0) && styles.chipBtnAccent]}
+                accessibilityLabel="Audio and subtitles"
+              >
+                <Captions size={14} color="#fafafa" />
+                <Text style={styles.chipText}>
+                  {loadingSubtitle ? 'Loading...' : selectedSubtitleTrack !== null ? 'CC On' : 'Audio & CC'}
+                </Text>
+              </TouchableOpacity>
+            )}
+
+            <TouchableOpacity onPress={onCycleSpeed} style={styles.chipBtn}>
+              <Text style={styles.chipText}>{speed}x</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity onPress={onPiP} style={styles.iconPill} accessibilityLabel="Picture in Picture">
+              <PictureInPicture2 size={17} color="#fafafa" />
+            </TouchableOpacity>
+          </View>
+        </View>
+      </View>
+    </Animated.View>
+
+    {activeSubtitleText ? (
+      <View style={[styles.captionWrap, hudVisible && !locked ? styles.captionWrapHudUp : null]} pointerEvents="none">
+        <Text style={styles.captionText}>{activeSubtitleText}</Text>
+      </View>
+    ) : null}
+  </>
+);

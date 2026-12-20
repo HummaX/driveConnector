@@ -1,0 +1,79 @@
+import { BrowserTab, PlayerLaunchRequest, SniffedMediaItem } from '../../types';
+import { BrowserPrefs, SpeedDialItem } from '../../utils/browserConfig';
+
+export interface BookmarkItem {
+  id: string;
+  url: string;
+  title: string;
+  addedAt: number;
+}
+
+export interface HistoryEntry {
+  id: string;
+  url: string;
+  title: string;
+  visitedAt: number;
+}
+
+export const NEWTAB_URL = 'about:newtab';
+
+export function isNewTabUrl(u?: string): boolean {
+  const s = (u || '').trim().toLowerCase();
+  return !s || s === 'about:blank' || s === NEWTAB_URL || s === 'brave://newtab';
+}
+
+export function getHostLabel(u: string): string {
+  if (isNewTabUrl(u)) return '';
+  try {
+    return new URL(u).hostname.replace(/^www\./, '');
+  } catch {
+    return u;
+  }
+}
+
+export const DIAL_COLORS = ['#f97316', '#ec4899', '#a855f7', '#fb7185', '#3b82f6', '#10b981', '#ef4444'];
+
+export interface BrowserModalsProps {
+  tabs: BrowserTab[];
+  activeTab: BrowserTab | undefined;
+  lifetimeBlocked: number;
+  sniffedByTab: Record<string, SniffedMediaItem[]>;
+  rankedSniffed: SniffedMediaItem[];
+  bookmarks: BookmarkItem[];
+  history: HistoryEntry[];
+  isBookmarked: boolean;
+  browserPrefs: BrowserPrefs;
+
+  shieldsOpen: boolean;
+  onCloseShields: () => void;
+  tabsModalOpen: boolean;
+  onCloseTabsModal: () => void;
+  menuOpen: boolean;
+  onCloseMenu: () => void;
+  bookmarksOpen: boolean;
+  onCloseBookmarks: () => void;
+  historyOpen: boolean;
+  onCloseHistory: () => void;
+  mediaSheetOpen: boolean;
+  onCloseMediaSheet: () => void;
+  addDialOpen: boolean;
+  onCloseAddDial: () => void;
+
+  onToggleAdblock: (val: boolean) => void;
+  onUpdatePrefs: (patch: Partial<BrowserPrefs>) => void;
+  onAddSpeedDial: (dial: Omit<SpeedDialItem, 'id' | 'short'>) => void;
+  onToggleDesktopMode: () => void;
+  onSelectTab: (id: string) => void;
+  onOpenNewTab: (url?: string, isPrivate?: boolean) => void;
+  onCloseTab: (id: string) => void;
+  onToggleBookmark: () => void;
+  onOpenBookmarks: () => void;
+  onOpenHistory: () => void;
+  onOpenFind: () => void;
+  onNavigateTab: (tabId: string, url: string) => void;
+  onRemoveBookmark: (id: string) => void;
+  onClearHistory: () => void;
+  onLaunchPlayer: (req: PlayerLaunchRequest) => void;
+  onStartDownload: (url: string, title: string, headers?: Record<string, string>) => void;
+  onNotify: (msg: string) => void;
+}

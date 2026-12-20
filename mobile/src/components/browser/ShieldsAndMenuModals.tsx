@@ -1,0 +1,195 @@
+import React from 'react';
+import { Modal, Pressable, Share, Switch, Text, TouchableOpacity, View } from 'react-native';
+import {
+  Bookmark,
+  EyeOff,
+  History,
+  Lock,
+  Monitor,
+  Plus,
+  Search,
+  Share2,
+  ShieldCheck,
+  ShieldOff,
+  Sparkles,
+  VolumeX,
+} from 'lucide-react-native';
+import { BrowserTab } from '../../types';
+import { BrowserPrefs } from '../../utils/browserConfig';
+import { NEWTAB_URL, isNewTabUrl } from './browserTypes';
+import { modalStyles as styles } from './browserModalStyles';
+import { mediaModalStyles as mStyles } from './browserMediaModalStyles';
+
+interface ShieldsAndMenuModalsProps {
+  activeTab: BrowserTab | undefined;
+  lifetimeBlocked: number;
+  isBookmarked: boolean;
+  bookmarkCount: number;
+  historyCount: number;
+  browserPrefs: BrowserPrefs;
+  shieldsOpen: boolean;
+  onCloseShields: () => void;
+  menuOpen: boolean;
+  onCloseMenu: () => void;
+  onToggleAdblock: (val: boolean) => void;
+  onUpdatePrefs: (patch: Partial<BrowserPrefs>) => void;
+  onToggleDesktopMode: () => void;
+  onOpenNewTab: (url?: string, isPrivate?: boolean) => void;
+  onToggleBookmark: () => void;
+  onOpenBookmarks: () => void;
+  onOpenHistory: () => void;
+  onOpenFind: () => void;
+}
+
+export const ShieldsAndMenuModals: React.FC<ShieldsAndMenuModalsProps> = ({
+  activeTab,
+  lifetimeBlocked,
+  isBookmarked,
+  bookmarkCount,
+  historyCount,
+  browserPrefs,
+  shieldsOpen,
+  onCloseShields,
+  menuOpen,
+  onCloseMenu,
+  onToggleAdblock,
+  onUpdatePrefs,
+  onToggleDesktopMode,
+  onOpenNewTab,
+  onToggleBookmark,
+  onOpenBookmarks,
+  onOpenHistory,
+  onOpenFind,
+}) => (
+  <>
+    <Modal visible={shieldsOpen} transparent animationType="fade" onRequestClose={onCloseShields}>
+      <Pressable style={styles.modalBackdrop} onPress={onCloseShields}>
+        <Pressable style={styles.sheetCard} onPress={(e) => e.stopPropagation()}>
+          <View style={styles.sheetHeader}>
+            <View style={styles.shieldsTitleRow}>
+              {activeTab?.adblockEnabled ? <ShieldCheck size={20} color="#34d399" /> : <ShieldOff size={20} color="#71717a" />}
+              <Text style={styles.sheetTitle}>Ad Shield {activeTab?.adblockEnabled ? 'UP' : 'DOWN'}</Text>
+            </View>
+            <Switch
+              value={Boolean(activeTab?.adblockEnabled)}
+              onValueChange={onToggleAdblock}
+              trackColor={{ false: '#3f3f46', true: '#7c3aed' }}
+              thumbColor="#ffffff"
+            />
+          </View>
+
+          <View style={styles.shieldsMetricBox}>
+            <Text style={styles.shieldsMetricNum}>{activeTab?.blockedCount || 0}</Text>
+            <Text style={styles.shieldsMetricSub}>
+              Trackers, ads &amp; popups blocked on this tab ({lifetimeBlocked} total)
+            </Text>
+          </View>
+
+          <TouchableOpacity
+            style={styles.shieldToggleRow}
+            onPress={() => {
+              onToggleDesktopMode();
+              onCloseShields();
+            }}
+          >
+            <Monitor size={17} color="#e4e4e7" />
+            <Text style={[styles.shieldToggleText, { flex: 1 }]}>Desktop site mode</Text>
+            <Text style={styles.shieldToggleState}>{activeTab?.desktopMode ? 'ON' : 'OFF'}</Text>
+          </TouchableOpacity>
+
+          <View style={styles.shieldToggleRow}>
+            <Lock size={17} color="#a78bfa" />
+            <View style={{ flex: 1 }}>
+              <Text style={styles.shieldToggleText}>Strict popup lock</Text>
+              <Text style={styles.shieldToggleSub}>Block cross-domain hijack &amp; popunders</Text>
+            </View>
+            <Switch
+              value={browserPrefs.strictPopupLock}
+              onValueChange={(v) => onUpdatePrefs({ strictPopupLock: v })}
+              trackColor={{ false: '#3f3f46', true: '#7c3aed' }}
+              thumbColor="#ffffff"
+            />
+          </View>
+
+          <View style={styles.shieldToggleRow}>
+            <VolumeX size={17} color="#7dd3fc" />
+            <View style={{ flex: 1 }}>
+              <Text style={styles.shieldToggleText}>Auto-mute on load</Text>
+              <Text style={styles.shieldToggleSub}>Start videos muted when opening pages</Text>
+            </View>
+            <Switch
+              value={browserPrefs.autoMute}
+              onValueChange={(v) => onUpdatePrefs({ autoMute: v })}
+              trackColor={{ false: '#3f3f46', true: '#7c3aed' }}
+              thumbColor="#ffffff"
+            />
+          </View>
+
+          <View style={styles.shieldToggleRow}>
+            <Sparkles size={17} color="#34d399" />
+            <View style={{ flex: 1 }}>
+              <Text style={styles.shieldToggleText}>Auto-skip 18+ &amp; cookies</Text>
+              <Text style={styles.shieldToggleSub}>Dismiss age gates and consent walls</Text>
+            </View>
+            <Switch
+              value={browserPrefs.autoSkipGates}
+              onValueChange={(v) => onUpdatePrefs({ autoSkipGates: v })}
+              trackColor={{ false: '#3f3f46', true: '#7c3aed' }}
+              thumbColor="#ffffff"
+            />
+          </View>
+        </Pressable>
+      </Pressable>
+    </Modal>
+
+    <Modal visible={menuOpen} transparent animationType="fade" onRequestClose={onCloseMenu}>
+      <Pressable style={styles.modalBackdrop} onPress={onCloseMenu}>
+        <Pressable style={mStyles.menuCard} onPress={(e) => e.stopPropagation()}>
+          <TouchableOpacity style={mStyles.menuRow} onPress={() => onOpenNewTab(NEWTAB_URL, false)}>
+            <Plus size={18} color="#e4e4e7" />
+            <Text style={mStyles.menuRowText}>New tab</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={mStyles.menuRow} onPress={() => onOpenNewTab(NEWTAB_URL, true)}>
+            <EyeOff size={18} color="#c084fc" />
+            <Text style={mStyles.menuRowText}>New private tab</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={mStyles.menuRow} onPress={() => { onCloseMenu(); onToggleBookmark(); }}>
+            <Bookmark size={18} color={isBookmarked ? '#a78bfa' : '#e4e4e7'} />
+            <Text style={mStyles.menuRowText}>{isBookmarked ? 'Remove bookmark' : 'Add bookmark'}</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={mStyles.menuRow} onPress={() => { onCloseMenu(); onOpenBookmarks(); }}>
+            <Bookmark size={18} color="#fb923c" />
+            <Text style={mStyles.menuRowText}>Bookmarks ({bookmarkCount})</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={mStyles.menuRow} onPress={() => { onCloseMenu(); onOpenHistory(); }}>
+            <History size={18} color="#38bdf8" />
+            <Text style={mStyles.menuRowText}>History ({historyCount})</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={mStyles.menuRow} onPress={() => { onCloseMenu(); onOpenFind(); }}>
+            <Search size={18} color="#e4e4e7" />
+            <Text style={mStyles.menuRowText}>Find in page</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={mStyles.menuRow} onPress={() => { onToggleDesktopMode(); onCloseMenu(); }}>
+            <Monitor size={18} color={activeTab?.desktopMode ? '#34d399' : '#e4e4e7'} />
+            <Text style={mStyles.menuRowText}>Desktop site {activeTab?.desktopMode ? '(On)' : ''}</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={mStyles.menuRow}
+            onPress={async () => {
+              onCloseMenu();
+              if (!activeTab || isNewTabUrl(activeTab.url)) return;
+              try {
+                await Share.share({ message: activeTab.url, title: activeTab.title });
+              } catch {
+                // ignore share dismissal
+              }
+            }}
+          >
+            <Share2 size={18} color="#e4e4e7" />
+            <Text style={mStyles.menuRowText}>Share link</Text>
+          </TouchableOpacity>
+        </Pressable>
+      </Pressable>
+    </Modal>
+  </>
+);

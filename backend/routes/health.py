@@ -1,13 +1,11 @@
 """Health check, system telemetry, and storage breakdown routes."""
 
 import asyncio
-from datetime import datetime, timezone
+from datetime import datetime
 import os
-from pathlib import Path
 import shutil
-import subprocess
 import time
-from typing import Any, Dict, Optional
+from typing import Any, Dict
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, PlainTextResponse
@@ -17,62 +15,28 @@ try:
     from backend.config import settings as global_settings
     from backend.database import get_repository
     from backend.observability import metrics_registry
+    from backend.routes.health_storage import (
+        _STORAGE_CACHE,
+        _dir_size_bytes,
+        _get_build_metadata,
+        compute_storage_breakdown,
+        invalidate_storage_cache,
+    )
 except ImportError:
     from auth import require_admin
     from config import settings as global_settings
     from database import get_repository
     from observability import metrics_registry
+    from routes.health_storage import (  # type: ignore
+        _STORAGE_CACHE,
+        _dir_size_bytes,
+        _get_build_metadata,
+        compute_storage_breakdown,
+        invalidate_storage_cache,
+    )
 
 router = APIRouter(prefix="/api", tags=["health"])
-
 APP_START_TIME = time.time()
-_BUILD_META_CACHE: Optional[Dict[str, str]] = None
-
-
-def _get_build_metadata() -> Dict[str, str]:
-    """Return cached repository version, short git commit, and last-updated timestamp."""
-    global _BUILD_META_CACHE
-    if _BUILD_META_CACHE is not None:
-        return dict(_BUILD_META_CACHE)
-
-    repo_root = Path(__file__).resolve().parents[2]
-    git_commit = (os.getenv("APP_GIT_COMMIT") or "").strip()
-    last_updated = (os.getenv("APP_LAST_UPDATED") or "").strip()
-
-    if not git_commit or not last_updated:
-        try:
-            proc = subprocess.run(
-                ["git", "log", "-1", "--format=%h|%cI"],
-                cwd=str(repo_root),
-                capture_output=True,
-                text=True,
-                timeout=2,
-            )
-            if proc.returncode == 0 and "|" in proc.stdout:
-                raw_commit, raw_date = proc.stdout.strip().split("|", 1)
-                if not git_commit and raw_commit.strip():
-                    git_commit = raw_commit.strip()
-                if not last_updated and raw_date.strip():
-                    last_updated = raw_date.strip()
-        except Exception:
-            pass
-
-    if not git_commit:
-        git_commit = "main"
-    if not last_updated:
-        try:
-            last_updated = datetime.fromtimestamp(Path(__file__).stat().st_mtime, tz=timezone.utc).isoformat()
-        except Exception:
-            last_updated = datetime.now(timezone.utc).isoformat()
-
-    _BUILD_META_CACHE = {
-        "version": "2.1.0",
-        "git_commit": git_commit,
-        "last_updated": last_updated,
-        "repo_name": "HummaX/driveConnector",
-        "repo_url": "https://github.com/HummaX/driveConnector",
-    }
-    return dict(_BUILD_META_CACHE)
 
 
 @router.api_route("/health", methods=["GET", "HEAD"])
@@ -85,15 +49,12 @@ async def health_check(request: Request) -> Any:
     uptime = time.time() - APP_START_TIME
     app_settings = getattr(request.app.state, "settings", None) or global_settings
 
-    # Check storage capacity
     storage_dir = app_settings.storage_dir
     storage_stats = {"total_bytes": 0, "used_bytes": 0, "free_bytes": 0, "percent_free": 100.0}
     try:
         if storage_dir.exists():
             usage = shutil.disk_usage(storage_dir)
-            total = usage.total
-            free = usage.free
-            used = usage.used
+            total, free, used = usage.total, usage.free, usage.used
             percent_free = round((free / total) * 100, 2) if total > 0 else 0.0
             storage_stats = {
                 "total_bytes": total,
@@ -104,7 +65,6 @@ async def health_check(request: Request) -> Any:
     except Exception:
         pass
 
-    # Check repository status and backend type
     repo = getattr(request.app.state, "repository", None) or get_repository()
     db_status = "connected" if repo is not None else "unavailable"
     repo_cls = type(repo).__name__.lower() if repo is not None else "none"
@@ -185,140 +145,12 @@ async def health_check(request: Request) -> Any:
     }
 
 
-def _dir_size_bytes(path: Path) -> int:
-    total = 0
-    if not path.exists():
-        return 0
-    for entry in path.rglob("*"):
-        if entry.is_file():
-            try:
-                total += entry.stat().st_size
-            except OSError:
-                pass
-    return total
-
-
-_STORAGE_CACHE: Dict[str, tuple[float, Dict[str, int]]] = {}
-_STORAGE_CACHE_TTL = 15.0
-
-
-def invalidate_storage_cache() -> None:
-    """Clear the cached storage breakdown snapshot after catalog or disk mutations."""
-    _STORAGE_CACHE.clear()
-
-
 @router.get("/health/storage-breakdown", dependencies=[Depends(require_admin)])
 async def get_storage_breakdown(request: Request) -> Dict[str, Any]:
     """Return disk breakdown across videos, metadata/sprites, database, and cloud cache."""
     app_settings = getattr(request.app.state, "settings", None) or global_settings
-    storage_dir = app_settings.storage_dir
     repo = getattr(request.app.state, "repository", None) or get_repository()
-
-    def _measure_disk() -> Dict[str, int]:
-        cache_key = str(storage_dir.resolve())
-        now = time.monotonic()
-        cached = _STORAGE_CACHE.get(cache_key)
-        if cached and (now - cached[0]) < _STORAGE_CACHE_TTL:
-            return dict(cached[1])
-
-        videos_bytes = _dir_size_bytes(app_settings.videos_dir)
-        disk_video_count = 0
-        if app_settings.videos_dir.exists():
-            for entry in app_settings.videos_dir.rglob("*"):
-                if (
-                    entry.is_file()
-                    and not entry.name.startswith(".")
-                    and entry.suffix.lower() not in {".part", ".tmp", ".crdownload"}
-                ):
-                    disk_video_count += 1
-        metadata_dir = app_settings.metadata_dir
-        sprites_dir = app_settings.sprites_dir
-        metadata_bytes = _dir_size_bytes(metadata_dir)
-        try:
-            sprites_resolved = sprites_dir.resolve()
-            meta_resolved = metadata_dir.resolve()
-            if sprites_resolved != meta_resolved and meta_resolved not in sprites_resolved.parents:
-                metadata_bytes += _dir_size_bytes(sprites_dir)
-        except OSError:
-            pass
-        db_bytes = 0
-        total_disk = used_disk = free_disk = 0
-        if storage_dir.exists():
-            usage = shutil.disk_usage(storage_dir)
-            total_disk, used_disk, free_disk = usage.total, usage.used, usage.free
-        result = {
-            "videos_bytes": videos_bytes,
-            "video_count": disk_video_count,
-            "metadata_bytes": metadata_bytes,
-            "db_bytes": db_bytes,
-            "total_bytes": total_disk,
-            "used_bytes": used_disk,
-            "free_bytes": free_disk,
-        }
-        _STORAGE_CACHE[cache_key] = (now, result)
-        return dict(result)
-
-    measured = await asyncio.to_thread(_measure_disk)
-    if repo is not None and hasattr(repo, "db"):
-        try:
-            stats = await repo.db.command("dbStats")
-            mongo_bytes = int(stats.get("storageSize") or 0) + int(stats.get("indexSize") or 0)
-            if mongo_bytes <= 0:
-                mongo_bytes = int(stats.get("dataSize") or 0) + int(stats.get("indexSize") or 0)
-            if mongo_bytes > 0:
-                measured["db_bytes"] = mongo_bytes
-        except Exception:
-            pass
-    cloud_cached_bytes = 0
-    cloud_cached_count = 0
-    local_ready_count = 0
-    local_only_count = 0
-    if repo is not None:
-        try:
-            try:
-                items, _ = await repo.list_videos(skip=0, limit=5000, include_hidden=True)
-            except TypeError:
-                items, _ = await repo.list_videos(skip=0, limit=5000)
-
-            def _stat_items() -> tuple[int, int, int, int]:
-                c_bytes = 0
-                c_count = 0
-                l_ready = 0
-                l_only = 0
-                for item in items:
-                    src = str(item.get("source") or "").upper()
-                    lp = str(item.get("local_path") or "")
-                    has_local = bool(lp) and Path(lp).is_file()
-                    if has_local:
-                        l_ready += 1
-                        if src in ("GDRIVE", "DRIVE"):
-                            c_count += 1
-                            try:
-                                c_bytes += Path(lp).stat().st_size
-                            except OSError:
-                                pass
-                        else:
-                            l_only += 1
-                return c_bytes, c_count, l_ready, l_only
-
-            cloud_cached_bytes, cloud_cached_count, local_ready_count, local_only_count = await asyncio.to_thread(_stat_items)
-            measured["catalog_count"] = len([it for it in items if not it.get("is_hidden")])
-        except Exception:
-            pass
-
-    measured["video_count"] = max(int(measured.get("video_count") or 0), local_ready_count)
-    measured["local_only_count"] = local_only_count
-    measured["cloud_cached_bytes"] = cloud_cached_bytes
-    measured["cloud_cached_count"] = cloud_cached_count
-    measured["storage_path"] = str(storage_dir)
-    repo_cls = type(repo).__name__.lower() if repo is not None else "none"
-    if "mongo" in repo_cls:
-        measured["db_backend"] = "mongodb"
-    elif "memory" in repo_cls:
-        measured["db_backend"] = "memory"
-    else:
-        measured["db_backend"] = repo_cls
-    return measured
+    return await compute_storage_breakdown(app_settings, repo)
 
 
 @router.get("/health/live")
@@ -371,3 +203,13 @@ async def prometheus_metrics() -> PlainTextResponse:
         content=metrics_registry.render_prometheus(),
         media_type="text/plain; version=0.0.4; charset=utf-8",
     )
+
+
+__all__ = [
+    "router",
+    "APP_START_TIME",
+    "_STORAGE_CACHE",
+    "_dir_size_bytes",
+    "_get_build_metadata",
+    "invalidate_storage_cache",
+]
