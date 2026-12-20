@@ -180,12 +180,13 @@ export interface LocalDownloadItem {
   url: string;
   title: string;
   fileUri: string;
-  status: 'downloading' | 'paused' | 'completed' | 'failed';
+  status: 'queued' | 'downloading' | 'paused' | 'completed' | 'failed';
   downloadedBytes: number;
   totalBytes: number;
   speedBps: number;
   etaSeconds: number;
   headers?: Record<string, string>;
+  videoId?: string;
   nativeDownloadId?: string;
   resumeData?: string;
   error?: string;

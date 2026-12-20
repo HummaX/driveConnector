@@ -69,6 +69,8 @@ export const DownloadsScreen: React.FC<DownloadsScreenProps> = ({
     startDownload,
     pauseDownload,
     resumeDownload,
+    pauseAll,
+    resumeAll,
     retryDownload,
     deleteDownload,
     shareDownload,
@@ -77,6 +79,8 @@ export const DownloadsScreen: React.FC<DownloadsScreenProps> = ({
   const phoneSummary = useMemo(() => {
     const saved = localItems.filter((item) => item.status === 'completed');
     const active = localItems.filter((item) => item.status === 'downloading');
+    const queued = localItems.filter((item) => item.status === 'queued');
+    const paused = localItems.filter((item) => item.status === 'paused');
     const totalSavedBytes = saved.reduce(
       (acc, item) => acc + (item.totalBytes || item.downloadedBytes || 0),
       0
@@ -84,6 +88,8 @@ export const DownloadsScreen: React.FC<DownloadsScreenProps> = ({
     return {
       savedCount: saved.length,
       activeCount: active.length,
+      queuedCount: queued.length,
+      pausedCount: paused.length,
       totalSavedBytes,
     };
   }, [localItems]);
@@ -204,11 +210,21 @@ export const DownloadsScreen: React.FC<DownloadsScreenProps> = ({
                     {phoneSummary.savedCount} saved offline · {formatBytes(phoneSummary.totalSavedBytes)}
                   </Text>
                 </View>
-                {phoneSummary.activeCount > 0 ? (
-                  <View style={styles.summaryActivePill}>
-                    <Text style={styles.summaryActiveText}>{phoneSummary.activeCount} active</Text>
-                  </View>
-                ) : null}
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  {phoneSummary.activeCount + phoneSummary.queuedCount > 0 ? (
+                    <TouchableOpacity onPress={pauseAll} style={styles.summaryActivePill}>
+                      <Text style={styles.summaryActiveText}>Pause All</Text>
+                    </TouchableOpacity>
+                  ) : null}
+                  {phoneSummary.pausedCount > 0 ? (
+                    <TouchableOpacity
+                      onPress={resumeAll}
+                      style={[styles.summaryActivePill, { backgroundColor: 'rgba(52,211,153,0.16)', borderColor: 'rgba(52,211,153,0.35)' }]}
+                    >
+                      <Text style={[styles.summaryActiveText, { color: '#6ee7b7' }]}>Resume All</Text>
+                    </TouchableOpacity>
+                  ) : null}
+                </View>
               </View>
             ) : null
           }
@@ -253,7 +269,7 @@ export const DownloadsScreen: React.FC<DownloadsScreenProps> = ({
                         ? styles.statusCompleted
                         : item.status === 'failed'
                         ? styles.statusFailed
-                        : item.status === 'paused'
+                        : item.status === 'paused' || item.status === 'queued'
                         ? styles.statusPaused
                         : styles.statusActive,
                     ]}
@@ -267,12 +283,16 @@ export const DownloadsScreen: React.FC<DownloadsScreenProps> = ({
                           ? { color: '#fca5a5' }
                           : item.status === 'paused'
                           ? { color: '#fcd34d' }
+                          : item.status === 'queued'
+                          ? { color: '#c4b5fd' }
                           : { color: '#93c5fd' },
                       ]}
                       numberOfLines={1}
                     >
                       {item.status === 'completed'
                         ? 'Saved Offline'
+                        : item.status === 'queued'
+                        ? 'Queued'
                         : item.status === 'paused'
                         ? 'Paused'
                         : item.status === 'failed'
@@ -305,7 +325,7 @@ export const DownloadsScreen: React.FC<DownloadsScreenProps> = ({
                       </TouchableOpacity>
                     </>
                   )}
-                  {item.status === 'downloading' && (
+                  {(item.status === 'downloading' || item.status === 'queued') && (
                     <TouchableOpacity onPress={() => pauseDownload(item.id)} style={styles.secondaryPill}>
                       <Pause size={13} color="#fafafa" />
                       <Text style={styles.secondaryPillText}>Pause</Text>

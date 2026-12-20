@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ActivityIndicator,
   FlatList,
-  Image,
   Linking,
   Modal,
   Pressable,
@@ -14,6 +13,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { Image } from 'expo-image';
 import { Check, Compass, Download, ExternalLink, Film, Play, Search, Sparkles, X } from 'lucide-react-native';
 import { CatalogItem, CatalogStream, VideoItem } from '../types';
 import { api } from '../services/api';
@@ -434,7 +434,7 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = ({
             <TouchableOpacity onPress={() => openTitle(item)} style={styles.card}>
               <View style={styles.posterBox}>
                 {item.poster ? (
-                  <Image source={{ uri: item.poster }} style={styles.posterImg} resizeMode="cover" />
+                  <Image source={{ uri: item.poster }} style={styles.posterImg} contentFit="cover" cachePolicy="memory-disk" transition={150} />
                 ) : (
                   <View style={styles.posterFallback}>
                     <Film size={28} color="#52525b" />
@@ -682,7 +682,7 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = ({
                             >
                               <View style={[styles.posterBox, { borderRadius: 10 }]}>
                                 {sim.poster ? (
-                                  <Image source={{ uri: sim.poster }} style={styles.posterImg} resizeMode="cover" />
+                                  <Image source={{ uri: sim.poster }} style={styles.posterImg} contentFit="cover" cachePolicy="memory-disk" transition={150} />
                                 ) : (
                                   <View style={styles.posterFallback}>
                                     <Film size={18} color="#52525b" />

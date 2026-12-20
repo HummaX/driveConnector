@@ -11,6 +11,12 @@ import {
   looksLikeHtmlOrPlaylistPayload,
   summarizeActiveDownloadsForNotification,
 } from '../utils/format';
+import {
+  extractLibraryVideoIdFromUrl,
+  findCompletedDownloadForVideo,
+  MAX_CONCURRENT_DOWNLOADS,
+  selectNextQueuedDownloadIds,
+} from '../utils/downloadQueue';
 
 const DOWNLOADS_STORAGE_KEY = 'cc_mobile_downloads_v1';
 const DOWNLOAD_DIR = `${FileSystem.documentDirectory || ''}downloads/`;
@@ -65,6 +71,7 @@ class DownloadManager {
       }
       this.ensureWatchdog();
       this.syncForegroundService(true);
+      this.promoteQueuedDownloads();
       AppState.addEventListener('change', (state: AppStateStatus) => {
         if (state === 'active') {
           if (this.items.some((it) => it.nativeDownloadId && it.status === 'downloading')) {
@@ -412,6 +419,7 @@ class DownloadManager {
 
     if (changed) {
       this.emit();
+      this.promoteQueuedDownloads();
     }
   }
 
@@ -451,6 +459,29 @@ class DownloadManager {
     }
   }
 
+  private promoteQueuedDownloads(): void {
+    const idsToStart = selectNextQueuedDownloadIds(this.items, MAX_CONCURRENT_DOWNLOADS);
+    if (idsToStart.length === 0) return;
+    for (const qid of idsToStart) {
+      this.resumeDownload(qid).catch(() => {});
+    }
+  }
+
+  async findOfflineCopy(videoId: string): Promise<LocalDownloadItem | null> {
+    await this.init();
+    const match = findCompletedDownloadForVideo(this.items, videoId);
+    if (!match?.fileUri) return null;
+    try {
+      const info = await FileSystem.getInfoAsync(match.fileUri);
+      if (info.exists && (!('size' in info) || Number(info.size || 0) > 0)) {
+        return match;
+      }
+    } catch {
+      // treat unreadable file as missing
+    }
+    return null;
+  }
+
   async startDownload(
     url: string,
     title: string,
@@ -461,24 +492,29 @@ class DownloadManager {
     const filename = this.sanitizeFilename(title, url);
     const fileUri = `${DOWNLOAD_DIR}${filename}`;
     const reqHeaders = await this.buildRequestHeaders(url, headers);
+    const activeCount = this.items.filter((it) => it.status === 'downloading').length;
+    const shouldQueue = activeCount >= MAX_CONCURRENT_DOWNLOADS;
 
     const item: LocalDownloadItem = {
       id,
       url,
       title: title || filename,
       fileUri,
-      status: 'downloading',
+      status: shouldQueue ? 'queued' : 'downloading',
       downloadedBytes: 0,
       totalBytes: 0,
       speedBps: 0,
       etaSeconds: 0,
+      videoId: extractLibraryVideoIdFromUrl(url) || undefined,
       headers: Object.keys(reqHeaders).length > 0 ? reqHeaders : undefined,
       createdAt: Date.now(),
     };
     this.items = [item, ...this.items];
     this.emit(true);
 
-    await this.dispatchDownload(item, filename, reqHeaders);
+    if (!shouldQueue) {
+      await this.dispatchDownload(item, filename, reqHeaders);
+    }
     return item;
   }
 
@@ -606,6 +642,7 @@ class DownloadManager {
               : it
           );
           this.emit(true);
+          this.promoteQueuedDownloads();
           return;
         }
         if (result && result.uri) {
@@ -688,6 +725,7 @@ class DownloadManager {
               : it
           );
           this.emit(true);
+          this.promoteQueuedDownloads();
         }
       })
       .catch((err: unknown) => {
@@ -708,6 +746,7 @@ class DownloadManager {
             : it
         );
         this.emit(true);
+        this.promoteQueuedDownloads();
       });
   }
 
@@ -763,6 +802,36 @@ class DownloadManager {
         : it
     );
     this.emit(true);
+    this.promoteQueuedDownloads();
+  }
+
+  async pauseAll(): Promise<void> {
+    const targets = this.items.filter(
+      (it) => it.status === 'downloading' || it.status === 'queued'
+    );
+    if (targets.length === 0) return;
+    // Pause queued first so they don't get promoted as active items stop
+    const queuedIds = new Set(targets.filter((t) => t.status === 'queued').map((t) => t.id));
+    if (queuedIds.size > 0) {
+      this.items = this.items.map((it) =>
+        queuedIds.has(it.id) ? { ...it, status: 'paused', speedBps: 0, etaSeconds: 0 } : it
+      );
+      this.emit(true);
+    }
+    const active = targets.filter((t) => t.status === 'downloading');
+    await Promise.all(active.map((t) => this.pauseDownload(t.id)));
+  }
+
+  async resumeAll(): Promise<void> {
+    await this.init();
+    const paused = this.items.filter((it) => it.status === 'paused');
+    if (paused.length === 0) return;
+    const pausedIds = new Set(paused.map((it) => it.id));
+    this.items = this.items.map((it) =>
+      pausedIds.has(it.id) ? { ...it, status: 'queued', speedBps: 0, etaSeconds: 0 } : it
+    );
+    this.emit(true);
+    this.promoteQueuedDownloads();
   }
 
   async resumeDownload(id: string): Promise<void> {
@@ -884,6 +953,7 @@ class DownloadManager {
     if (target?.fileUri) {
       await FileSystem.deleteAsync(target.fileUri, { idempotent: true }).catch(() => {});
     }
+    this.promoteQueuedDownloads();
   }
 
   async shareDownload(id: string): Promise<void> {
@@ -912,6 +982,8 @@ export function useDownloads() {
       downloadManager.startDownload(url, title, headers),
     pauseDownload: (id: string) => downloadManager.pauseDownload(id),
     resumeDownload: (id: string) => downloadManager.resumeDownload(id),
+    pauseAll: () => downloadManager.pauseAll(),
+    resumeAll: () => downloadManager.resumeAll(),
     retryDownload: (id: string) => downloadManager.retryDownload(id),
     deleteDownload: (id: string) => downloadManager.deleteDownload(id),
     shareDownload: (id: string) => downloadManager.shareDownload(id),

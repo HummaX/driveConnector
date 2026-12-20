@@ -50,6 +50,12 @@ import {
   selectStaleActiveUrls,
 } from '../src/utils/rgPreloadQueue.ts';
 import {
+  extractLibraryVideoIdFromUrl,
+  findCompletedDownloadForVideo,
+  MAX_CONCURRENT_DOWNLOADS,
+  selectNextQueuedDownloadIds,
+} from '../src/utils/downloadQueue.ts';
+import {
   formatCompactCount,
   getRgMediaHeaders,
   isTransScopedTag,
@@ -843,4 +849,40 @@ test('withNativeAdblock plugin registers Android foreground download service wit
   assert.match(pluginSrc, /releaseLocks\(\)/);
   assert.match(pluginSrc, /onTaskRemoved\(/);
   assert.match(pluginSrc, /startForegroundService\(intent\)/);
+});
+
+test('downloadQueue caps concurrent downloads, promotes oldest queued FIFO, and matches offline copies', () => {
+  assert.equal(MAX_CONCURRENT_DOWNLOADS, 2);
+  assert.equal(extractLibraryVideoIdFromUrl('https://app.driveconnector.site/api/media/abc-123/download?tok=x'), 'abc-123');
+  assert.equal(extractLibraryVideoIdFromUrl('https://app.driveconnector.site/api/media/vid%2099/stream'), 'vid 99');
+  assert.equal(extractLibraryVideoIdFromUrl('https://cdn.example.com/file.mp4'), null);
+
+  assert.deepEqual(
+    selectNextQueuedDownloadIds([
+      { id: 'd1', status: 'downloading', createdAt: 1 },
+      { id: 'q2', status: 'queued', createdAt: 30 },
+      { id: 'q1', status: 'queued', createdAt: 10 },
+      { id: 'q3', status: 'queued', createdAt: 20 },
+      { id: 'p1', status: 'paused', createdAt: 5 },
+    ]),
+    ['q1']
+  );
+  assert.deepEqual(
+    selectNextQueuedDownloadIds([
+      { id: 'd1', status: 'downloading', createdAt: 1 },
+      { id: 'd2', status: 'downloading', createdAt: 2 },
+      { id: 'q1', status: 'queued', createdAt: 3 },
+    ]),
+    []
+  );
+
+  const items = [
+    { id: 'a', videoId: 'vid-1', url: 'https://example.com/1.mp4', fileUri: 'file:///1.mp4', status: 'completed' },
+    { id: 'b', url: 'https://app.driveconnector.site/api/media/vid-2/download', fileUri: 'file:///2.mp4', status: 'completed' },
+    { id: 'c', videoId: 'vid-3', url: 'https://example.com/3.mp4', fileUri: 'file:///3.mp4', status: 'paused' },
+  ];
+  assert.equal(findCompletedDownloadForVideo(items, 'vid-1')?.fileUri, 'file:///1.mp4');
+  assert.equal(findCompletedDownloadForVideo(items, 'vid-2')?.fileUri, 'file:///2.mp4');
+  assert.equal(findCompletedDownloadForVideo(items, 'vid-3'), null);
+  assert.equal(findCompletedDownloadForVideo(items, 'missing'), null);
 });

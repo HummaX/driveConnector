@@ -19,7 +19,7 @@ type MixedShelfEntry =
   | { kind: 'series'; series: SeriesGroup }
   | { kind: 'video'; video: VideoItem };
 
-interface SmartShelf {
+export interface SmartShelf {
   id: string;
   title: string;
   kind: 'videos' | 'series' | 'mixed';
