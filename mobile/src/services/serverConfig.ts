@@ -34,6 +34,13 @@ export function getServerUrl(): string {
   return _currentServerUrl;
 }
 
+export async function setServerUrl(rawInput: string): Promise<string> {
+  const normalized = normalizeServerUrl(rawInput);
+  _currentServerUrl = normalized;
+  await AsyncStorage.setItem(STORAGE_KEY, normalized).catch(() => {});
+  return normalized;
+}
+
 export async function loadServerUrl(): Promise<string> {
   try {
     const saved = await AsyncStorage.getItem(STORAGE_KEY);

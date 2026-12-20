@@ -260,12 +260,15 @@ public final class CCAdBlockEngine {
         Map<String, String> respHeaders = new HashMap<>();
         respHeaders.put("Access-Control-Allow-Origin", "*");
         respHeaders.put("Cache-Control", "no-store");
-        String mime = accept.contains("text/html") ? "text/html" : "text/plain";
+        boolean isHtml = accept.contains("text/html");
+        String mime = isHtml ? "text/html" : "text/plain";
+        int statusCode = isHtml ? 200 : 403;
+        String reason = isHtml ? "OK" : "Blocked";
         return new WebResourceResponse(
                 mime,
                 "utf-8",
-                200,
-                "OK",
+                statusCode,
+                reason,
                 respHeaders,
                 new ByteArrayInputStream(new byte[0])
         );

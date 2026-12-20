@@ -74,6 +74,15 @@ export const BrowserWebTabView: React.FC<BrowserWebTabViewProps> = React.memo(({
         syncNativeBlockedDelta(tab.id);
       }}
       onError={(ev) => updateTab(tab.id, { loading: false, error: ev.nativeEvent.description || 'Failed to load page' })}
+      renderError={(_domain, code, desc) => (
+        <View style={styles.errorPage}>
+          <Text style={styles.errorPageTitle}>Page couldn’t be loaded</Text>
+          <Text style={styles.errorPageDetail}>{desc || `Network error (${code})`}</Text>
+          <TouchableOpacity onPress={() => webViewRefs.current[tab.id]?.reload()} style={styles.errorPageBtn}>
+            <Text style={styles.errorPageBtnText}>Try Again</Text>
+          </TouchableOpacity>
+        </View>
+      )}
       onNavigationStateChange={(nav: WebViewNavigation) => {
         const nextBase = (nav.url || '').split('#')[0];
         const prevBase = pageBaseByTabRef.current[tab.id];

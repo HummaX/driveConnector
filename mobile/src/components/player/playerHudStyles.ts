@@ -20,21 +20,25 @@ export const hudStyles = StyleSheet.create({
   },
   boostPill: {
     flexDirection: 'row', alignItems: 'center', gap: 7,
-    backgroundColor: 'rgba(109,40,217,0.42)', borderWidth: 1, borderColor: 'rgba(196,181,253,0.68)',
+    backgroundColor: 'rgba(18,14,34,0.84)', borderWidth: 1, borderColor: 'rgba(167,139,250,0.78)',
     paddingHorizontal: 16, paddingVertical: 8, borderRadius: 999,
   },
   boostText: { color: '#f5f3ff', fontSize: 13, fontWeight: '800', letterSpacing: 0.2 },
   skipRippleLeft: {
     position: 'absolute', left: 0, top: 0, bottom: 0, width: '38%',
-    backgroundColor: 'rgba(255,255,255,0.12)', borderTopRightRadius: 220, borderBottomRightRadius: 220,
+    backgroundColor: 'rgba(0,0,0,0.28)', borderTopRightRadius: 220, borderBottomRightRadius: 220,
     alignItems: 'center', justifyContent: 'center', zIndex: 18,
   },
   skipRippleRight: {
     position: 'absolute', right: 0, top: 0, bottom: 0, width: '38%',
-    backgroundColor: 'rgba(255,255,255,0.12)', borderTopLeftRadius: 220, borderBottomLeftRadius: 220,
+    backgroundColor: 'rgba(0,0,0,0.28)', borderTopLeftRadius: 220, borderBottomLeftRadius: 220,
     alignItems: 'center', justifyContent: 'center', zIndex: 18,
   },
-  skipRippleInner: { alignItems: 'center', gap: 6 },
+  skipRippleInner: {
+    alignItems: 'center', gap: 4, backgroundColor: 'rgba(12,12,20,0.74)',
+    borderWidth: 1, borderColor: 'rgba(255,255,255,0.16)', borderRadius: 18,
+    paddingHorizontal: 16, paddingVertical: 10,
+  },
   skipRippleText: { color: '#fafafa', fontSize: 14, fontWeight: '800' },
   bannerPill: {
     flexDirection: 'row',

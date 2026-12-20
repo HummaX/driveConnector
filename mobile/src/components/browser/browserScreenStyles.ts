@@ -247,4 +247,35 @@ export const browserStyles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
   },
+  errorPage: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: '#09090d',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 28,
+    gap: 10,
+  },
+  errorPageTitle: {
+    color: '#fafafa',
+    fontSize: 17,
+    fontWeight: '800',
+  },
+  errorPageDetail: {
+    color: '#a1a1aa',
+    fontSize: 13,
+    textAlign: 'center',
+    lineHeight: 19,
+  },
+  errorPageBtn: {
+    marginTop: 6,
+    backgroundColor: '#7c3aed',
+    paddingHorizontal: 20,
+    paddingVertical: 10,
+    borderRadius: 12,
+  },
+  errorPageBtnText: {
+    color: '#ffffff',
+    fontSize: 13.5,
+    fontWeight: '800',
+  },
 });

@@ -10,9 +10,10 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { Eye, EyeOff, Lock, User } from 'lucide-react-native';
+import { Eye, EyeOff, Globe, Lock, User } from 'lucide-react-native';
 import { UserSession } from '../types';
 import { api } from '../services/api';
+import { getServerUrl, setServerUrl } from '../services/serverConfig';
 import { BrandLogo } from './BrandLogo';
 
 interface LoginScreenProps {
@@ -25,7 +26,9 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess }) => {
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [focusedField, setFocusedField] = useState<'username' | 'password' | null>(null);
+  const [focusedField, setFocusedField] = useState<'username' | 'password' | 'server' | null>(null);
+  const [serverOpen, setServerOpen] = useState(false);
+  const [serverInput, setServerInput] = useState(() => getServerUrl());
   const passwordInputRef = useRef<TextInput>(null);
 
   const handleSubmit = async () => {
@@ -37,6 +40,9 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess }) => {
     setSubmitting(true);
     setErrorMsg(null);
     try {
+      if (serverOpen && serverInput.trim()) {
+        await setServerUrl(serverInput);
+      }
       const user = await api.login(cleanUser, password);
       onSuccess(user);
     } catch (err: unknown) {
@@ -141,6 +147,36 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess }) => {
               <Text style={styles.submitText}>Sign In</Text>
             )}
           </TouchableOpacity>
+
+          <TouchableOpacity
+            onPress={() => setServerOpen((v) => !v)}
+            style={styles.serverToggleBtn}
+          >
+            <Globe size={12} color="#71717a" />
+            <Text style={styles.serverToggleText} numberOfLines={1}>
+              {serverOpen ? 'Hide server URL' : `Server: ${getServerUrl().replace(/^https?:\/\//, '')}`}
+            </Text>
+          </TouchableOpacity>
+
+          {serverOpen && (
+            <View style={styles.field}>
+              <Text style={styles.label}>Server URL</Text>
+              <View style={[styles.inputRow, focusedField === 'server' && styles.inputRowFocused]}>
+                <Globe size={15} color={focusedField === 'server' ? '#c4b5fd' : '#71717a'} />
+                <TextInput
+                  value={serverInput}
+                  onChangeText={setServerInput}
+                  onFocus={() => setFocusedField('server')}
+                  onBlur={() => setFocusedField((prev) => (prev === 'server' ? null : prev))}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  placeholder="https://app.driveconnector.site"
+                  placeholderTextColor="#52525b"
+                  style={styles.input}
+                />
+              </View>
+            </View>
+          )}
         </View>
       </ScrollView>
     </KeyboardAvoidingView>
@@ -170,17 +206,12 @@ const styles = StyleSheet.create({
     width: 62,
     height: 62,
     borderRadius: 18,
-    backgroundColor: 'rgba(139,92,246,0.16)',
+    backgroundColor: '#1d1633',
     borderWidth: 1,
     borderColor: 'rgba(167,139,250,0.45)',
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 6,
-    shadowColor: '#8b5cf6',
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.35,
-    shadowRadius: 14,
-    elevation: 6,
   },
   title: { color: '#fafafa', fontSize: 22, fontWeight: '800' },
   subtitle: { color: '#a1a1aa', fontSize: 12, textAlign: 'center', lineHeight: 18 },
@@ -219,4 +250,12 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   submitText: { color: '#09090b', fontSize: 14, fontWeight: '800' },
+  serverToggleBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingTop: 2,
+  },
+  serverToggleText: { color: '#71717a', fontSize: 11, fontWeight: '600' },
 });
