@@ -30,6 +30,7 @@ import {
   VideoItem,
 } from './types';
 import { Theme, useTheme } from './hooks/useTheme';
+import { canAccessFeature } from './utils/permissions';
 import { clearSignedMediaUrlCache } from './hooks/useSignedMediaUrls';
 import {
   ConnectedTransfersDrawer,
@@ -203,6 +204,11 @@ const AppContent: React.FC<AppContentProps> = ({
 
   // Navigation Tabs & Inspected Detail Sheet
   const [activeTab, setActiveTab] = useState<NavTab>('home');
+  const canDiscover = !user || canAccessFeature(user, 'discover');
+  const canVault = !user || canAccessFeature(user, 'vault');
+  useEffect(() => {
+    if (activeTab === 'discover' && !canDiscover) setActiveTab('home');
+  }, [activeTab, canDiscover]);
   const [inspectedVideo, setInspectedVideo] = useState<VideoItem | null>(null);
   const [inspectedSeriesKey, setInspectedSeriesKey] = useState<string | null>(null);
   const [devicesModalOpen, setDevicesModalOpen] = useState(false);
@@ -1052,6 +1058,25 @@ const AppContent: React.FC<AppContentProps> = ({
   }
 
   if (isVaultRoute) {
+    if (!canVault) {
+      return (
+        <div className="min-h-screen flex items-center justify-center p-6">
+          <div className="max-w-sm w-full rounded-2xl bg-white/[0.04] border border-white/10 p-6 text-center space-y-3">
+            <h2 className="text-base font-bold text-white">Private Vault Restricted</h2>
+            <p className="text-xs text-neutral-400">
+              Your account role does not have access to the Private Vault. Ask an admin to enable it.
+            </p>
+            <button
+              type="button"
+              onClick={() => navigateTo('/')}
+              className="btn-accent px-4 py-2 rounded-xl text-xs font-semibold"
+            >
+              Back to Cinema
+            </button>
+          </div>
+        </div>
+      );
+    }
     return (
       <div className="min-h-screen flex flex-col">
         <header className="sticky top-0 z-30 border-b border-white/10 bg-[#09090b]/90 backdrop-blur-md">

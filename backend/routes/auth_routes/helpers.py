@@ -22,6 +22,7 @@ try:
     )
     from backend.config import settings
     from backend.database import get_repository
+    from backend.permissions import resolve_user_permissions, sanitize_permissions
 except ImportError:
     from auth import (
         create_access_token,
@@ -36,6 +37,7 @@ except ImportError:
     )
     from config import settings
     from database import get_repository
+    from permissions import resolve_user_permissions, sanitize_permissions
 
 _USERNAME_RE = re.compile(r"^[a-z0-9_.-]{3,32}$")
 VALID_ROLES = {"admin", "member", "user", "viewer"}
@@ -63,6 +65,7 @@ class AdminCreateUserRequest(BaseModel):
     password: str
     display_name: Optional[str] = None
     role: str = "member"
+    permissions: Optional[Dict[str, bool]] = None
 
 
 class AdminUpdateUserRequest(BaseModel):
@@ -70,6 +73,7 @@ class AdminUpdateUserRequest(BaseModel):
     display_name: Optional[str] = None
     password: Optional[str] = None
     disabled: Optional[bool] = None
+    permissions: Optional[Dict[str, bool]] = None
 
 
 class AdminAuthPolicyRequest(BaseModel):
@@ -94,6 +98,7 @@ def _serialize_user_summary(user: Dict[str, Any], video_count: int = 0) -> Dict[
         "username": user.get("username", ""),
         "display_name": user.get("display_name") or user.get("username", ""),
         "role": user.get("role") or "user",
+        "permissions": resolve_user_permissions(user),
         "disabled": bool(user.get("disabled", False)),
         "created_at": created_at,
         "video_count": video_count,
@@ -137,6 +142,7 @@ async def _issue_session_cookies(
     display_name: str,
     existing_session_id: Optional[str] = None,
     is_refresh: bool = False,
+    permissions: Optional[Dict[str, bool]] = None,
 ) -> Dict[str, Any]:
     app_state = getattr(getattr(request, "app", None), "state", None)
     current_settings = getattr(app_state, "settings", settings) if app_state else settings
@@ -220,5 +226,6 @@ async def _issue_session_cookies(
         "username": username,
         "role": role,
         "display_name": display_name,
+        "permissions": sanitize_permissions(permissions, role=role),
         "session_id": session_id,
     }

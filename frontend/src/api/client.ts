@@ -17,6 +17,7 @@ import {
   StorageBreakdown,
   StreamStatusInfo,
   TransferItem,
+  UserPermissions,
   UserRole,
   UserSession,
   VideoItem,
@@ -198,6 +199,7 @@ export const api = {
     password: string;
     display_name?: string;
     role: UserRole;
+    permissions?: Partial<UserPermissions>;
   }): Promise<AdminUserItem> {
     return await request<AdminUserItem>('/api/auth/admin/users', {
       method: 'POST',
@@ -207,7 +209,13 @@ export const api = {
 
   async adminUpdateUser(
     username: string,
-    patch: { role?: UserRole; display_name?: string; password?: string; disabled?: boolean }
+    patch: {
+      role?: UserRole;
+      display_name?: string;
+      password?: string;
+      disabled?: boolean;
+      permissions?: Partial<UserPermissions>;
+    }
   ): Promise<AdminUserItem> {
     return await request<AdminUserItem>(`/api/auth/admin/users/${encodeURIComponent(username)}`, {
       method: 'PATCH',

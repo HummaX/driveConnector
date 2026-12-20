@@ -246,10 +246,22 @@ export interface DriveConfig {
 
 export type UserRole = 'admin' | 'member' | 'user' | 'viewer' | string;
 
+export interface UserPermissions {
+  library: boolean;
+  discover: boolean;
+  rg: boolean;
+  browser: boolean;
+  downloads: boolean;
+  uploads: boolean;
+  drive: boolean;
+  vault: boolean;
+}
+
 export interface UserSession {
   username: string;
   display_name?: string;
   role: UserRole;
+  permissions?: UserPermissions;
 }
 
 export interface AuthPolicy {
@@ -260,6 +272,7 @@ export interface AdminUserItem {
   username: string;
   display_name?: string;
   role: UserRole;
+  permissions?: UserPermissions;
   disabled?: boolean;
   created_at?: string;
   video_count?: number;

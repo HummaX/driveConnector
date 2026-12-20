@@ -13,6 +13,7 @@ try:
     from backend.database import get_repository
     import backend.drive_accounts as drive_accounts
     import backend.drive_catalog as drive_catalog
+    from backend.permissions import user_has_permission
     from backend.providers.gdrive import GoogleDriveProvider
     from backend.providers.local import LocalFileSystemProvider
 except ImportError:
@@ -20,6 +21,7 @@ except ImportError:
     from database import get_repository
     import drive_accounts  # type: ignore
     import drive_catalog
+    from permissions import user_has_permission
     from providers.gdrive import GoogleDriveProvider
     from providers.local import LocalFileSystemProvider
 
@@ -85,10 +87,10 @@ def _must_run_locally(request: Request) -> bool:
 
 
 def _assert_can_write(current_user: Dict[str, Any]) -> None:
-    if str(current_user.get("role") or "").lower() == "viewer":
+    if str(current_user.get("role") or "").lower() == "viewer" or not user_has_permission(current_user, "uploads"):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Viewer accounts have read-only access.",
+            detail="Your account does not have upload/write access.",
         )
 
 

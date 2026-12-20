@@ -17,6 +17,7 @@ import {
   notifyDownloadComplete,
 } from './services/notifications';
 import { formatBytes, formatDisplayTitle, formatDuration, resolveAbsoluteUrl } from './utils/format';
+import { canAccessFeature, getAllowedTabs } from './utils/permissions';
 import { findNextEpisode } from './utils/libraryGrouping';
 import { compileTransferPacks } from './utils/transferGrouping';
 import { nativeBrowserBridge } from './services/nativeBrowserBridge';
@@ -94,6 +95,18 @@ export default function App() {
   const [introDone, setIntroDone] = useState(false);
   const [user, setUser] = useState<UserSession | null>(null);
   const [activeTab, setActiveTab] = useState<AppTab>('cinema');
+  const allowedTabs = getAllowedTabs(user);
+  const canCinema = canAccessFeature(user, 'library');
+  const canDiscover = canAccessFeature(user, 'discover');
+  const canRg = canAccessFeature(user, 'rg');
+  const canBrowser = canAccessFeature(user, 'browser');
+  const canDownloads = canAccessFeature(user, 'downloads');
+
+  useEffect(() => {
+    if (user && !allowedTabs.includes(activeTab)) {
+      setActiveTab(allowedTabs[0]);
+    }
+  }, [user, activeTab, allowedTabs]);
   const [visitedTabs, setVisitedTabs] = useState<Record<AppTab, boolean>>({
     cinema: true,
     discover: false,
@@ -682,9 +695,10 @@ export default function App() {
               </View>
             )}
 
-            {/* Upgraded Floating 5-Tab Bottom Dock */}
+            {/* Upgraded Floating Bottom Dock (filtered by user role/permissions) */}
             <View style={styles.tabBarOuter}>
               <View style={styles.tabBar}>
+                {(canCinema || allowedTabs[0] === 'cinema') && (
                 <TouchableOpacity
                   onPress={() => {
                     const now = Date.now();
@@ -714,6 +728,8 @@ export default function App() {
                     Home
                   </Text>
                 </TouchableOpacity>
+                )}
+                {canDiscover && (
                 <TouchableOpacity onPress={() => switchTab('discover')} style={styles.tabBtn} activeOpacity={0.75}>
                   <View style={[styles.tabIconWrap, activeTab === 'discover' && styles.tabWrapDiscover]}>
                     <Compass size={19} color={activeTab === 'discover' ? '#fdba74' : '#71717a'} />
@@ -726,6 +742,8 @@ export default function App() {
                     Discover
                   </Text>
                 </TouchableOpacity>
+                )}
+                {canRg && (
                 <TouchableOpacity onPress={() => switchTab('rg')} style={styles.tabBtn} activeOpacity={0.75}>
                   <View style={[styles.tabIconWrap, activeTab === 'rg' && styles.tabWrapRg]}>
                     <Flame size={19} color={activeTab === 'rg' ? '#fb7185' : '#71717a'} />
@@ -738,6 +756,8 @@ export default function App() {
                     RG
                   </Text>
                 </TouchableOpacity>
+                )}
+                {canBrowser && (
                 <TouchableOpacity onPress={() => switchTab('browser')} style={styles.tabBtn} activeOpacity={0.75}>
                   <View style={[styles.tabIconWrap, activeTab === 'browser' && styles.tabWrapBrowser]}>
                     <Globe size={19} color={activeTab === 'browser' ? '#7dd3fc' : '#71717a'} />
@@ -750,6 +770,8 @@ export default function App() {
                     Browser
                   </Text>
                 </TouchableOpacity>
+                )}
+                {canDownloads && (
                 <TouchableOpacity onPress={() => switchTab('downloads')} style={styles.tabBtn} activeOpacity={0.75}>
                   <View style={[styles.tabIconWrap, activeTab === 'downloads' && styles.tabWrapDownloads]}>
                     <ArrowDownToLine size={19} color={activeTab === 'downloads' ? '#6ee7b7' : '#71717a'} />
@@ -763,6 +785,7 @@ export default function App() {
                     Downloads
                   </Text>
                 </TouchableOpacity>
+                )}
               </View>
             </View>
           </>

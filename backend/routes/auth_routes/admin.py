@@ -9,9 +9,11 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 try:
     from backend.auth import device_session_store, hash_password, require_admin
     from backend.database import get_repository
+    from backend.permissions import sanitize_permissions
 except ImportError:
     from auth import device_session_store, hash_password, require_admin
     from database import get_repository
+    from permissions import sanitize_permissions
 
 from .helpers import (
     _USERNAME_RE,
@@ -91,6 +93,7 @@ async def admin_create_user(
         "display_name": display_name,
         "password_hash": await asyncio.to_thread(hash_password, password),
         "role": role,
+        "permissions": sanitize_permissions(payload.permissions, role=role),
         "disabled": False,
         "created_at": datetime.utcnow().isoformat(),
     }
@@ -118,6 +121,10 @@ async def admin_update_user(
     should_revoke_sessions = False
     if payload.role is not None:
         updated["role"] = _normalize_role(payload.role)
+        if payload.permissions is None:
+            updated["permissions"] = sanitize_permissions(None, role=updated["role"])
+    if payload.permissions is not None:
+        updated["permissions"] = sanitize_permissions(payload.permissions, role=updated.get("role", "member"))
     if payload.display_name is not None:
         updated["display_name"] = payload.display_name.strip()[:64] or updated["username"]
     if payload.password is not None and payload.password != "":

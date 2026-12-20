@@ -10,12 +10,14 @@ try:
     from backend.auth import get_current_user
     from backend.database import get_repository
     from backend.metadata import validate_storage_path, validate_video_id
+    from backend.permissions import user_has_permission
     from backend.routes.client_sessions import remove_videos_from_all_continue_watching
     from backend.routes.health import invalidate_storage_cache
 except ImportError:
     from auth import get_current_user
     from database import get_repository
     from metadata import validate_storage_path, validate_video_id
+    from permissions import user_has_permission
     from routes.client_sessions import remove_videos_from_all_continue_watching  # type: ignore
     from routes.health import invalidate_storage_cache  # type: ignore
 
@@ -48,6 +50,11 @@ async def list_media(
     else:
         filter_owner = current_user["username"]
         include_unowned = False
+    can_vault = is_admin or user_has_permission(current_user, "vault")
+    effective_include_hidden = bool(include_hidden and can_vault)
+    effective_only_hidden = bool(only_hidden and can_vault)
+    if only_hidden and not can_vault:
+        return {"items": [], "page": page, "limit": limit, "total": 0, "total_pages": 1}
     items, total = await repo.list_videos(
         skip=skip,
         limit=limit,
@@ -55,8 +62,8 @@ async def list_media(
         search=search,
         owner_username=filter_owner,
         include_unowned=include_unowned,
-        include_hidden=include_hidden,
-        only_hidden=only_hidden,
+        include_hidden=effective_include_hidden,
+        only_hidden=effective_only_hidden,
     )
     total_pages = math.ceil(total / limit) if total > 0 else 1
 

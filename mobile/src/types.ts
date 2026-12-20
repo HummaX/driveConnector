@@ -285,10 +285,22 @@ export interface SeasonPackResult {
 
 export type AppTab = 'cinema' | 'discover' | 'rg' | 'browser' | 'downloads';
 
+export interface UserPermissions {
+  library: boolean;
+  discover: boolean;
+  rg: boolean;
+  browser: boolean;
+  downloads: boolean;
+  uploads: boolean;
+  drive: boolean;
+  vault: boolean;
+}
+
 export interface UserSession {
   username: string;
   display_name?: string;
   role: 'admin' | 'member' | 'user' | 'viewer' | string;
+  permissions?: UserPermissions;
 }
 
 export interface WebLoginCodeInfo {

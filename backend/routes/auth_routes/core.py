@@ -23,6 +23,7 @@ try:
     )
     from backend.config import settings
     from backend.database import get_repository
+    from backend.permissions import resolve_user_permissions
 except ImportError:
     from auth import (
         decode_access_token,
@@ -39,6 +40,7 @@ except ImportError:
     )
     from config import settings
     from database import get_repository
+    from permissions import resolve_user_permissions
 
 from .helpers import (
     _USERNAME_RE,
@@ -192,7 +194,14 @@ async def login_for_access_token(
     user_role = user.get("role", "user")
     display_name = user.get("display_name") or actual_username
 
-    return await _issue_session_cookies(request, response, actual_username, user_role, display_name)
+    return await _issue_session_cookies(
+        request,
+        response,
+        actual_username,
+        user_role,
+        display_name,
+        permissions=resolve_user_permissions(user),
+    )
 
 
 @router.post("/refresh")
@@ -226,7 +235,14 @@ async def refresh_session(request: Request, response: Response) -> Dict[str, Any
     role = user.get("role", "user")
     display_name = user.get("display_name") or username
     return await _issue_session_cookies(
-        request, response, username, role, display_name, existing_session_id=sid, is_refresh=True
+        request,
+        response,
+        username,
+        role,
+        display_name,
+        existing_session_id=sid,
+        is_refresh=True,
+        permissions=resolve_user_permissions(user),
     )
 
 
@@ -276,5 +292,6 @@ async def read_users_me(
         "username": current_user["username"],
         "role": current_user.get("role", "user"),
         "display_name": current_user.get("display_name") or current_user["username"],
+        "permissions": resolve_user_permissions(current_user),
         "created_at": current_user.get("created_at"),
     }

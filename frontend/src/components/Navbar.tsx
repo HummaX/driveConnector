@@ -21,6 +21,7 @@ import {
   X,
 } from 'lucide-react';
 import { UserSession } from '../types';
+import { canAccessFeature } from '../utils/permissions';
 import { Theme } from '../hooks/useTheme';
 import { useTransfersActions, useTransfersState } from '../contexts/TransfersContext';
 import { BrandLogo } from './BrandLogo';
@@ -126,6 +127,11 @@ export const Navbar: React.FC<NavbarProps> = React.memo(({
   const settingsRef = useRef<HTMLDivElement>(null);
 
   const isAdmin = Boolean(user && user.role === 'admin');
+  const canDiscover = !user || canAccessFeature(user, 'discover');
+  const canDownloads = !user || canAccessFeature(user, 'downloads');
+  const canUploads = !user || canAccessFeature(user, 'uploads');
+  const canDrive = !user || canAccessFeature(user, 'drive');
+  const canAddAnything = canUploads || canDrive || isAdmin;
   const displayLabel = (user?.display_name || user?.username || 'User').trim();
   const initial = displayLabel.charAt(0).toUpperCase() || 'U';
 
@@ -164,7 +170,7 @@ export const Navbar: React.FC<NavbarProps> = React.memo(({
   const tabItems: Array<{ id: NavTab; label: string; Icon: typeof Home; activeColor: string }> = [
     { id: 'home', label: 'Home', Icon: Home, activeColor: 'text-violet-400' },
     { id: 'library', label: 'Library', Icon: Film, activeColor: 'text-sky-400' },
-    { id: 'discover', label: 'Discover', Icon: Compass, activeColor: 'text-amber-400' },
+    ...(canDiscover ? [{ id: 'discover' as NavTab, label: 'Discover', Icon: Compass, activeColor: 'text-amber-400' }] : []),
   ];
 
   return (
@@ -252,6 +258,7 @@ export const Navbar: React.FC<NavbarProps> = React.memo(({
               </button>
 
               {/* Desktop + Add Dropdown */}
+              {canAddAnything && (
               <div ref={addMenuRef} className="relative hidden sm:block">
                 <button
                   type="button"
@@ -272,49 +279,55 @@ export const Navbar: React.FC<NavbarProps> = React.memo(({
                     role="menu"
                     className="dc-glass-popover dc-modal-panel absolute right-0 mt-2 w-64 rounded-2xl p-1.5 shadow-2xl space-y-0.5 z-50"
                   >
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        setAddMenuOpen(false);
-                        onOpenUpload();
-                      }}
-                      className="w-full px-2.5 py-2 rounded-xl hover:bg-white/10 text-left flex items-center gap-2.5 text-xs font-medium text-neutral-100 transition"
-                    >
-                      <span className="w-6 h-6 rounded-lg bg-emerald-500/15 border border-emerald-400/25 flex items-center justify-center shrink-0">
-                        <Upload className="w-3.5 h-3.5 text-emerald-400" />
-                      </span>
-                      <span>Upload Video Files</span>
-                    </button>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        setAddMenuOpen(false);
-                        onOpenUrl();
-                      }}
-                      className="w-full px-2.5 py-2 rounded-xl hover:bg-white/10 text-left flex items-center gap-2.5 text-xs font-medium text-neutral-100 transition"
-                    >
-                      <span className="w-6 h-6 rounded-lg bg-amber-500/15 border border-amber-400/25 flex items-center justify-center shrink-0">
-                        <Link2 className="w-3.5 h-3.5 text-amber-400" />
-                      </span>
-                      <span>Paste Video or Magnet Link</span>
-                    </button>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        setAddMenuOpen(false);
-                        onOpenDrive();
-                      }}
-                      className="w-full px-2.5 py-2 rounded-xl hover:bg-white/10 text-left flex items-center gap-2.5 text-xs font-medium text-neutral-100 transition"
-                    >
-                      <span className="w-6 h-6 rounded-lg bg-sky-500/15 border border-sky-400/25 flex items-center justify-center shrink-0">
-                        <Cloud className="w-3.5 h-3.5 text-sky-400" />
-                      </span>
-                      <span>Google Drive Sync</span>
-                    </button>
-                    {onEnrichLibrary && (
+                    {canUploads && (
+                      <>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setAddMenuOpen(false);
+                            onOpenUpload();
+                          }}
+                          className="w-full px-2.5 py-2 rounded-xl hover:bg-white/10 text-left flex items-center gap-2.5 text-xs font-medium text-neutral-100 transition"
+                        >
+                          <span className="w-6 h-6 rounded-lg bg-emerald-500/15 border border-emerald-400/25 flex items-center justify-center shrink-0">
+                            <Upload className="w-3.5 h-3.5 text-emerald-400" />
+                          </span>
+                          <span>Upload Video Files</span>
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setAddMenuOpen(false);
+                            onOpenUrl();
+                          }}
+                          className="w-full px-2.5 py-2 rounded-xl hover:bg-white/10 text-left flex items-center gap-2.5 text-xs font-medium text-neutral-100 transition"
+                        >
+                          <span className="w-6 h-6 rounded-lg bg-amber-500/15 border border-amber-400/25 flex items-center justify-center shrink-0">
+                            <Link2 className="w-3.5 h-3.5 text-amber-400" />
+                          </span>
+                          <span>Paste Video or Magnet Link</span>
+                        </button>
+                      </>
+                    )}
+                    {canDrive && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setAddMenuOpen(false);
+                          onOpenDrive();
+                        }}
+                        className="w-full px-2.5 py-2 rounded-xl hover:bg-white/10 text-left flex items-center gap-2.5 text-xs font-medium text-neutral-100 transition"
+                      >
+                        <span className="w-6 h-6 rounded-lg bg-sky-500/15 border border-sky-400/25 flex items-center justify-center shrink-0">
+                          <Cloud className="w-3.5 h-3.5 text-sky-400" />
+                        </span>
+                        <span>Google Drive Sync</span>
+                      </button>
+                    )}
+                    {canUploads && onEnrichLibrary && (
                       <button
                         type="button"
                         role="menuitem"
@@ -351,9 +364,10 @@ export const Navbar: React.FC<NavbarProps> = React.memo(({
                   </div>
                 )}
               </div>
+              )}
 
               {/* Activity / Transfers Button */}
-              <NavbarTransfersButton />
+              {canDownloads && <NavbarTransfersButton />}
 
               {/* Settings Popover (Theme, Admin Console, User / Sign Out) */}
               <div ref={settingsRef} className="relative">
@@ -509,40 +523,46 @@ export const Navbar: React.FC<NavbarProps> = React.memo(({
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                setMobileAddOpen(false);
-                onOpenUpload();
-              }}
-              className="w-full min-h-[44px] px-3.5 rounded-xl bg-white/5 text-left flex items-center gap-3 text-sm font-medium text-white"
-            >
-              <Upload className="w-4 h-4 text-neutral-300" />
-              <span>Upload Video Files</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setMobileAddOpen(false);
-                onOpenUrl();
-              }}
-              className="w-full min-h-[44px] px-3.5 rounded-xl bg-white/5 text-left flex items-center gap-3 text-sm font-medium text-white"
-            >
-              <Link2 className="w-4 h-4 text-neutral-300" />
-              <span>Paste Video or Magnet Link</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setMobileAddOpen(false);
-                onOpenDrive();
-              }}
-              className="w-full min-h-[44px] px-3.5 rounded-xl bg-white/5 text-left flex items-center gap-3 text-sm font-medium text-white"
-            >
-              <Cloud className="w-4 h-4 text-neutral-300" />
-              <span>Google Drive Sync</span>
-            </button>
-            {onEnrichLibrary && (
+            {canUploads && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileAddOpen(false);
+                    onOpenUpload();
+                  }}
+                  className="w-full min-h-[44px] px-3.5 rounded-xl bg-white/5 text-left flex items-center gap-3 text-sm font-medium text-white"
+                >
+                  <Upload className="w-4 h-4 text-neutral-300" />
+                  <span>Upload Video Files</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileAddOpen(false);
+                    onOpenUrl();
+                  }}
+                  className="w-full min-h-[44px] px-3.5 rounded-xl bg-white/5 text-left flex items-center gap-3 text-sm font-medium text-white"
+                >
+                  <Link2 className="w-4 h-4 text-neutral-300" />
+                  <span>Paste Video or Magnet Link</span>
+                </button>
+              </>
+            )}
+            {canDrive && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileAddOpen(false);
+                  onOpenDrive();
+                }}
+                className="w-full min-h-[44px] px-3.5 rounded-xl bg-white/5 text-left flex items-center gap-3 text-sm font-medium text-white"
+              >
+                <Cloud className="w-4 h-4 text-neutral-300" />
+                <span>Google Drive Sync</span>
+              </button>
+            )}
+            {canUploads && onEnrichLibrary && (
               <button
                 type="button"
                 onClick={() => {
@@ -572,15 +592,15 @@ export const Navbar: React.FC<NavbarProps> = React.memo(({
         </div>
       )}
 
-      {/* Mobile 4-Tab Bar */}
+      {/* Mobile Bottom Tab Bar */}
       <nav
         aria-label="Mobile navigation"
-        className="sm:hidden fixed bottom-0 inset-x-0 z-40 dc-surface bg-[#07090f]/95 backdrop-blur-xl border-t border-white/10 px-2 pt-1 pb-[calc(0.35rem+env(safe-area-inset-bottom))] grid grid-cols-4 items-center text-[11px] font-medium text-neutral-400"
+        className="sm:hidden fixed bottom-0 inset-x-0 z-40 dc-surface bg-[#07090f]/95 backdrop-blur-xl border-t border-white/10 px-2 pt-1 pb-[calc(0.35rem+env(safe-area-inset-bottom))] flex items-center justify-around text-[11px] font-medium text-neutral-400"
       >
         <button
           type="button"
           onClick={() => onSelectTab('home')}
-          className={`flex flex-col items-center justify-center gap-0.5 min-h-[48px] rounded-xl transition ${
+          className={`flex-1 flex flex-col items-center justify-center gap-0.5 min-h-[48px] rounded-xl transition ${
             activeTab === 'home' ? 'text-white font-semibold' : ''
           }`}
         >
@@ -590,33 +610,37 @@ export const Navbar: React.FC<NavbarProps> = React.memo(({
         <button
           type="button"
           onClick={() => onSelectTab('library')}
-          className={`flex flex-col items-center justify-center gap-0.5 min-h-[48px] rounded-xl transition ${
+          className={`flex-1 flex flex-col items-center justify-center gap-0.5 min-h-[48px] rounded-xl transition ${
             activeTab === 'library' ? 'text-white font-semibold' : ''
           }`}
         >
           <Film className={`w-5 h-5 ${activeTab === 'library' ? 'text-sky-400' : ''}`} />
           <span>Library</span>
         </button>
-        <button
-          type="button"
-          onClick={() => onSelectTab('discover')}
-          className={`flex flex-col items-center justify-center gap-0.5 min-h-[48px] rounded-xl transition ${
-            activeTab === 'discover' ? 'text-white font-semibold' : ''
-          }`}
-        >
-          <Compass className={`w-5 h-5 ${activeTab === 'discover' ? 'text-amber-400' : ''}`} />
-          <span>Discover</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => setMobileAddOpen(true)}
-          className="flex flex-col items-center justify-center gap-0.5 min-h-[48px] rounded-xl text-neutral-300"
-        >
-          <span className="w-7 h-5 rounded-full bg-gradient-to-r from-indigo-500 to-violet-500 flex items-center justify-center text-white">
-            <Plus className="w-4 h-4" />
-          </span>
-          <span>Add</span>
-        </button>
+        {canDiscover && (
+          <button
+            type="button"
+            onClick={() => onSelectTab('discover')}
+            className={`flex-1 flex flex-col items-center justify-center gap-0.5 min-h-[48px] rounded-xl transition ${
+              activeTab === 'discover' ? 'text-white font-semibold' : ''
+            }`}
+          >
+            <Compass className={`w-5 h-5 ${activeTab === 'discover' ? 'text-amber-400' : ''}`} />
+            <span>Discover</span>
+          </button>
+        )}
+        {canAddAnything && (
+          <button
+            type="button"
+            onClick={() => setMobileAddOpen(true)}
+            className="flex-1 flex flex-col items-center justify-center gap-0.5 min-h-[48px] rounded-xl text-neutral-300"
+          >
+            <span className="w-7 h-5 rounded-full bg-gradient-to-r from-indigo-500 to-violet-500 flex items-center justify-center text-white">
+              <Plus className="w-4 h-4" />
+            </span>
+            <span>Add</span>
+          </button>
+        )}
       </nav>
     </>
   );

@@ -1,8 +1,11 @@
 import React, { useState } from 'react';
-import { KeyRound, Lock, ShieldCheck, Unlock, UserPlus, Users } from 'lucide-react';
+import { KeyRound, Lock, ShieldCheck, SlidersHorizontal, Unlock, Users } from 'lucide-react';
 import { api } from '../../api/client';
-import { AdminUserItem, AuthPolicy, UserRole } from '../../types';
+import { AdminUserItem, AuthPolicy, UserPermissions } from '../../types';
+import { FEATURE_LIST, resolveUserPermissions } from '../../utils/permissions';
 import { formatShortTimestamp } from './adminFormat';
+import { AdminAddUserForm } from './AdminAddUserForm';
+import { UserPermissionsPicker } from './UserPermissionsPicker';
 
 interface AdminUsersSectionProps {
   users: AdminUserItem[];
@@ -21,13 +24,11 @@ export const AdminUsersSection: React.FC<AdminUsersSectionProps> = ({
   onNotify,
   onRequestConfirm,
 }) => {
-  const [newUsername, setNewUsername] = useState('');
-  const [newDisplayName, setNewDisplayName] = useState('');
-  const [newPassword, setNewPassword] = useState('');
-  const [newRole, setNewRole] = useState<UserRole>('member');
-  const [creatingUser, setCreatingUser] = useState(false);
   const [resetTarget, setResetTarget] = useState<string | null>(null);
   const [resetPasswordVal, setResetPasswordVal] = useState('');
+  const [permsTarget, setPermsTarget] = useState<string | null>(null);
+  const [permsDraft, setPermsDraft] = useState<UserPermissions | null>(null);
+  const [savingPerms, setSavingPerms] = useState(false);
 
   return (
     <section className="dc-surface rounded-2xl bg-white/[0.03] border border-white/10 p-4 sm:p-5 space-y-4">
@@ -75,77 +76,7 @@ export const AdminUsersSection: React.FC<AdminUsersSectionProps> = ({
         </div>
       </div>
 
-      <form
-        onSubmit={async (e) => {
-          e.preventDefault();
-          if (!newUsername.trim() || !newPassword) return;
-          setCreatingUser(true);
-          try {
-            await api.adminCreateUser({
-              username: newUsername.trim().toLowerCase(),
-              display_name: newDisplayName.trim() || undefined,
-              password: newPassword,
-              role: newRole,
-            });
-            setNewUsername('');
-            setNewDisplayName('');
-            setNewPassword('');
-            setNewRole('member');
-            onNotify('User account created', 'success');
-            onRefreshUsers();
-          } catch (err: unknown) {
-            onNotify(err instanceof Error ? err.message : 'Failed to create user', 'error');
-          } finally {
-            setCreatingUser(false);
-          }
-        }}
-        className="grid grid-cols-1 sm:grid-cols-5 gap-2 p-3 rounded-xl bg-black/25 border border-white/10"
-      >
-        <input
-          type="text"
-          required
-          minLength={3}
-          maxLength={32}
-          value={newUsername}
-          onChange={(e) => setNewUsername(e.target.value)}
-          placeholder="Username (e.g. alex)"
-          className="px-3 py-1.5 rounded-lg bg-black/40 border border-white/15 text-xs text-white placeholder-neutral-500 focus:outline-none focus:border-white/40"
-        />
-        <input
-          type="text"
-          maxLength={64}
-          value={newDisplayName}
-          onChange={(e) => setNewDisplayName(e.target.value)}
-          placeholder="Display name (optional)"
-          className="px-3 py-1.5 rounded-lg bg-black/40 border border-white/15 text-xs text-white placeholder-neutral-500 focus:outline-none focus:border-white/40"
-        />
-        <input
-          type="password"
-          required
-          minLength={6}
-          value={newPassword}
-          onChange={(e) => setNewPassword(e.target.value)}
-          placeholder="Password (min 6 chars)"
-          className="px-3 py-1.5 rounded-lg bg-black/40 border border-white/15 text-xs text-white placeholder-neutral-500 focus:outline-none focus:border-white/40"
-        />
-        <select
-          value={newRole}
-          onChange={(e) => setNewRole(e.target.value as UserRole)}
-          className="px-2.5 py-1.5 rounded-lg bg-black/40 border border-white/15 text-xs font-mono text-white focus:outline-none"
-        >
-          <option value="admin" className="bg-zinc-900">admin (Full + Admin)</option>
-          <option value="member" className="bg-zinc-900">member (Stream &amp; Upload)</option>
-          <option value="viewer" className="bg-zinc-900">viewer (Read-Only)</option>
-        </select>
-        <button
-          type="submit"
-          disabled={creatingUser}
-          className="btn-accent px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50"
-        >
-          <UserPlus className="w-3.5 h-3.5" />
-          {creatingUser ? 'Adding...' : 'Add User'}
-        </button>
-      </form>
+      <AdminAddUserForm onCreated={onRefreshUsers} onNotify={onNotify} />
 
       {users.length === 0 ? (
         <p className="text-xs text-neutral-400 font-mono">No user accounts found.</p>
@@ -178,6 +109,16 @@ export const AdminUsersSection: React.FC<AdminUsersSectionProps> = ({
                   <p className="font-mono text-[10px] text-neutral-400 mt-0.5">
                     Videos: {Number(u.video_count || 0)} · Created: {formatShortTimestamp(u.created_at)}
                   </p>
+                  <div className="flex flex-wrap gap-1 mt-1.5">
+                    {FEATURE_LIST.filter((f) => resolveUserPermissions(u)[f.key]).map((f) => (
+                      <span
+                        key={f.key}
+                        className="px-1.5 py-0.5 rounded bg-violet-500/15 border border-violet-400/25 font-mono text-[9px] text-violet-200"
+                      >
+                        {f.label}
+                      </span>
+                    ))}
+                  </div>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
@@ -200,6 +141,23 @@ export const AdminUsersSection: React.FC<AdminUsersSectionProps> = ({
                     <option value="member" className="bg-zinc-900">member</option>
                     <option value="viewer" className="bg-zinc-900">viewer</option>
                   </select>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (permsTarget === u.username) {
+                        setPermsTarget(null);
+                        setPermsDraft(null);
+                      } else {
+                        setPermsTarget(u.username);
+                        setPermsDraft(resolveUserPermissions(u));
+                      }
+                    }}
+                    className="px-2.5 py-1 rounded-lg text-[10px] font-mono bg-violet-500/15 hover:bg-violet-500/25 text-violet-200 border border-violet-400/30 flex items-center gap-1 transition"
+                  >
+                    <SlidersHorizontal className="w-3 h-3" />
+                    Access
+                  </button>
 
                   <button
                     type="button"
@@ -253,6 +211,52 @@ export const AdminUsersSection: React.FC<AdminUsersSectionProps> = ({
                   </button>
                 </div>
               </div>
+
+              {permsTarget === u.username && permsDraft && (
+                <div className="pt-2.5 border-t border-white/10 space-y-2.5">
+                  <UserPermissionsPicker
+                    role={u.role}
+                    permissions={permsDraft}
+                    onChange={setPermsDraft}
+                    compact
+                  />
+                  {u.role !== 'admin' && (
+                    <div className="flex justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPermsTarget(null);
+                          setPermsDraft(null);
+                        }}
+                        className="px-3 py-1 rounded-lg text-[11px] font-mono bg-white/5 hover:bg-white/10 text-neutral-300 border border-white/10"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        disabled={savingPerms}
+                        onClick={async () => {
+                          setSavingPerms(true);
+                          try {
+                            await api.adminUpdateUser(u.username, { permissions: permsDraft });
+                            onNotify(`Updated feature access for @${u.username}`, 'success');
+                            setPermsTarget(null);
+                            setPermsDraft(null);
+                            onRefreshUsers();
+                          } catch (err: unknown) {
+                            onNotify(err instanceof Error ? err.message : 'Access update failed', 'error');
+                          } finally {
+                            setSavingPerms(false);
+                          }
+                        }}
+                        className="btn-accent px-3 py-1 rounded-lg text-[11px] font-semibold disabled:opacity-50"
+                      >
+                        {savingPerms ? 'Saving...' : 'Save Access'}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
 
               {resetTarget === u.username && (
                 <form
