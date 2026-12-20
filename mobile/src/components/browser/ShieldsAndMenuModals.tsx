@@ -1,5 +1,6 @@
 import React from 'react';
-import { Modal, Pressable, Share, Switch, Text, TouchableOpacity, View } from 'react-native';
+import { Modal, Pressable, ScrollView, Share, Switch, Text, TouchableOpacity, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   Bookmark,
   EyeOff,
@@ -66,11 +67,14 @@ export const ShieldsAndMenuModals: React.FC<ShieldsAndMenuModalsProps> = ({
   onOpenBookmarks,
   onOpenHistory,
   onOpenFind,
-}) => (
+}) => {
+  const insets = useSafeAreaInsets();
+  const safeBottom = Math.max(insets.bottom + 12, 18);
+  return (
   <>
     <Modal visible={shieldsOpen} transparent animationType="fade" onRequestClose={onCloseShields}>
       <Pressable style={styles.modalBackdrop} onPress={onCloseShields}>
-        <Pressable style={styles.sheetCard} onPress={(e) => e.stopPropagation()}>
+        <Pressable style={[styles.sheetCard, { maxHeight: '85%', paddingBottom: safeBottom }]} onPress={(e) => e.stopPropagation()}>
           <View style={styles.sheetHeader}>
             <View style={styles.shieldsTitleRow}>
               {activeTab?.adblockEnabled ? <ShieldCheck size={20} color="#34d399" /> : <ShieldOff size={20} color="#71717a" />}
@@ -83,6 +87,7 @@ export const ShieldsAndMenuModals: React.FC<ShieldsAndMenuModalsProps> = ({
               thumbColor="#ffffff"
             />
           </View>
+          <ScrollView showsVerticalScrollIndicator={false} bounces={false}>
 
           <View style={styles.shieldsMetricBox}>
             <Text style={styles.shieldsMetricNum}>{activeTab?.blockedCount || 0}</Text>
@@ -195,13 +200,15 @@ export const ShieldsAndMenuModals: React.FC<ShieldsAndMenuModalsProps> = ({
             </View>
             <Text style={styles.shieldToggleState}>Manage</Text>
           </TouchableOpacity>
+          </ScrollView>
         </Pressable>
       </Pressable>
     </Modal>
 
     <Modal visible={menuOpen} transparent animationType="fade" onRequestClose={onCloseMenu}>
       <Pressable style={styles.modalBackdrop} onPress={onCloseMenu}>
-        <Pressable style={mStyles.menuCard} onPress={(e) => e.stopPropagation()}>
+        <Pressable style={[mStyles.menuCard, { maxHeight: '82%', paddingBottom: safeBottom }]} onPress={(e) => e.stopPropagation()}>
+          <ScrollView showsVerticalScrollIndicator={false} bounces={false}>
           <TouchableOpacity style={mStyles.menuRow} onPress={() => onOpenNewTab(NEWTAB_URL, false)}>
             <Plus size={18} color="#e4e4e7" />
             <Text style={mStyles.menuRowText}>New tab</Text>
@@ -245,8 +252,10 @@ export const ShieldsAndMenuModals: React.FC<ShieldsAndMenuModalsProps> = ({
             <Share2 size={18} color="#e4e4e7" />
             <Text style={mStyles.menuRowText}>Share link</Text>
           </TouchableOpacity>
+          </ScrollView>
         </Pressable>
       </Pressable>
     </Modal>
   </>
-);
+  );
+};

@@ -214,12 +214,14 @@ export function useRgFeedState(scrollGridToTop: () => void) {
     [mode, activeSearch, activeCreator, activeNiche, activeTags, selectedPreset, transFocus, scrollGridToTop]
   );
 
+  const prevFollowedRef = useRef(followedHandles);
   useEffect(() => {
     if (mode !== 'saved') loadFeed(1);
     else setLoading(false);
   }, [mode, activeSearch, activeCreator, activeNiche, activeTags, activePresetId, transFocus, loadFeed]);
-
   useEffect(() => {
+    if (prevFollowedRef.current === followedHandles) return;
+    prevFollowedRef.current = followedHandles;
     if (mode === 'following') loadFeed(1);
   }, [followedHandles, mode, loadFeed]);
 

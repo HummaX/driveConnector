@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { StatusBar } from 'expo-status-bar';
 import { AppState, AppStateStatus, Image, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -95,7 +95,7 @@ export default function App() {
   const [introDone, setIntroDone] = useState(false);
   const [user, setUser] = useState<UserSession | null>(null);
   const [activeTab, setActiveTab] = useState<AppTab>('cinema');
-  const allowedTabs = getAllowedTabs(user);
+  const allowedTabs = useMemo(() => getAllowedTabs(user), [user]);
   const canCinema = canAccessFeature(user, 'library');
   const canDiscover = canAccessFeature(user, 'discover');
   const canRg = canAccessFeature(user, 'rg');
@@ -263,6 +263,7 @@ export default function App() {
         }
       }
 
+      let fetchedRemotePriv = false;
       if (savedAuth.token && savedAuth.user) {
         setUser(savedAuth.user);
         // Fetch privacy lock prefs from MongoDB with short timeout so lock engages before boot completes
@@ -271,6 +272,7 @@ export default function App() {
           new Promise<null>((resolve) => setTimeout(() => resolve(null), 2500)),
         ]);
         if (remotePriv && !localPrivacyDirtyRef.current) {
+          fetchedRemotePriv = true;
           const hasRemoteLock = Boolean(remotePriv.lock_enabled || remotePriv.pin_hash || remotePriv.recents_blackout);
           if (!hasRemoteLock && legacyPriv && (legacyPriv.lockEnabled || legacyPriv.pinHash || legacyPriv.recentsBlackout)) {
             setPrivacyPrefs(legacyPriv);
@@ -323,7 +325,7 @@ export default function App() {
         try {
           const freshUser = await api.getMe();
           setUser(freshUser);
-          if (!localPrivacyDirtyRef.current) {
+          if (!localPrivacyDirtyRef.current && !fetchedRemotePriv) {
             const remotePriv = await api.getPrivacyPrefs().catch(() => null);
             if (remotePriv) {
               const nextPriv: PrivacyLockPrefs = {
@@ -523,6 +525,25 @@ export default function App() {
     [user]
   );
 
+  const handleOpenAccount = useCallback(() => setAccountOpen(true), []);
+  const handleOpenDiscoverTab = useCallback(() => switchTab('discover'), [switchTab]);
+  const handleDiscoverPlay = useCallback((v: VideoItem) => launchVideoById(v.video_id, v.title), [launchVideoById]);
+  const handleDiscoverQueued = useCallback(
+    (title: string) => {
+      notify(`Queued "${title}"`);
+      setDownloadsNavRequest({ subTab: 'server', nonce: Date.now() });
+      switchTab('downloads');
+    },
+    [notify, switchTab]
+  );
+  const handleOpenBrowserUrl = useCallback(
+    (url: string) => {
+      setExternalBrowserNav({ url, nonce: Date.now() });
+      switchTab('browser');
+    },
+    [switchTab]
+  );
+
   const triggerPanic = useCallback(() => {
     setPanicNonce((n) => n + 1);
     setPlayerRequest(null);
@@ -595,8 +616,8 @@ export default function App() {
                   <CinemaScreen
                     isActive={activeTab === 'cinema' && !isLocked && !playerRequest}
                     hasAppUpdate={Boolean(appUpdate?.updateAvailable)}
-                    onOpenAccount={() => setAccountOpen(true)}
-                    onOpenDiscover={() => switchTab('discover')}
+                    onOpenAccount={handleOpenAccount}
+                    onOpenDiscover={handleOpenDiscoverTab}
                     onLaunchPlayer={launchPlayerClean}
                     onStartDownload={handleStartPhoneDownload}
                     onNotify={notify}
@@ -606,12 +627,8 @@ export default function App() {
               {canDiscover && visitedTabs.discover && (
                 <View style={activeTab === 'discover' ? { flex: 1 } : { display: 'none' }}>
                   <DiscoverScreen
-                    onPlayLibraryVideo={(v: VideoItem) => launchVideoById(v.video_id, v.title)}
-                    onQueued={(title) => {
-                      notify(`Queued "${title}"`);
-                      setDownloadsNavRequest({ subTab: 'server', nonce: Date.now() });
-                      switchTab('downloads');
-                    }}
+                    onPlayLibraryVideo={handleDiscoverPlay}
+                    onQueued={handleDiscoverQueued}
                     onNotify={notify}
                   />
                 </View>
@@ -621,10 +638,7 @@ export default function App() {
                   <RGScreen
                     isActive={activeTab === 'rg' && !isLocked && !pinSetupOpen && !playerRequest}
                     panicNonce={panicNonce}
-                    onOpenBrowserUrl={(url) => {
-                      setExternalBrowserNav({ url, nonce: Date.now() });
-                      switchTab('browser');
-                    }}
+                    onOpenBrowserUrl={handleOpenBrowserUrl}
                     onLaunchPlayer={launchPlayerClean}
                     onStartDownload={handleStartPhoneDownload}
                     onNotify={notify}
@@ -646,6 +660,7 @@ export default function App() {
               {canDownloads && visitedTabs.downloads && (
                 <View style={activeTab === 'downloads' ? { flex: 1 } : { display: 'none' }}>
                   <DownloadsScreen
+                    isActive={activeTab === 'downloads' && !isLocked && !playerRequest}
                     initialSubTab={downloadsNavRequest}
                     onLaunchPlayer={launchPlayerClean}
                     onNotify={notify}

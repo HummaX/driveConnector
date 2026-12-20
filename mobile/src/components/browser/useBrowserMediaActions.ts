@@ -60,6 +60,8 @@ export function useBrowserMediaActions({
   const lastInterceptedRef = useRef<{ url: string; at: number }>({ url: '', at: 0 });
   const lastAutoLaunchRef = useRef<{ url: string; at: number }>({ url: '', at: 0 });
   const sitePlayerBypassRef = useRef<Set<string>>(new Set());
+  const tabsRef = useRef(tabs);
+  tabsRef.current = tabs;
   const isActiveRef = useRef(isActive);
   isActiveRef.current = isActive;
   const sniffedByTabRef = useRef(sniffedByTab);
@@ -256,7 +258,7 @@ export function useBrowserMediaActions({
         }
         if (msg.type === 'OPEN_TAB' && typeof msg.url === 'string') {
           if (!isActiveRef.current || tabId !== activeTabRef.current?.id) return;
-          return openNewTab(msg.url, Boolean(tabs.find((t) => t.id === tabId)?.isPrivate));
+          return openNewTab(msg.url, Boolean(tabsRef.current.find((t) => t.id === tabId)?.isPrivate));
         }
         if (msg.type === 'MEDIA_FOUND' && typeof msg.url === 'string') {
           const kind = msg.kind || classifySniffedMediaKind(msg.url);
@@ -288,7 +290,7 @@ export function useBrowserMediaActions({
         }
       } catch {}
     },
-    [incrementBlocked, onLinkLongPress, openNewTab, showBlockedRedirectBanner, syncScreenAwake, tabs, tryAutoLaunchAppPlayer]
+    [incrementBlocked, onLinkLongPress, openNewTab, showBlockedRedirectBanner, syncScreenAwake, tryAutoLaunchAppPlayer]
   );
 
   return { rankedSniffed, handleWebViewMessage };

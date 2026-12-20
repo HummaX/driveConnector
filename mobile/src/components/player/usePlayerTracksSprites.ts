@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import * as ScreenOrientation from 'expo-screen-orientation';
 import { PlayerLaunchRequest } from '../../types';
 import { api } from '../../services/api';
@@ -105,15 +105,35 @@ export function usePlayerTracksSprites(p: UsePlayerTracksSpritesParams) {
       p.displayDuration - p.displayTime > 0
   );
 
+  const nextTriggeredRef = useRef(false);
+  const nextArmedRef = useRef(false);
+
   useEffect(() => {
-    if (!showNextEpisodeCard || !p.request?.nextEpisode || !p.request?.onPlayNext) return;
+    nextTriggeredRef.current = false;
+    nextArmedRef.current = false;
+  }, [p.request?.uri, p.request?.videoId]);
+
+  useEffect(() => {
+    if (!showNextEpisodeCard || !p.request?.nextEpisode || !p.request?.onPlayNext) {
+      nextArmedRef.current = false;
+      return;
+    }
+    nextArmedRef.current = true;
     p.setNextCountdown(5);
     const timer = setInterval(() => p.setNextCountdown((prev) => Math.max(0, prev - 1)), 1000);
     return () => clearInterval(timer);
   }, [showNextEpisodeCard, p.request?.nextEpisode, p.request?.onPlayNext]);
 
   useEffect(() => {
-    if (showNextEpisodeCard && p.nextCountdown === 0 && p.request?.nextEpisode && p.request?.onPlayNext) {
+    if (
+      showNextEpisodeCard &&
+      nextArmedRef.current &&
+      !nextTriggeredRef.current &&
+      p.nextCountdown === 0 &&
+      p.request?.nextEpisode &&
+      p.request?.onPlayNext
+    ) {
+      nextTriggeredRef.current = true;
       p.request.onPlayNext(p.request.nextEpisode);
     }
   }, [showNextEpisodeCard, p.nextCountdown, p.request]);

@@ -28,7 +28,7 @@ interface BrowserWebTabViewProps {
   onWebViewMessage: (tabId: string, desktopMode: boolean | undefined, tabUrl: string, ev: WebViewMessageEvent) => void;
 }
 
-export const BrowserWebTabView: React.FC<BrowserWebTabViewProps> = ({
+export const BrowserWebTabView: React.FC<BrowserWebTabViewProps> = React.memo(({
   tab,
   isCurrent,
   injectedScriptOn,
@@ -152,4 +152,4 @@ export const BrowserWebTabView: React.FC<BrowserWebTabViewProps> = ({
       </View>
     )}
   </View>
-);
+));

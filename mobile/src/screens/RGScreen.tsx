@@ -31,7 +31,7 @@ interface RGScreenProps {
   onNotify: (msg: string) => void;
 }
 
-export const RGScreen: React.FC<RGScreenProps> = ({
+export const RGScreen: React.FC<RGScreenProps> = React.memo(({
   isActive = true,
   panicNonce = 0,
   onOpenBrowserUrl,
@@ -74,20 +74,21 @@ export const RGScreen: React.FC<RGScreenProps> = ({
     [st.displayedItems]
   );
 
+  const { setActiveCreator, setActiveNiche, setMode, mode, loading, loadingMore, page, totalPages, loadFeed } = st;
   const handleCardCreator = useCallback(
     (creatorName: string) => {
-      st.setActiveCreator(creatorName);
-      st.setActiveNiche(null);
-      if (st.mode === 'saved' || st.mode === 'following') st.setMode('trending');
+      setActiveCreator(creatorName);
+      setActiveNiche(null);
+      if (mode === 'saved' || mode === 'following') setMode('trending');
       scrollGridToTop();
     },
-    [st, scrollGridToTop]
+    [setActiveCreator, setActiveNiche, setMode, mode, scrollGridToTop]
   );
 
   const handleLoadMore = useCallback(() => {
-    if (st.mode === 'saved' || st.mode === 'following' || st.loading || st.loadingMore || st.page >= st.totalPages) return;
-    st.loadFeed(st.page + 1, { append: true });
-  }, [st]);
+    if (mode === 'saved' || mode === 'following' || loading || loadingMore || page >= totalPages) return;
+    loadFeed(page + 1, { append: true });
+  }, [mode, loading, loadingMore, page, totalPages, loadFeed]);
 
   const handleSaveToCloud = useCallback(async (item: RgGifItem) => {
     const mediaUrl = item.hdUrl || item.sdUrl;
@@ -292,4 +293,4 @@ export const RGScreen: React.FC<RGScreenProps> = ({
       />
     </View>
   );
-};
+});

@@ -167,7 +167,8 @@ export function useBrowserNavigation(p: UseBrowserNavigationParams) {
       prev.autoMute !== next.autoMute ||
       prev.autoSkipGates !== next.autoSkipGates ||
       prev.strictPopupLock !== next.strictPopupLock ||
-      prev.useAppPlayer !== next.useAppPlayer;
+      prev.useAppPlayer !== next.useAppPlayer ||
+      JSON.stringify(prev.appPlayerExcludedHosts || []) !== JSON.stringify(next.appPlayerExcludedHosts || []);
     if (scriptChanged && p.activeTab && !isNewTabUrl(p.activeTab.url)) {
       p.lastIntentionalNavRef.current = Date.now();
       p.updateTab(p.activeTab.id, { initialUrl: p.activeTab.url, reloadNonce: (p.activeTab.reloadNonce || 0) + 1 });

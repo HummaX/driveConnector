@@ -74,11 +74,12 @@ export const PlayerHudOverlay: React.FC<PlayerHudOverlayProps> = ({
   const insets = useSafeAreaInsets();
   const topPad = isLandscape ? undefined : Math.max(insets.top + 8, 20);
   const bottomPad = isLandscape ? undefined : Math.max(insets.bottom + 10, 18);
+  const horizPad = isLandscape ? Math.max(insets.left, insets.right, 16) : 16;
 
   return (
   <>
     <Animated.View pointerEvents={!locked && hudVisible ? 'box-none' : 'none'} style={[StyleSheet.absoluteFill, { opacity: hudOpacity }]}>
-      <View style={[styles.topBar, topPad !== undefined && { paddingTop: topPad }]}>
+      <View style={[styles.topBar, { paddingHorizontal: horizPad }, topPad !== undefined && { paddingTop: topPad }]}>
         <TouchableOpacity onPress={onClose} style={styles.iconPill} accessibilityLabel="Close player">
           <ArrowLeft size={20} color="#fafafa" />
         </TouchableOpacity>
@@ -117,7 +118,7 @@ export const PlayerHudOverlay: React.FC<PlayerHudOverlayProps> = ({
         </View>
       </View>
 
-      <View style={[styles.bottomBar, bottomPad !== undefined && { paddingBottom: bottomPad }]}>
+      <View style={[styles.bottomBar, { paddingHorizontal: horizPad }, bottomPad !== undefined && { paddingBottom: bottomPad }]}>
         <PlayerSeekBar
           currentTime={displayTime}
           bufferedTime={effectiveBufferedSec}

@@ -4,7 +4,7 @@ import { Image } from 'expo-image';
 import * as Haptics from 'expo-haptics';
 import { Film, RefreshCw, Search } from 'lucide-react-native';
 import { PlayerLaunchRequest, VideoItem } from '../types';
-import { useDownloads } from '../services/downloadManager';
+import { useCompletedDownloadVideoIds } from '../services/downloadManager';
 import { useServerTransfers } from '../services/transferStream';
 import { extractLibraryVideoIdFromUrl } from '../utils/downloadQueue';
 import { SeriesGroup } from '../utils/libraryGrouping';
@@ -45,17 +45,7 @@ const CinemaScreenInner: React.FC<CinemaScreenProps> = ({
   const searchInputRef = useRef<TextInput | null>(null);
 
   const { transfers: modalTransfers, connectionState: modalSseState } = useServerTransfers(statusModalOpen);
-  const { items: localDownloads } = useDownloads();
-
-  const offlineVideoIds = useMemo(() => {
-    const ids = new Set<string>();
-    for (const d of localDownloads) {
-      if (d.status !== 'completed' || !d.fileUri) continue;
-      const vid = d.videoId || extractLibraryVideoIdFromUrl(d.url);
-      if (vid) ids.add(vid);
-    }
-    return ids;
-  }, [localDownloads]);
+  const offlineVideoIds = useCompletedDownloadVideoIds();
 
   const lib = useCinemaLibrary({ isActive, onLaunchPlayer, onNotify });
   const showShelvesMode = lib.filter === 'all' && !lib.search.trim() && lib.videos.length > 0;

@@ -62,12 +62,6 @@ export function usePlayerEngine(p: UsePlayerEngineParams) {
     if (!isPlayerOpen) return;
     let activeInit = true;
     nativeBrowserBridge.setKeepScreenOn(true);
-    ScreenOrientation.lockAsync(
-      isPortrait
-        ? ScreenOrientation.OrientationLock.PORTRAIT_UP
-        : ScreenOrientation.OrientationLock.LANDSCAPE
-    ).catch(() => {});
-    p.setIsLandscape(!isPortrait);
     p.setDimOverlayOpacity(0);
     p.brightnessFallbackActiveRef.current = false;
 
@@ -94,7 +88,17 @@ export function usePlayerEngine(p: UsePlayerEngineParams) {
       ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP).catch(() => {});
       Brightness.restoreSystemBrightnessAsync().catch(() => {});
     };
-  }, [isPlayerOpen, reqUri, isPortrait]);
+  }, [isPlayerOpen]);
+
+  useEffect(() => {
+    if (!isPlayerOpen) return;
+    ScreenOrientation.lockAsync(
+      isPortrait
+        ? ScreenOrientation.OrientationLock.PORTRAIT_UP
+        : ScreenOrientation.OrientationLock.LANDSCAPE
+    ).catch(() => {});
+    p.setIsLandscape(!isPortrait);
+  }, [isPlayerOpen, isPortrait]);
 
   useEffect(() => {
     if (!p.request) return;

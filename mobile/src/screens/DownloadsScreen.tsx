@@ -29,6 +29,7 @@ import { formatBytes, formatDisplayTitle, formatEta, formatSpeed, parseMagnetLin
 import { compileTransferPacks } from '../utils/transferGrouping';
 
 interface DownloadsScreenProps {
+  isActive?: boolean;
   initialSubTab?: { subTab: 'phone' | 'server'; nonce: number } | null;
   onLaunchPlayer: (req: PlayerLaunchRequest) => void;
   onNotify: (msg: string) => void;
@@ -43,7 +44,8 @@ function sanitizeStageText(raw?: string): string {
     .trim();
 }
 
-export const DownloadsScreen: React.FC<DownloadsScreenProps> = ({
+export const DownloadsScreen: React.FC<DownloadsScreenProps> = React.memo(({
+  isActive = true,
   initialSubTab = null,
   onLaunchPlayer,
   onNotify,
@@ -61,7 +63,7 @@ export const DownloadsScreen: React.FC<DownloadsScreenProps> = ({
     transfers: serverTransfers,
     connectionState,
     refresh: loadServerTransfers,
-  } = useServerTransfers(true);
+  } = useServerTransfers(isActive);
   const compiledServerTransfers = useMemo(() => compileTransferPacks(serverTransfers), [serverTransfers]);
 
   const {
@@ -553,7 +555,7 @@ export const DownloadsScreen: React.FC<DownloadsScreenProps> = ({
       )}
     </View>
   );
-};
+});
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: '#09090d' },

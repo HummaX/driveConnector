@@ -1,5 +1,6 @@
 import React from 'react';
 import { FlatList, Modal, Text, TouchableOpacity, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
 import { Download, EyeOff, Plus, Trash2, X } from 'lucide-react-native';
 import { BrowserTab, SniffedMediaItem } from '../../types';
@@ -49,10 +50,13 @@ export const TabsAndLibraryModals: React.FC<TabsAndLibraryModalsProps> = ({
   onNavigateTab,
   onRemoveBookmark,
   onClearHistory,
-}) => (
+}) => {
+  const insets = useSafeAreaInsets();
+  const modalInsetStyle = { paddingTop: Math.max(insets.top, 8), paddingBottom: Math.max(insets.bottom, 8) };
+  return (
   <>
     <Modal visible={tabsModalOpen} transparent animationType="slide" onRequestClose={onCloseTabsModal}>
-      <View style={styles.fullscreenModal}>
+      <View style={[styles.fullscreenModal, modalInsetStyle]}>
         <View style={styles.modalHeader}>
           <Text style={styles.modalTitle}>Tabs ({tabs.length})</Text>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
@@ -138,7 +142,7 @@ export const TabsAndLibraryModals: React.FC<TabsAndLibraryModalsProps> = ({
     </Modal>
 
     <Modal visible={bookmarksOpen} transparent animationType="slide" onRequestClose={onCloseBookmarks}>
-      <View style={styles.fullscreenModal}>
+      <View style={[styles.fullscreenModal, modalInsetStyle]}>
         <View style={styles.modalHeader}>
           <Text style={styles.modalTitle}>Bookmarks</Text>
           <TouchableOpacity onPress={onCloseBookmarks} style={styles.closeIconBtn}>
@@ -173,7 +177,7 @@ export const TabsAndLibraryModals: React.FC<TabsAndLibraryModalsProps> = ({
     </Modal>
 
     <Modal visible={historyOpen} transparent animationType="slide" onRequestClose={onCloseHistory}>
-      <View style={styles.fullscreenModal}>
+      <View style={[styles.fullscreenModal, modalInsetStyle]}>
         <View style={styles.modalHeader}>
           <Text style={styles.modalTitle}>History</Text>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
@@ -211,4 +215,5 @@ export const TabsAndLibraryModals: React.FC<TabsAndLibraryModalsProps> = ({
       </View>
     </Modal>
   </>
-);
+  );
+};

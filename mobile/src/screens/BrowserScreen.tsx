@@ -27,7 +27,7 @@ interface BrowserScreenProps {
   onNotify: (msg: string) => void;
 }
 
-export function BrowserScreen({
+export const BrowserScreen = React.memo(function BrowserScreen({
   isActive = true,
   externalNavRequest = null,
   panicNonce = 0,
@@ -308,4 +308,4 @@ export function BrowserScreen({
       />
     </View>
   );
-}
+});

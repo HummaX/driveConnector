@@ -41,7 +41,9 @@ export function useCinemaLibrary({ isActive, onLaunchPlayer, onNotify }: UseCine
   const prevSearchRef = useRef(search);
   const serverBase = getServerUrl();
 
+  const lastTelemetryAtRef = useRef(0);
   const refreshServerTelemetry = useCallback(async (forceVpn = false) => {
+    lastTelemetryAtRef.current = Date.now();
     setStatusRefreshing(true);
     try {
       const [vpnRes, healthRes, breakdownRes] = await Promise.allSettled([
@@ -61,7 +63,9 @@ export function useCinemaLibrary({ isActive, onLaunchPlayer, onNotify }: UseCine
 
   useEffect(() => {
     if (!isActive) return;
-    refreshServerTelemetry(false);
+    if (Date.now() - lastTelemetryAtRef.current >= 30_000) {
+      refreshServerTelemetry(false);
+    }
     const iv = setInterval(() => refreshServerTelemetry(false), 45000);
     return () => clearInterval(iv);
   }, [refreshServerTelemetry, isActive]);

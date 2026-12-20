@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import {
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   Share,
@@ -10,6 +12,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Download, Globe, ShieldAlert, Trash2, Upload, X } from 'lucide-react-native';
 import { CustomAdRules, countCustomAdRules, parseCustomAdRulesJson } from '../../services/adblock';
 import { modalStyles as styles } from './browserModalStyles';
@@ -33,6 +36,7 @@ export const CustomAdRulesModal: React.FC<CustomAdRulesModalProps> = ({
   onImportRules,
   onNotify,
 }) => {
+  const insets = useSafeAreaInsets();
   const [importOpen, setImportOpen] = useState(false);
   const [importText, setImportText] = useState('');
   const totalCount = countCustomAdRules(rules);
@@ -61,8 +65,9 @@ export const CustomAdRulesModal: React.FC<CustomAdRulesModalProps> = ({
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={{ flex: 1 }}>
       <Pressable style={styles.modalBackdrop} onPress={onClose}>
-        <Pressable style={[styles.sheetCard, local.card]} onPress={(e) => e.stopPropagation()}>
+        <Pressable style={[styles.sheetCard, local.card, { paddingBottom: Math.max(insets.bottom + 12, 18) }]} onPress={(e) => e.stopPropagation()}>
           <View style={styles.sheetHeader}>
             <View style={styles.shieldsTitleRow}>
               <ShieldAlert size={19} color="#f87171" />
@@ -146,6 +151,7 @@ export const CustomAdRulesModal: React.FC<CustomAdRulesModalProps> = ({
           </ScrollView>
         </Pressable>
       </Pressable>
+      </KeyboardAvoidingView>
     </Modal>
   );
 };

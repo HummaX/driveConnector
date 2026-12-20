@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { AppState, AppStateStatus } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as FileSystem from 'expo-file-system';
@@ -978,6 +978,30 @@ class DownloadManager {
 }
 
 export const downloadManager = new DownloadManager();
+
+export function useCompletedDownloadVideoIds(): Set<string> {
+  const computeIds = (list: LocalDownloadItem[]): string[] => {
+    const out: string[] = [];
+    for (const d of list) {
+      if (d.status !== 'completed' || !d.fileUri) continue;
+      const vid = d.videoId || extractLibraryVideoIdFromUrl(d.url);
+      if (vid) out.push(vid);
+    }
+    out.sort();
+    return out;
+  };
+  const [idsKey, setIdsKey] = useState<string>(() => computeIds(downloadManager.getItems()).join('|'));
+
+  useEffect(() => {
+    downloadManager.init();
+    return downloadManager.subscribe((next) => {
+      const nextKey = computeIds(next).join('|');
+      setIdsKey((prev) => (prev === nextKey ? prev : nextKey));
+    });
+  }, []);
+
+  return useMemo(() => new Set(idsKey ? idsKey.split('|') : []), [idsKey]);
+}
 
 export function useDownloads() {
   const [items, setItems] = useState<LocalDownloadItem[]>(() => downloadManager.getItems());

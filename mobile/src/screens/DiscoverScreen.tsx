@@ -58,7 +58,7 @@ function interleaveCatalog(movies: CatalogItem[], shows: CatalogItem[]): Catalog
   return out;
 }
 
-export const DiscoverScreen: React.FC<DiscoverScreenProps> = ({
+export const DiscoverScreen: React.FC<DiscoverScreenProps> = React.memo(({
   libraryVideos = [],
   onPlayLibraryVideo,
   onQueued,
@@ -400,6 +400,10 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = ({
           data={filteredItems}
           keyExtractor={(item) => `${item.type}-${item.id}`}
           numColumns={2}
+          removeClippedSubviews
+          initialNumToRender={8}
+          maxToRenderPerBatch={8}
+          windowSize={5}
           columnWrapperStyle={styles.gridRow}
           contentContainerStyle={styles.gridContent}
           refreshControl={
@@ -657,7 +661,7 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = ({
               ) : (
                 <FlatList
                   data={filteredStreams}
-                  keyExtractor={(_, idx) => String(idx)}
+                  keyExtractor={(s, idx) => `${s.infohash || 's'}-${s.file_idx ?? 0}-${idx}`}
                   contentContainerStyle={{ gap: 8, paddingBottom: 8 }}
                   ListEmptyComponent={
                     <View style={{ paddingVertical: 20, alignItems: 'center', gap: 4 }}>
@@ -748,7 +752,7 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = ({
       </Modal>
     </View>
   );
-};
+});
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: '#09090d' },
