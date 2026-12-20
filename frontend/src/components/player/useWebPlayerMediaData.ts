@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../../api/client';
 import { HlsQualityOption, PlaybackQualityMode, SignedMediaUrls, VideoItem } from '../../types';
 import { parseVttSpriteCues, VttSpriteCue } from './vttSprites';
@@ -66,6 +66,8 @@ export function useWebPlayerMediaData(p: UseWebPlayerMediaDataParams) {
   const [nextCountdown, setNextCountdown] = useState(5);
   const [autoNextFired, setAutoNextFired] = useState(false);
 
+  const videoPropRef = useRef(p.video);
+  videoPropRef.current = p.video;
   p.signedUrlsRef.current = signedUrls;
   p.signedReadyRef.current = signedReady;
   p.activeAudioTrackRef.current = activeAudioTrack;
@@ -126,14 +128,15 @@ export function useWebPlayerMediaData(p: UseWebPlayerMediaDataParams) {
   }, [p.videoRef, p.progressStateRef, p.playbackModeRef, p.hlsOffsetRef, p.hlsDurationRef]);
 
   useEffect(() => {
-    p.setActiveVideo(p.video);
+    const targetVideo = videoPropRef.current;
+    p.setActiveVideo(targetVideo);
     p.progressStateRef.current = {
-      videoId: p.video.video_id,
-      title: p.video.title,
-      posterUrl: p.video.poster_url || null,
-      isHidden: Boolean(p.video.is_hidden),
+      videoId: targetVideo.video_id,
+      title: targetVideo.title,
+      posterUrl: targetVideo.poster_url || null,
+      isHidden: Boolean(targetVideo.is_hidden),
       pos: 0,
-      dur: Number(p.video.duration_seconds || 0),
+      dur: Number(targetVideo.duration_seconds || 0),
     };
     p.teardownHls();
     p.playbackModeRef.current = 'direct';
@@ -147,7 +150,7 @@ export function useWebPlayerMediaData(p: UseWebPlayerMediaDataParams) {
     p.setIsPlaying(false);
     p.setIsBuffering(true);
     p.setCurrentTime(0);
-    p.setDuration(Number(p.video.duration_seconds || 0));
+    p.setDuration(Number(targetVideo.duration_seconds || 0));
     p.setBufferedPct(0);
     p.setHoverPreview(null);
     p.setSkipFeedback(null);
@@ -169,16 +172,16 @@ export function useWebPlayerMediaData(p: UseWebPlayerMediaDataParams) {
 
     let active = true;
     api
-      .getSignedMediaUrls(p.video.video_id)
+      .getSignedMediaUrls(targetVideo.video_id)
       .then((urls) => {
         if (!active) return;
         setSignedUrls(urls);
         const hlsAvailable = Boolean(urls.hls_supported);
         const wantsQuality = p.selectedQualityRef.current;
         const initialResume =
-          p.resumeSecondsRef.current > 0 ? p.resumeSecondsRef.current : Number(p.video.last_position_seconds || 0);
+          p.resumeSecondsRef.current > 0 ? p.resumeSecondsRef.current : Number(targetVideo.last_position_seconds || 0);
         const validResume =
-          initialResume > 5 && (!p.video.duration_seconds || initialResume < p.video.duration_seconds - 5)
+          initialResume > 5 && (!targetVideo.duration_seconds || initialResume < targetVideo.duration_seconds - 5)
             ? initialResume
             : 0;
         const shouldStartHls =
@@ -191,7 +194,7 @@ export function useWebPlayerMediaData(p: UseWebPlayerMediaDataParams) {
         if (shouldStartHls) {
           p.hlsFallbackAttemptedRef.current = true;
           p.startHlsPlayback({
-            videoItem: p.video,
+            videoItem: targetVideo,
             quality: wantsQuality,
             startSeconds: validResume,
             audioTrack: p.activeAudioTrackRef.current,
@@ -200,7 +203,7 @@ export function useWebPlayerMediaData(p: UseWebPlayerMediaDataParams) {
           p.playbackModeRef.current = 'direct';
           p.setPlaybackMode('direct');
         }
-        const vttHref = urls.vtt_url || api.getThumbnailsVttUrl(p.video.video_id);
+        const vttHref = urls.vtt_url || api.getThumbnailsVttUrl(targetVideo.video_id);
         fetch(vttHref)
           .then((r) => (r.ok ? r.text() : ''))
           .then((txt) => {
@@ -210,7 +213,7 @@ export function useWebPlayerMediaData(p: UseWebPlayerMediaDataParams) {
       })
       .catch(() => {
         if (active) setSignedUrls(null);
-        const fallbackVttHref = api.getThumbnailsVttUrl(p.video.video_id);
+        const fallbackVttHref = api.getThumbnailsVttUrl(targetVideo.video_id);
         fetch(fallbackVttHref)
           .then((r) => (r.ok ? r.text() : ''))
           .then((txt) => {
@@ -224,7 +227,7 @@ export function useWebPlayerMediaData(p: UseWebPlayerMediaDataParams) {
     return () => {
       active = false;
     };
-  }, [p.video, p.retryNonce, p.teardownHls, p.startHlsPlayback]);
+  }, [p.video.video_id, p.retryNonce, p.teardownHls, p.startHlsPlayback]);
 
   useEffect(() => {
     if (spriteCues.length === 0) {
