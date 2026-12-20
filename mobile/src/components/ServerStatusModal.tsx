@@ -70,8 +70,9 @@ export const ServerStatusModal: React.FC<ServerStatusModalProps> = ({
 
   return (
     <Modal visible={visible} animationType="fade" transparent onRequestClose={onClose}>
-      <Pressable style={styles.backdrop} onPress={onClose}>
-        <Pressable style={styles.card} onPress={(e) => e.stopPropagation()}>
+      <View style={styles.backdrop}>
+        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityLabel="Close status backdrop" />
+        <View style={styles.card}>
           <View style={styles.header}>
             <View style={styles.headerLeft}>
               <View style={styles.headerIcon}>
@@ -90,7 +91,14 @@ export const ServerStatusModal: React.FC<ServerStatusModalProps> = ({
             </TouchableOpacity>
           </View>
 
-          <ScrollView contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
+          <ScrollView
+            style={styles.scroll}
+            contentContainerStyle={styles.body}
+            showsVerticalScrollIndicator={false}
+            nestedScrollEnabled
+            overScrollMode="always"
+            keyboardShouldPersistTaps="handled"
+          >
             {/* NordVPN / Gluetun Section */}
             <View style={styles.sectionCard}>
               <View style={styles.sectionTop}>
@@ -317,8 +325,8 @@ export const ServerStatusModal: React.FC<ServerStatusModalProps> = ({
               <Text style={styles.closeFooterText}>Close</Text>
             </TouchableOpacity>
           </View>
-        </Pressable>
-      </Pressable>
+        </View>
+      </View>
     </Modal>
   );
 };
@@ -368,7 +376,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  body: { padding: 14, gap: 12 },
+  scroll: { flexShrink: 1 },
+  body: { padding: 14, gap: 12, paddingBottom: 18 },
   sectionCard: {
     borderRadius: 16,
     backgroundColor: '#151521',
