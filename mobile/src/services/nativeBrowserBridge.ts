@@ -227,7 +227,7 @@ export const nativeBrowserBridge = {
   },
 
   async authenticateBiometric(
-    title = 'Unlock Cloud Cinema',
+    title = 'Unlock Lumio',
     subtitle = 'Verify your identity'
   ): Promise<boolean> {
     if (!nativeBridge?.authenticateBiometric) return false;

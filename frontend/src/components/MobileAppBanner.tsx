@@ -33,7 +33,7 @@ export const MobileAppBanner: React.FC = () => {
             <BrandLogo className="w-5 h-5 text-white" />
           </div>
           <div className="min-w-0">
-            <p className="text-xs font-bold text-white truncate">Cloud Cinema App</p>
+            <p className="text-xs font-bold text-white truncate">Lumio App</p>
             <p className="text-[11px] text-neutral-400 truncate">
               Faster playback, offline downloads &amp; alerts
             </p>

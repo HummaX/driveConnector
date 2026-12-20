@@ -41,7 +41,7 @@ export const CinemaHeader: React.FC<CinemaHeaderProps> = ({
         <View style={styles.logoBox}>
           <BrandLogo size={20} />
         </View>
-        <Text style={styles.brandTitle}>Cloud Cinema</Text>
+        <Text style={styles.brandTitle}>Lumio</Text>
       </View>
 
       <View style={styles.headerRight}>

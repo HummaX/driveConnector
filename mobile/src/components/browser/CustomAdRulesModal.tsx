@@ -45,7 +45,7 @@ export const CustomAdRulesModal: React.FC<CustomAdRulesModalProps> = ({
   const handleExport = async () => {
     const payload = JSON.stringify(rules, null, 2);
     try {
-      await Share.share({ message: payload, title: 'Cloud Cinema Adblock Rules' });
+      await Share.share({ message: payload, title: 'Lumio Adblock Rules' });
     } catch {
       onNotify('Export cancelled');
     }

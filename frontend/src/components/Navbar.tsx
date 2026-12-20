@@ -196,7 +196,7 @@ export const Navbar: React.FC<NavbarProps> = React.memo(({
                   <BrandLogo className="w-5 h-5 sm:w-6 sm:h-6" />
                 </div>
                 <span className="text-sm sm:text-base font-bold tracking-tight text-white truncate">
-                  Cloud Cinema
+                  Lumio
                 </span>
               </a>
 
@@ -513,7 +513,7 @@ export const Navbar: React.FC<NavbarProps> = React.memo(({
         >
           <div className="dc-modal-panel dc-surface w-full rounded-t-3xl bg-[#111114] border-t border-white/15 p-4 pb-[calc(1.25rem+env(safe-area-inset-bottom))] space-y-2">
             <div className="flex items-center justify-between pb-2 border-b border-white/10">
-              <span className="text-sm font-bold text-white">Add to Cloud Cinema</span>
+              <span className="text-sm font-bold text-white">Add to Lumio</span>
               <button
                 type="button"
                 aria-label="Close add menu"

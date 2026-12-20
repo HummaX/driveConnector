@@ -30,7 +30,7 @@ function getAsciiDeviceHeader(): string {
     (typeof consts?.Brand === 'string' && consts.Brand) ||
     Platform.OS;
   const asciiModel = String(rawModel).replace(/[^\x20-\x7E]/g, '').trim() || Platform.OS;
-  return `${asciiModel} - Cloud Cinema App`.slice(0, 80);
+  return `${asciiModel} - Lumio App`.slice(0, 80);
 }
 
 export function setApiUnauthorizedHandler(cb: (() => void) | null): void {

@@ -33,7 +33,7 @@ export const AdminHeader: React.FC<AdminHeaderProps> = ({
           <div className="min-w-0">
             <div className="flex items-center gap-1.5">
               <span className="text-sm sm:text-base font-bold tracking-tight text-white truncate">
-                Cloud Cinema
+                Lumio
               </span>
               <span className="text-[10px] font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded-md bg-white/10 text-accent border border-white/15 font-mono shrink-0">
                 Admin

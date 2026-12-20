@@ -165,7 +165,7 @@ export const AppSplashIntro: React.FC<AppSplashIntroProps> = ({ ready, onFinish 
           ]}
         >
           <Text style={styles.eyebrow}>YOUR PRIVATE STREAMING VAULT</Text>
-          <Text style={styles.title}>Cloud Cinema</Text>
+          <Text style={styles.title}>Lumio</Text>
           <View style={styles.barTrack}>
             <Animated.View
               style={[

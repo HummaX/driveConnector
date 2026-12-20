@@ -126,7 +126,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
     e.preventDefault();
     const joined = codeDigits.join('');
     if (joined.length !== 6) {
-      setErrorMsg('Enter the 6-digit code shown inside the Cloud Cinema mobile app.');
+      setErrorMsg('Enter the 6-digit code shown inside the Lumio mobile app.');
       return;
     }
     setIsLoading(true);
@@ -177,12 +177,12 @@ export const AuthGate: React.FC<AuthGateProps> = ({
           </div>
           <div>
             <h1 className="text-xl font-bold text-white tracking-tight">
-              {mode === 'admin' ? 'Admin Console' : 'Cloud Cinema'}
+              {mode === 'admin' ? 'Admin Console' : 'Lumio'}
             </h1>
             <p className="text-xs text-neutral-400 mt-1">
               {mode === 'admin'
                 ? 'Sign in with an administrator username and password.'
-                : 'Open the Cloud Cinema app on your phone, open Settings → Login on Browser, and enter the 6-digit code.'}
+                : 'Open the Lumio app on your phone, open Settings → Login on Browser, and enter the 6-digit code.'}
             </p>
           </div>
         </div>
@@ -308,7 +308,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                 className="w-full py-2 rounded-xl text-xs font-medium text-neutral-400 hover:text-white flex items-center justify-center gap-1.5 transition"
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
-                Back to Cloud Cinema
+                Back to Lumio
               </button>
             )}
           </form>

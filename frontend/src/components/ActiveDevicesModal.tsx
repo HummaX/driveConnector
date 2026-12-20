@@ -131,7 +131,7 @@ export const ActiveDevicesModal: React.FC<ActiveDevicesModalProps> = ({
                     <div className="w-8 h-8 rounded-xl bg-white/10 flex items-center justify-center shrink-0">
                       {d.platform === 'android' ||
                       d.platform === 'ios' ||
-                      /pixel|android|iphone|ipad|mobile|cloud cinema app/i.test(d.device_label || '') ? (
+                      /pixel|android|iphone|ipad|mobile|cloud cinema app|lumio app/i.test(d.device_label || '') ? (
                         <Smartphone className="w-4 h-4 text-violet-400" />
                       ) : (
                         <Monitor className="w-4 h-4 text-sky-400" />

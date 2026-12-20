@@ -1,7 +1,7 @@
 {
   "expo": {
-    "name": "Cloud Cinema",
-    "slug": "cloud-cinema",
+    "name": "Lumio",
+    "slug": "lumio",
     "version": "2.2.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
@@ -10,7 +10,7 @@
     "splash": {
       "image": "./assets/splash-icon.png",
       "resizeMode": "contain",
-      "backgroundColor": "#060814"
+      "backgroundColor": "#0a0a12"
     },
     "android": {
       "package": "com.cloudcinema.app",
@@ -18,7 +18,7 @@
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "monochromeImage": "./assets/adaptive-icon.png",
-        "backgroundColor": "#060814"
+        "backgroundColor": "#0a0a12"
       },
       "permissions": [
         "INTERNET",

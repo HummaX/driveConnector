@@ -70,7 +70,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess }) => {
             <View style={styles.logoWrap}>
               <BrandLogo size={30} />
             </View>
-            <Text style={styles.title}>Cloud Cinema</Text>
+            <Text style={styles.title}>Lumio</Text>
             <Text style={styles.subtitle}>
               Sign in to stream and download your personal library.
             </Text>

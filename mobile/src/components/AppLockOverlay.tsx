@@ -46,7 +46,7 @@ export const AppLockOverlay: React.FC<AppLockOverlayProps> = ({
 
   const tryBiometric = useCallback(async () => {
     const ok = await nativeBrowserBridge.authenticateBiometric(
-      'Unlock Cloud Cinema',
+      'Unlock Lumio',
       'Verify with fingerprint or device unlock'
     );
     if (ok) {
@@ -126,7 +126,7 @@ export const AppLockOverlay: React.FC<AppLockOverlayProps> = ({
       ? firstPin === null
         ? 'Create 4-Digit PIN'
         : 'Confirm Your PIN'
-      : 'Cloud Cinema Locked';
+      : 'Lumio Locked';
   const subtitle =
     mode === 'setup'
       ? firstPin === null

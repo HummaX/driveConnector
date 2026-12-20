@@ -113,10 +113,10 @@ export const UpdatePromptModal: React.FC<UpdatePromptModalProps> = ({
 
     try {
       const tag = updateInfo.checkedCommit || 'latest';
-      const filename = `CloudCinema-Update-${tag}.apk`;
+      const filename = `Lumio-Update-${tag}.apk`;
       const nativeId = await nativeBrowserBridge.enqueueNativeDownload(
         dlUrl,
-        `Cloud Cinema ${updateInfo.latestLabel}`,
+        `Lumio ${updateInfo.latestLabel}`,
         filename,
         { Accept: '*/*' }
       );
@@ -192,7 +192,7 @@ export const UpdatePromptModal: React.FC<UpdatePromptModalProps> = ({
               <View style={{ flex: 1 }}>
                 <Text style={styles.title}>Update Available</Text>
                 <Text style={styles.subTitle} numberOfLines={1}>
-                  New Cloud Cinema build ready
+                  New Lumio build ready
                 </Text>
               </View>
             </View>

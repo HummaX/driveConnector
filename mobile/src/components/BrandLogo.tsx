@@ -6,31 +6,38 @@ interface BrandLogoProps {
   color?: string;
 }
 
-const CLOUD_PLAY_PATH =
-  'M 19 48 A 10 10 0 0 1 17.06 28.2 A 15 15 0 0 1 46.8 24.0 A 12 12 0 0 1 47 48 Z M 27.5 27.4 C 27.5 26.2 28.8 25.45 29.85 26.1 L 41.3 33.15 C 42.25 33.75 42.25 35.15 41.3 35.75 L 29.85 42.8 C 28.8 43.45 27.5 42.7 27.5 41.5 Z';
-
-/** Crisp glassmorphic Cloud + Play Cinema emblem matching the app icon. */
+/** Crisp Lumio crystal prism-play emblem matching the app launcher icon. */
 export const BrandLogo: React.FC<BrandLogoProps> = ({ size = 24, color }) => (
   <Svg width={size} height={size} viewBox="0 0 64 64" fill="none">
     <Defs>
-      <LinearGradient id="ccBrandGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-        <Stop offset="0%" stopColor="#c084fc" />
-        <Stop offset="45%" stopColor="#818cf8" />
-        <Stop offset="100%" stopColor="#38bdf8" />
+      <LinearGradient id="lumioRibbonA" x1="12%" y1="8%" x2="88%" y2="92%">
+        <Stop offset="0%" stopColor="#e9d5ff" />
+        <Stop offset="45%" stopColor="#a78bfa" />
+        <Stop offset="100%" stopColor="#7c3aed" />
       </LinearGradient>
-      <LinearGradient id="ccBrandRim" x1="0%" y1="0%" x2="100%" y2="50%">
-        <Stop offset="0%" stopColor="rgba(255,255,255,0.65)" />
-        <Stop offset="50%" stopColor="rgba(167,139,250,0.45)" />
-        <Stop offset="100%" stopColor="rgba(56,189,248,0.6)" />
+      <LinearGradient id="lumioRibbonB" x1="15%" y1="78%" x2="95%" y2="22%">
+        <Stop offset="0%" stopColor="#a855f7" />
+        <Stop offset="52%" stopColor="#60a5fa" />
+        <Stop offset="100%" stopColor="#67e8f9" />
       </LinearGradient>
     </Defs>
     <Path
-      fillRule="evenodd"
-      clipRule="evenodd"
-      fill={color || 'url(#ccBrandGrad)'}
-      stroke={color ? undefined : 'url(#ccBrandRim)'}
-      strokeWidth={color ? 0 : 1.15}
-      d={CLOUD_PLAY_PATH}
+      d="M17 13.5 C17 10.3 20.5 8.3 23.3 9.9 L50.2 25.4 C51.8 26.3 51.8 28.7 50.2 29.6 L27.6 42.6 L27.6 20.5 L42.2 28.9 L23.3 39.8 C20.5 41.4 17 39.4 17 36.2 Z"
+      fill={color || 'url(#lumioRibbonA)'}
+      fillOpacity={color ? 0.95 : 0.92}
     />
+    <Path
+      d="M17 50.5 C17 53.7 20.5 55.7 23.3 54.1 L51.0 38.1 C53.8 36.5 53.8 32.5 51.0 30.9 L39.5 24.3 L25.6 32.4 L41.9 34.4 L23.3 45.1 C20.5 46.7 17 44.7 17 41.5 Z"
+      fill={color || 'url(#lumioRibbonB)'}
+      fillOpacity={color ? 0.72 : 0.88}
+    />
+    {!color && (
+      <Path
+        d="M19.2 14.0 C19.2 11.7 21.7 10.2 23.7 11.4 L50.4 26.8 C52.4 28.0 52.4 30.9 50.4 32.1 L23.7 47.5 C21.7 48.7 19.2 47.2 19.2 44.9 Z"
+        stroke="rgba(255,255,255,0.45)"
+        strokeWidth={1.3}
+        strokeLinejoin="round"
+      />
+    )}
   </Svg>
 );

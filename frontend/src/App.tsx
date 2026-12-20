@@ -885,7 +885,7 @@ const AppContent: React.FC<AppContentProps> = ({
   const handleDeleteVideo = async (videoId: string, title: string) => {
     const ok = await requestConfirm({
       title: 'Delete Video',
-      message: `Remove "${title}" from your Cloud Cinema library?`,
+      message: `Remove "${title}" from your Lumio library?`,
       confirmLabel: 'Delete',
     });
     if (!ok) return;
@@ -1765,7 +1765,7 @@ const AppContent: React.FC<AppContentProps> = ({
           <div className="flex flex-wrap items-center gap-2.5">
             <span className="inline-flex items-center gap-1.5 font-semibold text-white">
               <BrandLogo className="w-4 h-4 text-white" />
-              <span>Cloud Cinema</span>
+              <span>Lumio</span>
             </span>
             <span className="text-neutral-500">•</span>
             <span className="text-[11px] text-neutral-400">Personal Cloud Media &amp; Drive</span>
