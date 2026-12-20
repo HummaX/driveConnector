@@ -5,8 +5,10 @@ import {
   Download,
   ExternalLink,
   Film,
+  Globe,
   HardDriveDownload,
   Heart,
+  Lock,
   Play,
   RotateCcw,
   Trash2,
@@ -28,12 +30,14 @@ interface MediaDetailModalProps {
   video: VideoItem | null;
   allVideos?: VideoItem[];
   isAdmin?: boolean;
+  canVault?: boolean;
   onClose: () => void;
   onPlay: (video: VideoItem, resumeSeconds?: number) => void;
   onSelectVideo?: (video: VideoItem) => void;
   onVideoUpdated?: (video: VideoItem) => void;
   onNotify?: (message: string, type?: 'info' | 'success' | 'error') => void;
   onToggleFavorite: (videoId: string, nextVal: boolean) => void;
+  onToggleVaultVisibility?: (videoId: string, hideInVault: boolean) => void;
   onDownloadDevice: (video: VideoItem) => void;
   onDownloadLocal: (videoId: string) => void;
   onUploadToDrive: (videoId: string, title: string) => void;
@@ -44,10 +48,12 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({
   video,
   allVideos = [],
   isAdmin = false,
+  canVault = false,
   onClose,
   onPlay,
   onSelectVideo,
   onToggleFavorite,
+  onToggleVaultVisibility,
   onDownloadDevice,
   onDownloadLocal,
   onUploadToDrive,
@@ -253,6 +259,24 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({
                 <Heart className={`w-3.5 h-3.5 ${video.is_favorite ? 'fill-current' : ''}`} />
                 <span>{video.is_favorite ? 'Favorited' : 'Favorite'}</span>
               </button>
+
+              {canVault && onToggleVaultVisibility && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onToggleVaultVisibility(video.video_id, !video.is_hidden);
+                    onClose();
+                  }}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition ${
+                    video.is_hidden
+                      ? 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border-emerald-400/35'
+                      : 'bg-violet-500/15 hover:bg-violet-500/25 text-violet-200 border-violet-400/35'
+                  }`}
+                >
+                  {video.is_hidden ? <Globe className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
+                  <span>{video.is_hidden ? 'Allow on Web' : 'Move to Vault'}</span>
+                </button>
+              )}
 
               {isRemoteOnly && (
                 <button

@@ -296,11 +296,17 @@ export const api = {
 
   async setMediaFlags(
     videoId: string,
-    flags: { is_favorite?: boolean; watch_later?: boolean; watched?: boolean; folder_path?: string }
+    flags: { is_favorite?: boolean; watch_later?: boolean; watched?: boolean; folder_path?: string; is_hidden?: boolean }
   ): Promise<VideoItem> {
     return await request<VideoItem>(`/api/media/${encodeURIComponent(videoId)}/flags`, {
       method: 'POST',
       body: JSON.stringify(flags),
+    });
+  },
+
+  async moveDriveToVault(): Promise<{ moved_count: number }> {
+    return await request<{ moved_count: number }>('/api/media/vault/move-drive-to-vault', {
+      method: 'POST',
     });
   },
 

@@ -827,6 +827,19 @@ const AppContent: React.FC<AppContentProps> = ({
     flagMutation.mutate({ videoId, field, val });
   };
 
+  const handleToggleVaultVisibility = async (videoId: string, hideInVault: boolean) => {
+    try {
+      await api.setMediaFlags(videoId, { is_hidden: hideInVault });
+      showToast(
+        hideInVault ? 'Moved video to Private Vault' : 'Allowed video on main Website & App',
+        'success'
+      );
+      await loadLibrary();
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Failed to update visibility', 'error');
+    }
+  };
+
   const handleDownloadToDevice = async (video: VideoItem) => {
     let downloadUrl = api.getDeviceDownloadUrl(video.video_id);
     if (authRequired) {
@@ -1188,6 +1201,28 @@ const AppContent: React.FC<AppContentProps> = ({
 
               <button
                 type="button"
+                onClick={async () => {
+                  try {
+                    const res = await api.moveDriveToVault();
+                    showToast(
+                      res.moved_count > 0
+                        ? `Moved ${res.moved_count} Google Drive video(s) into Vault`
+                        : 'All Google Drive videos are already in Vault',
+                      res.moved_count > 0 ? 'success' : 'info'
+                    );
+                    if (res.moved_count > 0) loadLibrary();
+                  } catch (err: unknown) {
+                    showToast(err instanceof Error ? err.message : 'Failed to move Drive videos', 'error');
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-violet-500/15 hover:bg-violet-500/25 border border-violet-400/30 text-xs font-semibold text-violet-200 transition"
+              >
+                <Lock className="w-3.5 h-3.5 text-violet-300" />
+                <span>Hide Drive in Vault</span>
+              </button>
+
+              <button
+                type="button"
                 disabled={dedupingVault}
                 onClick={async () => {
                   setDedupingVault(true);
@@ -1271,23 +1306,31 @@ const AppContent: React.FC<AppContentProps> = ({
           ) : (
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
               {filteredVideos.map((v, idx) => (
-                <MediaCard
-                  key={v.video_id}
-                  video={v}
-                  isAdmin={isAdmin}
-                  viewMode="grid"
-                  bulkMode={false}
-                  selected={false}
-                  index={idx}
-                  onToggleSelect={() => {}}
-                  onPlay={(item) => handlePlay(item)}
-                  onInspect={(item) => setInspectedVideo(item)}
-                  onToggleFlag={handleToggleFlag}
-                  onDownloadDevice={handleDownloadToDevice}
-                  onDownloadLocal={handleDownloadLocal}
-                  onUploadToDrive={handleUploadToDrive}
-                  onDelete={handleDeleteVideo}
-                />
+                <div key={v.video_id} className="space-y-1.5">
+                  <MediaCard
+                    video={v}
+                    isAdmin={isAdmin}
+                    viewMode="grid"
+                    bulkMode={false}
+                    selected={false}
+                    index={idx}
+                    onToggleSelect={() => {}}
+                    onPlay={(item) => handlePlay(item)}
+                    onInspect={(item) => setInspectedVideo(item)}
+                    onToggleFlag={handleToggleFlag}
+                    onDownloadDevice={handleDownloadToDevice}
+                    onDownloadLocal={handleDownloadLocal}
+                    onUploadToDrive={handleUploadToDrive}
+                    onDelete={handleDeleteVideo}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => handleToggleVaultVisibility(v.video_id, false)}
+                    className="w-full py-1.5 px-2.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/30 text-[11px] font-semibold text-emerald-300 transition"
+                  >
+                    Allow on Main Web
+                  </button>
+                </div>
               ))}
             </div>
           )}
@@ -1345,6 +1388,7 @@ const AppContent: React.FC<AppContentProps> = ({
           video={syncedInspectedVideo}
           allVideos={allMainVideos}
           isAdmin={isAdmin}
+          canVault={canVault}
           onClose={() => setInspectedVideo(null)}
           onPlay={(v, sec) => handlePlay(v, sec)}
           onSelectVideo={(v) => setInspectedVideo(v)}
@@ -1354,6 +1398,7 @@ const AppContent: React.FC<AppContentProps> = ({
           }}
           onNotify={showToast}
           onToggleFavorite={(id, val) => handleToggleFlag(id, 'is_favorite', val)}
+          onToggleVaultVisibility={handleToggleVaultVisibility}
           onDownloadDevice={handleDownloadToDevice}
           onDownloadLocal={handleDownloadLocal}
           onUploadToDrive={handleUploadToDrive}
@@ -1899,6 +1944,7 @@ const AppContent: React.FC<AppContentProps> = ({
         video={syncedInspectedVideo}
         allVideos={allMainVideos}
         isAdmin={isAdmin}
+        canVault={canVault}
         onClose={() => setInspectedVideo(null)}
         onPlay={(v, sec) => handlePlay(v, sec)}
         onSelectVideo={(v) => setInspectedVideo(v)}
@@ -1919,6 +1965,7 @@ const AppContent: React.FC<AppContentProps> = ({
         }}
         onNotify={showToast}
         onToggleFavorite={(id, val) => handleToggleFlag(id, 'is_favorite', val)}
+        onToggleVaultVisibility={handleToggleVaultVisibility}
         onDownloadDevice={handleDownloadToDevice}
         onDownloadLocal={handleDownloadLocal}
         onUploadToDrive={handleUploadToDrive}

@@ -223,3 +223,32 @@ async def clear_cloud_local_cache(
         invalidate_storage_cache()
 
     return {"cleared_count": cleared_count, "freed_bytes": freed_bytes}
+
+
+@router.post("/vault/move-drive-to-vault", include_in_schema=False)
+async def move_all_drive_videos_to_vault(
+    request: Request,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Move all currently public Google Drive videos into the Private Vault (is_hidden=True)."""
+    app_settings = _get_settings(request)
+    is_admin = _is_admin_user(current_user, app_settings)
+    if not (is_admin or user_has_permission(current_user, "vault")):
+        raise HTTPException(status_code=403, detail="Private Vault permission required.")
+    repo = getattr(request.app.state, "repository", None) or get_repository()
+    items, _ = await repo.list_videos(
+        skip=0,
+        limit=5000,
+        owner_username=None if is_admin else current_user["username"],
+        include_unowned=is_admin,
+        include_hidden=False,
+    )
+    moved = 0
+    for item in items:
+        src = str(item.get("source") or "").upper()
+        if src in ("GDRIVE", "DRIVE") or item.get("drive_file_id"):
+            await repo.update_video(item["video_id"], {"is_hidden": True})
+            moved += 1
+    if moved > 0:
+        invalidate_storage_cache()
+    return {"moved_count": moved}

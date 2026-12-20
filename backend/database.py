@@ -318,6 +318,7 @@ class InMemoryMediaRepository(AbstractMediaRepository):
                 "folder_path": folder_path or "",
                 "is_favorite": False,
                 "watch_later": False,
+                "is_hidden": True,
                 "poster_url": poster_url,
                 "preview_url": None,
                 "audio_tracks": [],
@@ -535,6 +536,7 @@ class MongoMediaRepository(AbstractMediaRepository):
             "watched": False,
             "is_favorite": False,
             "watch_later": False,
+            "is_hidden": True,
             "created_at": now,
         }
 

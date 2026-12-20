@@ -11,6 +11,7 @@ try:
     from backend.database import get_repository
     from backend.hls_manager import is_direct_play_compatible
     from backend.metadata import validate_storage_path, validate_video_id
+    from backend.permissions import user_has_permission
     from backend.routes.client_sessions import remove_videos_from_all_continue_watching
     from backend.routes.health import invalidate_storage_cache
 except ImportError:
@@ -18,6 +19,7 @@ except ImportError:
     from database import get_repository
     from hls_manager import is_direct_play_compatible
     from metadata import validate_storage_path, validate_video_id
+    from permissions import user_has_permission
     from routes.client_sessions import remove_videos_from_all_continue_watching  # type: ignore
     from routes.health import invalidate_storage_cache  # type: ignore
 
@@ -151,6 +153,14 @@ async def update_media_flags(
     updates = payload.model_dump(exclude_unset=True)
     if not updates:
         return item
+    if "is_hidden" in updates:
+        if not user_has_permission(current_user, "vault"):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Private Vault permission required to change visibility.",
+            )
+        updates["is_hidden"] = bool(updates["is_hidden"])
+        invalidate_storage_cache()
 
     updated = await repo.update_video(clean_id, updates)
     if not updated:

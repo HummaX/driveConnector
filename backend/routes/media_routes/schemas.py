@@ -29,6 +29,7 @@ class MediaFlagsRequest(BaseModel):
     watch_later: Optional[bool] = None
     watched: Optional[bool] = None
     folder_path: Optional[str] = None
+    is_hidden: Optional[bool] = None
 
 
 class PrivacyPrefsPayload(BaseModel):
