@@ -160,38 +160,6 @@ export const BrowserContextModals: React.FC<BrowserContextModalsProps> = ({
                   </View>
                 </View>
 
-                {Boolean(longPressLink.selector) && (
-                  <TouchableOpacity
-                    style={mStyles.menuRow}
-                    onPress={() => {
-                      const host = longPressLink.pageHost || currentHost;
-                      const sel = longPressLink.selector || '';
-                      const adDom = longPressLink.adDomain;
-                      onCloseLongPressLink();
-                      if (host && sel) onBlockAdElement(host, sel, adDom);
-                    }}
-                  >
-                    <Ban size={18} color="#f87171" />
-                    <Text style={[mStyles.menuRowText, { color: '#fca5a5', fontWeight: '700' }]}>
-                      Block This Ad{longPressLink.adDomain ? ` & ${longPressLink.adDomain}` : ''}
-                    </Text>
-                  </TouchableOpacity>
-                )}
-
-                {Boolean(longPressLink.adDomain) && (
-                  <TouchableOpacity
-                    style={mStyles.menuRow}
-                    onPress={() => {
-                      const dom = longPressLink.adDomain || '';
-                      onCloseLongPressLink();
-                      if (dom) onBlockAdDomain(dom);
-                    }}
-                  >
-                    <ShieldAlert size={18} color="#fb923c" />
-                    <Text style={mStyles.menuRowText} numberOfLines={1}>Block domain {longPressLink.adDomain}</Text>
-                  </TouchableOpacity>
-                )}
-
                 {Boolean(longPressLink.url) && (
                   <>
                     <TouchableOpacity

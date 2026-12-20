@@ -784,7 +784,9 @@ test('isPortraitVideoRequest detects vertical vs horizontal videos and USE_APP_P
   const script = buildAdblockAndSnifferScript({ adblockEnabled: true, useAppPlayer: true });
   assert.match(script, /var USE_APP_PLAYER = true;/);
   assert.match(script, /type:\s*'USER_VIDEO_PLAY'/);
-  assert.match(script, /type:\s*'ELEMENT_LONG_PRESS'/);
+  assert.match(script, /type:\s*'LINK_LONG_PRESS'/);
+  assert.match(script, /Promise\.reject\(new TypeError/);
+  assert.match(script, /navigator\.sendBeacon/);
   assert.match(script, /type:\s*'PULL_REFRESH'/);
   assert.doesNotThrow(() => new Function(script));
 
@@ -969,7 +971,7 @@ test('custom adblock rules sanitize selectors, block custom domains live, merge 
   });
   assert.match(script, /ads\.customtracker\.xyz/);
   assert.match(script, /#top-promo-banner/);
-  assert.match(script, /ELEMENT_LONG_PRESS/);
+  assert.match(script, /LINK_LONG_PRESS/);
 
   const liveJs = buildLiveHideRuleJs('#top-promo-banner', 'ads.customtracker.xyz');
   assert.match(liveJs, /__cc_custom_adblock/);

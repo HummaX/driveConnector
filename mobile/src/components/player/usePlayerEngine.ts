@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { VideoPlayer, VideoSource, useVideoPlayer } from 'expo-video';
 import * as Brightness from 'expo-brightness';
 import * as ScreenOrientation from 'expo-screen-orientation';
@@ -55,8 +55,40 @@ interface UsePlayerEngineParams {
 /** Manages expo-video player initialization, listeners, screen orientation, wake lock, and HLS cleanup. */
 export function usePlayerEngine(p: UsePlayerEngineParams) {
   const isPlayerOpen = Boolean(p.request);
-  const isPortrait = isPortraitVideoRequest(p.request);
   const reqUri = p.request?.uri || '';
+  const activeUri = p.resolvedUri || reqUri;
+  const isLocalFile = /^(?:file|content):\/\//i.test(activeUri);
+  const isLocalFileRef = useRef(isLocalFile);
+  isLocalFileRef.current = isLocalFile;
+
+  const [detectedPortrait, setDetectedPortrait] = useState<boolean | null>(null);
+  const hasExplicitDims = Boolean(p.request?.width && p.request?.height);
+
+  useEffect(() => {
+    setDetectedPortrait(null);
+    if (!isPlayerOpen || !isLocalFile || hasExplicitDims || !activeUri) return;
+    let cancelled = false;
+    nativeBrowserBridge.getVideoDimensions(activeUri).then((dims) => {
+      if (!cancelled && dims && dims.width > 0 && dims.height > 0) {
+        setDetectedPortrait(dims.height > dims.width);
+      }
+    }).catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [isPlayerOpen, isLocalFile, hasExplicitDims, activeUri]);
+
+  useEffect(() => {
+    if (isLocalFile) {
+      if (p.bufferShowTimerRef.current) {
+        clearTimeout(p.bufferShowTimerRef.current);
+        p.bufferShowTimerRef.current = null;
+      }
+      p.setIsBuffering(false);
+    }
+  }, [isLocalFile, activeUri]);
+
+  const isPortrait = detectedPortrait !== null ? detectedPortrait : isPortraitVideoRequest(p.request);
 
   useEffect(() => {
     if (!isPlayerOpen) return;
@@ -194,6 +226,10 @@ export function usePlayerEngine(p: UsePlayerEngineParams) {
     const s2 = player.addListener('statusChange', (ev) => {
       const curReq = p.requestRef.current;
       if (ev.status === 'loading') {
+        if (isLocalFileRef.current) {
+          p.setIsBuffering(false);
+          return;
+        }
         if (p.bufferShowTimerRef.current) clearTimeout(p.bufferShowTimerRef.current);
         p.bufferShowTimerRef.current = setTimeout(() => {
           p.bufferShowTimerRef.current = null;

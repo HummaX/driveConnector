@@ -32,6 +32,7 @@ interface CCBrowserBridgeNative {
   cancelNativeDownload(downloadId: string): Promise<boolean>;
   installDownloadedApk(fileUri: string): Promise<string>;
   getActualSystemBrightness?(): Promise<number>;
+  getVideoDimensions?(fileUri: string): Promise<string>;
   setKeepScreenOn?(enabled: boolean): void;
   setSecureWindow?(enabled: boolean): void;
   canUseBiometrics?(): Promise<boolean>;
@@ -188,6 +189,20 @@ export const nativeBrowserBridge = {
       return Boolean(await nativeBridge.canUseBiometrics());
     } catch {
       return false;
+    }
+  },
+
+  async getVideoDimensions(fileUri: string): Promise<{ width: number; height: number } | null> {
+    if (!nativeBridge?.getVideoDimensions || !fileUri) return null;
+    try {
+      const raw = await nativeBridge.getVideoDimensions(fileUri);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      const w = Number(parsed?.width || 0);
+      const h = Number(parsed?.height || 0);
+      return w > 0 && h > 0 ? { width: w, height: h } : null;
+    } catch {
+      return null;
     }
   },
 

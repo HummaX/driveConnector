@@ -181,8 +181,20 @@ export const AD_TRACKER_DOMAINS = new Set<string>([
   'exdynsrv.com',
   'wpadmngr.com',
   'clickadilla.com',
-  'tsyndicate.net',
-  'pemsrv.com',
+  'adtago.s3.amazonaws.com', 'analyticsengine.s3.amazonaws.com', 'analytics.s3.amazonaws.com', 'advice-ads.s3.amazonaws.com',
+  'analytics.google.com', 'app-measurement.com', 'firebase-settings.crashlytics.com', 'firebaseinstallations.googleapis.com',
+  'ads.yahoo.com', 'analytics.yahoo.com', 'geo.yahoo.com', 'udcm.yahoo.com', 'analytics.query.yahoo.com', 'partnerads.ysm.yahoo.com', 'log.fc.yahoo.com', 'gemini.yahoo.com', 'adtech.yahooinc.com',
+  'extmaps-api.yandex.net', 'appmetrica.yandex.ru', 'adfstat.yandex.ru', 'metrika.yandex.ru', 'mc.yandex.ru', 'mc.yandex.com', 'adfox.yandex.ru', 'an.yandex.ru',
+  'hotjar.io', 'freshmarketer.com', 'luckyorange.com', 'luckyorange.net', 'stats.wp.com', 'sentry-cdn.com', 'getsentry.com', 'bat.bing.com', 'ads.bing.com',
+  'pixel.facebook.com', 'an.facebook.com', 'ads-api.twitter.com', 'ads.linkedin.com', 'analytics.pointdrive.linkedin.com',
+  'ads.pinterest.com', 'log.pinterest.com', 'analytics.pinterest.com', 'trk.pinterest.com', 'events.reddit.com', 'events.redditmedia.com',
+  'ads.youtube.com', 'ads.tiktok.com', 'ads-api.tiktok.com', 'ads-sg.tiktok.com', 'analytics-sg.tiktok.com', 'business-api.tiktok.com', 'log.byteoversea.com',
+  'metrics.data.hicloud.com', 'metrics2.data.hicloud.com', 'grs.hicloud.com', 'logservice.hicloud.com', 'logservice1.hicloud.com', 'logbak.hicloud.com',
+  'click.oneplus.cn', 'open.oneplus.net', 'samsungads.com', 'smetrics.samsung.com', 'nmetrics.samsung.com', 'samsung-com.112.2o7.net', 'analytics-api.samsunghealthcn.com',
+  'iadsdk.apple.com', 'metrics.icloud.com', 'metrics.mzstatic.com', 'api-adservices.apple.com', 'books-analytics-events.apple.com', 'weather-analytics-events.apple.com', 'notes-analytics-events.apple.com',
+  'api.ad.xiaomi.com', 'data.mistat.xiaomi.com', 'data.mistat.india.xiaomi.com', 'data.mistat.rus.xiaomi.com', 'sdkconfig.ad.xiaomi.com', 'sdkconfig.ad.intl.xiaomi.com', 'tracking.rus.miui.com',
+  'adsfs.oppomobile.com', 'adx.ads.oppomobile.com', 'ck.ads.oppomobile.com', 'data.ads.oppomobile.com',
+  'iot-eu-logser.realme.com', 'iot-logser.realme.com', 'bdapi-ads.realmemobile.com', 'bdapi-in-ads.realmemobile.com',
 ]);
 
 export const AD_URL_PATTERNS: RegExp[] = [

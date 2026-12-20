@@ -54,7 +54,35 @@ public final class CCAdBlockEngine {
             "springserve.com", "innovid.com", "moatads.com", "doubleverify.com",
             "adsafeprotected.com", "scorecardresearch.com", "quantserve.com",
             "stripchat.com", "chaturbate.com", "bongacams.com", "livejasmin.com",
-            "exdynsrv.com", "wpadmngr.com", "s.pemsrv.com", "clickadilla.com", "adskeeper.com"
+            "exdynsrv.com", "wpadmngr.com", "s.pemsrv.com", "clickadilla.com", "adskeeper.com",
+            "hotjar.com", "hotjar.io", "mouseflow.com", "freshmarketer.com", "luckyorange.com",
+            "luckyorange.net", "stats.wp.com", "bugsnag.com", "sentry.io", "sentry-cdn.com",
+            "getsentry.com", "adtago.s3.amazonaws.com", "analyticsengine.s3.amazonaws.com",
+            "analytics.s3.amazonaws.com", "advice-ads.s3.amazonaws.com", "analytics.google.com",
+            "app-measurement.com", "ads.yahoo.com", "analytics.yahoo.com", "geo.yahoo.com",
+            "udcm.yahoo.com", "analytics.query.yahoo.com", "partnerads.ysm.yahoo.com",
+            "log.fc.yahoo.com", "gemini.yahoo.com", "adtech.yahooinc.com", "mc.yandex.ru",
+            "mc.yandex.com", "metrika.yandex.ru", "adfox.yandex.ru", "an.yandex.ru",
+            "appmetrica.yandex.ru", "adfstat.yandex.ru", "extmaps-api.yandex.net",
+            "pixel.facebook.com", "an.facebook.com", "ads-twitter.com", "ads-api.twitter.com",
+            "ads.linkedin.com", "analytics.pointdrive.linkedin.com", "ads.pinterest.com",
+            "log.pinterest.com", "analytics.pinterest.com", "trk.pinterest.com",
+            "events.reddit.com", "events.redditmedia.com", "ads.youtube.com", "ads.tiktok.com",
+            "ads-api.tiktok.com", "analytics.tiktok.com", "ads-sg.tiktok.com",
+            "analytics-sg.tiktok.com", "business-api.tiktok.com", "log.byteoversea.com",
+            "bat.bing.com", "ads.bing.com", "media.net", "adcolony.com", "unityads.unity3d.com",
+            "samsungads.com", "smetrics.samsung.com", "nmetrics.samsung.com",
+            "samsung-com.112.2o7.net", "analytics-api.samsunghealthcn.com", "iadsdk.apple.com",
+            "metrics.icloud.com", "metrics.mzstatic.com", "api-adservices.apple.com",
+            "books-analytics-events.apple.com", "weather-analytics-events.apple.com",
+            "notes-analytics-events.apple.com", "api.ad.xiaomi.com", "data.mistat.xiaomi.com",
+            "data.mistat.india.xiaomi.com", "data.mistat.rus.xiaomi.com", "sdkconfig.ad.xiaomi.com",
+            "sdkconfig.ad.intl.xiaomi.com", "tracking.rus.miui.com", "adsfs.oppomobile.com",
+            "adx.ads.oppomobile.com", "ck.ads.oppomobile.com", "data.ads.oppomobile.com",
+            "iot-eu-logser.realme.com", "iot-logser.realme.com", "bdapi-ads.realmemobile.com",
+            "bdapi-in-ads.realmemobile.com", "metrics.data.hicloud.com", "metrics2.data.hicloud.com",
+            "grs.hicloud.com", "logservice.hicloud.com", "logservice1.hicloud.com",
+            "logbak.hicloud.com", "click.oneplus.cn", "open.oneplus.net"
     ));
 
     private static final Pattern AD_URL_PATTERN = Pattern.compile(
@@ -813,6 +841,37 @@ class CCBrowserBridgeModule(private val reactContext: ReactApplicationContext) :
             }
         } catch (_: Throwable) {
             promise.resolve(false)
+        }
+    }
+
+    @ReactMethod
+    fun getVideoDimensions(fileUri: String, promise: Promise) {
+        val retriever = android.media.MediaMetadataRetriever()
+        try {
+            if (fileUri.startsWith("content://", ignoreCase = true)) {
+                retriever.setDataSource(reactContext, Uri.parse(fileUri))
+            } else {
+                val path = if (fileUri.startsWith("file://", ignoreCase = true)) {
+                    Uri.parse(fileUri).path ?: fileUri.removePrefix("file://")
+                } else {
+                    fileUri
+                }
+                retriever.setDataSource(path)
+            }
+            val rawW = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
+            val rawH = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
+            val rot = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
+            val swapped = (rot == 90 || rot == 270)
+            val w = if (swapped) rawH else rawW
+            val h = if (swapped) rawW else rawH
+            val obj = JSONObject()
+            obj.put("width", w)
+            obj.put("height", h)
+            promise.resolve(obj.toString())
+        } catch (_: Throwable) {
+            promise.resolve("")
+        } finally {
+            try { retriever.release() } catch (_: Throwable) {}
         }
     }
 

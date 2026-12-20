@@ -7,7 +7,7 @@ export function getInjectedMediaHookJs(): string {
       var u = typeof input === 'string' ? input : (input && input.url ? input.url : '');
       if (isAdUrl(u)) {
         post({ type: 'BLOCKED', url: u });
-        return Promise.resolve(new Response('', { status: 204 }));
+        return Promise.reject(new TypeError('Failed to fetch'));
       }
       sniffUrl(u);
       return origFetch.apply(this, arguments).then(function(resp) {
@@ -48,6 +48,13 @@ export function getInjectedMediaHookJs(): string {
   };
   XMLHttpRequest.prototype.send = function() {
     if (this.__ccBlocked) {
+      var self = this;
+      setTimeout(function() {
+        try {
+          self.dispatchEvent(new Event('error'));
+          self.dispatchEvent(new Event('loadend'));
+        } catch (e) {}
+      }, 0);
       return;
     }
     try {
@@ -65,6 +72,17 @@ export function getInjectedMediaHookJs(): string {
     } catch (e) {}
     return origXhrSend.apply(this, arguments);
   };
+
+  if (navigator && typeof navigator.sendBeacon === 'function') {
+    var origBeacon = navigator.sendBeacon.bind(navigator);
+    navigator.sendBeacon = function(url, data) {
+      if (isAdUrl(String(url || ''))) {
+        post({ type: 'BLOCKED', url: String(url || '') });
+        return false;
+      }
+      return origBeacon(url, data);
+    };
+  }
 
   if (AUTO_MUTE) {
     function muteMediaOnce(el) {

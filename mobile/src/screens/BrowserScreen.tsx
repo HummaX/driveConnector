@@ -221,6 +221,14 @@ export const BrowserScreen = React.memo(function BrowserScreen({
           <BlockedRedirectToast
             host={blockedRedirect.host}
             hasMediaFab={media.rankedSniffed.length > 0}
+            onBlock={() => {
+              const host = blockedRedirect.host;
+              setBlockedRedirect(null);
+              if (host) {
+                storage.addDomainBlock(host);
+                onNotify(`Blocked ${host} in MongoDB`);
+              }
+            }}
             onAllow={() => {
               const t = blockedRedirect.url;
               setBlockedRedirect(null);

@@ -196,7 +196,7 @@ export const ShieldsAndMenuModals: React.FC<ShieldsAndMenuModalsProps> = ({
             <ShieldAlert size={17} color="#f87171" />
             <View style={{ flex: 1 }}>
               <Text style={styles.shieldToggleText}>Custom Blocked Ads ({customRuleCount})</Text>
-              <Text style={styles.shieldToggleSub}>Long-press ads to block · synced to MongoDB</Text>
+              <Text style={styles.shieldToggleSub}>Blocked popup sites · stored in MongoDB</Text>
             </View>
             <Text style={styles.shieldToggleState}>Manage</Text>
           </TouchableOpacity>

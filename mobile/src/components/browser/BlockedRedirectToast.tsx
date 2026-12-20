@@ -1,10 +1,11 @@
 import React, { useEffect, useRef } from 'react';
 import { Animated, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import { ExternalLink, ShieldCheck, X } from 'lucide-react-native';
+import { Ban, ExternalLink, ShieldCheck, X } from 'lucide-react-native';
 
 interface BlockedRedirectToastProps {
   host: string;
   hasMediaFab: boolean;
+  onBlock: () => void;
   onAllow: () => void;
   onDismiss: () => void;
 }
@@ -12,6 +13,7 @@ interface BlockedRedirectToastProps {
 export const BlockedRedirectToast: React.FC<BlockedRedirectToastProps> = ({
   host,
   hasMediaFab,
+  onBlock,
   onAllow,
   onDismiss,
 }) => {
@@ -40,12 +42,16 @@ export const BlockedRedirectToast: React.FC<BlockedRedirectToastProps> = ({
           <ShieldCheck size={16} color="#c4b5fd" />
         </View>
         <View style={styles.textCol}>
-          <Text style={styles.eyebrow}>REDIRECT BLOCKED</Text>
+          <Text style={styles.eyebrow}>POPUP BLOCKED</Text>
           <Text style={styles.host} numberOfLines={1}>
             {host}
           </Text>
         </View>
-        <TouchableOpacity onPress={onAllow} style={styles.allowBtn} activeOpacity={0.8}>
+        <TouchableOpacity onPress={onBlock} style={styles.blockBtn} activeOpacity={0.8} accessibilityLabel={`Block ${host}`}>
+          <Ban size={11} color="#fecaca" />
+          <Text style={styles.blockText}>Block</Text>
+        </TouchableOpacity>
+        <TouchableOpacity onPress={onAllow} style={styles.allowBtn} activeOpacity={0.8} accessibilityLabel={`Allow ${host}`}>
           <ExternalLink size={11} color="#ede9fe" />
           <Text style={styles.allowText}>Allow</Text>
         </TouchableOpacity>
@@ -110,6 +116,22 @@ const styles = StyleSheet.create({
     color: '#fafafa',
     fontSize: 12.5,
     fontWeight: '700',
+  },
+  blockBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 6,
+    borderRadius: 10,
+    backgroundColor: 'rgba(239, 68, 68, 0.22)',
+    borderWidth: 1,
+    borderColor: 'rgba(248, 113, 113, 0.45)',
+  },
+  blockText: {
+    color: '#fecaca',
+    fontSize: 11,
+    fontWeight: '800',
   },
   allowBtn: {
     flexDirection: 'row',
