@@ -121,18 +121,33 @@ export function getInjectedMediaHookJs(): string {
 
   if (USE_APP_PLAYER) {
     try {
-      document.addEventListener('play', function(ev) {
+      var pickVideoForFullscreen = function(el) {
+        if (el && el.tagName === 'VIDEO') return el;
+        if (el && el.querySelector) {
+          var inside = el.querySelector('video');
+          if (inside) return inside;
+        }
+        var vids = document.querySelectorAll('video');
+        var best = null;
+        var bestArea = 0;
+        for (var i = 0; i < vids.length; i++) {
+          var v = vids[i];
+          if (!v.paused && !v.ended) return v;
+          var area = (v.clientWidth || 0) * (v.clientHeight || 0);
+          if (area > bestArea) { bestArea = area; best = v; }
+        }
+        return best;
+      };
+      var emitFullscreenVideo = function(el) {
         try {
-          if (window.__ccSitePlayerBypass) return;
-          var v = ev.target;
-          if (!v || v.tagName !== 'VIDEO') return;
-          if (v.clientWidth > 0 && v.clientWidth < 160 && v.clientHeight < 100) return;
-          if (v.muted && v.loop && v.autoplay) return;
-          if (v.closest && v.closest('a[href]')) return;
+          if (window.__ccSitePlayerBypass) return false;
+          var v = pickVideoForFullscreen(el);
+          if (!v) return false;
           var rawSrc = v.currentSrc || v.src || '';
           var validSrc = /^https?:/i.test(rawSrc) && !isAdUrl(rawSrc) && !isNoiseUrl(rawSrc) ? rawSrc : '';
           post({
             type: 'USER_VIDEO_PLAY',
+            trigger: 'fullscreen',
             src: validSrc,
             title: document.title || 'Web Video',
             pageUrl: location.href,
@@ -141,8 +156,35 @@ export function getInjectedMediaHookJs(): string {
             height: v.videoHeight || 0,
             currentTime: v.currentTime || 0
           });
-        } catch (e) {}
-      }, true);
+          return true;
+        } catch (e) { return false; }
+      };
+      var wrapFs = function(proto, prop) {
+        if (!proto || typeof proto[prop] !== 'function') return;
+        var orig = proto[prop];
+        proto[prop] = function() {
+          if (!window.__ccSitePlayerBypass && emitFullscreenVideo(this)) {
+            return Promise.resolve();
+          }
+          return orig.apply(this, arguments);
+        };
+      };
+      wrapFs(Element.prototype, 'requestFullscreen');
+      wrapFs(Element.prototype, 'webkitRequestFullscreen');
+      wrapFs(Element.prototype, 'webkitRequestFullScreen');
+      wrapFs(HTMLVideoElement.prototype, 'webkitEnterFullscreen');
+      wrapFs(HTMLVideoElement.prototype, 'webkitEnterFullScreen');
+      var onFsChange = function() {
+        var fsEl = document.fullscreenElement || document.webkitFullscreenElement;
+        if (fsEl && !window.__ccSitePlayerBypass && emitFullscreenVideo(fsEl)) {
+          try {
+            if (document.exitFullscreen) document.exitFullscreen();
+            else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
+          } catch (e) {}
+        }
+      };
+      document.addEventListener('fullscreenchange', onFsChange, true);
+      document.addEventListener('webkitfullscreenchange', onFsChange, true);
     } catch (e) {}
   }
 

@@ -16,6 +16,7 @@ import { BrowserPrefs, isAppPlayerEnabledForUrl } from '../../utils/browserConfi
 import { getHostLabel, isNewTabUrl, LongPressTarget } from './browserTypes';
 
 interface UseBrowserMediaActionsParams {
+  isActive: boolean;
   activeTab: BrowserTab | undefined;
   tabs: BrowserTab[];
   sniffedByTab: Record<string, SniffedMediaItem[]>;
@@ -37,6 +38,7 @@ interface UseBrowserMediaActionsParams {
 
 /** Handles native WebView download/media intercepts, WebView JS bridge messages, and App Player auto-launch. */
 export function useBrowserMediaActions({
+  isActive,
   activeTab,
   tabs,
   sniffedByTab,
@@ -58,6 +60,8 @@ export function useBrowserMediaActions({
   const lastInterceptedRef = useRef<{ url: string; at: number }>({ url: '', at: 0 });
   const lastAutoLaunchRef = useRef<{ url: string; at: number }>({ url: '', at: 0 });
   const sitePlayerBypassRef = useRef<Set<string>>(new Set());
+  const isActiveRef = useRef(isActive);
+  isActiveRef.current = isActive;
   const sniffedByTabRef = useRef(sniffedByTab);
   sniffedByTabRef.current = sniffedByTab;
   const incrementBlockedRef = useRef(incrementBlocked);
@@ -141,6 +145,7 @@ export function useBrowserMediaActions({
   }, [activeTab, sniffedByTab]);
 
   const tryAutoLaunchAppPlayer = useCallback(async (tabId: string, desktopMode: boolean | undefined, tabUrl: string, msg: Record<string, unknown>) => {
+    if (!isActiveRef.current || tabId !== activeTabRef.current?.id) return;
     const pageUrl = String(msg.pageUrl || tabUrl || '');
     if (!isAppPlayerEnabledForUrl(browserPrefsRef.current, pageUrl)) return;
     const pageBase = pageUrl.split('#')[0];
@@ -156,7 +161,7 @@ export function useBrowserMediaActions({
     lastAutoLaunchRef.current = { url: streamUrl, at: now };
 
     try {
-      webViewRefs.current[tabId]?.injectJavaScript('try{document.querySelectorAll("video").forEach(function(v){v.pause();});}catch(e){};true;');
+      webViewRefs.current[tabId]?.injectJavaScript('try{if(document.exitFullscreen)document.exitFullscreen();document.querySelectorAll("video").forEach(function(v){v.pause();});}catch(e){};true;');
     } catch {}
     const cookieStr = await nativeBrowserBridge.getCookiesForUrl(pageUrl).catch(() => '');
     const ua = desktopMode ? DESKTOP_CHROME_UA : MOBILE_CHROME_UA;

@@ -92,7 +92,7 @@ export function BrowserScreen({
   });
 
   const media = useBrowserMediaActions({
-    activeTab, tabs, sniffedByTab, activeTabRef, browserPrefsRef: storage.browserPrefsRef, webViewRefs,
+    isActive, activeTab, tabs, sniffedByTab, activeTabRef, browserPrefsRef: storage.browserPrefsRef, webViewRefs,
     playingByTabRef, onStartDownloadRef, onNotifyRef, onLaunchPlayer,
     setSniffedByTab, setBottomBarHidden, incrementBlocked: storage.incrementBlocked,
     showBlockedRedirectBanner: nav.showBlockedRedirectBanner, syncScreenAwake, openNewTab: nav.openNewTab,
