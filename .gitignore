@@ -9,9 +9,10 @@ node_modules/
 dist/
 .vite/
 
-# OS
+# OS & IDE / AI scratch
 .DS_Store
 Thumbs.db
+.claude/
 
 # Runtime storage & local databases
 storage/
