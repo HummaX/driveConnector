@@ -74,3 +74,24 @@ export function isPortraitVideoRequest(
   const h = Number(req.height || 0);
   return w > 0 && h > 0 && h > w;
 }
+
+export interface SkipComboState {
+  side: 'left' | 'right' | null;
+  totalSec: number;
+  expiresAt: number;
+}
+
+export function computeCumulativeSkip(
+  prev: SkipComboState,
+  side: 'left' | 'right',
+  now: number,
+  stepSec = 10,
+  comboWindowMs = 750
+): SkipComboState {
+  const isContinuing = prev.side === side && now <= prev.expiresAt;
+  return {
+    side,
+    totalSec: (isContinuing ? prev.totalSec : 0) + stepSec,
+    expiresAt: now + comboWindowMs,
+  };
+}

@@ -36,7 +36,7 @@ import {
   shouldBlockStrictRedirect,
   toggleAppPlayerHostException,
 } from '../src/utils/browserConfig.ts';
-import { isPortraitVideoRequest } from '../src/utils/playerGestures.ts';
+import { computeCumulativeSkip, isPortraitVideoRequest } from '../src/utils/playerGestures.ts';
 import {
   canAccessFeature,
   defaultPermissionsForRole,
@@ -992,4 +992,25 @@ test('user role presets and custom feature permissions filter allowed mobile tab
   assert.equal(canAccessFeature(customMember, 'rg'), true);
   assert.equal(canAccessFeature(customMember, 'vault'), false);
   assert.equal(resolveUserPermissions({ role: 'admin', permissions: { rg: false } }).rg, true);
+});
+
+test('computeCumulativeSkip stacks double-tap jumps and native adblock syncs custom domains', () => {
+  let combo = { side: null, totalSec: 0, expiresAt: 0 };
+  combo = computeCumulativeSkip(combo, 'right', 1000, 10, 750);
+  assert.equal(combo.totalSec, 10);
+  combo = computeCumulativeSkip(combo, 'right', 1400, 10, 750);
+  assert.equal(combo.totalSec, 20);
+  combo = computeCumulativeSkip(combo, 'right', 1900, 10, 750);
+  assert.equal(combo.totalSec, 30);
+  // Switching sides or exceeding window resets combo to 10
+  combo = computeCumulativeSkip(combo, 'left', 2100, 10, 750);
+  assert.equal(combo.totalSec, 10);
+  combo = computeCumulativeSkip(combo, 'left', 3200, 10, 750);
+  assert.equal(combo.totalSec, 10);
+
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const pluginSrc = fs.readFileSync(path.join(here, '..', 'plugins', 'withNativeAdblock.js'), 'utf8');
+  assert.match(pluginSrc, /customBlockedDomains/);
+  assert.match(pluginSrc, /fun setCustomBlockedDomains\(/);
+  assert.match(pluginSrc, /exdynsrv\.com/);
 });

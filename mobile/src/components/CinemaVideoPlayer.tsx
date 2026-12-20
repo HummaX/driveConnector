@@ -84,6 +84,8 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
   const startupReportedRef = useRef(false);
   const [hudBanner, setHudBanner] = useState<HudBannerState | null>(null);
   const [boost2x, setBoost2x] = useState(false);
+  const [skipRipple, setSkipRipple] = useState<{ side: 'left' | 'right'; totalSec: number; nonce: number } | null>(null);
+  const skipRippleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const hudTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const bannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -128,9 +130,19 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
     bannerTimerRef.current = setTimeout(() => { lastBannerKeyRef.current = ''; setHudBanner(null); }, delayMs);
   }, []);
 
+  const triggerSkipRipple = useCallback((side: 'left' | 'right', totalSec: number) => {
+    if (skipRippleTimerRef.current) clearTimeout(skipRippleTimerRef.current);
+    setSkipRipple({ side, totalSec, nonce: Date.now() });
+    skipRippleTimerRef.current = setTimeout(() => setSkipRipple(null), 780);
+  }, []);
+
   useEffect(() => {
     mountedRef.current = true;
-    return () => { mountedRef.current = false; hlsOpSeqRef.current += 1; };
+    return () => {
+      mountedRef.current = false;
+      hlsOpSeqRef.current += 1;
+      if (skipRippleTimerRef.current) clearTimeout(skipRippleTimerRef.current);
+    };
   }, []);
 
   useEffect(() => {
@@ -190,7 +202,7 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
     lastTapRef, gestureRef, seekSettleUntilRef, lastUiTimeCommitRef, displayTimeRef, displayDurationRef,
     setDimOverlayOpacity, setHudVisible, setIsBuffering, setStreamOffsetSec, setCurrentTime,
     setKnownDurationSec, setResolvedUri, setHelpOpen, setMoreMenuOpen, setAudioMenuOpen, setBoost2x,
-    flashBanner, clearBannerSoon, onClose,
+    onTriggerSkipRipple: triggerSkipRipple, flashBanner, clearBannerSoon, onClose,
   });
 
   const tracksSprites = usePlayerTracksSprites({
@@ -228,7 +240,7 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
           request={request} serverFetch={serverFetch} hudBanner={hudBanner} isBuffering={isBuffering}
           switchingAudio={switchingAudio}
           driveTelemetryText={formatDriveFetchTelemetry({ speedBps: effectiveSpeedBps, bufferedAheadSec, cachedBytes: fetchStats.cachedBytes, activeWorkers: fetchStats.activeWorkers })}
-          bufferedAheadSec={bufferedAheadSec} boost2x={boost2x}
+          bufferedAheadSec={bufferedAheadSec} boost2x={boost2x} skipRipple={skipRipple}
           showCornerTelemetry={!serverFetch.active && !locked && (hudVisible || isBuffering) && (Boolean(driveSpeedStr) || loadedPct > 0)}
           hudVisible={hudVisible} locked={locked} driveSpeedStr={driveSpeedStr} loadedPct={loadedPct}
           onClose={onClose} onRetryFetch={() => setFetchAttempt((n) => n + 1)}

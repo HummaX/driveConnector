@@ -19,6 +19,7 @@ export interface NativeDownloadSnapshot {
 
 interface CCBrowserBridgeNative {
   setAdblockEnabled(enabled: boolean): void;
+  setCustomBlockedDomains?(domainsJson: string): void;
   getNativeBlockedCount(): Promise<number>;
   getCookiesForUrl(url: string): Promise<string>;
   enqueueNativeDownload(
@@ -60,6 +61,14 @@ export const nativeBrowserBridge = {
   setAdblockEnabled(enabled: boolean): void {
     try {
       nativeBridge?.setAdblockEnabled(Boolean(enabled));
+    } catch {
+      // ignore when native module is absent
+    }
+  },
+
+  setCustomBlockedDomains(domains: string[]): void {
+    try {
+      nativeBridge?.setCustomBlockedDomains?.(JSON.stringify(domains || []));
     } catch {
       // ignore when native module is absent
     }

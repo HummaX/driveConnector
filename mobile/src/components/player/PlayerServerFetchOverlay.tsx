@@ -1,6 +1,6 @@
 import React from 'react';
 import { ActivityIndicator, Text, TouchableOpacity, View } from 'react-native';
-import { ArrowLeft, Cloud, Languages, Sun, Unlock, Volume2, VolumeX, Zap } from 'lucide-react-native';
+import { ArrowLeft, Cloud, FastForward, Languages, Rewind, Sun, Unlock, Volume2, VolumeX, Zap } from 'lucide-react-native';
 import { PlayerLaunchRequest } from '../../types';
 import { formatBytes, formatCleanTitle, formatEta, formatSpeed } from '../../utils/format';
 import { EMPTY_SERVER_FETCH, HudBannerState, ServerFetchState } from './playerTypes';
@@ -16,6 +16,7 @@ interface PlayerServerFetchOverlayProps {
   driveTelemetryText: string;
   bufferedAheadSec: number;
   boost2x: boolean;
+  skipRipple?: { side: 'left' | 'right'; totalSec: number; nonce: number } | null;
   showCornerTelemetry: boolean;
   hudVisible: boolean;
   locked: boolean;
@@ -36,6 +37,7 @@ export const PlayerServerFetchOverlay: React.FC<PlayerServerFetchOverlayProps> =
   driveTelemetryText,
   bufferedAheadSec,
   boost2x,
+  skipRipple,
   showCornerTelemetry,
   hudVisible,
   locked,
@@ -139,9 +141,29 @@ export const PlayerServerFetchOverlay: React.FC<PlayerServerFetchOverlayProps> =
 
     {boost2x && (
       <View style={styles.topCenterBoost} pointerEvents="none">
-        <View style={styles.bannerPill}>
-          <Zap size={14} color="#fafafa" />
-          <Text style={styles.bannerText}>2.0x Speed</Text>
+        <View style={styles.boostPill}>
+          <Zap size={14} color="#ddd6fe" fill="#c4b5fd" />
+          <Text style={styles.boostText}>2× Speed</Text>
+          <FastForward size={13} color="#c4b5fd" />
+        </View>
+      </View>
+    )}
+
+    {skipRipple && (
+      <View
+        key={skipRipple.nonce}
+        pointerEvents="none"
+        style={skipRipple.side === 'left' ? styles.skipRippleLeft : styles.skipRippleRight}
+      >
+        <View style={styles.skipRippleInner}>
+          {skipRipple.side === 'left' ? (
+            <Rewind size={24} color="#fafafa" fill="#fafafa" />
+          ) : (
+            <FastForward size={24} color="#fafafa" fill="#fafafa" />
+          )}
+          <Text style={styles.skipRippleText}>
+            {skipRipple.side === 'left' ? `-${skipRipple.totalSec} sec` : `+${skipRipple.totalSec} sec`}
+          </Text>
         </View>
       </View>
     )}

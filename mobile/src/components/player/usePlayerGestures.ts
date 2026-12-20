@@ -57,6 +57,7 @@ interface UsePlayerGesturesParams {
   setMoreMenuOpen: (v: boolean) => void;
   setAudioMenuOpen: (v: boolean) => void;
   setBoost2x: (v: boolean) => void;
+  onTriggerSkipRipple?: (side: 'left' | 'right', totalSec: number) => void;
   flashBanner: (kind: HudBannerState['kind'], text: string, progress?: number) => void;
   clearBannerSoon: (delayMs?: number) => void;
   onClose: () => void;
@@ -157,15 +158,19 @@ export function usePlayerGestures(p: UsePlayerGesturesParams) {
   );
 
   const handleSkipBy = useCallback(
-    (delta: number) => {
-      const target = Math.max(0, Math.min(p.displayDuration || 99999, p.displayTime + delta));
+    (delta: number, cumulativeTotalSec?: number) => {
+      const target = Math.max(0, Math.min(p.displayDuration || 99999, p.displayTimeRef.current + delta));
       seekToAbsolute(target);
       Haptics.selectionAsync().catch(() => {});
-      p.flashBanner('skip', delta < 0 ? '« -10s' : '+10s »');
-      p.clearBannerSoon(750);
-      wakeHud();
+      const total = Math.max(Math.abs(delta), cumulativeTotalSec || Math.abs(delta));
+      if (p.onTriggerSkipRipple) {
+        p.onTriggerSkipRipple(delta < 0 ? 'left' : 'right', total);
+      } else {
+        p.flashBanner('skip', delta < 0 ? `« -${total}s` : `+${total}s »`);
+        p.clearBannerSoon(750);
+      }
     },
-    [p.displayDuration, p.displayTime, seekToAbsolute, p.flashBanner, p.clearBannerSoon, wakeHud]
+    [p.displayDuration, p.displayTimeRef, seekToAbsolute, p.onTriggerSkipRipple, p.flashBanner, p.clearBannerSoon]
   );
 
   const handleScrubStart = useCallback(() => {

@@ -178,6 +178,11 @@ export const AD_TRACKER_DOMAINS = new Set<string>([
   'trafficforce.com',
   'adskeeper.com',
   'awempire.com',
+  'exdynsrv.com',
+  'wpadmngr.com',
+  'clickadilla.com',
+  'tsyndicate.net',
+  'pemsrv.com',
 ]);
 
 export const AD_URL_PATTERNS: RegExp[] = [

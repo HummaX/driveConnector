@@ -2,7 +2,12 @@ import { Dimensions, PanResponder } from 'react-native';
 import { VideoPlayer } from 'expo-video';
 import * as Haptics from 'expo-haptics';
 import { formatDuration } from '../../utils/format';
-import { computeHorizontalSeek, computeVerticalLevel } from '../../utils/playerGestures';
+import {
+  computeCumulativeSkip,
+  computeHorizontalSeek,
+  computeVerticalLevel,
+  SkipComboState,
+} from '../../utils/playerGestures';
 import { HudBannerState, SPEED_OPTIONS } from './playerTypes';
 
 export interface PlayerGestureLiveState {
@@ -16,7 +21,7 @@ export interface PlayerGestureLiveState {
   applyBrightness: (nextB: number, flush?: boolean) => void;
   applyVolume: (nextV: number, flush?: boolean) => void;
   seekToAbsolute: (sec: number) => void;
-  handleSkipBy: (delta: number) => void;
+  handleSkipBy: (delta: number, cumulativeTotalSec?: number) => void;
   wakeHud: () => void;
   flashBanner: (kind: HudBannerState['kind'], text: string, progress?: number) => void;
   clearBannerSoon: (delayMs?: number) => void;
@@ -44,6 +49,22 @@ interface BuildPanResponderParams {
 
 /** Builds a permanent PanResponder instance reading live refs so active drags never drop. */
 export function buildPlayerPanResponder(p: BuildPanResponderParams) {
+  let boost2xActive = false;
+  let skipCombo: SkipComboState = { side: null, totalSec: 0, expiresAt: 0 };
+
+  const stopBoostIfActive = () => {
+    const cur = p.live.current;
+    if (boost2xActive || cur.boost2x) {
+      boost2xActive = false;
+      p.setBoost2x(false);
+      try {
+        if (p.playerRef.current) p.playerRef.current.playbackRate = SPEED_OPTIONS[cur.speedIdx];
+      } catch {}
+      return true;
+    }
+    return false;
+  };
+
   return PanResponder.create({
     onStartShouldSetPanResponder: () => true,
     onMoveShouldSetPanResponder: () => true,
@@ -62,13 +83,15 @@ export function buildPlayerPanResponder(p: BuildPanResponderParams) {
         p.longPressTimerRef.current = setTimeout(() => {
           p.longPressTimerRef.current = null;
           if (p.gestureRef.current.mode === 'none') {
+            boost2xActive = true;
             p.setBoost2x(true);
+            p.setHudVisible(false);
             try {
               if (p.playerRef.current) p.playerRef.current.playbackRate = 2.0;
             } catch {}
-            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
           }
-        }, 420);
+        }, 320);
       }
     },
     onPanResponderMove: (_evt, gs) => {
@@ -116,13 +139,7 @@ export function buildPlayerPanResponder(p: BuildPanResponderParams) {
         p.longPressTimerRef.current = null;
       }
       const cur = p.live.current;
-      if (cur.boost2x) {
-        p.setBoost2x(false);
-        try {
-          if (p.playerRef.current) p.playerRef.current.playbackRate = SPEED_OPTIONS[cur.speedIdx];
-        } catch {}
-        return;
-      }
+      if (stopBoostIfActive()) return;
       const mode = p.gestureRef.current.mode;
       p.gestureRef.current.mode = 'none';
       if (mode === 'brightness') {
@@ -142,10 +159,14 @@ export function buildPlayerPanResponder(p: BuildPanResponderParams) {
       const pageX = Number.isFinite(evt.nativeEvent.pageX) ? evt.nativeEvent.pageX : evt.nativeEvent.locationX;
       const side: 'left' | 'right' | 'center' = pageX < winW * 0.35 ? 'left' : pageX > winW * 0.65 ? 'right' : 'center';
       const now = Date.now();
-      if (side !== 'center' && now - p.lastTapRef.current.time < 300 && p.lastTapRef.current.side === side) {
-        p.lastTapRef.current = { time: 0, side: 'center' };
-        return cur.handleSkipBy(side === 'left' ? -10 : 10);
+      const inCombo = side !== 'center' && skipCombo.side === side && now <= skipCombo.expiresAt;
+      const isDoubleTap = side !== 'center' && now - p.lastTapRef.current.time < 320 && p.lastTapRef.current.side === side;
+      if (inCombo || isDoubleTap) {
+        skipCombo = computeCumulativeSkip(skipCombo, side, now, 10, 750);
+        p.lastTapRef.current = { time: now, side };
+        return cur.handleSkipBy(side === 'left' ? -10 : 10, skipCombo.totalSec);
       }
+      skipCombo = { side: null, totalSec: 0, expiresAt: 0 };
       p.lastTapRef.current = { time: now, side };
       if (cur.hudVisible) {
         if (p.hudTimerRef.current) clearTimeout(p.hudTimerRef.current);
@@ -160,12 +181,7 @@ export function buildPlayerPanResponder(p: BuildPanResponderParams) {
         p.longPressTimerRef.current = null;
       }
       const cur = p.live.current;
-      if (cur.boost2x) {
-        p.setBoost2x(false);
-        try {
-          if (p.playerRef.current) p.playerRef.current.playbackRate = SPEED_OPTIONS[cur.speedIdx];
-        } catch {}
-      }
+      stopBoostIfActive();
       const mode = p.gestureRef.current.mode;
       p.gestureRef.current.mode = 'none';
       if (mode === 'brightness') cur.applyBrightness(p.brightnessRef.current, true);

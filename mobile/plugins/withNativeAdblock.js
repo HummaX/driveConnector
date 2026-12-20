@@ -53,7 +53,8 @@ public final class CCAdBlockEngine {
             "adsrvr.org", "teads.tv", "spotxchange.com", "spotx.tv",
             "springserve.com", "innovid.com", "moatads.com", "doubleverify.com",
             "adsafeprotected.com", "scorecardresearch.com", "quantserve.com",
-            "stripchat.com", "chaturbate.com", "bongacams.com", "livejasmin.com"
+            "stripchat.com", "chaturbate.com", "bongacams.com", "livejasmin.com",
+            "exdynsrv.com", "wpadmngr.com", "s.pemsrv.com", "clickadilla.com", "adskeeper.com"
     ));
 
     private static final Pattern AD_URL_PATTERN = Pattern.compile(
@@ -91,6 +92,7 @@ public final class CCAdBlockEngine {
     private static final Pattern MP4_URL_PATTERN = Pattern.compile("\\\\.(?:mp4|m4v|webm|mkv|mov)(?:[?#]|$)", Pattern.CASE_INSENSITIVE);
 
     private static volatile Set<String> blockedDomains = Collections.unmodifiableSet(DEFAULT_DOMAINS);
+    private static volatile Set<String> customBlockedDomains = Collections.emptySet();
     private static final AtomicBoolean loadStarted = new AtomicBoolean(false);
     private static volatile boolean enabled = true;
     private static final AtomicLong blockedCount = new AtomicLong(0);
@@ -132,6 +134,21 @@ public final class CCAdBlockEngine {
 
     public static void setEnabled(boolean value) {
         enabled = value;
+    }
+
+    public static void setCustomBlockedDomains(java.util.Collection<String> domains) {
+        if (domains == null || domains.isEmpty()) {
+            customBlockedDomains = Collections.emptySet();
+            return;
+        }
+        Set<String> next = new HashSet<>();
+        for (String raw : domains) {
+            String clean = cleanHost(raw);
+            if (!clean.isEmpty() && clean.indexOf('.') != -1) {
+                next.add(clean);
+            }
+        }
+        customBlockedDomains = Collections.unmodifiableSet(next);
     }
 
     public static boolean isEnabled() {
@@ -177,12 +194,13 @@ public final class CCAdBlockEngine {
         String clean = cleanHost(rawHost);
         if (clean.isEmpty()) return false;
         Set<String> set = blockedDomains;
-        if (set.contains(clean)) return true;
+        Set<String> custom = customBlockedDomains;
+        if (set.contains(clean) || custom.contains(clean)) return true;
         int idx = clean.indexOf('.');
         while (idx != -1) {
             String parent = clean.substring(idx + 1);
             if (parent.indexOf('.') == -1) break;
-            if (set.contains(parent)) return true;
+            if (set.contains(parent) || custom.contains(parent)) return true;
             idx = clean.indexOf('.', idx + 1);
         }
         return false;
@@ -412,6 +430,22 @@ class CCBrowserBridgeModule(private val reactContext: ReactApplicationContext) :
     @ReactMethod
     fun setAdblockEnabled(enabled: Boolean) {
         CCAdBlockEngine.setEnabled(enabled)
+    }
+
+    @ReactMethod
+    fun setCustomBlockedDomains(domainsJson: String) {
+        try {
+            val list = ArrayList<String>()
+            if (domainsJson.isNotBlank()) {
+                val arr = JSONArray(domainsJson)
+                for (i in 0 until arr.length()) {
+                    val d = arr.optString(i, "").trim()
+                    if (d.isNotEmpty()) list.add(d)
+                }
+            }
+            CCAdBlockEngine.setCustomBlockedDomains(list)
+        } catch (_: Throwable) {
+        }
     }
 
     @ReactMethod

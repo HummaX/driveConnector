@@ -70,6 +70,7 @@ export function useBrowserStorage(
 
   useEffect(() => {
     setCustomBlockedDomains(customAdRules.domains);
+    nativeBrowserBridge.setCustomBlockedDomains(customAdRules.domains);
   }, [customAdRules.domains]);
 
   useEffect(() => {
