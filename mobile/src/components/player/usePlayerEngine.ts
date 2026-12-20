@@ -57,24 +57,40 @@ export function usePlayerEngine(p: UsePlayerEngineParams) {
   const isPlayerOpen = Boolean(p.request);
   const reqUri = p.request?.uri || '';
   const activeUri = p.resolvedUri || reqUri;
-  const isLocalFile = /^(?:file|content):\/\//i.test(activeUri);
+  const isLocalFile = Boolean(p.request?.isLocalFile) || /^(?:file|content):\/\//i.test(activeUri);
   const isLocalFileRef = useRef(isLocalFile);
   isLocalFileRef.current = isLocalFile;
 
   const [detectedPortrait, setDetectedPortrait] = useState<boolean | null>(null);
+  const [dimsReady, setDimsReady] = useState<boolean>(true);
   const hasExplicitDims = Boolean(p.request?.width && p.request?.height);
 
   useEffect(() => {
     setDetectedPortrait(null);
-    if (!isPlayerOpen || !isLocalFile || hasExplicitDims || !activeUri) return;
+    if (!isPlayerOpen || !isLocalFile || hasExplicitDims || !activeUri) {
+      setDimsReady(true);
+      return;
+    }
     let cancelled = false;
-    nativeBrowserBridge.getVideoDimensions(activeUri).then((dims) => {
-      if (!cancelled && dims && dims.width > 0 && dims.height > 0) {
-        setDetectedPortrait(dims.height > dims.width);
-      }
-    }).catch(() => {});
+    setDimsReady(false);
+    const fallbackTimer = setTimeout(() => {
+      if (!cancelled) setDimsReady(true);
+    }, 220);
+    nativeBrowserBridge
+      .getVideoDimensions(activeUri)
+      .then((dims) => {
+        if (!cancelled && dims && dims.width > 0 && dims.height > 0) {
+          setDetectedPortrait(dims.height > dims.width);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        clearTimeout(fallbackTimer);
+        if (!cancelled) setDimsReady(true);
+      });
     return () => {
       cancelled = true;
+      clearTimeout(fallbackTimer);
     };
   }, [isPlayerOpen, isLocalFile, hasExplicitDims, activeUri]);
 
@@ -123,14 +139,14 @@ export function usePlayerEngine(p: UsePlayerEngineParams) {
   }, [isPlayerOpen]);
 
   useEffect(() => {
-    if (!isPlayerOpen) return;
+    if (!isPlayerOpen || !dimsReady) return;
     ScreenOrientation.lockAsync(
       isPortrait
         ? ScreenOrientation.OrientationLock.PORTRAIT_UP
         : ScreenOrientation.OrientationLock.LANDSCAPE
     ).catch(() => {});
     p.setIsLandscape(!isPortrait);
-  }, [isPlayerOpen, isPortrait]);
+  }, [isPlayerOpen, isPortrait, dimsReady]);
 
   useEffect(() => {
     if (!p.request) return;
@@ -200,6 +216,28 @@ export function usePlayerEngine(p: UsePlayerEngineParams) {
 
   useEffect(() => {
     if (!player) return;
+    const applyReadyState = () => {
+      if (p.bufferShowTimerRef.current) {
+        clearTimeout(p.bufferShowTimerRef.current);
+        p.bufferShowTimerRef.current = null;
+      }
+      p.setIsBuffering(false);
+      if (player.duration > 0) p.setDuration(player.duration);
+      try {
+        player.volume = p.volumeRef.current;
+        player.muted = p.volumeRef.current <= 0.005;
+      } catch {}
+      if (p.pendingSeekRef.current !== null && !p.hlsSessionIdRef.current) {
+        const target = p.pendingSeekRef.current;
+        p.pendingSeekRef.current = null;
+        try {
+          player.currentTime = target;
+        } catch {}
+      }
+    };
+    if (player.status === 'readyToPlay') {
+      applyReadyState();
+    }
     const s1 = player.addListener('playingChange', (ev) => {
       p.setIsPlaying(ev.isPlaying);
       if (ev.isPlaying) {
@@ -263,23 +301,7 @@ export function usePlayerEngine(p: UsePlayerEngineParams) {
           return;
         }
       } else if (ev.status === 'readyToPlay') {
-        if (p.bufferShowTimerRef.current) {
-          clearTimeout(p.bufferShowTimerRef.current);
-          p.bufferShowTimerRef.current = null;
-        }
-        p.setIsBuffering(false);
-        if (player.duration > 0) p.setDuration(player.duration);
-        try {
-          player.volume = p.volumeRef.current;
-          player.muted = p.volumeRef.current <= 0.005;
-        } catch {}
-        if (p.pendingSeekRef.current !== null && !p.hlsSessionIdRef.current) {
-          const target = p.pendingSeekRef.current;
-          p.pendingSeekRef.current = null;
-          try {
-            player.currentTime = target;
-          } catch {}
-        }
+        applyReadyState();
       }
     });
     const s3 = player.addListener('timeUpdate', (ev) => {

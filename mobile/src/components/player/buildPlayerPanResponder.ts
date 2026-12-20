@@ -15,6 +15,7 @@ export interface PlayerGestureLiveState {
   audioMenuOpen: boolean;
   helpOpen: boolean;
   moreMenuOpen: boolean;
+  bookmarksOpen: boolean;
   boost2x: boolean;
   speedIdx: number;
   hudVisible: boolean;
@@ -79,7 +80,14 @@ export function buildPlayerPanResponder(p: BuildPanResponderParams) {
         seekTarget: p.displayTimeRef.current,
       };
       const cur = p.live.current;
-      if (!cur.locked && !cur.audioMenuOpen && !cur.helpOpen && !cur.moreMenuOpen && p.longPressTimerRef.current === null) {
+      if (
+        !cur.locked &&
+        !cur.audioMenuOpen &&
+        !cur.helpOpen &&
+        !cur.moreMenuOpen &&
+        !cur.bookmarksOpen &&
+        p.longPressTimerRef.current === null
+      ) {
         p.longPressTimerRef.current = setTimeout(() => {
           p.longPressTimerRef.current = null;
           if (p.gestureRef.current.mode === 'none') {
@@ -95,6 +103,7 @@ export function buildPlayerPanResponder(p: BuildPanResponderParams) {
       }
     },
     onPanResponderMove: (_evt, gs) => {
+      if (boost2xActive) return;
       if (Math.abs(gs.dx) > 10 || Math.abs(gs.dy) > 10) {
         if (p.longPressTimerRef.current) {
           clearTimeout(p.longPressTimerRef.current);
@@ -102,7 +111,7 @@ export function buildPlayerPanResponder(p: BuildPanResponderParams) {
         }
       }
       const cur = p.live.current;
-      if (cur.locked || cur.audioMenuOpen || cur.helpOpen || cur.moreMenuOpen) return;
+      if (cur.locked || cur.audioMenuOpen || cur.helpOpen || cur.moreMenuOpen || cur.bookmarksOpen) return;
       const win = Dimensions.get('window');
       const winW = win.width || 400;
       const winH = win.height || 400;
@@ -139,9 +148,13 @@ export function buildPlayerPanResponder(p: BuildPanResponderParams) {
         p.longPressTimerRef.current = null;
       }
       const cur = p.live.current;
-      if (stopBoostIfActive()) return;
       const mode = p.gestureRef.current.mode;
       p.gestureRef.current.mode = 'none';
+      if (stopBoostIfActive()) {
+        if (mode !== 'none') cur.clearBannerSoon(150);
+        return;
+      }
+      if (cur.bookmarksOpen) return;
       if (mode === 'brightness') {
         cur.applyBrightness(p.brightnessRef.current, true);
         return cur.clearBannerSoon();

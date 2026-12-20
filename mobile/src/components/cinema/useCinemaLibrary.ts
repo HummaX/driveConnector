@@ -97,6 +97,15 @@ export function useCinemaLibrary({ isActive, onLaunchPlayer, onNotify }: UseCine
     }
   }, [filter, search]);
 
+  const wasActiveRef = useRef(isActive);
+  useEffect(() => {
+    const prev = wasActiveRef.current;
+    wasActiveRef.current = isActive;
+    if (isActive && !prev) {
+      loadVideos();
+    }
+  }, [isActive, loadVideos]);
+
   useEffect(() => {
     const searchChanged = prevSearchRef.current !== search;
     prevSearchRef.current = search;

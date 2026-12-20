@@ -1,5 +1,5 @@
-const CACHE_NAME = 'cloud-cinema-shell-v1';
-const SHELL_ASSETS = ['/', '/static/favicon.svg', '/static/site.webmanifest'];
+const CACHE_NAME = 'lumio-shell-v2';
+const SHELL_ASSETS = ['/static/favicon.svg', '/static/site.webmanifest'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -22,10 +22,10 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
-  // Never intercept authenticated API calls or media streams
   if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/metadata/')) return;
 
-  if (url.pathname.startsWith('/assets/') || url.pathname.startsWith('/static/')) {
+  // Immutable hashed Vite bundles -> cache-first
+  if (url.pathname.startsWith('/assets/')) {
     event.respondWith(
       caches.match(req).then(
         (cached) =>
@@ -38,6 +38,25 @@ self.addEventListener('fetch', (event) => {
             return resp;
           })
       )
+    );
+    return;
+  }
+
+  // Static favicons/manifest -> stale-while-revalidate so branding updates show promptly
+  if (url.pathname.startsWith('/static/')) {
+    event.respondWith(
+      caches.match(req).then((cached) => {
+        const network = fetch(req)
+          .then((resp) => {
+            if (resp && resp.status === 200) {
+              const copy = resp.clone();
+              caches.open(CACHE_NAME).then((cache) => cache.put(req, copy)).catch(() => {});
+            }
+            return resp;
+          })
+          .catch(() => cached);
+        return cached || network;
+      })
     );
   }
 });

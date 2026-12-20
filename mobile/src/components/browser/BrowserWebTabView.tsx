@@ -108,9 +108,14 @@ export const BrowserWebTabView: React.FC<BrowserWebTabViewProps> = React.memo(({
       }}
       onShouldStartLoadWithRequest={(req) => {
         const u = req.url || '';
-        if (allowOnceUrlRef.current && allowOnceUrlRef.current === u) {
-          allowOnceUrlRef.current = null;
-          return true;
+        if (allowOnceUrlRef.current) {
+          const allowed = allowOnceUrlRef.current;
+          const sameExact = allowed === u;
+          const sameHost = Boolean(getHostLabel(allowed) && getHostLabel(allowed) === getHostLabel(u));
+          if (sameExact || sameHost) {
+            allowOnceUrlRef.current = null;
+            return true;
+          }
         }
         if (!u || u.startsWith('http://') || u.startsWith('https://')) {
           if (tab.adblockEnabled && isBlockedRequest(u, getHostLabel(tab.url))) {

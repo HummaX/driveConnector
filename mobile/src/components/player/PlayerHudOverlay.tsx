@@ -9,6 +9,9 @@ import { LinearFade } from '../ui/LinearFade';
 import { PlayerSeekBar } from '../PlayerSeekBar';
 import { hudStyles as styles } from './playerHudStyles';
 
+const TOP_HUD_FADE_COLORS = ['rgba(5,5,10,0.9)', 'rgba(5,5,10,0.48)', 'rgba(5,5,10,0)'] as const;
+const BOTTOM_HUD_FADE_COLORS = ['rgba(5,5,10,0)', 'rgba(5,5,10,0.54)', 'rgba(5,5,10,0.92)'] as const;
+
 interface PlayerHudOverlayProps {
   request: PlayerLaunchRequest;
   hudOpacity: Animated.Value;
@@ -85,7 +88,7 @@ export const PlayerHudOverlay: React.FC<PlayerHudOverlayProps> = ({
   <>
     <Animated.View pointerEvents={!locked && hudVisible ? 'box-none' : 'none'} style={[StyleSheet.absoluteFill, { opacity: hudOpacity }]}>
       <View style={[styles.topBar, { paddingHorizontal: horizPad }, topPad !== undefined && { paddingTop: topPad }]}>
-        <LinearFade colors={['rgba(5,5,10,0.9)', 'rgba(5,5,10,0.48)', 'rgba(5,5,10,0)']} />
+        <LinearFade colors={TOP_HUD_FADE_COLORS} />
         <TouchableOpacity onPress={onClose} style={styles.iconPill} accessibilityLabel="Close player">
           <ArrowLeft size={20} color="#fafafa" />
         </TouchableOpacity>
@@ -130,7 +133,7 @@ export const PlayerHudOverlay: React.FC<PlayerHudOverlayProps> = ({
       </View>
 
       <View style={[styles.bottomBar, { paddingHorizontal: horizPad }, bottomPad !== undefined && { paddingBottom: bottomPad }]}>
-        <LinearFade colors={['rgba(5,5,10,0)', 'rgba(5,5,10,0.54)', 'rgba(5,5,10,0.92)']} />
+        <LinearFade colors={BOTTOM_HUD_FADE_COLORS} />
         <PlayerSeekBar
           currentTime={displayTime}
           bufferedTime={effectiveBufferedSec}

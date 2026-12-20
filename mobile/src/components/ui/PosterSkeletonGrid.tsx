@@ -58,7 +58,7 @@ export const PosterSkeletonGrid: React.FC<PosterSkeletonGridProps> = React.memo(
 });
 
 const styles = StyleSheet.create({
-  wrap: { paddingHorizontal: 14, paddingTop: 10, gap: 16 },
+  wrap: { flex: 1, overflow: 'hidden', paddingHorizontal: 14, paddingTop: 10, gap: 16 },
   heroCard: {
     borderRadius: 20,
     backgroundColor: '#14141f',

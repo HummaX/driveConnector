@@ -173,6 +173,35 @@ class AbstractMediaRepository(ABC):
         """Save setting document by key."""
         ...
 
+    async def update_setting_fields(
+        self,
+        key: str,
+        set_fields: Optional[Dict[str, Any]] = None,
+        unset_fields: Optional[List[str]] = None,
+    ) -> Dict[str, Any]:
+        """Atomically patch individual fields on a setting document."""
+        current = dict((await self.get_setting(key)) or {})
+        if set_fields:
+            for k, v in set_fields.items():
+                if "." in k:
+                    root_k, sub_k = k.split(".", 1)
+                    nested = dict(current.get(root_k) or {}) if isinstance(current.get(root_k), dict) else {}
+                    nested[sub_k] = v
+                    current[root_k] = nested
+                else:
+                    current[k] = v
+        if unset_fields:
+            for k in unset_fields:
+                if "." in k:
+                    root_k, sub_k = k.split(".", 1)
+                    if isinstance(current.get(root_k), dict):
+                        nested = dict(current[root_k])
+                        nested.pop(sub_k, None)
+                        current[root_k] = nested
+                else:
+                    current.pop(k, None)
+        return await self.save_setting(key, current)
+
 
 # =====================================================================
 # In-Memory Repository (Default for Testing & Zero-Dep Deployments)
@@ -620,6 +649,20 @@ class MongoMediaRepository(AbstractMediaRepository):
         doc_to_save["updated_at"] = datetime.utcnow()
         await self.settings_col.replace_one({"_id": key}, doc_to_save, upsert=True)
         return doc_to_save
+
+    async def update_setting_fields(
+        self,
+        key: str,
+        set_fields: Optional[Dict[str, Any]] = None,
+        unset_fields: Optional[List[str]] = None,
+    ) -> Dict[str, Any]:
+        update_doc: Dict[str, Any] = {"$set": {"updated_at": datetime.utcnow()}}
+        if set_fields:
+            update_doc["$set"].update(set_fields)
+        if unset_fields:
+            update_doc["$unset"] = {k: "" for k in unset_fields}
+        await self.settings_col.update_one({"_id": key}, update_doc, upsert=True)
+        return (await self.get_setting(key)) or {"_id": key}
 
 
 # Global active repository instance

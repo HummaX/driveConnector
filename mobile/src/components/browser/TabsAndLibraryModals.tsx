@@ -126,14 +126,18 @@ export const TabsAndLibraryModals: React.FC<TabsAndLibraryModalsProps> = ({
                 <Text style={styles.tabCardUrl} numberOfLines={2}>
                   {isNewTabUrl(item.url) ? (item.isPrivate ? 'Private New Tab' : 'Speed Dial') : item.url}
                 </Text>
-                {(sniffedByTab[item.id]?.length || 0) > 0 && (
-                  <View style={styles.tabMediaTag}>
-                    <Download size={11} color="#34d399" />
-                    <Text style={styles.tabMediaTagText}>
-                      {rankAndDedupeSniffedMedia(sniffedByTab[item.id] || []).length} files
-                    </Text>
-                  </View>
-                )}
+                {(() => {
+                  const mediaCount = rankAndDedupeSniffedMedia(sniffedByTab[item.id] || []).length;
+                  if (mediaCount <= 0) return null;
+                  return (
+                    <View style={styles.tabMediaTag}>
+                      <Download size={11} color="#34d399" />
+                      <Text style={styles.tabMediaTagText}>
+                        {mediaCount} {mediaCount === 1 ? 'file' : 'files'}
+                      </Text>
+                    </View>
+                  );
+                })()}
               </TouchableOpacity>
             );
           }}

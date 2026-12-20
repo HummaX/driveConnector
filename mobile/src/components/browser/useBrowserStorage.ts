@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as FileSystem from 'expo-file-system';
 import { BrowserTab } from '../../types';
 import { api } from '../../services/api';
 import {
@@ -12,7 +13,10 @@ import {
   removeCustomCosmeticRule,
   sanitizeCustomAdRules,
   setCustomBlockedDomains,
+  setRemoteBlockedDomains,
 } from '../../services/adblock';
+
+const ADBLOCK_FEED_CACHE_FILE = FileSystem.cacheDirectory ? `${FileSystem.cacheDirectory}adblock_feed.json` : '';
 import { nativeBrowserBridge } from '../../services/nativeBrowserBridge';
 import { BrowserPrefs, DEFAULT_BROWSER_PREFS, DEFAULT_SPEED_DIALS, SpeedDialItem } from '../../utils/browserConfig';
 import { BookmarkItem, HistoryEntry, NEWTAB_URL, getHostLabel, isNewTabUrl } from './browserTypes';
@@ -61,6 +65,8 @@ export function useBrowserStorage(
   const storageHydratedRef = useRef(false);
   const blockedSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastNativeBlockedRef = useRef(0);
+  const initializedNativeRef = useRef(false);
+  const syncingNativeRef = useRef(false);
   const bookmarksRef = useRef(bookmarks);
   bookmarksRef.current = bookmarks;
   const browserPrefsRef = useRef(browserPrefs);
@@ -77,13 +83,43 @@ export function useBrowserStorage(
 
   useEffect(() => {
     let active = true;
-    api
-      .getAdblockFeed()
-      .then((feed) => {
-        if (!active || !feed || !Array.isArray(feed.domains) || feed.domains.length === 0) return;
-        nativeBrowserBridge.setRemoteBlockedDomains(feed.domains);
-      })
-      .catch(() => {});
+    (async () => {
+      let cachedVersion = '';
+      if (ADBLOCK_FEED_CACHE_FILE) {
+        try {
+          const info = await FileSystem.getInfoAsync(ADBLOCK_FEED_CACHE_FILE);
+          if (info.exists) {
+            const raw = await FileSystem.readAsStringAsync(ADBLOCK_FEED_CACHE_FILE);
+            const parsed = JSON.parse(raw) as { version?: string; domains?: string[] };
+            if (parsed && Array.isArray(parsed.domains) && parsed.domains.length > 0) {
+              cachedVersion = String(parsed.version || '');
+              if (active) {
+                setRemoteBlockedDomains(parsed.domains);
+                nativeBrowserBridge.setRemoteBlockedDomains(parsed.domains);
+              }
+            }
+          }
+        } catch {
+          // ignore unreadable feed cache
+        }
+      }
+      try {
+        const feed = await api.getAdblockFeed(cachedVersion || undefined);
+        if (!active || !feed || feed.up_to_date) return;
+        if (Array.isArray(feed.domains) && feed.domains.length > 0) {
+          setRemoteBlockedDomains(feed.domains);
+          nativeBrowserBridge.setRemoteBlockedDomains(feed.domains);
+          if (ADBLOCK_FEED_CACHE_FILE) {
+            FileSystem.writeAsStringAsync(
+              ADBLOCK_FEED_CACHE_FILE,
+              JSON.stringify({ version: feed.version || '', domains: feed.domains })
+            ).catch(() => {});
+          }
+        }
+      } catch {
+        // keep cached or bundled domains when offline
+      }
+    })();
     return () => {
       active = false;
     };
@@ -141,6 +177,7 @@ export function useBrowserStorage(
     if (!storageHydratedRef.current) return;
     if (blockedSaveTimerRef.current) clearTimeout(blockedSaveTimerRef.current);
     blockedSaveTimerRef.current = setTimeout(() => {
+      blockedSaveTimerRef.current = null;
       api.saveBrowserData({ lifetime_blocked: lifetimeBlockedRef.current }).catch(() => {});
     }, 2500);
   }, [lifetimeBlocked]);
@@ -163,14 +200,24 @@ export function useBrowserStorage(
   }, [setTabs]);
 
   const syncNativeBlockedDelta = useCallback(async (tabId: string) => {
-    if (!nativeBrowserBridge.isAvailable()) return;
-    const total = await nativeBrowserBridge.getNativeBlockedCount();
-    const delta = total - lastNativeBlockedRef.current;
-    if (delta > 0) {
-      lastNativeBlockedRef.current = total;
-      incrementBlocked(tabId, delta);
-    } else if (lastNativeBlockedRef.current === 0 && total > 0) {
-      lastNativeBlockedRef.current = total;
+    if (!nativeBrowserBridge.isAvailable() || syncingNativeRef.current) return;
+    syncingNativeRef.current = true;
+    try {
+      const total = await nativeBrowserBridge.getNativeBlockedCount();
+      if (!initializedNativeRef.current) {
+        initializedNativeRef.current = true;
+        lastNativeBlockedRef.current = total;
+        return;
+      }
+      const delta = total - lastNativeBlockedRef.current;
+      if (delta > 0) {
+        lastNativeBlockedRef.current = total;
+        incrementBlocked(tabId, delta);
+      } else if (delta < 0) {
+        lastNativeBlockedRef.current = total;
+      }
+    } finally {
+      syncingNativeRef.current = false;
     }
   }, [incrementBlocked]);
 
@@ -219,7 +266,7 @@ export function useBrowserStorage(
   const saveCustomAdRules = useCallback((next: CustomAdRules) => {
     setCustomAdRules(next);
     api.saveBrowserData({ custom_ad_rules: next }).catch(() => {
-      onNotify('Could not save ad rule to MongoDB');
+      onNotify('Could not sync ad rule');
     });
   }, [onNotify]);
 

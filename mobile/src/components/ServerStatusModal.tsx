@@ -220,7 +220,7 @@ export const ServerStatusModal: React.FC<ServerStatusModalProps> = ({
                   style={[
                     styles.diskFill,
                     {
-                      width: `${Math.max(2, usedPct)}%`,
+                      width: totalBytes > 0 ? `${Math.max(2, usedPct)}%` : '0%',
                       backgroundColor: usedPct >= 90 ? '#ef4444' : '#a78bfa',
                     },
                   ]}

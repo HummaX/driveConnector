@@ -234,7 +234,11 @@ export const BrowserScreen = React.memo(function BrowserScreen({
               setBlockedRedirect(null);
               if (host) {
                 storage.addDomainBlock(host);
-                onNotify(`Blocked ${host} in MongoDB`);
+                if (activeTab) {
+                  webViewRefs.current[activeTab.id]?.injectJavaScript(buildLiveHideRuleJs(undefined, host));
+                  storage.incrementBlocked(activeTab.id);
+                }
+                onNotify(`Blocked ${host}`);
               }
             }}
             onAllow={() => {
@@ -295,17 +299,22 @@ export const BrowserScreen = React.memo(function BrowserScreen({
         onBlockAdElement={(host, sel, dom) => {
           storage.addCosmeticBlock(host, sel, dom);
           if (activeTab) { webViewRefs.current[activeTab.id]?.injectJavaScript(buildLiveHideRuleJs(sel, dom)); storage.incrementBlocked(activeTab.id); }
-          onNotify(dom ? `Blocked ad & ${dom} (saved to MongoDB)` : `Blocked ad on ${host} (saved to MongoDB)`);
+          onNotify(dom ? `Blocked ad & ${dom}` : `Blocked ad on ${host}`);
         }}
         onBlockAdDomain={(dom) => {
           storage.addDomainBlock(dom);
           if (activeTab) { webViewRefs.current[activeTab.id]?.injectJavaScript(buildLiveHideRuleJs(undefined, dom)); storage.incrementBlocked(activeTab.id); }
-          onNotify(`Blocked ${dom} everywhere (saved to MongoDB)`);
+          onNotify(`Blocked ${dom}`);
         }}
         onRemoveCosmeticRule={(h, s) => { storage.removeCosmeticBlock(h, s); activeTab && webViewRefs.current[activeTab.id]?.reload(); onNotify('Removed hidden ad rule'); }}
         onRemoveBlockedDomain={(d) => { storage.removeDomainBlock(d); onNotify(`Unblocked ${d}`); }}
         onImportCustomAdRules={storage.importAdRules}
-        onToggleDesktopMode={nav.toggleDesktopMode} onSelectTab={setActiveTabId} onOpenNewTab={nav.openNewTab}
+        onToggleDesktopMode={nav.toggleDesktopMode}
+        onSelectTab={(id) => {
+          lastIntentionalNavRef.current = Date.now();
+          setActiveTabId(id);
+        }}
+        onOpenNewTab={nav.openNewTab}
         onCloseTab={nav.closeTab} onCloseAllTabs={nav.closeAllTabs}
         onReloadTab={() => activeTab && webViewRefs.current[activeTab.id]?.reload()}
         onClearSiteData={() => {

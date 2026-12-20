@@ -15,6 +15,22 @@ from .schemas import AppPrefsPayload, BrowserDataPayload
 
 router = APIRouter()
 
+_MAX_SAFE_INT = 4611686018427387903
+
+
+def _safe_int(val: Any) -> int:
+    try:
+        return max(0, min(_MAX_SAFE_INT, int(val or 0)))
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
+def _sanitize_http_url(raw: Any) -> str:
+    url = str(raw or "").strip()[:1024]
+    if not url or not url.lower().startswith(("http://", "https://")):
+        return ""
+    return url
+
 
 def _sanitize_browser_bookmarks(raw: Any) -> List[Dict[str, Any]]:
     if not isinstance(raw, list):
@@ -23,14 +39,14 @@ def _sanitize_browser_bookmarks(raw: Any) -> List[Dict[str, Any]]:
     for entry in raw[:200]:
         if not isinstance(entry, dict):
             continue
-        url = str(entry.get("url") or "").strip()[:1024]
+        url = _sanitize_http_url(entry.get("url"))
         if not url:
             continue
         out.append({
             "id": str(entry.get("id") or "")[:64] or f"bm-{len(out)}",
             "url": url,
             "title": str(entry.get("title") or "")[:200],
-            "addedAt": int(entry.get("addedAt") or 0),
+            "addedAt": _safe_int(entry.get("addedAt")),
         })
     return out
 
@@ -42,14 +58,14 @@ def _sanitize_browser_history(raw: Any) -> List[Dict[str, Any]]:
     for entry in raw[:150]:
         if not isinstance(entry, dict):
             continue
-        url = str(entry.get("url") or "").strip()[:1024]
+        url = _sanitize_http_url(entry.get("url"))
         if not url:
             continue
         out.append({
             "id": str(entry.get("id") or "")[:64] or f"h-{len(out)}",
             "url": url,
             "title": str(entry.get("title") or "")[:200],
-            "visitedAt": int(entry.get("visitedAt") or 0),
+            "visitedAt": _safe_int(entry.get("visitedAt")),
         })
     return out
 
@@ -61,7 +77,7 @@ def _sanitize_browser_speed_dials(raw: Any) -> List[Dict[str, Any]]:
     for entry in raw[:60]:
         if not isinstance(entry, dict):
             continue
-        url = str(entry.get("url") or "").strip()[:1024]
+        url = _sanitize_http_url(entry.get("url"))
         label = str(entry.get("label") or "").strip()[:80]
         if not url or not label:
             continue
@@ -195,22 +211,21 @@ async def save_user_browser_data(
 ) -> Dict[str, Any]:
     repo = getattr(request.app.state, "repository", None) or get_repository()
     key = f"user_browser_data_{current_user['username']}"
-    current = _normalize_browser_doc(await repo.get_setting(key))
+    patch: Dict[str, Any] = {"has_saved": True}
     if payload.bookmarks is not None:
-        current["bookmarks"] = _sanitize_browser_bookmarks(payload.bookmarks)
+        patch["bookmarks"] = _sanitize_browser_bookmarks(payload.bookmarks)
     if payload.history is not None:
-        current["history"] = _sanitize_browser_history(payload.history)
+        patch["history"] = _sanitize_browser_history(payload.history)
     if payload.speed_dials is not None:
-        current["speed_dials"] = _sanitize_browser_speed_dials(payload.speed_dials)
+        patch["speed_dials"] = _sanitize_browser_speed_dials(payload.speed_dials)
     if payload.prefs is not None:
-        current["prefs"] = _sanitize_browser_prefs(payload.prefs)
+        patch["prefs"] = _sanitize_browser_prefs(payload.prefs)
     if payload.lifetime_blocked is not None:
-        current["lifetime_blocked"] = max(0, int(payload.lifetime_blocked))
+        patch["lifetime_blocked"] = _safe_int(payload.lifetime_blocked)
     if payload.custom_ad_rules is not None:
-        current["custom_ad_rules"] = _sanitize_custom_ad_rules(payload.custom_ad_rules)
-    current["has_saved"] = True
-    await repo.save_setting(key, current)
-    return current
+        patch["custom_ad_rules"] = _sanitize_custom_ad_rules(payload.custom_ad_rules)
+    updated = await repo.update_setting_fields(key, set_fields=patch)
+    return _normalize_browser_doc(updated)
 
 
 @router.get("/user-prefs/app", include_in_schema=False)
@@ -231,19 +246,18 @@ async def save_user_app_prefs(
 ) -> Dict[str, Any]:
     repo = getattr(request.app.state, "repository", None) or get_repository()
     key = f"user_app_prefs_{current_user['username']}"
-    current = _normalize_app_prefs_doc(await repo.get_setting(key))
+    patch: Dict[str, Any] = {"has_saved": True}
     if payload.rg_trans_focus is not None:
-        current["rg_trans_focus"] = bool(payload.rg_trans_focus)
+        patch["rg_trans_focus"] = bool(payload.rg_trans_focus)
     if payload.web_view_mode is not None:
         vm = str(payload.web_view_mode).strip().lower()
-        current["web_view_mode"] = vm if vm in {"grid", "list", "folders"} else "grid"
+        patch["web_view_mode"] = vm if vm in {"grid", "list", "folders"} else "grid"
     if payload.web_autoplay_next is not None:
-        current["web_autoplay_next"] = bool(payload.web_autoplay_next)
+        patch["web_autoplay_next"] = bool(payload.web_autoplay_next)
     if payload.web_theme is not None:
         th = str(payload.web_theme).strip().lower()
-        current["web_theme"] = th if th in {"dark", "light"} else "dark"
+        patch["web_theme"] = th if th in {"dark", "light"} else "dark"
     if payload.dismissed_update_commit is not None:
-        current["dismissed_update_commit"] = str(payload.dismissed_update_commit)[:128]
-    current["has_saved"] = True
-    await repo.save_setting(key, current)
-    return current
+        patch["dismissed_update_commit"] = str(payload.dismissed_update_commit)[:128]
+    updated = await repo.update_setting_fields(key, set_fields=patch)
+    return _normalize_app_prefs_doc(updated)

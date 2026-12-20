@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { TransferItem } from '../types';
-import { api, getAuthToken } from '../api/client';
+import { api } from '../api/client';
 import { getTransferPackKey } from '../utils/transferGrouping';
 
 const ACTIVE_STATUSES = new Set(['DOWNLOADING', 'PROCESSING', 'UPLOADING', 'PAUSED']);
@@ -140,9 +140,7 @@ export function useTransfersSSE({ enabled, includeHidden = false, onTransferRead
       return;
     }
 
-    const token = getAuthToken();
     const qs = new URLSearchParams();
-    if (token) qs.set('token', token);
     if (includeHidden) qs.set('include_hidden', '1');
     const q = qs.toString();
     const sseUrl = `/api/media/transfers/stream${q ? `?${q}` : ''}`;

@@ -274,7 +274,7 @@ export const RgFeedModal: React.FC<RgFeedModalProps> = ({
               <RgSlide
                 item={item} index={index} totalCount={items.length} slideHeight={containerHeight}
                 topInset={topInset} bottomSafe={bottomSafe} isActive={index === activeIndex}
-                shouldMountVideo={index >= activeIndex - 1 && index <= activeIndex + 2} muted={act.muted} quality={act.quality}
+                shouldMountVideo={index === activeIndex || index === activeIndex + 1} muted={act.muted} quality={act.quality}
                 isFavorited={Boolean(favoriteIds[item.id])}
                 isFollowed={Boolean(followedCreators[(item.userName || '').toLowerCase()])}
                 loungeMode={loungeMode} savingCloud={act.savingId === item.id} savedCloud={Boolean(act.savedIds[item.id])}

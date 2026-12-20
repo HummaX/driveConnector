@@ -290,10 +290,10 @@ fi
 # Remove legacy standalone stremio container unless optional profile is explicitly active
 $SUDO docker compose rm -sf stremio >/dev/null 2>&1 || true
 if [ -s "${REPO_ROOT}/gluetun/wireguard/wg0.conf" ] || grep -qE '^WIREGUARD_PRIVATE_KEY=.+' "${REPO_ROOT}/.env" 2>/dev/null; then
-  # Ensure qbittorrent re-attaches to gluetun's network namespace whenever gluetun is updated
-  $SUDO docker compose up -d --force-recreate qbittorrent >/dev/null 2>&1 || true
+  # Ensure qbittorrent & vpn-stats re-attach to gluetun's network namespace whenever gluetun is updated
+  $SUDO docker compose up -d --force-recreate qbittorrent vpn-stats >/dev/null 2>&1 || true
 else
-  $SUDO docker compose stop qbittorrent gluetun >/dev/null 2>&1 || true
+  $SUDO docker compose stop qbittorrent vpn-stats gluetun >/dev/null 2>&1 || true
   echo "  Note: WireGuard wg0.conf not uploaded yet — VPN & qBittorrent paused. Upload your .conf in Admin -> VPN, then re-run 'bash start.sh'."
 fi
 if [ -n "${DOMAIN}" ] && [ "${DOMAIN}" != ":80" ]; then

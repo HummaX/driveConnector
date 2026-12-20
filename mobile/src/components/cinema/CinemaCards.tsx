@@ -9,6 +9,11 @@ import { LinearFade } from '../ui/LinearFade';
 import { cinemaStyles as styles } from './cinemaStyles';
 import { cinemaModalStyles as mStyles } from './cinemaModalStyles';
 
+const SERIES_FADE_COLORS = ['rgba(0,0,0,0)', 'rgba(0,0,0,0.58)'] as const;
+const VIDEO_FADE_COLORS = ['rgba(0,0,0,0)', 'rgba(0,0,0,0.62)'] as const;
+const HERO_FADE_COLORS = ['rgba(124,58,237,0.22)', 'rgba(11,11,19,0.78)', 'rgba(9,9,15,0.96)'] as const;
+const CARD_FADE_STYLE = { top: '56%' } as const;
+
 export const ShelfSpacer = React.memo(() => <View style={{ width: 12 }} />);
 
 export const SeriesCardItem = React.memo(
@@ -24,7 +29,7 @@ export const SeriesCardItem = React.memo(
               <Film size={24} color="#52525b" />
             </View>
           )}
-          <LinearFade colors={['rgba(0,0,0,0)', 'rgba(0,0,0,0.58)']} style={{ top: '56%' }} />
+          <LinearFade colors={SERIES_FADE_COLORS} style={CARD_FADE_STYLE} />
           <View style={[styles.typeBadge, styles.typeBadgeSeries]}>
             <Text style={styles.typeBadgeText}>Series · {sg.totalCount}</Text>
           </View>
@@ -75,7 +80,7 @@ export const VideoCardItem = React.memo(
               <Film size={isGrid ? 28 : 24} color="#52525b" />
             </View>
           )}
-          <LinearFade colors={['rgba(0,0,0,0)', 'rgba(0,0,0,0.62)']} style={{ top: '56%' }} />
+          <LinearFade colors={VIDEO_FADE_COLORS} style={CARD_FADE_STYLE} />
           {isSeries && (
             <View style={[styles.typeBadge, styles.typeBadgeSeries]}>
               <Text style={styles.typeBadgeText}>Series</Text>
@@ -132,7 +137,7 @@ export const CinemaHeroCard = React.memo(
         <View style={mStyles.heroAmbientGlow} />
         <LinearFade
           direction="diagonal"
-          colors={['rgba(124,58,237,0.22)', 'rgba(11,11,19,0.78)', 'rgba(9,9,15,0.96)']}
+          colors={HERO_FADE_COLORS}
         />
         <View style={mStyles.heroBody}>
           <View style={mStyles.heroInfo}>

@@ -107,10 +107,12 @@ export function usePlayerTracksSprites(p: UsePlayerTracksSpritesParams) {
 
   const nextTriggeredRef = useRef(false);
   const nextArmedRef = useRef(false);
+  const subOpSeqRef = useRef(0);
 
   useEffect(() => {
     nextTriggeredRef.current = false;
     nextArmedRef.current = false;
+    subOpSeqRef.current += 1;
   }, [p.request?.uri, p.request?.videoId]);
 
   useEffect(() => {
@@ -205,9 +207,11 @@ export function usePlayerTracksSprites(p: UsePlayerTracksSpritesParams) {
     async (trackIdx: number | null) => {
       p.setAudioMenuOpen(false);
       p.wakeHud();
+      const opSeq = ++subOpSeqRef.current;
       if (trackIdx === null) {
         p.setSelectedSubtitleTrack(null);
         p.setSubtitleCues([]);
+        p.setLoadingSubtitle(false);
         p.flashBanner('audio', 'Subtitles: Off');
         p.clearBannerSoon(1000);
         return;
@@ -217,18 +221,25 @@ export function usePlayerTracksSprites(p: UsePlayerTracksSpritesParams) {
         p.clearBannerSoon(1200);
         return;
       }
+      const targetVid = p.request.videoId;
       p.setLoadingSubtitle(true);
       try {
-        const vtt = await api.fetchSubtitleText(p.request.videoId, trackIdx);
+        const vtt = await api.fetchSubtitleText(targetVid, trackIdx);
+        if (!p.mountedRef.current || subOpSeqRef.current !== opSeq || p.requestRef.current?.videoId !== targetVid) {
+          return;
+        }
         const cues = parseWebVttCues(vtt);
         p.setSubtitleCues(cues);
         p.setSelectedSubtitleTrack(trackIdx);
         p.flashBanner('audio', cues.length > 0 ? 'Subtitles enabled' : 'Empty subtitle track');
       } catch {
+        if (!p.mountedRef.current || subOpSeqRef.current !== opSeq) return;
         p.flashBanner('audio', 'Could not load subtitle track');
       } finally {
-        p.setLoadingSubtitle(false);
-        p.clearBannerSoon(1200);
+        if (p.mountedRef.current && subOpSeqRef.current === opSeq) {
+          p.setLoadingSubtitle(false);
+          p.clearBannerSoon(1200);
+        }
       }
     },
     [p.request, p.wakeHud, p.flashBanner, p.clearBannerSoon]

@@ -540,6 +540,30 @@ def create_app(
     if static_dir.exists():
         app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
 
+    @app.get("/sw.js", include_in_schema=False)
+    async def serve_service_worker():
+        for sw_cand in (
+            spa_dir / "sw.js" if spa_dir is not None else None,
+            static_dir / "sw.js",
+        ):
+            if sw_cand is not None and sw_cand.is_file():
+                return FileResponse(
+                    sw_cand,
+                    media_type="application/javascript",
+                    headers={"Cache-Control": "no-cache", "Service-Worker-Allowed": "/"},
+                )
+        return JSONResponse({"detail": "Not Found"}, status_code=404)
+
+    @app.get("/favicon.ico", include_in_schema=False)
+    async def serve_favicon():
+        for fav_cand in (
+            spa_dir / "favicon.ico" if spa_dir is not None else None,
+            static_dir / "favicon.ico",
+        ):
+            if fav_cand is not None and fav_cand.is_file():
+                return FileResponse(fav_cand, media_type="image/x-icon", headers={"Cache-Control": "public, max-age=86400"})
+        return JSONResponse({"detail": "Not Found"}, status_code=404)
+
     @app.get("/", include_in_schema=False)
     async def serve_index():
         if spa_dir is not None:

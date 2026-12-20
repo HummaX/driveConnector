@@ -35,6 +35,14 @@ export function useRgActivePlayer({
   const [bufferedTime, setBufferedTime] = useState(0);
   const [duration, setDuration] = useState(fallbackDuration);
 
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
   const triedFallbackRef = useRef(false);
   const triedRefreshRef = useRef(false);
   const gifIdRef = useRef(gifId);
@@ -82,7 +90,7 @@ export function useRgActivePlayer({
   useEffect(() => {
     if (!streamUrl || activeUrl.startsWith('file://')) return;
     return rgPreloadCache.onCached((url, fileUri) => {
-      if (url === streamUrl && !isActiveRef.current) {
+      if (url === streamUrl && !isActiveRef.current && !hasStartedRef.current) {
         setActiveUrl(fileUri);
         setIsBuffering(false);
       }
@@ -165,7 +173,7 @@ export function useRgActivePlayer({
           try {
             player.play();
           } catch {}
-        } else if (userPausedRef.current) {
+        } else {
           try {
             player.pause();
           } catch {}
@@ -185,7 +193,7 @@ export function useRgActivePlayer({
           const reqId = gifIdRef.current;
           fetchRgGifById(reqId)
             .then((fresh) => {
-              if (gifIdRef.current !== reqId) return;
+              if (!mountedRef.current || gifIdRef.current !== reqId) return;
               const freshUrl = fresh?.sdUrl || fresh?.hdUrl || '';
               if (freshUrl && freshUrl !== activeUrlRef.current) {
                 setHasStarted(false);
@@ -196,7 +204,7 @@ export function useRgActivePlayer({
               }
             })
             .catch(() => {
-              if (gifIdRef.current !== reqId) return;
+              if (!mountedRef.current || gifIdRef.current !== reqId) return;
               setIsBuffering(false);
               setPlaybackError('Unable to load video');
             });

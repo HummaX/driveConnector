@@ -96,7 +96,7 @@ export default function App() {
   const [booted, setBooted] = useState(false);
   const [introDone, setIntroDone] = useState(false);
   const [user, setUser] = useState<UserSession | null>(null);
-  useAppFonts();
+  const fontsLoaded = useAppFonts();
   const [activeTab, setActiveTab] = useState<AppTab>('cinema');
   const allowedTabs = useMemo(() => getAllowedTabs(user), [user]);
   const canCinema = canAccessFeature(user, 'library');
@@ -105,11 +105,6 @@ export default function App() {
   const canBrowser = canAccessFeature(user, 'browser');
   const canDownloads = canAccessFeature(user, 'downloads');
 
-  useEffect(() => {
-    if (user && !allowedTabs.includes(activeTab)) {
-      setActiveTab(allowedTabs[0]);
-    }
-  }, [user, activeTab, allowedTabs]);
   const [visitedTabs, setVisitedTabs] = useState<Record<AppTab, boolean>>({
     cinema: true,
     discover: false,
@@ -117,6 +112,14 @@ export default function App() {
     browser: false,
     downloads: false,
   });
+
+  useEffect(() => {
+    if (user && !allowedTabs.includes(activeTab) && allowedTabs[0]) {
+      const next = allowedTabs[0];
+      setActiveTab(next);
+      setVisitedTabs((prev) => (prev[next] ? prev : { ...prev, [next]: true }));
+    }
+  }, [user, activeTab, allowedTabs]);
   const [downloadsNavRequest, setDownloadsNavRequest] = useState<{
     subTab: 'phone' | 'server';
     nonce: number;
@@ -170,19 +173,37 @@ export default function App() {
     }, 3200);
   }, []);
 
-  useEffect(() => {
-    setApiUnauthorizedHandler(() => {
-      setUser(null);
-      setAccountOpen(false);
-      setPlayerRequest(null);
-      setMinimizedPlayer(null);
-      setReadyBanner(null);
-      setUpdateModalOpen(false);
-      setPinSetupOpen(false);
-      setIsLocked(false);
+  const resetSessionState = useCallback(() => {
+    setUser(null);
+    setAccountOpen(false);
+    setPlayerRequest(null);
+    setMinimizedPlayer(null);
+    setReadyBanner(null);
+    setUpdateModalOpen(false);
+    setAppUpdate(null);
+    setPinSetupOpen(false);
+    setIsLocked(false);
+    setExternalBrowserNav(null);
+    setDownloadsNavRequest(null);
+    setPrivacyPrefs(DEFAULT_PRIVACY_LOCK_PREFS);
+    localPrivacyDirtyRef.current = false;
+    hasUnlockedRef.current = false;
+    setActiveTab('cinema');
+    setVisitedTabs({
+      cinema: true,
+      discover: false,
+      rg: false,
+      browser: false,
+      downloads: false,
     });
-    return () => setApiUnauthorizedHandler(null);
+    nativeBrowserBridge.setSecureWindow(false);
+    nativeBrowserBridge.setKeepScreenOn(false);
   }, []);
+
+  useEffect(() => {
+    setApiUnauthorizedHandler(resetSessionState);
+    return () => setApiUnauthorizedHandler(null);
+  }, [resetSessionState]);
 
   const launchPlayerClean = useCallback((req: PlayerLaunchRequest | null) => {
     if (req) setMinimizedPlayer(null);
@@ -283,6 +304,7 @@ export default function App() {
             nativeBrowserBridge.setSecureWindow(Boolean(legacyPriv.recentsBlackout));
             if (legacyPriv.lockEnabled && legacyPriv.pinHash) {
               setIsLocked(true);
+              setIntroDone(true);
               setPinSetupOpen(false);
             }
             await api.savePrivacyPrefs({
@@ -304,6 +326,7 @@ export default function App() {
             nativeBrowserBridge.setSecureWindow(nextPriv.recentsBlackout);
             if (nextPriv.lockEnabled && nextPriv.pinHash) {
               setIsLocked(true);
+              setIntroDone(true);
               setPinSetupOpen(false);
             }
           }
@@ -313,15 +336,9 @@ export default function App() {
           nativeBrowserBridge.setSecureWindow(Boolean(legacyPriv.recentsBlackout));
           if (legacyPriv.lockEnabled && legacyPriv.pinHash) {
             setIsLocked(true);
+            setIntroDone(true);
             setPinSetupOpen(false);
           }
-        }
-      } else if (legacyPriv) {
-        setPrivacyPrefs(legacyPriv);
-        nativeBrowserBridge.setSecureWindow(Boolean(legacyPriv.recentsBlackout));
-        if (legacyPriv.lockEnabled && legacyPriv.pinHash) {
-          setIsLocked(true);
-          setPinSetupOpen(false);
         }
       }
       setBooted(true);
@@ -343,6 +360,7 @@ export default function App() {
               nativeBrowserBridge.setSecureWindow(nextPriv.recentsBlackout);
               if (nextPriv.lockEnabled && nextPriv.pinHash && !hasUnlockedRef.current) {
                 setIsLocked(true);
+                setIntroDone(true);
                 setPinSetupOpen(false);
               }
               AsyncStorage.multiRemove([PRIVACY_PREFS_KEY, LEGACY_TRAVEL_PACK_KEY]).catch(() => {});
@@ -495,6 +513,7 @@ export default function App() {
       } else if (nextState === 'active') {
         const cur = privacyPrefsRef.current;
         if (
+          userRef.current &&
           cur.lockEnabled &&
           cur.pinHash &&
           shouldRelockOnResume(backgroundedAtRef.current, Date.now(), 3000)
@@ -566,17 +585,10 @@ export default function App() {
   }, [appUpdate]);
 
   const handleLogout = useCallback(async () => {
-    setAccountOpen(false);
-    setPlayerRequest(null);
-    setMinimizedPlayer(null);
-    setReadyBanner(null);
-    setUpdateModalOpen(false);
-    setPinSetupOpen(false);
-    setIsLocked(false);
+    resetSessionState();
     await api.logout();
-    setUser(null);
     notify('Signed out');
-  }, [notify]);
+  }, [notify, resetSessionState]);
 
   const handleStartPhoneDownload = useCallback(
     async (
@@ -608,8 +620,29 @@ export default function App() {
         ) : !user ? (
           <LoginScreen
             onSuccess={(signedIn) => {
+              hasUnlockedRef.current = true;
               setUser(signedIn);
               notify(`Welcome back, ${signedIn.display_name || signedIn.username}`);
+              api
+                .getPrivacyPrefs()
+                .then((remotePriv) => {
+                  if (!remotePriv || localPrivacyDirtyRef.current) return;
+                  const nextPriv: PrivacyLockPrefs = {
+                    lockEnabled: Boolean(remotePriv.lock_enabled),
+                    pinHash: String(remotePriv.pin_hash || ''),
+                    biometricEnabled: Boolean(remotePriv.biometric_enabled),
+                    recentsBlackout: Boolean(remotePriv.recents_blackout),
+                    panicEnabled: remotePriv.panic_enabled !== false,
+                  };
+                  setPrivacyPrefs(nextPriv);
+                  nativeBrowserBridge.setSecureWindow(nextPriv.recentsBlackout);
+                })
+                .catch(() => {});
+              if (pendingNotificationVideoRef.current) {
+                const pend = pendingNotificationVideoRef.current;
+                pendingNotificationVideoRef.current = null;
+                launchVideoById(pend.videoId, pend.title);
+              }
             }}
           />
         ) : (
@@ -911,7 +944,7 @@ export default function App() {
 
         {/* App PIN / Biometric Lock Overlay */}
         <AppLockOverlay
-          visible={booted && (isLocked || pinSetupOpen)}
+          visible={booted && Boolean(user) && (isLocked || pinSetupOpen)}
           mode={isLocked ? 'unlock' : 'setup'}
           expectedPinHash={privacyPrefs.pinHash}
           biometricEnabled={privacyPrefs.biometricEnabled}
@@ -934,7 +967,7 @@ export default function App() {
 
         {/* Startup Splash Reveal */}
         {!introDone && !(booted && isLocked) && (
-          <AppSplashIntro ready={booted} onFinish={() => setIntroDone(true)} />
+          <AppSplashIntro ready={booted && fontsLoaded} onFinish={() => setIntroDone(true)} />
         )}
       </SafeAreaView>
     </SafeAreaProvider>

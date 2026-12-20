@@ -185,7 +185,8 @@ public final class CCAdBlockEngine {
             remoteBlockedDomains = Collections.emptySet();
             return;
         }
-        Set<String> next = new HashSet<>();
+        int capacity = Math.max(16, (domains.size() * 4) / 3 + 1);
+        Set<String> next = new HashSet<>(capacity);
         for (String raw : domains) {
             String clean = cleanHost(raw);
             if (!clean.isEmpty() && clean.indexOf('.') != -1) {
@@ -465,11 +466,17 @@ class CCBrowserBridgeModule(private val reactContext: ReactApplicationContext) :
         }
     }
 
+    private val ioExecutor = java.util.concurrent.Executors.newFixedThreadPool(2)
+
     override fun getName(): String = "CCBrowserBridge"
 
     override fun invalidate() {
         try {
             CCAdBlockEngine.setMediaListener(null)
+        } catch (_: Throwable) {
+        }
+        try {
+            ioExecutor.shutdownNow()
         } catch (_: Throwable) {
         }
         super.invalidate()
@@ -499,15 +506,21 @@ class CCBrowserBridgeModule(private val reactContext: ReactApplicationContext) :
     @ReactMethod
     fun setRemoteBlockedDomains(domainsJson: String) {
         try {
-            val list = ArrayList<String>()
-            if (domainsJson.isNotBlank()) {
-                val arr = JSONArray(domainsJson)
-                for (i in 0 until arr.length()) {
-                    val d = arr.optString(i, "").trim()
-                    if (d.isNotEmpty()) list.add(d)
+            ioExecutor.execute {
+                try {
+                    val list = ArrayList<String>()
+                    if (domainsJson.isNotBlank()) {
+                        val arr = JSONArray(domainsJson)
+                        list.ensureCapacity(arr.length())
+                        for (i in 0 until arr.length()) {
+                            val d = arr.optString(i, "").trim()
+                            if (d.isNotEmpty()) list.add(d)
+                        }
+                    }
+                    CCAdBlockEngine.setRemoteBlockedDomains(list)
+                } catch (_: Throwable) {
                 }
             }
-            CCAdBlockEngine.setRemoteBlockedDomains(list)
         } catch (_: Throwable) {
         }
     }
@@ -549,7 +562,7 @@ class CCBrowserBridgeModule(private val reactContext: ReactApplicationContext) :
 
             val req = DownloadManager.Request(Uri.parse(url))
                 .setTitle(title.ifBlank { safeFilename })
-                .setDescription("Cloud Cinema")
+                .setDescription("Lumio")
                 .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
                 .setAllowedOverMetered(true)
                 .setAllowedOverRoaming(true)
@@ -841,7 +854,7 @@ class CCBrowserBridgeModule(private val reactContext: ReactApplicationContext) :
             activity.runOnUiThread {
                 try {
                     val builder = android.hardware.biometrics.BiometricPrompt.Builder(activity)
-                        .setTitle(if (title.isNotBlank()) title else "Unlock Cloud Cinema")
+                        .setTitle(if (title.isNotBlank()) title else "Unlock Lumio")
                         .setSubtitle(if (subtitle.isNotBlank()) subtitle else "Confirm your identity")
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                         builder.setAllowedAuthenticators(
@@ -879,94 +892,148 @@ class CCBrowserBridgeModule(private val reactContext: ReactApplicationContext) :
 
     @ReactMethod
     fun getVideoDimensions(fileUri: String, promise: Promise) {
-        val retriever = android.media.MediaMetadataRetriever()
         try {
-            if (fileUri.startsWith("content://", ignoreCase = true)) {
-                retriever.setDataSource(reactContext, Uri.parse(fileUri))
-            } else {
-                val path = if (fileUri.startsWith("file://", ignoreCase = true)) {
-                    Uri.parse(fileUri).path ?: fileUri.removePrefix("file://")
-                } else {
-                    fileUri
+            ioExecutor.execute {
+                val retriever = android.media.MediaMetadataRetriever()
+                try {
+                    if (fileUri.startsWith("content://", ignoreCase = true)) {
+                        retriever.setDataSource(reactContext, Uri.parse(fileUri))
+                    } else {
+                        val path = if (fileUri.startsWith("file://", ignoreCase = true)) {
+                            Uri.parse(fileUri).path ?: fileUri.removePrefix("file://")
+                        } else {
+                            fileUri
+                        }
+                        retriever.setDataSource(path)
+                    }
+                    val rawW = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
+                    val rawH = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
+                    val rot = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
+                    val swapped = (rot == 90 || rot == 270)
+                    val w = if (swapped) rawH else rawW
+                    val h = if (swapped) rawW else rawH
+                    val obj = JSONObject()
+                    obj.put("width", w)
+                    obj.put("height", h)
+                    promise.resolve(obj.toString())
+                } catch (_: Throwable) {
+                    promise.resolve("")
+                } finally {
+                    try { retriever.release() } catch (_: Throwable) {}
                 }
-                retriever.setDataSource(path)
             }
-            val rawW = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
-            val rawH = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
-            val rot = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
-            val swapped = (rot == 90 || rot == 270)
-            val w = if (swapped) rawH else rawW
-            val h = if (swapped) rawW else rawH
-            val obj = JSONObject()
-            obj.put("width", w)
-            obj.put("height", h)
-            promise.resolve(obj.toString())
         } catch (_: Throwable) {
             promise.resolve("")
-        } finally {
-            try { retriever.release() } catch (_: Throwable) {}
         }
     }
 
     @ReactMethod
     fun generateVideoThumbnail(fileUri: String, outputPath: String, promise: Promise) {
-        val retriever = android.media.MediaMetadataRetriever()
         try {
-            if (fileUri.startsWith("content://", ignoreCase = true)) {
-                retriever.setDataSource(reactContext, Uri.parse(fileUri))
-            } else {
-                val path = if (fileUri.startsWith("file://", ignoreCase = true)) {
-                    Uri.parse(fileUri).path ?: fileUri.removePrefix("file://")
-                } else {
-                    fileUri
+            ioExecutor.execute {
+                val retriever = android.media.MediaMetadataRetriever()
+                var rawBmp: android.graphics.Bitmap? = null
+                var bmp: android.graphics.Bitmap? = null
+                var tmpFile: File? = null
+                try {
+                    if (fileUri.startsWith("content://", ignoreCase = true)) {
+                        retriever.setDataSource(reactContext, Uri.parse(fileUri))
+                    } else {
+                        val path = if (fileUri.startsWith("file://", ignoreCase = true)) {
+                            Uri.parse(fileUri).path ?: fileUri.removePrefix("file://")
+                        } else {
+                            fileUri
+                        }
+                        retriever.setDataSource(path)
+                    }
+                    val durMs = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                    val targetUs = if (durMs > 4000L) (durMs * 150L) else 1500000L
+                    val maxW = 480
+                    rawBmp = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                        retriever.getScaledFrameAtTime(
+                            targetUs,
+                            android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                            maxW,
+                            maxW
+                        ) ?: retriever.getScaledFrameAtTime(
+                            0L,
+                            android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                            maxW,
+                            maxW
+                        )
+                    } else {
+                        retriever.getFrameAtTime(targetUs, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                            ?: retriever.getFrameAtTime(0L, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    }
+                    val src = rawBmp
+                    if (src == null) {
+                        promise.resolve("")
+                        return@execute
+                    }
+                    bmp = if (src.width > maxW && src.height > 0) {
+                        val scaledH = (src.height.toFloat() * (maxW.toFloat() / src.width.toFloat())).toInt().coerceAtLeast(1)
+                        android.graphics.Bitmap.createScaledBitmap(src, maxW, scaledH, true)
+                    } else {
+                        src
+                    }
+                    val cleanOut = if (outputPath.startsWith("file://", ignoreCase = true)) {
+                        Uri.parse(outputPath).path ?: outputPath.removePrefix("file://")
+                    } else {
+                        outputPath
+                    }
+                    val outFile = File(cleanOut)
+                    outFile.parentFile?.mkdirs()
+                    tmpFile = File(outFile.parentFile, outFile.name + ".tmp")
+                    var compressed = false
+                    java.io.FileOutputStream(tmpFile).use { fos ->
+                        compressed = bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 82, fos)
+                        fos.flush()
+                    }
+                    if (!compressed || tmpFile.length() <= 0L) {
+                        tmpFile.delete()
+                        promise.resolve("")
+                        return@execute
+                    }
+                    if (outFile.exists()) {
+                        outFile.delete()
+                    }
+                    if (!tmpFile.renameTo(outFile)) {
+                        tmpFile.copyTo(outFile, overwrite = true)
+                        tmpFile.delete()
+                    }
+                    tmpFile = null
+                    promise.resolve("file://" + outFile.absolutePath)
+                } catch (_: Throwable) {
+                    try { tmpFile?.delete() } catch (_: Throwable) {}
+                    promise.resolve("")
+                } finally {
+                    try {
+                        if (bmp != null && bmp !== rawBmp && !bmp.isRecycled) bmp.recycle()
+                    } catch (_: Throwable) {}
+                    try {
+                        if (rawBmp != null && !rawBmp.isRecycled) rawBmp.recycle()
+                    } catch (_: Throwable) {}
+                    try { retriever.release() } catch (_: Throwable) {}
                 }
-                retriever.setDataSource(path)
             }
-            val durMs = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
-            val targetUs = if (durMs > 4000L) (durMs * 150L) else 1500000L
-            val rawBmp = retriever.getFrameAtTime(targetUs, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                ?: retriever.getFrameAtTime(0L, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-            if (rawBmp == null) {
-                promise.resolve("")
-                return
-            }
-            val maxW = 480
-            val bmp = if (rawBmp.width > maxW && rawBmp.height > 0) {
-                val scaledH = (rawBmp.height.toFloat() * (maxW.toFloat() / rawBmp.width.toFloat())).toInt().coerceAtLeast(1)
-                val scaled = android.graphics.Bitmap.createScaledBitmap(rawBmp, maxW, scaledH, true)
-                if (scaled !== rawBmp) rawBmp.recycle()
-                scaled
-            } else {
-                rawBmp
-            }
-            val cleanOut = if (outputPath.startsWith("file://", ignoreCase = true)) {
-                Uri.parse(outputPath).path ?: outputPath.removePrefix("file://")
-            } else {
-                outputPath
-            }
-            val outFile = File(cleanOut)
-            outFile.parentFile?.mkdirs()
-            java.io.FileOutputStream(outFile).use { fos ->
-                bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 82, fos)
-            }
-            bmp.recycle()
-            promise.resolve("file://" + outFile.absolutePath)
         } catch (_: Throwable) {
             promise.resolve("")
-        } finally {
-            try { retriever.release() } catch (_: Throwable) {}
         }
     }
 
     @ReactMethod
     fun updateDownloadService(activeCount: Int, title: String, progressPct: Int, detailText: String) {
         try {
-            val intent = Intent(reactContext, CCDownloadService::class.java)
+            val safeProgress = progressPct.coerceIn(0, 100)
             if (activeCount > 0) {
+                if (CCDownloadService.updateIfRunning(activeCount, title, safeProgress, detailText)) {
+                    return
+                }
+                val intent = Intent(reactContext, CCDownloadService::class.java)
                 intent.action = CCDownloadService.ACTION_UPDATE
                 intent.putExtra(CCDownloadService.EXTRA_COUNT, activeCount)
                 intent.putExtra(CCDownloadService.EXTRA_TITLE, title)
-                intent.putExtra(CCDownloadService.EXTRA_PROGRESS, progressPct.coerceIn(0, 100))
+                intent.putExtra(CCDownloadService.EXTRA_PROGRESS, safeProgress)
                 intent.putExtra(CCDownloadService.EXTRA_DETAIL, detailText)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     reactContext.startForegroundService(intent)
@@ -974,6 +1041,7 @@ class CCBrowserBridgeModule(private val reactContext: ReactApplicationContext) :
                     reactContext.startService(intent)
                 }
             } else {
+                val intent = Intent(reactContext, CCDownloadService::class.java)
                 intent.action = CCDownloadService.ACTION_STOP
                 reactContext.stopService(intent)
             }
@@ -1005,6 +1073,9 @@ import androidx.core.app.NotificationCompat
 class CCDownloadService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
+    @Volatile
+    private var isForeground = false
+    private var channelCreated = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -1026,17 +1097,49 @@ class CCDownloadService : Service() {
 
         acquireLocks()
         val notif = buildNotification(title, detail, progress)
+        if (isForeground) {
+            try {
+                val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                nm.notify(NOTIF_ID, notif)
+            } catch (_: Throwable) {
+            }
+            activeInstance = this
+            return START_NOT_STICKY
+        }
+
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
             } else {
                 startForeground(NOTIF_ID, notif)
             }
+            isForeground = true
+            activeInstance = this
         } catch (_: Throwable) {
             stopAndRelease()
             return START_NOT_STICKY
         }
         return START_NOT_STICKY
+    }
+
+    internal fun postNotificationUpdate(count: Int, rawTitle: String, progress: Int, rawDetail: String) {
+        val safeCount = count.coerceAtLeast(1)
+        val title = rawTitle.ifBlank {
+            if (safeCount == 1) "Downloading video" else "Downloading " + safeCount + " files"
+        }
+        val safeProgress = progress.coerceIn(0, 100)
+        val detail = rawDetail.ifBlank {
+            if (safeProgress > 0) safeProgress.toString() + "%" else "Downloading in background..."
+        }
+        try {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.notify(NOTIF_ID, buildNotification(title, detail, safeProgress))
+        } catch (_: Throwable) {
+        }
+    }
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        stopAndRelease()
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
@@ -1045,11 +1148,19 @@ class CCDownloadService : Service() {
     }
 
     override fun onDestroy() {
+        isForeground = false
+        if (activeInstance === this) {
+            activeInstance = null
+        }
         releaseLocks()
         super.onDestroy()
     }
 
     private fun stopAndRelease() {
+        isForeground = false
+        if (activeInstance === this) {
+            activeInstance = null
+        }
         releaseLocks()
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
@@ -1109,11 +1220,11 @@ class CCDownloadService : Service() {
     }
 
     private fun buildNotification(title: String, detail: String, progress: Int): Notification {
-        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        if (!channelCreated && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "Cloud Cinema Downloads",
+                "Lumio Downloads",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
                 setShowBadge(false)
@@ -1121,6 +1232,7 @@ class CCDownloadService : Service() {
                 setSound(null, null)
             }
             nm.createNotificationChannel(channel)
+            channelCreated = true
         }
 
         val launchIntent = packageManager.getLaunchIntentForPackage(packageName)?.apply {
@@ -1153,6 +1265,16 @@ class CCDownloadService : Service() {
     }
 
     companion object {
+        @Volatile
+        private var activeInstance: CCDownloadService? = null
+
+        fun updateIfRunning(count: Int, title: String, progress: Int, detail: String): Boolean {
+            val svc = activeInstance ?: return false
+            if (!svc.isForeground) return false
+            svc.postNotificationUpdate(count, title, progress, detail)
+            return true
+        }
+
         const val CHANNEL_ID = "cc_downloads_bg"
         const val NOTIF_ID = 4401
         const val ACTION_UPDATE = "com.cloudcinema.app.action.DOWNLOAD_UPDATE"

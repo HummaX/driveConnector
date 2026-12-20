@@ -1,7 +1,16 @@
-# Multi-stage non-root OCI-compliant container for driveConnector
-FROM python:3.11-slim AS runtime
+# Non-root OCI-compliant multi-stage image for Lumio (React SPA + FastAPI backend)
 
-# Install system dependencies: FFmpeg for media handling, curl for healthcheck, tini as PID 1
+# ---- Stage 1: build the Vite + React + TypeScript frontend ----
+FROM node:20-alpine AS frontend-builder
+WORKDIR /frontend
+COPY frontend/package.json frontend/package-lock.json* ./
+RUN npm install --no-audit --no-fund
+COPY frontend/ ./
+RUN npm run build
+
+# ---- Stage 2: Python runtime ----
+FROM python:3.11-slim
+
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ffmpeg \
     curl \
@@ -9,23 +18,21 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     tini \
     && rm -rf /var/lib/apt/lists/*
 
-# Create dedicated non-root application user (UID 10001)
 RUN groupadd -g 10001 appuser && \
     useradd -u 10001 -g appuser -d /app -s /sbin/nologin appuser
 
 WORKDIR /app
 
-# Install Python dependencies
-COPY backend/requirements.txt ./requirements.txt
+COPY backend/requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Copy application code
 COPY backend/ ./backend/
+COPY --from=frontend-builder /frontend/dist ./frontend_dist/
 
-# Scaffold storage directories with correct non-root permissions
 RUN mkdir -p /app/storage/videos /app/storage/metadata /app/storage/config /app/storage/temp && \
     chown -R appuser:appuser /app
 
+ENV PYTHONPATH=/app
 USER appuser
 
 EXPOSE 8000

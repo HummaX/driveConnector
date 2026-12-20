@@ -51,7 +51,7 @@ export function getInjectedCoreJs(): string {
         if (AD_HOSTS.has(parts.slice(i).join('.'))) return true;
       }
     }
-    if (/(\\/vast|\\/vpaid|\\/preroll|\\/midroll|\\/postroll|\\/creatives\\/|\\/ads\\/|\\/ad_video|\\/banner|\\/trafficjunky|\\/adtng|\\/exoclick|\\/get_ads|\\/imasdk|\\/gpt\\/pubads)/i.test(s)) return true;
+    if (/(\\/vast(?:[.?\\/]|$)|\\/vpaid(?:[.?\\/]|$)|\\/preroll(?:[._\\/?-]|$)|\\/midroll(?:[._\\/?-]|$)|\\/postroll(?:[._\\/?-]|$)|\\/creatives\\/|\\/ads\\/|\\/ad_video|\\/banners?(?:[._\\/?-]|$)|\\/trafficjunky|\\/adtng|\\/exoclick|\\/get_ads|\\/imasdk|\\/gpt\\/pubads)/i.test(s)) return true;
     if (/(\\/pagead\\/|\\/popunder|\\/vast\\.xml)/i.test(s) && !/\\.(mp4|m3u8|mpd|webm)/i.test(s)) return true;
     return false;
   }

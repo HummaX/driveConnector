@@ -193,7 +193,7 @@ def _oauth_html_page(title: str, body: str, success: bool, post_payload: Dict[st
   <div class="card">
     <h1>{safe_title}</h1>
     <p>{safe_body}</p>
-    <a href="/?drive_connected={'1' if success else '0'}">Return to Cloud Cinema</a>
+    <a href="/?drive_connected={'1' if success else '0'}">Return to Lumio</a>
   </div>
   <script nonce="{script_nonce}">
     (function() {{

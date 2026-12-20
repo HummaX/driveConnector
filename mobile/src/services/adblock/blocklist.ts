@@ -220,7 +220,7 @@ export const AD_URL_PATTERNS: RegExp[] = [
 
 export const VIDEO_EXT_RE = /\.(?:mp4|m3u8|mpd|webm|mkv|mov)\/?(?:[?#]|$)/i;
 export const AD_CREATIVE_PATH_RE =
-  /(?:\/vast|\/vpaid|\/preroll|\/midroll|\/postroll|\/creatives\/|\/ads\/|\/ad_video|\/banner|\/trafficjunky|\/adtng|\/exoclick)/i;
+  /(?:\/vast(?:[.?/]|$)|\/vpaid(?:[.?/]|$)|\/preroll(?:[._/?-]|$)|\/midroll(?:[._/?-]|$)|\/postroll(?:[._/?-]|$)|\/creatives\/|\/ads\/|\/ad_video|\/banners?(?:[._/?-]|$)|\/trafficjunky|\/adtng|\/exoclick)/i;
 
 export function extractHostname(rawUrl: string): string {
   try {
@@ -232,6 +232,7 @@ export function extractHostname(rawUrl: string): string {
 }
 
 export const CUSTOM_BLOCKED_DOMAINS = new Set<string>();
+export const REMOTE_BLOCKED_DOMAINS = new Set<string>();
 
 export function setCustomBlockedDomains(domains: string[]): void {
   CUSTOM_BLOCKED_DOMAINS.clear();
@@ -241,14 +242,34 @@ export function setCustomBlockedDomains(domains: string[]): void {
   }
 }
 
+export function setRemoteBlockedDomains(domains: string[]): void {
+  REMOTE_BLOCKED_DOMAINS.clear();
+  for (const d of domains || []) {
+    const clean = String(d || '').trim().toLowerCase().replace(/^www\./, '');
+    if (clean && clean.includes('.')) REMOTE_BLOCKED_DOMAINS.add(clean);
+  }
+}
+
 export function isDomainBlocked(hostname: string): boolean {
   const clean = (hostname || '').toLowerCase().replace(/^www\./, '');
   if (!clean) return false;
-  if (AD_TRACKER_DOMAINS.has(clean) || CUSTOM_BLOCKED_DOMAINS.has(clean)) return true;
+  if (
+    AD_TRACKER_DOMAINS.has(clean) ||
+    CUSTOM_BLOCKED_DOMAINS.has(clean) ||
+    REMOTE_BLOCKED_DOMAINS.has(clean)
+  ) {
+    return true;
+  }
   const parts = clean.split('.');
   for (let i = 1; i < parts.length - 1; i++) {
     const parent = parts.slice(i).join('.');
-    if (AD_TRACKER_DOMAINS.has(parent) || CUSTOM_BLOCKED_DOMAINS.has(parent)) return true;
+    if (
+      AD_TRACKER_DOMAINS.has(parent) ||
+      CUSTOM_BLOCKED_DOMAINS.has(parent) ||
+      REMOTE_BLOCKED_DOMAINS.has(parent)
+    ) {
+      return true;
+    }
   }
   return false;
 }

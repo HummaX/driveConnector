@@ -4,7 +4,7 @@ export function getInjectedMediaHookJs(): string {
   var origFetch = window.fetch;
   if (origFetch) {
     window.fetch = function(input, init) {
-      var u = typeof input === 'string' ? input : (input && input.url ? input.url : '');
+      var u = typeof input === 'string' ? input : (input && (input.url || input.href)) ? String(input.url || input.href) : '';
       if (isAdUrl(u)) {
         post({ type: 'BLOCKED', url: u });
         return Promise.reject(new TypeError('Failed to fetch'));
@@ -34,6 +34,7 @@ export function getInjectedMediaHookJs(): string {
   }
 
   var origXhrOpen = XMLHttpRequest.prototype.open;
+  var origXhrSetHeader = XMLHttpRequest.prototype.setRequestHeader;
   var origXhrSend = XMLHttpRequest.prototype.send;
   XMLHttpRequest.prototype.open = function(method, url) {
     this.__ccUrl = url;
@@ -45,6 +46,10 @@ export function getInjectedMediaHookJs(): string {
     }
     sniffUrl(String(url || ''));
     return origXhrOpen.apply(this, arguments);
+  };
+  XMLHttpRequest.prototype.setRequestHeader = function() {
+    if (this.__ccBlocked) return;
+    return origXhrSetHeader.apply(this, arguments);
   };
   XMLHttpRequest.prototype.send = function() {
     if (this.__ccBlocked) {

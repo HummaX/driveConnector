@@ -18,6 +18,9 @@ import { FONTS } from '../theme/typography';
 import { BrandLogo } from './BrandLogo';
 import { LinearFade } from './ui/LinearFade';
 
+const LOGIN_FADE_COLORS = ['rgba(124,58,237,0.22)', 'rgba(9,9,13,0)'] as const;
+const LOGIN_FADE_STYLE = { height: 320 } as const;
+
 interface LoginScreenProps {
   onSuccess: (user: UserSession) => void;
 }
@@ -42,8 +45,9 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess }) => {
     setSubmitting(true);
     setErrorMsg(null);
     try {
-      if (serverOpen && serverInput.trim()) {
-        await setServerUrl(serverInput);
+      const cleanServer = serverInput.trim();
+      if (cleanServer && cleanServer !== getServerUrl()) {
+        await setServerUrl(cleanServer);
       }
       const user = await api.login(cleanUser, password);
       onSuccess(user);
@@ -59,7 +63,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess }) => {
       style={styles.root}
       behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
     >
-      <LinearFade colors={['rgba(124,58,237,0.22)', 'rgba(9,9,13,0)']} style={{ height: 320 }} />
+      <LinearFade colors={LOGIN_FADE_COLORS} style={LOGIN_FADE_STYLE} />
       <ScrollView
         contentContainerStyle={styles.scrollContent}
         keyboardShouldPersistTaps="handled"

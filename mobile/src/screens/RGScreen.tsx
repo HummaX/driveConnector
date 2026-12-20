@@ -279,7 +279,7 @@ export const RGScreen: React.FC<RGScreenProps> = React.memo(({
         onSelectCreator={(creatorName) => {
           st.setActiveCreator(creatorName);
           st.setActiveNiche(null);
-          if (st.mode === 'saved') st.setMode('trending');
+          if (st.mode === 'saved' || st.mode === 'following') st.setMode('trending');
           scrollGridToTop();
         }}
         onSelectTag={(tag) => st.handleSelectTagFilter(tag)}

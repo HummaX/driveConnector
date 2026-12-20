@@ -127,6 +127,7 @@ export const UpdatePromptModal: React.FC<UpdatePromptModalProps> = ({
         const id = activeDownloadIdRef.current;
         if (!id) return;
         const map = await nativeBrowserBridge.queryNativeDownloads([id]);
+        if (!map) return;
         const snap = map[id];
         if (!snap) {
           missingPolls += 1;

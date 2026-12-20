@@ -234,7 +234,7 @@ async def finish_google_oauth_callback(
 
     return _oauth_html_page(
         "Google Drive Connected",
-        "Your Google Drive is now linked to Cloud Cinema. This window will close automatically.",
+        "Your Google Drive is now linked to Lumio. This window will close automatically.",
         success=True,
         post_payload={"type": "GDRIVE_OAUTH_SUCCESS", "target_slot": "primary"},
     )

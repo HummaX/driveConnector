@@ -20,6 +20,7 @@ interface UsePlayerGesturesParams {
   audioMenuOpen: boolean;
   helpOpen: boolean;
   moreMenuOpen: boolean;
+  bookmarksOpen: boolean;
   hudVisible: boolean;
   boost2x: boolean;
   speedIdx: number;
@@ -56,6 +57,7 @@ interface UsePlayerGesturesParams {
   setHelpOpen: (v: boolean) => void;
   setMoreMenuOpen: (v: boolean) => void;
   setAudioMenuOpen: (v: boolean) => void;
+  setBookmarksOpen: (v: boolean) => void;
   setBoost2x: (v: boolean) => void;
   onTriggerSkipRipple?: (side: 'left' | 'right', totalSec: number) => void;
   flashBanner: (kind: HudBannerState['kind'], text: string, progress?: number) => void;
@@ -97,10 +99,10 @@ export function usePlayerGestures(p: UsePlayerGesturesParams) {
   const wakeHud = useCallback(() => {
     p.setHudVisible(true);
     if (p.hudTimerRef.current) clearTimeout(p.hudTimerRef.current);
-    if (!p.audioMenuOpen && !p.helpOpen && !p.moreMenuOpen && !p.isScrubbingRef.current) {
+    if (!p.audioMenuOpen && !p.helpOpen && !p.moreMenuOpen && !p.bookmarksOpen && !p.isScrubbingRef.current) {
       p.hudTimerRef.current = setTimeout(() => p.setHudVisible(false), 3800);
     }
-  }, [p.audioMenuOpen, p.helpOpen, p.moreMenuOpen]);
+  }, [p.audioMenuOpen, p.helpOpen, p.moreMenuOpen, p.bookmarksOpen]);
 
   useEffect(() => {
     Animated.timing(p.hudOpacity, {
@@ -194,6 +196,10 @@ export function usePlayerGestures(p: UsePlayerGesturesParams) {
 
   const handleRequestClose = useCallback(() => {
     if (p.locked) return wakeHud();
+    if (p.bookmarksOpen) {
+      p.setBookmarksOpen(false);
+      return wakeHud();
+    }
     if (p.helpOpen) {
       p.setHelpOpen(false);
       p.setMoreMenuOpen(false);
@@ -208,13 +214,14 @@ export function usePlayerGestures(p: UsePlayerGesturesParams) {
       return wakeHud();
     }
     p.onClose();
-  }, [p.locked, p.helpOpen, p.audioMenuOpen, p.moreMenuOpen, wakeHud, p.onClose]);
+  }, [p.locked, p.bookmarksOpen, p.helpOpen, p.audioMenuOpen, p.moreMenuOpen, wakeHud, p.onClose]);
 
   const live = useRef<PlayerGestureLiveState>({
     locked: p.locked,
     audioMenuOpen: p.audioMenuOpen,
     helpOpen: p.helpOpen,
     moreMenuOpen: p.moreMenuOpen,
+    bookmarksOpen: p.bookmarksOpen,
     boost2x: p.boost2x,
     speedIdx: p.speedIdx,
     hudVisible: p.hudVisible,
@@ -231,6 +238,7 @@ export function usePlayerGestures(p: UsePlayerGesturesParams) {
     audioMenuOpen: p.audioMenuOpen,
     helpOpen: p.helpOpen,
     moreMenuOpen: p.moreMenuOpen,
+    bookmarksOpen: p.bookmarksOpen,
     boost2x: p.boost2x,
     speedIdx: p.speedIdx,
     hudVisible: p.hudVisible,

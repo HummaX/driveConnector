@@ -1,11 +1,11 @@
 {
-  "name": "driveConnector",
-  "short_name": "driveConnector",
-  "description": "Self-hosted Cinema Streamer & VPN Torrent Engine",
+  "name": "Lumio",
+  "short_name": "Lumio",
+  "description": "Private personal cinema, Google Drive library & ad-free streaming",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#09090b",
-  "theme_color": "#09090b",
+  "background_color": "#0a0a12",
+  "theme_color": "#8b5cf6",
   "icons": [
     {
       "src": "/static/icon-192.png",

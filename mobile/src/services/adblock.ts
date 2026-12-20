@@ -9,7 +9,9 @@ export {
   AD_TRACKER_DOMAINS,
   AD_URL_PATTERNS,
   CUSTOM_BLOCKED_DOMAINS,
+  REMOTE_BLOCKED_DOMAINS,
   setCustomBlockedDomains,
+  setRemoteBlockedDomains,
   isDomainBlocked,
   isBlockedRequest,
 } from './adblock/blocklist';

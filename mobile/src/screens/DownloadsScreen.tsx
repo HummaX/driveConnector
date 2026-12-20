@@ -26,7 +26,12 @@ import {
 import { PlayerLaunchRequest } from '../types';
 import { api } from '../services/api';
 import { useDownloads } from '../services/downloadManager';
-import { ensureLocalVideoThumb, getCachedLocalThumb } from '../services/localThumbCache';
+import {
+  ensureLocalVideoThumb,
+  getCachedLocalThumb,
+  hasFailedLocalThumb,
+  isThumbnailCandidateUri,
+} from '../services/localThumbCache';
 import { useServerTransfers } from '../services/transferStream';
 import { formatBytes, formatDisplayTitle, formatEta, formatSpeed, parseMagnetLink } from '../utils/format';
 import { compileTransferPacks } from '../utils/transferGrouping';
@@ -83,26 +88,40 @@ export const DownloadsScreen: React.FC<DownloadsScreenProps> = React.memo(({
     shareDownload,
   } = useDownloads();
 
+  const completedThumbKey = useMemo(
+    () =>
+      localItems
+        .filter((it) => it.status === 'completed' && it.fileUri && isThumbnailCandidateUri(it.fileUri))
+        .map((it) => `${it.id}:${it.fileUri}`)
+        .join('|'),
+    [localItems]
+  );
+
   useEffect(() => {
-    if (!isActive || subTab !== 'phone') return;
+    if (!isActive || subTab !== 'phone' || !completedThumbKey) return;
     let cancelled = false;
-    const completed = localItems.filter((it) => it.status === 'completed' && it.fileUri);
-    completed.forEach((it) => {
-      const cached = getCachedLocalThumb(it.id);
+    const pairs = completedThumbKey.split('|').filter(Boolean);
+    pairs.forEach((pair) => {
+      const sep = pair.indexOf(':');
+      if (sep <= 0) return;
+      const id = pair.slice(0, sep);
+      const uri = pair.slice(sep + 1);
+      if (!uri || hasFailedLocalThumb(id)) return;
+      const cached = getCachedLocalThumb(id);
       if (cached) {
-        setLocalThumbs((prev) => (prev[it.id] === cached ? prev : { ...prev, [it.id]: cached }));
+        setLocalThumbs((prev) => (prev[id] === cached ? prev : { ...prev, [id]: cached }));
         return;
       }
-      ensureLocalVideoThumb(it.id, it.fileUri).then((thumbUri) => {
+      ensureLocalVideoThumb(id, uri).then((thumbUri) => {
         if (!cancelled && thumbUri) {
-          setLocalThumbs((prev) => (prev[it.id] === thumbUri ? prev : { ...prev, [it.id]: thumbUri }));
+          setLocalThumbs((prev) => (prev[id] === thumbUri ? prev : { ...prev, [id]: thumbUri }));
         }
       });
     });
     return () => {
       cancelled = true;
     };
-  }, [isActive, subTab, localItems]);
+  }, [isActive, subTab, completedThumbKey]);
 
   const phoneSummary = useMemo(() => {
     const saved = localItems.filter((item) => item.status === 'completed');

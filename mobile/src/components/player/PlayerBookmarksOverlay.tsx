@@ -1,5 +1,15 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
+} from 'react-native';
 import { Bookmark, Plus, Trash2, X } from 'lucide-react-native';
 import { PlayerLaunchRequest } from '../../types';
 import { api } from '../../services/api';
@@ -22,17 +32,26 @@ export function buildBookmarkVideoKey(req: PlayerLaunchRequest | null): string {
 export function useVideoBookmarks(request: PlayerLaunchRequest | null) {
   const [open, setOpen] = useState(false);
   const [items, setItems] = useState<VideoTimestampBookmark[]>([]);
+  const itemsRef = useRef<VideoTimestampBookmark[]>([]);
+  const dirtyRef = useRef(false);
   const videoKey = buildBookmarkVideoKey(request);
+
+  itemsRef.current = items;
 
   useEffect(() => {
     setOpen(false);
     setItems([]);
+    itemsRef.current = [];
+    dirtyRef.current = false;
     if (!videoKey) return;
     let active = true;
     api
       .getVideoBookmarks(videoKey)
       .then((res) => {
-        if (active && Array.isArray(res?.bookmarks)) setItems(res.bookmarks);
+        if (active && !dirtyRef.current && Array.isArray(res?.bookmarks)) {
+          itemsRef.current = res.bookmarks;
+          setItems(res.bookmarks);
+        }
       })
       .catch(() => {});
     return () => {
@@ -43,6 +62,7 @@ export function useVideoBookmarks(request: PlayerLaunchRequest | null) {
   const addBookmark = useCallback(
     (timeSec: number, rawLabel = '') => {
       if (!videoKey) return;
+      dirtyRef.current = true;
       const cleanSec = Math.max(0, Math.round(timeSec));
       const nextItem: VideoTimestampBookmark = {
         id: `bm-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -50,13 +70,12 @@ export function useVideoBookmarks(request: PlayerLaunchRequest | null) {
         label: rawLabel.trim().slice(0, 80) || `Scene ${formatDuration(cleanSec) || '0:00'}`,
         createdAt: Date.now(),
       };
-      setItems((prev) => {
-        const next = [...prev.filter((b) => Math.abs(b.timeSec - cleanSec) > 1), nextItem]
-          .sort((a, b) => a.timeSec - b.timeSec)
-          .slice(0, 50);
-        api.saveVideoBookmarks(videoKey, next).catch(() => {});
-        return next;
-      });
+      const next = [...itemsRef.current.filter((b) => Math.abs(b.timeSec - cleanSec) > 1), nextItem]
+        .sort((a, b) => a.timeSec - b.timeSec)
+        .slice(0, 50);
+      itemsRef.current = next;
+      setItems(next);
+      api.saveVideoBookmarks(videoKey, next).catch(() => {});
     },
     [videoKey]
   );
@@ -64,11 +83,11 @@ export function useVideoBookmarks(request: PlayerLaunchRequest | null) {
   const removeBookmark = useCallback(
     (id: string) => {
       if (!videoKey) return;
-      setItems((prev) => {
-        const next = prev.filter((b) => b.id !== id);
-        api.saveVideoBookmarks(videoKey, next).catch(() => {});
-        return next;
-      });
+      dirtyRef.current = true;
+      const next = itemsRef.current.filter((b) => b.id !== id);
+      itemsRef.current = next;
+      setItems(next);
+      api.saveVideoBookmarks(videoKey, next).catch(() => {});
     },
     [videoKey]
   );
@@ -102,7 +121,10 @@ export const PlayerBookmarksOverlay: React.FC<PlayerBookmarksOverlayProps> = ({
   };
 
   return (
-    <View style={styles.backdrop}>
+    <KeyboardAvoidingView
+      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      style={styles.backdrop}
+    >
       <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
       <View style={styles.card}>
         <View style={styles.header}>
@@ -131,9 +153,16 @@ export const PlayerBookmarksOverlay: React.FC<PlayerBookmarksOverlayProps> = ({
           </TouchableOpacity>
         </View>
 
-        <ScrollView style={styles.scroll} contentContainerStyle={styles.list} showsVerticalScrollIndicator={false} nestedScrollEnabled overScrollMode="always" keyboardShouldPersistTaps="handled">
+        <ScrollView
+          style={styles.scroll}
+          contentContainerStyle={styles.list}
+          showsVerticalScrollIndicator={false}
+          nestedScrollEnabled
+          overScrollMode="always"
+          keyboardShouldPersistTaps="handled"
+        >
           {items.length === 0 ? (
-            <Text style={styles.empty}>No bookmarks yet — tap Save {curLabel} to mark this moment in MongoDB.</Text>
+            <Text style={styles.empty}>No bookmarks yet — tap Save {curLabel} to mark this moment.</Text>
           ) : (
             items.map((bm) => (
               <View key={bm.id} style={styles.row}>
@@ -151,13 +180,13 @@ export const PlayerBookmarksOverlay: React.FC<PlayerBookmarksOverlayProps> = ({
           )}
         </ScrollView>
       </View>
-    </View>
+    </KeyboardAvoidingView>
   );
 };
 
 const styles = StyleSheet.create({
-  backdrop: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.68)', justifyContent: 'center', alignItems: 'center', padding: 18, zIndex: 32 },
-  card: { width: '100%', maxWidth: 420, maxHeight: '84%', backgroundColor: '#11111a', borderRadius: 20, borderWidth: 1, borderColor: 'rgba(167,139,250,0.28)', padding: 14, gap: 10 },
+  backdrop: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.68)', justifyContent: 'center', alignItems: 'center', padding: 14, zIndex: 32 },
+  card: { width: '100%', maxWidth: 420, maxHeight: '88%', backgroundColor: '#11111a', borderRadius: 20, borderWidth: 1, borderColor: 'rgba(167,139,250,0.28)', padding: 14, gap: 10 },
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   titleRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   title: { color: '#fafafa', fontSize: 15, fontWeight: '800' },

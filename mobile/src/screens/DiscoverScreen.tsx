@@ -23,6 +23,11 @@ import { LinearFade } from '../components/ui/LinearFade';
 import { PosterSkeletonGrid } from '../components/ui/PosterSkeletonGrid';
 import { FONTS, TABULAR_NUMS } from '../theme/typography';
 
+const DISCOVER_TOP_FADE_COLORS = ['rgba(0,0,0,0.45)', 'rgba(0,0,0,0)'] as const;
+const DISCOVER_TOP_FADE_STYLE = { bottom: '68%' } as const;
+const DISCOVER_BOTTOM_FADE_COLORS = ['rgba(0,0,0,0)', 'rgba(0,0,0,0.68)'] as const;
+const DISCOVER_BOTTOM_FADE_STYLE = { top: '58%' } as const;
+
 interface DiscoverScreenProps {
   libraryVideos?: VideoItem[];
   onPlayLibraryVideo?: (v: VideoItem) => void;
@@ -260,6 +265,13 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = React.memo(({
       .map((x) => x.it);
   }, [selectedTitle, items]);
 
+  const dismissTitleSheet = useCallback(() => {
+    openTitleReqIdRef.current += 1;
+    streamsReqIdRef.current += 1;
+    setSelectedTitle(null);
+    setLoadingStreams(false);
+  }, []);
+
   const handleDownloadSeasonPack = async () => {
     if (!selectedTitle) return;
     setSeasonPackLoading(true);
@@ -446,8 +458,8 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = React.memo(({
                     <Film size={28} color="#52525b" />
                   </View>
                 )}
-                <LinearFade colors={['rgba(0,0,0,0.45)', 'rgba(0,0,0,0)']} style={{ bottom: '68%' }} />
-                <LinearFade colors={['rgba(0,0,0,0)', 'rgba(0,0,0,0.68)']} style={{ top: '58%' }} />
+                <LinearFade colors={DISCOVER_TOP_FADE_COLORS} style={DISCOVER_TOP_FADE_STYLE} />
+                <LinearFade colors={DISCOVER_BOTTOM_FADE_COLORS} style={DISCOVER_BOTTOM_FADE_STYLE} />
                 <View style={[styles.typeBadge, item.type === 'series' ? styles.typeBadgeSeries : styles.typeBadgeMovie]}>
                   <Text style={styles.typeBadgeText}>{item.type === 'series' ? 'Series' : 'Movie'}</Text>
                 </View>
@@ -473,11 +485,11 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = React.memo(({
         visible={Boolean(selectedTitle)}
         animationType="slide"
         transparent
-        onRequestClose={() => setSelectedTitle(null)}
+        onRequestClose={dismissTitleSheet}
       >
         {selectedTitle && (
           <View style={styles.sheetBackdrop}>
-            <Pressable style={StyleSheet.absoluteFill} onPress={() => setSelectedTitle(null)} />
+            <Pressable style={StyleSheet.absoluteFill} onPress={dismissTitleSheet} />
             <View style={styles.sheet}>
               <View style={styles.sheetHeader}>
                 <View style={{ flex: 1 }}>
@@ -497,7 +509,7 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = React.memo(({
                       .join(' · ')}
                   </Text>
                 </View>
-                <TouchableOpacity onPress={() => setSelectedTitle(null)}>
+                <TouchableOpacity onPress={dismissTitleSheet}>
                   <X size={20} color="#a1a1aa" />
                 </TouchableOpacity>
               </View>
@@ -528,7 +540,7 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = React.memo(({
                       `https://www.youtube.com/results?search_query=${encodeURIComponent(
                         `${selectedTitle.name} ${selectedTitle.release_info || ''} official trailer`.trim()
                       )}`
-                    )
+                    ).catch(() => onNotify('Could not open trailer link'))
                   }
                   style={styles.trailerBtn}
                 >

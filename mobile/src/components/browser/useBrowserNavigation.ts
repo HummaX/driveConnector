@@ -80,7 +80,10 @@ export function useBrowserNavigation(p: UseBrowserNavigationParams) {
         return;
       }
       p.setSniffedByTab((prev) => ({ ...prev, [tabId]: [] }));
-      const existingWv = currentTab && !isNewTabUrl(currentTab.url) ? p.webViewRefs.current[tabId] : null;
+      const existingWv =
+        currentTab && !isNewTabUrl(currentTab.url) && !currentTab.error
+          ? p.webViewRefs.current[tabId]
+          : null;
       if (existingWv) {
         p.updateTab(tabId, { url: target, title: getHostLabel(target), error: null, loading: true, progress: 0.15 });
         try {
@@ -90,7 +93,15 @@ export function useBrowserNavigation(p: UseBrowserNavigationParams) {
         }
         return;
       }
-      p.updateTab(tabId, { initialUrl: target, url: target, title: getHostLabel(target), error: null, loading: true, progress: 0.15 });
+      p.updateTab(tabId, {
+        initialUrl: target,
+        url: target,
+        title: getHostLabel(target),
+        error: null,
+        loading: true,
+        progress: 0.15,
+        reloadNonce: currentTab?.error ? (currentTab.reloadNonce || 0) + 1 : currentTab?.reloadNonce || 0,
+      });
     },
     [p.syncScreenAwake, p.updateTab]
   );

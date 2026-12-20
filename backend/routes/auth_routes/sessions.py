@@ -155,7 +155,7 @@ async def verify_web_login_code(
     if len(clean_code) != 6:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Please enter a 6-digit code from the Cloud Cinema app.",
+            detail="Please enter a 6-digit code from the Lumio app.",
         )
 
     entry = await web_code_store.consume(clean_code)

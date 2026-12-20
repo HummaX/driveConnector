@@ -3,8 +3,8 @@ import { StyleProp, StyleSheet, View, ViewStyle } from 'react-native';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 
 export interface LinearFadeProps {
-  colors: string[];
-  locations?: number[];
+  colors: readonly string[];
+  locations?: readonly number[];
   direction?: 'vertical' | 'horizontal' | 'diagonal';
   style?: StyleProp<ViewStyle>;
 }

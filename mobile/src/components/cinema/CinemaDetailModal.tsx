@@ -20,6 +20,7 @@ interface CinemaDetailModalProps {
   onPlay: (v: VideoItem) => void;
   onStartDownload: (url: string, title: string) => void;
   onRefreshLibrary: () => void;
+  onNotify?: (msg: string) => void;
 }
 
 export const CinemaDetailModal: React.FC<CinemaDetailModalProps> = ({
@@ -32,6 +33,7 @@ export const CinemaDetailModal: React.FC<CinemaDetailModalProps> = ({
   onPlay,
   onStartDownload,
   onRefreshLibrary,
+  onNotify,
 }) => {
   const isOffline = Boolean(video && offlineVideoIds.has(video.video_id));
   return (
@@ -167,7 +169,7 @@ export const CinemaDetailModal: React.FC<CinemaDetailModalProps> = ({
                         `https://www.youtube.com/results?search_query=${encodeURIComponent(
                           `${formatDisplayTitle(video.title)} ${video.release_year || ''} official trailer`.trim()
                         )}`
-                      )
+                      ).catch(() => onNotify?.('Could not open trailer link'))
                     }
                     style={mStyles.smallBtn}
                   >
@@ -184,9 +186,13 @@ export const CinemaDetailModal: React.FC<CinemaDetailModalProps> = ({
                         text: 'Delete',
                         style: 'destructive',
                         onPress: async () => {
-                          await api.deleteMedia(video.video_id).catch(() => {});
-                          onClose();
-                          onRefreshLibrary();
+                          try {
+                            await api.deleteMedia(video.video_id);
+                            onClose();
+                            onRefreshLibrary();
+                          } catch (err: unknown) {
+                            onNotify?.(err instanceof Error ? err.message : 'Could not delete video');
+                          }
                         },
                       },
                     ]);

@@ -85,7 +85,7 @@ services:
       - PYTHONDONTWRITEBYTECODE=1
       - MEDIA_WORKER_CONCURRENCY=${MEDIA_WORKER_CONCURRENCY:-4}
       - STORAGE_DIR=${STORAGE_DIR:-/mnt/storage}
-      - DISABLE_AUTH=${DISABLE_AUTH:-true}
+      - DISABLE_AUTH=${DISABLE_AUTH:-false}
       - REQUIRE_WEB_CODE=${REQUIRE_WEB_CODE:-true}
       - JWT_SECRET_KEY=${JWT_SECRET_KEY:?Configure the original JWT key}
       - GO_STREAMER_URL=${GO_STREAMER_URL:-http://go-streamer:8090}
@@ -305,7 +305,7 @@ services:
       - LISTEN_ADDR=:8090
       - BACKEND_URL=http://backend:8000
       - JWT_SECRET_KEY=${JWT_SECRET_KEY:?Configure the original JWT key}
-      - DISABLE_AUTH=${DISABLE_AUTH:-true}
+      - DISABLE_AUTH=${DISABLE_AUTH:-false}
       - STORAGE_DIR=${STORAGE_DIR:-/mnt/storage}
       - HLS_RAM_DIR=${HLS_RAM_DIR:-/mnt/hls-ram}
     volumes:

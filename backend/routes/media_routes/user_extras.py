@@ -26,7 +26,7 @@ class TimestampBookmarkItem(BaseModel):
     id: str = Field(..., min_length=1, max_length=64)
     timeSec: float = Field(..., ge=0.0, le=86400.0)
     label: str = Field(default="", max_length=120)
-    createdAt: int = Field(default=0, ge=0)
+    createdAt: int = Field(default=0, ge=0, le=4611686018427387903)
 
 
 class SaveVideoBookmarksPayload(BaseModel):
@@ -35,8 +35,16 @@ class SaveVideoBookmarksPayload(BaseModel):
 
 
 def _clean_video_key(raw: str) -> str:
-    cleaned = _VIDEO_KEY_RE.sub("", str(raw or "").strip())[:160]
+    # Disallow dots so MongoDB dot-path `$set` (`videos.<key>`) cannot traverse nested fields
+    cleaned = _VIDEO_KEY_RE.sub("", str(raw or "").strip()).replace(".", "_")[:160]
     return cleaned
+
+
+def _safe_int(val: Any, upper: int = 4611686018427387903) -> int:
+    try:
+        return max(0, min(upper, int(val or 0)))
+    except (TypeError, ValueError, OverflowError):
+        return 0
 
 
 def _sanitize_bookmarks(raw: Any) -> List[Dict[str, Any]]:
@@ -59,7 +67,7 @@ def _sanitize_bookmarks(raw: Any) -> List[Dict[str, Any]]:
             "id": bid,
             "timeSec": round(t, 2),
             "label": str(item.get("label") or "").strip()[:120],
-            "createdAt": max(0, int(item.get("createdAt") or 0)),
+            "createdAt": _safe_int(item.get("createdAt")),
         })
         if len(out) >= 50:
             break
@@ -107,9 +115,9 @@ async def get_user_video_bookmarks(
     key = f"user_video_bookmarks_{current_user['username']}"
     stored = await repo.get_setting(key)
     raw_map = stored.get("videos") if isinstance(stored, dict) and isinstance(stored.get("videos"), dict) else {}
-    if video_key:
+    if video_key is not None:
         clean_vk = _clean_video_key(video_key)
-        return {"video_key": clean_vk, "bookmarks": _sanitize_bookmarks(raw_map.get(clean_vk))}
+        return {"video_key": clean_vk, "bookmarks": _sanitize_bookmarks(raw_map.get(clean_vk)) if clean_vk else []}
     sanitized = {
         _clean_video_key(k): _sanitize_bookmarks(v)
         for k, v in raw_map.items()
@@ -130,20 +138,9 @@ async def save_user_video_bookmarks(
         raise HTTPException(status_code=400, detail="Invalid video_key")
     repo = getattr(request.app.state, "repository", None) or get_repository()
     key = f"user_video_bookmarks_{current_user['username']}"
-    stored = await repo.get_setting(key)
-    videos_map: Dict[str, Any] = (
-        dict(stored.get("videos"))
-        if isinstance(stored, dict) and isinstance(stored.get("videos"), dict)
-        else {}
-    )
     cleaned_list = _sanitize_bookmarks([b.model_dump() for b in payload.bookmarks])
     if cleaned_list:
-        videos_map[clean_vk] = cleaned_list
+        await repo.update_setting_fields(key, set_fields={f"videos.{clean_vk}": cleaned_list})
     else:
-        videos_map.pop(clean_vk, None)
-    # Keep at most 500 videos per user
-    if len(videos_map) > 500:
-        for old_k in list(videos_map.keys())[: len(videos_map) - 500]:
-            videos_map.pop(old_k, None)
-    await repo.save_setting(key, {"videos": videos_map})
+        await repo.update_setting_fields(key, unset_fields=[f"videos.{clean_vk}"])
     return {"video_key": clean_vk, "bookmarks": cleaned_list}

@@ -45,6 +45,14 @@ const CinemaScreenInner: React.FC<CinemaScreenProps> = ({
   const searchInputRef = useRef<TextInput | null>(null);
 
   const { transfers: modalTransfers, connectionState: modalSseState } = useServerTransfers(statusModalOpen);
+  const activeModalTransferCount = useMemo(
+    () =>
+      modalTransfers.filter((t) => {
+        const st = String(t.status || '').toUpperCase();
+        return st !== 'LOCAL_READY' && st !== 'READY' && st !== 'FAILED' && st !== 'CANCELLED';
+      }).length,
+    [modalTransfers]
+  );
   const offlineVideoIds = useCompletedDownloadVideoIds();
 
   const lib = useCinemaLibrary({ isActive, onLaunchPlayer, onNotify });
@@ -214,6 +222,7 @@ const CinemaScreenInner: React.FC<CinemaScreenProps> = ({
         onPlay={(v) => lib.openVideoInPlayer(v)}
         onStartDownload={onStartDownload}
         onRefreshLibrary={lib.loadVideos}
+        onNotify={onNotify}
       />
       <CinemaSeriesModal
         series={selectedSeries}
@@ -230,7 +239,7 @@ const CinemaScreenInner: React.FC<CinemaScreenProps> = ({
         vpn={lib.vpnStatus}
         health={lib.serverHealth}
         breakdown={lib.storageBreakdown}
-        activeTransferCount={modalTransfers.length}
+        activeTransferCount={activeModalTransferCount}
         sseState={modalSseState}
         refreshing={lib.statusRefreshing}
         onRefresh={() => lib.refreshServerTelemetry(true)}

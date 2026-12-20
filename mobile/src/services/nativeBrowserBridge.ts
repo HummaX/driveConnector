@@ -121,14 +121,16 @@ export const nativeBrowserBridge = {
     );
   },
 
-  async queryNativeDownloads(ids: string[]): Promise<Record<string, NativeDownloadSnapshot>> {
+  async queryNativeDownloads(
+    ids: string[]
+  ): Promise<Record<string, NativeDownloadSnapshot> | null> {
     if (!nativeBridge?.queryNativeDownloads || ids.length === 0) return {};
     try {
       const raw = await nativeBridge.queryNativeDownloads(JSON.stringify(ids));
       const parsed = JSON.parse(raw || '{}');
       return parsed && typeof parsed === 'object' ? parsed : {};
     } catch {
-      return {};
+      return null;
     }
   },
 

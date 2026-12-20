@@ -13,11 +13,12 @@ type CacheReadyListener = (url: string, fileUri: string) => void;
 
 class RgPreloadCache {
   private lru = new RgLruIndex(28, 90 * 1024 * 1024);
-  private inFlight = new Map<string, FileSystem.DownloadResumable>();
+  private inFlight = new Map<string, { task: FileSystem.DownloadResumable; partUri: string }>();
   private queue: Array<{ url: string; headers?: Record<string, string> }> = [];
   private listeners = new Set<CacheReadyListener>();
   private initPromise: Promise<void> | null = null;
   private initialized = false;
+  private partSeq = 0;
 
   /** Subscribe to be notified the instant a preloaded MP4 lands on disk. */
   onCached(cb: CacheReadyListener): () => void {
@@ -40,11 +41,12 @@ class RgPreloadCache {
         if (!info.exists) {
           await FileSystem.makeDirectoryAsync(CACHE_DIR, { intermediates: true });
         } else if (info.isDirectory) {
+          // Clear orphaned files from prior app sessions so disk usage stays bounded
           const entries = await FileSystem.readDirectoryAsync(CACHE_DIR).catch(() => []);
           await Promise.all(
-            entries
-              .filter((name) => name.endsWith('.part'))
-              .map((name) => FileSystem.deleteAsync(`${CACHE_DIR}${name}`, { idempotent: true }).catch(() => {}))
+            entries.map((name) =>
+              FileSystem.deleteAsync(`${CACHE_DIR}${name}`, { idempotent: true }).catch(() => {})
+            )
           );
         }
       } catch {
@@ -68,13 +70,12 @@ class RgPreloadCache {
     const cleanUrls = urls.filter((u) => /^https?:\/\//i.test(u));
     const stale = selectStaleActiveUrls(Array.from(this.inFlight.keys()), cleanUrls);
     for (const staleUrl of stale) {
-      const task = this.inFlight.get(staleUrl);
+      const active = this.inFlight.get(staleUrl);
       this.inFlight.delete(staleUrl);
-      if (task) {
-        task.pauseAsync().catch(() => {});
+      if (active) {
+        active.task.pauseAsync().catch(() => {});
+        FileSystem.deleteAsync(active.partUri, { idempotent: true }).catch(() => {});
       }
-      const partUri = `${CACHE_DIR}${buildRgPreloadCacheFilename(staleUrl)}.part`;
-      FileSystem.deleteAsync(partUri, { idempotent: true }).catch(() => {});
     }
 
     this.queue = cleanUrls
@@ -86,11 +87,10 @@ class RgPreloadCache {
 
   cancelPending(): void {
     this.queue = [];
-    for (const [url, task] of this.inFlight.entries()) {
+    for (const [url, active] of this.inFlight.entries()) {
       this.inFlight.delete(url);
-      task.pauseAsync().catch(() => {});
-      const partUri = `${CACHE_DIR}${buildRgPreloadCacheFilename(url)}.part`;
-      FileSystem.deleteAsync(partUri, { idempotent: true }).catch(() => {});
+      active.task.pauseAsync().catch(() => {});
+      FileSystem.deleteAsync(active.partUri, { idempotent: true }).catch(() => {});
     }
   }
 
@@ -106,19 +106,20 @@ class RgPreloadCache {
   private startOne(url: string, headers?: Record<string, string>): void {
     const filename = buildRgPreloadCacheFilename(url);
     const finalUri = `${CACHE_DIR}${filename}`;
-    const partUri = `${finalUri}.part`;
+    const partUri = `${finalUri}.part.${Date.now()}_${++this.partSeq}`;
 
     const task = FileSystem.createDownloadResumable(
       url,
       partUri,
       headers && Object.keys(headers).length > 0 ? { headers } : {}
     );
-    this.inFlight.set(url, task);
+    const entry = { task, partUri };
+    this.inFlight.set(url, entry);
 
     task
       .downloadAsync()
       .then(async (res) => {
-        if (this.inFlight.get(url) !== task) {
+        if (this.inFlight.get(url) !== entry) {
           await FileSystem.deleteAsync(partUri, { idempotent: true }).catch(() => {});
           return;
         }
@@ -156,7 +157,7 @@ class RgPreloadCache {
         }
       })
       .catch(() => {
-        if (this.inFlight.get(url) === task) {
+        if (this.inFlight.get(url) === entry) {
           this.inFlight.delete(url);
         }
         FileSystem.deleteAsync(partUri, { idempotent: true }).catch(() => {});
