@@ -75,9 +75,14 @@ export function BrowserScreen({
 
   const storage = useBrowserStorage(setTabs, activeTab, onNotify);
 
+  const browserKeepAwakeRef = useRef(false);
   const syncScreenAwake = useCallback(() => {
     const cur = activeTabRef.current;
-    nativeBrowserBridge.setKeepScreenOn(Boolean(isActive && cur && !isNewTabUrl(cur.url) && playingByTabRef.current[cur.id]));
+    const next = Boolean(isActive && cur && !isNewTabUrl(cur.url) && playingByTabRef.current[cur.id]);
+    if (next !== browserKeepAwakeRef.current) {
+      browserKeepAwakeRef.current = next;
+      nativeBrowserBridge.setKeepScreenOn(next);
+    }
   }, [isActive]);
 
   const nav = useBrowserNavigation({
@@ -112,7 +117,12 @@ export function BrowserScreen({
       } catch {}
     });
     syncScreenAwake();
-    return () => { nativeBrowserBridge.setKeepScreenOn(false); };
+    return () => {
+      if (browserKeepAwakeRef.current) {
+        browserKeepAwakeRef.current = false;
+        nativeBrowserBridge.setKeepScreenOn(false);
+      }
+    };
   }, [syncScreenAwake, isActive, activeTab?.id, activeTab?.url]);
 
   useEffect(() => () => {
@@ -149,8 +159,8 @@ export function BrowserScreen({
   const hasCustomFolders = useMemo(() => folderTabs.some((f) => f !== 'All' && f !== 'Videos' && f !== 'General'), [folderTabs]);
   const visibleSpeedDials = useMemo(() => (!hasCustomFolders || selectedFolder === 'All' ? storage.speedDials : storage.speedDials.filter((d) => (d.folder || 'General') === selectedFolder)), [hasCustomFolders, selectedFolder, storage.speedDials]);
 
-  const injectedScriptOn = useMemo(() => buildAdblockAndSnifferScript({ adblockEnabled: true, autoMute: storage.browserPrefs.autoMute, autoSkipGates: storage.browserPrefs.autoSkipGates, strictPopupLock: storage.browserPrefs.strictPopupLock, useAppPlayer: storage.browserPrefs.useAppPlayer !== false, customBlockedDomains: storage.customAdRules.domains, customCosmeticRules: storage.customAdRules.cosmetic }), [storage.browserPrefs.autoMute, storage.browserPrefs.autoSkipGates, storage.browserPrefs.strictPopupLock, storage.browserPrefs.useAppPlayer, storage.customAdRules]);
-  const injectedScriptOff = useMemo(() => buildAdblockAndSnifferScript({ adblockEnabled: false, autoMute: storage.browserPrefs.autoMute, autoSkipGates: storage.browserPrefs.autoSkipGates, strictPopupLock: storage.browserPrefs.strictPopupLock, useAppPlayer: storage.browserPrefs.useAppPlayer !== false }), [storage.browserPrefs.autoMute, storage.browserPrefs.autoSkipGates, storage.browserPrefs.strictPopupLock, storage.browserPrefs.useAppPlayer]);
+  const injectedScriptOn = useMemo(() => buildAdblockAndSnifferScript({ adblockEnabled: true, autoMute: storage.browserPrefs.autoMute, autoSkipGates: storage.browserPrefs.autoSkipGates, strictPopupLock: storage.browserPrefs.strictPopupLock, useAppPlayer: storage.browserPrefs.useAppPlayer !== false, appPlayerExcludedHosts: storage.browserPrefs.appPlayerExcludedHosts, customBlockedDomains: storage.customAdRules.domains, customCosmeticRules: storage.customAdRules.cosmetic }), [storage.browserPrefs.autoMute, storage.browserPrefs.autoSkipGates, storage.browserPrefs.strictPopupLock, storage.browserPrefs.useAppPlayer, storage.browserPrefs.appPlayerExcludedHosts, storage.customAdRules]);
+  const injectedScriptOff = useMemo(() => buildAdblockAndSnifferScript({ adblockEnabled: false, autoMute: storage.browserPrefs.autoMute, autoSkipGates: storage.browserPrefs.autoSkipGates, strictPopupLock: storage.browserPrefs.strictPopupLock, useAppPlayer: storage.browserPrefs.useAppPlayer !== false, appPlayerExcludedHosts: storage.browserPrefs.appPlayerExcludedHosts }), [storage.browserPrefs.autoMute, storage.browserPrefs.autoSkipGates, storage.browserPrefs.strictPopupLock, storage.browserPrefs.useAppPlayer, storage.browserPrefs.appPlayerExcludedHosts]);
 
   const isHttps = Boolean(activeTab && /^https:\/\//i.test(activeTab.url));
   const isNtp = !activeTab || isNewTabUrl(activeTab.url);

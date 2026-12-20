@@ -41,6 +41,8 @@ async def list_my_device_sessions(
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(_bearer_optional),
 ) -> Dict[str, Any]:
     """List signed-in devices for the current user."""
+    if str(current_user.get("role") or "").lower() == "admin":
+        return {"sessions": []}
     caller_sid = _extract_caller_sid(request, credentials)
     items = await device_session_store.list_for_user(str(current_user["username"]))
     return {
@@ -89,7 +91,10 @@ async def admin_list_device_sessions(
 ) -> Dict[str, Any]:
     """List all active authenticated device sessions across all users."""
     caller_sid = _extract_caller_sid(request, credentials)
-    items = await device_session_store.list_all()
+    items = [
+        it for it in await device_session_store.list_all()
+        if str(it.get("role") or "").lower() != "admin"
+    ]
     return {
         "sessions": [
             {**it, "is_current": bool(caller_sid and it["session_id"] == caller_sid)}

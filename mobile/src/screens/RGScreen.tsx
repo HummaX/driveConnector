@@ -23,6 +23,7 @@ import { useRgFeedState } from '../components/rg/useRgFeedState';
 import { rgScreenStyles as styles } from '../components/rg/rgScreenStyles';
 
 interface RGScreenProps {
+  isActive?: boolean;
   panicNonce?: number;
   onOpenBrowserUrl?: (url: string) => void;
   onLaunchPlayer: (req: PlayerLaunchRequest) => void;
@@ -31,6 +32,7 @@ interface RGScreenProps {
 }
 
 export const RGScreen: React.FC<RGScreenProps> = ({
+  isActive = true,
   panicNonce = 0,
   onOpenBrowserUrl,
   onLaunchPlayer,
@@ -55,8 +57,8 @@ export const RGScreen: React.FC<RGScreenProps> = ({
   const st = useRgFeedState(scrollGridToTop);
 
   useEffect(() => {
-    if (panicNonce > 0) setFeedOpen(false);
-  }, [panicNonce]);
+    if (panicNonce > 0 || !isActive) setFeedOpen(false);
+  }, [panicNonce, isActive]);
 
   const handleOpenFeedIndex = useCallback(
     (idx: number, itemId?: string) => {

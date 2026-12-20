@@ -109,6 +109,7 @@ export function useBrowserMediaActions({
 
   useEffect(() => {
     return nativeBrowserBridge.addWebViewMediaListener((ev) => {
+      if (!isActiveRef.current) return;
       const url = (ev.url || '').trim();
       if (!url || isNoiseMediaUrl(url) || isEmbedPageUrl(url)) return;
       const curTab = activeTabRef.current;
@@ -147,14 +148,20 @@ export function useBrowserMediaActions({
   const tryAutoLaunchAppPlayer = useCallback(async (tabId: string, desktopMode: boolean | undefined, tabUrl: string, msg: Record<string, unknown>) => {
     if (!isActiveRef.current || tabId !== activeTabRef.current?.id) return;
     const pageUrl = String(msg.pageUrl || tabUrl || '');
-    if (!isAppPlayerEnabledForUrl(browserPrefsRef.current, pageUrl)) return;
     const pageBase = pageUrl.split('#')[0];
-    if (!pageBase || sitePlayerBypassRef.current.has(pageBase)) return;
+    const fallbackToSiteFs = () => {
+      try {
+        webViewRefs.current[tabId]?.injectJavaScript('window.__ccSitePlayerBypass=true;try{if(window.__ccTriggerNativeFs)window.__ccTriggerNativeFs();}catch(e){};true;');
+      } catch {}
+    };
+    if (!isAppPlayerEnabledForUrl(browserPrefsRef.current, pageUrl) || !pageBase || sitePlayerBypassRef.current.has(pageBase)) {
+      return fallbackToSiteFs();
+    }
 
     const topSniffed = rankAndDedupeSniffedMedia(sniffedByTabRef.current[tabId] || [])[0];
     const directSrc = typeof msg.src === 'string' && /^https?:\/\//i.test(msg.src) && !isNoiseMediaUrl(msg.src) ? msg.src : '';
     const streamUrl = topSniffed?.url || directSrc;
-    if (!streamUrl) return;
+    if (!streamUrl) return fallbackToSiteFs();
 
     const now = Date.now();
     if (lastAutoLaunchRef.current.url === streamUrl && now - lastAutoLaunchRef.current.at < 3500) return;
@@ -164,6 +171,7 @@ export function useBrowserMediaActions({
       webViewRefs.current[tabId]?.injectJavaScript('try{if(document.exitFullscreen)document.exitFullscreen();document.querySelectorAll("video").forEach(function(v){v.pause();});}catch(e){};true;');
     } catch {}
     const cookieStr = await nativeBrowserBridge.getCookiesForUrl(pageUrl).catch(() => '');
+    if (!isActiveRef.current || tabId !== activeTabRef.current?.id) return;
     const ua = desktopMode ? DESKTOP_CHROME_UA : MOBILE_CHROME_UA;
     let origin = typeof msg.pageOrigin === 'string' ? msg.pageOrigin : '';
     if (!origin) {
@@ -204,13 +212,21 @@ export function useBrowserMediaActions({
         if (msg.type === 'BLOCKED') return incrementBlocked(tabId);
         if (msg.type === 'BLOCKED_REDIRECT' && typeof msg.url === 'string') {
           incrementBlocked(tabId);
-          return showBlockedRedirectBanner(msg.url);
+          if (isActiveRef.current && tabId === activeTabRef.current?.id) showBlockedRedirectBanner(msg.url);
+          return;
         }
         if (msg.type === 'SCROLL_DIR') {
-          if (tabId === activeTabRef.current?.id) setBottomBarHidden(Boolean(msg.hidden));
+          if (isActiveRef.current && tabId === activeTabRef.current?.id) setBottomBarHidden(Boolean(msg.hidden));
           return;
         }
         if (msg.type === 'VIDEO_STATE') {
+          if (!isActiveRef.current || tabId !== activeTabRef.current?.id) {
+            playingByTabRef.current[tabId] = false;
+            if (msg.playing) {
+              try { webViewRefs.current[tabId]?.injectJavaScript('try{document.querySelectorAll("video,audio").forEach(function(e){e.pause();});}catch(e){};true;'); } catch {}
+            }
+            return;
+          }
           playingByTabRef.current[tabId] = Boolean(msg.playing);
           return syncScreenAwake();
         }
@@ -219,6 +235,7 @@ export function useBrowserMediaActions({
           return;
         }
         if (msg.type === 'ELEMENT_LONG_PRESS' || (msg.type === 'LINK_LONG_PRESS' && typeof msg.url === 'string')) {
+          if (!isActiveRef.current || tabId !== activeTabRef.current?.id) return;
           Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
           onLinkLongPress?.({
             url: typeof msg.url === 'string' ? msg.url : undefined,
@@ -232,11 +249,13 @@ export function useBrowserMediaActions({
           return;
         }
         if (msg.type === 'PULL_REFRESH') {
+          if (!isActiveRef.current || tabId !== activeTabRef.current?.id) return;
           Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
           webViewRefs.current[tabId]?.reload();
           return;
         }
         if (msg.type === 'OPEN_TAB' && typeof msg.url === 'string') {
+          if (!isActiveRef.current || tabId !== activeTabRef.current?.id) return;
           return openNewTab(msg.url, Boolean(tabs.find((t) => t.id === tabId)?.isPrivate));
         }
         if (msg.type === 'MEDIA_FOUND' && typeof msg.url === 'string') {

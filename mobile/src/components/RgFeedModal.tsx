@@ -196,6 +196,10 @@ export const RgFeedModal: React.FC<RgFeedModalProps> = ({
     onFindFullScene?.(googleTarget.url, googleTarget.label);
   }, [onClose, onFindFullScene]);
 
+  useEffect(() => {
+    if (visible && items.length === 0) onClose();
+  }, [visible, items.length, onClose]);
+
   if (!visible || items.length === 0) return null;
 
   const initialPoster = items[safeInitialIndex]?.posterUrl || items[safeInitialIndex]?.thumbnailUrl || '';

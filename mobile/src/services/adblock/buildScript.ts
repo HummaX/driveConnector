@@ -11,6 +11,7 @@ export interface AdblockScriptOptions {
   autoSkipGates?: boolean;
   strictPopupLock?: boolean;
   useAppPlayer?: boolean;
+  appPlayerExcludedHosts?: string[];
   customBlockedDomains?: string[];
   customCosmeticRules?: Record<string, string[]>;
 }
@@ -36,6 +37,9 @@ export function buildAdblockAndSnifferScript(input: boolean | AdblockScriptOptio
   }
   const adDomainsJson = JSON.stringify(Array.from(mergedDomains));
   const customCosmeticJson = JSON.stringify(opts.customCosmeticRules || {});
+  const excludedHostsJson = JSON.stringify(
+    (opts.appPlayerExcludedHosts || []).map((h) => String(h || '').trim().toLowerCase().replace(/^www\./, '')).filter(Boolean)
+  );
 
   return (
     `(function() {\n` +
@@ -46,6 +50,7 @@ export function buildAdblockAndSnifferScript(input: boolean | AdblockScriptOptio
     `  var AUTO_SKIP_GATES = ${autoSkipGates ? 'true' : 'false'};\n` +
     `  var STRICT_POPUP_LOCK = ${strictPopupLock ? 'true' : 'false'};\n` +
     `  var USE_APP_PLAYER = ${useAppPlayer ? 'true' : 'false'};\n` +
+    `  var APP_PLAYER_EXCLUDED = new Set(${excludedHostsJson});\n` +
     `  var AD_HOSTS = new Set(${adDomainsJson});\n` +
     `  var CUSTOM_COSMETIC = ${customCosmeticJson};\n` +
     `  window.__ccAddBlockedHost = function(h) { try { if (h) AD_HOSTS.add(String(h).toLowerCase().replace(/^www\\./, '')); } catch (e) {} };\n` +

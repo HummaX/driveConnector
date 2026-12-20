@@ -26,6 +26,7 @@ const MAX_STALL_RETRIES = 4;
 class DownloadManager {
   private items: LocalDownloadItem[] = [];
   private activeResumables = new Map<string, FileSystem.DownloadResumable>();
+  private startingIds = new Set<string>();
   private resume200Retried = new Set<string>();
   private speedTrack = new Map<string, { lastBytes: number; lastTime: number; lastProgressAt: number }>();
   private stallRetries = new Map<string, number>();
@@ -682,6 +683,7 @@ class DownloadManager {
                 : it
             );
             this.emit(true);
+            this.promoteQueuedDownloads();
             return;
           }
           const respCt =
@@ -706,6 +708,7 @@ class DownloadManager {
                 : it
             );
             this.emit(true);
+            this.promoteQueuedDownloads();
             return;
           }
           const resolvedTotal = Math.max(cur.totalBytes, finalSize);
@@ -836,65 +839,73 @@ class DownloadManager {
 
   async resumeDownload(id: string): Promise<void> {
     await this.init();
+    if (this.startingIds.has(id) || this.activeResumables.has(id)) return;
     const cur = this.items.find((x) => x.id === id);
     if (!cur) return;
+    this.startingIds.add(id);
     this.stallRetries.delete(id);
 
-    let existingBytes = 0;
-    if (cur.fileUri) {
-      try {
-        const info = await FileSystem.getInfoAsync(cur.fileUri);
-        if (info.exists && 'size' in info && typeof info.size === 'number') {
-          existingBytes = Math.max(0, info.size);
+    try {
+      let existingBytes = 0;
+      if (cur.fileUri) {
+        try {
+          const info = await FileSystem.getInfoAsync(cur.fileUri);
+          if (info.exists && 'size' in info && typeof info.size === 'number') {
+            existingBytes = Math.max(0, info.size);
+          }
+        } catch {
+          existingBytes = 0;
         }
-      } catch {
-        existingBytes = 0;
       }
-    }
 
-    if (existingBytes > 0 && cur.totalBytes > 0 && existingBytes >= cur.totalBytes) {
-      this.items = this.items.map((it) =>
-        it.id === id
-          ? {
-              ...it,
-              status: 'completed',
-              downloadedBytes: existingBytes,
-              totalBytes: Math.max(it.totalBytes, existingBytes),
-              speedBps: 0,
-              etaSeconds: 0,
-              resumeData: undefined,
-            }
-          : it
-      );
+      if (existingBytes > 0 && cur.totalBytes > 0 && existingBytes >= cur.totalBytes) {
+        this.items = this.items.map((it) =>
+          it.id === id
+            ? {
+                ...it,
+                status: 'completed',
+                downloadedBytes: existingBytes,
+                totalBytes: Math.max(it.totalBytes, existingBytes),
+                speedBps: 0,
+                etaSeconds: 0,
+                resumeData: undefined,
+              }
+            : it
+        );
+        this.emit(true);
+        this.promoteQueuedDownloads();
+        return;
+      }
+
+      const reqHeaders = await this.buildRequestHeaders(cur.url, cur.headers);
+      const latest = this.items.find((x) => x.id === id);
+      if (!latest || latest.status === 'paused' || latest.status === 'completed') return;
+      const resumeOffset = existingBytes > 0 ? String(existingBytes) : undefined;
+      const updatedItem: LocalDownloadItem = {
+        ...latest,
+        status: 'downloading',
+        nativeDownloadId: undefined,
+        downloadedBytes: existingBytes > 0 ? existingBytes : 0,
+        resumeData: resumeOffset,
+        speedBps: 0,
+        etaSeconds: 0,
+        error: undefined,
+        headers: Object.keys(reqHeaders).length > 0 ? reqHeaders : latest.headers,
+      };
+      this.items = this.items.map((it) => (it.id === id ? updatedItem : it));
       this.emit(true);
-      return;
+
+      const filename = this.sanitizeFilename(latest.title, latest.url);
+      await this.dispatchDownload(
+        updatedItem,
+        filename,
+        reqHeaders,
+        resumeOffset,
+        existingBytes
+      );
+    } finally {
+      this.startingIds.delete(id);
     }
-
-    const reqHeaders = await this.buildRequestHeaders(cur.url, cur.headers);
-    const resumeOffset = existingBytes > 0 ? String(existingBytes) : undefined;
-    const updatedItem: LocalDownloadItem = {
-      ...cur,
-      status: 'downloading',
-      nativeDownloadId: undefined,
-      downloadedBytes: existingBytes > 0 ? existingBytes : 0,
-      resumeData: resumeOffset,
-      speedBps: 0,
-      etaSeconds: 0,
-      error: undefined,
-      headers: Object.keys(reqHeaders).length > 0 ? reqHeaders : cur.headers,
-    };
-    if (!this.items.some((x) => x.id === id)) return;
-    this.items = this.items.map((it) => (it.id === id ? updatedItem : it));
-    this.emit(true);
-
-    const filename = this.sanitizeFilename(cur.title, cur.url);
-    await this.dispatchDownload(
-      updatedItem,
-      filename,
-      reqHeaders,
-      resumeOffset,
-      existingBytes
-    );
   }
 
   async retryDownload(id: string): Promise<void> {

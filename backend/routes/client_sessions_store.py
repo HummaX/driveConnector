@@ -186,14 +186,36 @@ async def _load_or_create_profile(
     request: Request,
     meta: Any = None,
     count_visit: bool = False,
+    skip_telemetry: bool = False,
 ) -> tuple[Dict[str, Any], bool, bool]:
     now_iso = datetime.now(timezone.utc).isoformat()
+    stored = await repo.get_setting(f"{_PROFILE_PREFIX}{client_id}")
+    is_new = stored is None
+
+    if skip_telemetry:
+        profile = dict(stored) if isinstance(stored, dict) else {"client_id": client_id, "continue_watching": []}
+        profile.pop("_id", None)
+        profile.update({
+            "client_id": client_id,
+            "is_admin_profile": True,
+            "browser_name": "",
+            "os_name": "",
+            "user_agent": "",
+            "language": "",
+            "timezone": "",
+            "platform": "",
+            "screen": "",
+            "current_ip": None,
+            "ip_history": [],
+            "ip_change_log": [],
+            "last_seen": now_iso,
+        })
+        await repo.save_setting(f"{_PROFILE_PREFIX}{client_id}", profile)
+        return profile, is_new, False
+
     ua = (request.headers.get("User-Agent") or "").strip()
     browser_name, os_name = _parse_user_agent(ua)
     ip = _extract_client_ip(request)
-
-    stored = await repo.get_setting(f"{_PROFILE_PREFIX}{client_id}")
-    is_new = stored is None
     if is_new:
         profile: Dict[str, Any] = {
             "client_id": client_id,

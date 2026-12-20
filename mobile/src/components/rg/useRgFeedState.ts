@@ -217,7 +217,11 @@ export function useRgFeedState(scrollGridToTop: () => void) {
   useEffect(() => {
     if (mode !== 'saved') loadFeed(1);
     else setLoading(false);
-  }, [mode, followedHandles, activeSearch, activeCreator, activeNiche, activeTags, activePresetId, transFocus, loadFeed]);
+  }, [mode, activeSearch, activeCreator, activeNiche, activeTags, activePresetId, transFocus, loadFeed]);
+
+  useEffect(() => {
+    if (mode === 'following') loadFeed(1);
+  }, [followedHandles, mode, loadFeed]);
 
   useEffect(() => {
     scrollGridToTop();

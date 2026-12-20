@@ -143,7 +143,8 @@ export default function App() {
   const [pinSetupOpen, setPinSetupOpen] = useState(false);
   const [panicNonce, setPanicNonce] = useState(0);
   const backgroundedAtRef = useRef<number | null>(null);
-  const lastHomeTapRef = useRef<number>(0);
+  const lastHomeTapRef = useRef<{ at: number; fromOtherTab: boolean }>({ at: 0, fromOtherTab: false });
+  const hasUnlockedRef = useRef(false);
   const privacyPrefsRef = useRef(privacyPrefs);
   privacyPrefsRef.current = privacyPrefs;
   const userRef = useRef(user);
@@ -334,7 +335,7 @@ export default function App() {
               };
               setPrivacyPrefs(nextPriv);
               nativeBrowserBridge.setSecureWindow(nextPriv.recentsBlackout);
-              if (nextPriv.lockEnabled && nextPriv.pinHash) {
+              if (nextPriv.lockEnabled && nextPriv.pinHash && !hasUnlockedRef.current) {
                 setIsLocked(true);
                 setPinSetupOpen(false);
               }
@@ -492,6 +493,8 @@ export default function App() {
           cur.pinHash &&
           shouldRelockOnResume(backgroundedAtRef.current, Date.now(), 3000)
         ) {
+          setPlayerRequest(null);
+          nativeBrowserBridge.setKeepScreenOn(false);
           setIsLocked(true);
           setPinSetupOpen(false);
         }
@@ -525,9 +528,9 @@ export default function App() {
     setPlayerRequest(null);
     setMinimizedPlayer(null);
     setAccountOpen(false);
-    switchTab('cinema');
+    switchTab(allowedTabs[0] || 'cinema');
     nativeBrowserBridge.setKeepScreenOn(false);
-  }, [switchTab]);
+  }, [switchTab, allowedTabs]);
 
   const handleDismissUpdateModal = useCallback(() => {
     setUpdateModalOpen(false);
@@ -587,7 +590,7 @@ export default function App() {
         ) : (
           <>
             <View style={styles.content}>
-              {visitedTabs.cinema && (
+              {(canCinema || allowedTabs[0] === 'cinema') && visitedTabs.cinema && (
                 <View style={activeTab === 'cinema' ? { flex: 1 } : { display: 'none' }}>
                   <CinemaScreen
                     isActive={activeTab === 'cinema' && !isLocked && !playerRequest}
@@ -600,7 +603,7 @@ export default function App() {
                   />
                 </View>
               )}
-              {visitedTabs.discover && (
+              {canDiscover && visitedTabs.discover && (
                 <View style={activeTab === 'discover' ? { flex: 1 } : { display: 'none' }}>
                   <DiscoverScreen
                     onPlayLibraryVideo={(v: VideoItem) => launchVideoById(v.video_id, v.title)}
@@ -613,9 +616,10 @@ export default function App() {
                   />
                 </View>
               )}
-              {visitedTabs.rg && (
+              {canRg && visitedTabs.rg && (
                 <View style={activeTab === 'rg' ? { flex: 1 } : { display: 'none' }}>
                   <RGScreen
+                    isActive={activeTab === 'rg' && !isLocked && !pinSetupOpen && !playerRequest}
                     panicNonce={panicNonce}
                     onOpenBrowserUrl={(url) => {
                       setExternalBrowserNav({ url, nonce: Date.now() });
@@ -627,17 +631,19 @@ export default function App() {
                   />
                 </View>
               )}
-              <View style={activeTab === 'browser' ? { flex: 1 } : { display: 'none' }}>
-                <BrowserScreen
-                  isActive={activeTab === 'browser' && !isLocked && !pinSetupOpen && !playerRequest}
-                  externalNavRequest={externalBrowserNav}
-                  panicNonce={panicNonce}
-                  onLaunchPlayer={launchPlayerClean}
-                  onStartDownload={handleStartPhoneDownload}
-                  onNotify={notify}
-                />
-              </View>
-              {visitedTabs.downloads && (
+              {canBrowser && (visitedTabs.browser || Boolean(externalBrowserNav)) && (
+                <View style={activeTab === 'browser' ? { flex: 1 } : { display: 'none' }}>
+                  <BrowserScreen
+                    isActive={activeTab === 'browser' && !isLocked && !pinSetupOpen && !playerRequest}
+                    externalNavRequest={externalBrowserNav}
+                    panicNonce={panicNonce}
+                    onLaunchPlayer={launchPlayerClean}
+                    onStartDownload={handleStartPhoneDownload}
+                    onNotify={notify}
+                  />
+                </View>
+              )}
+              {canDownloads && visitedTabs.downloads && (
                 <View style={activeTab === 'downloads' ? { flex: 1 } : { display: 'none' }}>
                   <DownloadsScreen
                     initialSubTab={downloadsNavRequest}
@@ -702,16 +708,17 @@ export default function App() {
                 <TouchableOpacity
                   onPress={() => {
                     const now = Date.now();
+                    const prev = lastHomeTapRef.current;
                     if (
                       privacyPrefs.panicEnabled &&
-                      activeTab !== 'cinema' &&
-                      now - lastHomeTapRef.current <= 400
+                      prev.fromOtherTab &&
+                      now - prev.at <= 450
                     ) {
-                      lastHomeTapRef.current = 0;
+                      lastHomeTapRef.current = { at: 0, fromOtherTab: false };
                       triggerPanic();
                       return;
                     }
-                    lastHomeTapRef.current = now;
+                    lastHomeTapRef.current = { at: now, fromOtherTab: activeTab !== 'cinema' };
                     switchTab('cinema');
                   }}
                   style={styles.tabBtn}
@@ -866,6 +873,7 @@ export default function App() {
           expectedPinHash={privacyPrefs.pinHash}
           biometricEnabled={privacyPrefs.biometricEnabled}
           onUnlocked={() => {
+            hasUnlockedRef.current = true;
             setIsLocked(false);
             if (pendingNotificationVideoRef.current) {
               const pend = pendingNotificationVideoRef.current;

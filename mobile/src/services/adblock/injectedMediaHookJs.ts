@@ -121,6 +121,12 @@ export function getInjectedMediaHookJs(): string {
 
   if (USE_APP_PLAYER) {
     try {
+      var isHostExcludedFromAppPlayer = function() {
+        var h = (location.hostname || '').toLowerCase().replace(/^www\\./, '');
+        if (!h || !APP_PLAYER_EXCLUDED) return false;
+        var root = h.split('.').slice(-2).join('.');
+        return APP_PLAYER_EXCLUDED.has(h) || APP_PLAYER_EXCLUDED.has(root);
+      };
       var pickVideoForFullscreen = function(el) {
         if (el && el.tagName === 'VIDEO') return el;
         if (el && el.querySelector) {
@@ -138,11 +144,14 @@ export function getInjectedMediaHookJs(): string {
         }
         return best;
       };
-      var emitFullscreenVideo = function(el) {
+      var emitFullscreenVideo = function(el, origFn) {
         try {
-          if (window.__ccSitePlayerBypass) return false;
+          if (window.__ccSitePlayerBypass || isHostExcludedFromAppPlayer()) return false;
           var v = pickVideoForFullscreen(el);
           if (!v) return false;
+          window.__ccTriggerNativeFs = function() {
+            try { if (origFn && el) origFn.call(el); } catch (e) {}
+          };
           var rawSrc = v.currentSrc || v.src || '';
           var validSrc = /^https?:/i.test(rawSrc) && !isAdUrl(rawSrc) && !isNoiseUrl(rawSrc) ? rawSrc : '';
           post({
@@ -163,7 +172,7 @@ export function getInjectedMediaHookJs(): string {
         if (!proto || typeof proto[prop] !== 'function') return;
         var orig = proto[prop];
         proto[prop] = function() {
-          if (!window.__ccSitePlayerBypass && emitFullscreenVideo(this)) {
+          if (!window.__ccSitePlayerBypass && !isHostExcludedFromAppPlayer() && emitFullscreenVideo(this, orig)) {
             return Promise.resolve();
           }
           return orig.apply(this, arguments);
@@ -176,7 +185,7 @@ export function getInjectedMediaHookJs(): string {
       wrapFs(HTMLVideoElement.prototype, 'webkitEnterFullScreen');
       var onFsChange = function() {
         var fsEl = document.fullscreenElement || document.webkitFullscreenElement;
-        if (fsEl && !window.__ccSitePlayerBypass && emitFullscreenVideo(fsEl)) {
+        if (fsEl && !window.__ccSitePlayerBypass && !isHostExcludedFromAppPlayer() && emitFullscreenVideo(fsEl)) {
           try {
             if (document.exitFullscreen) document.exitFullscreen();
             else if (document.webkitExitFullscreen) document.webkitExitFullscreen();

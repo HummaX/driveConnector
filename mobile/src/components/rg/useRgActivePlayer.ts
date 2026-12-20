@@ -168,8 +168,10 @@ export function useRgActivePlayer({
           triedRefreshRef.current = true;
           setPlaybackError(null);
           setIsBuffering(true);
-          fetchRgGifById(gifIdRef.current)
+          const reqId = gifIdRef.current;
+          fetchRgGifById(reqId)
             .then((fresh) => {
+              if (gifIdRef.current !== reqId) return;
               const freshUrl = fresh?.sdUrl || fresh?.hdUrl || '';
               if (freshUrl && freshUrl !== activeUrlRef.current) {
                 setHasStarted(false);
@@ -180,6 +182,7 @@ export function useRgActivePlayer({
               }
             })
             .catch(() => {
+              if (gifIdRef.current !== reqId) return;
               setIsBuffering(false);
               setPlaybackError('Unable to load video');
             });
@@ -234,6 +237,7 @@ export function useRgActivePlayer({
 
   const handleRetry = useCallback(() => {
     triedFallbackRef.current = false;
+    triedRefreshRef.current = false;
     setPlaybackError(null);
     setHasStarted(false);
     setIsBuffering(true);

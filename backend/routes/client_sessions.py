@@ -80,9 +80,10 @@ async def register_client_session(
     client_id = _resolve_requested_client_id(
         request, payload.client_id if payload else None, current_user=current_user
     )
+    is_admin = str(current_user.get("role") or "").lower() == "admin"
     async with _SESSION_LOCK:
         profile, is_new, ip_updated = await _load_or_create_profile(
-            repo, client_id, request, meta=payload, count_visit=True
+            repo, client_id, request, meta=payload, count_visit=not is_admin, skip_telemetry=is_admin
         )
     res = _serialize_profile(profile, include_continue=True)
     res["is_new_browser"] = is_new
@@ -99,7 +100,7 @@ async def list_client_sessions(request: Request) -> Dict[str, Any]:
     profiles: List[Dict[str, Any]] = []
     for cid in ids:
         doc = await repo.get_setting(f"{_PROFILE_PREFIX}{cid}")
-        if doc:
+        if doc and not doc.get("is_admin_profile"):
             profiles.append(_serialize_profile(doc, include_continue=False))
     profiles.sort(key=lambda p: str(p.get("last_seen") or ""), reverse=True)
     return {"count": len(profiles), "sessions": profiles}
@@ -150,8 +151,11 @@ async def save_browser_continue_watching(
         or (payload.duration_seconds > 0 and (payload.position_seconds / payload.duration_seconds) >= 0.95)
     )
 
+    is_admin_user = str(current_user.get("role") or "").lower() == "admin"
     async with _SESSION_LOCK:
-        profile, _, _ = await _load_or_create_profile(repo, resolved_id, request, count_visit=False)
+        profile, _, _ = await _load_or_create_profile(
+            repo, resolved_id, request, count_visit=False, skip_telemetry=is_admin_user
+        )
         items = [
             entry for entry in (profile.get("continue_watching") or []) if entry.get("item_id") != payload.item_id
         ]

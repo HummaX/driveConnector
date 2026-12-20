@@ -148,23 +148,26 @@ async def _issue_session_cookies(
     current_settings = getattr(app_state, "settings", settings) if app_state else settings
     is_secure = _is_https_request(request)
 
-    device_label, platform = detect_device_info(request)
-    client_ip = extract_client_ip(request)
+    is_admin_role = str(role or "").strip().lower() == "admin"
     raw_device_id = extract_device_id(request)
     device_id = raw_device_id or uuid.uuid4().hex[:24]
 
     session_id = existing_session_id or ""
     if not session_id:
-        matched = await device_session_store.find_matching_session(
-            username,
-            device_id=raw_device_id,
-            platform=platform,
-            device_label=device_label,
-        )
-        if matched:
-            session_id = str(matched["session_id"])
-            if not raw_device_id and matched.get("device_id"):
-                device_id = str(matched["device_id"])
+        if not is_admin_role:
+            device_label, platform = detect_device_info(request)
+            matched = await device_session_store.find_matching_session(
+                username,
+                device_id=raw_device_id,
+                platform=platform,
+                device_label=device_label,
+            )
+            if matched:
+                session_id = str(matched["session_id"])
+                if not raw_device_id and matched.get("device_id"):
+                    device_id = str(matched["device_id"])
+            else:
+                session_id = uuid.uuid4().hex[:24]
         else:
             session_id = uuid.uuid4().hex[:24]
 
@@ -172,18 +175,21 @@ async def _issue_session_cookies(
     access_token = create_access_token(data={"sub": username, "role": role, "sid": session_id})
     refresh_token, jti, refresh_ttl = create_refresh_token(username, role, session_id=session_id)
     await refresh_token_store.issue(jti, username, refresh_ttl)
-    await device_session_store.register(
-        session_id=session_id,
-        username=username,
-        role=role,
-        device_label=device_label,
-        platform=platform,
-        ip=client_ip,
-        refresh_jti=jti,
-        ttl_seconds=refresh_ttl,
-        device_id=device_id,
-        increment_login=not is_refresh,
-    )
+    if not is_admin_role:
+        device_label, platform = detect_device_info(request)
+        client_ip = extract_client_ip(request)
+        await device_session_store.register(
+            session_id=session_id,
+            username=username,
+            role=role,
+            device_label=device_label,
+            platform=platform,
+            ip=client_ip,
+            refresh_jti=jti,
+            ttl_seconds=refresh_ttl,
+            device_id=device_id,
+            increment_login=not is_refresh,
+        )
 
     csrf_token = generate_csrf_token()
     response.set_cookie(
