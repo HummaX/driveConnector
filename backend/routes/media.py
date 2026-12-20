@@ -40,6 +40,7 @@ try:
         subtitles_sprites,
         transfers,
         uploads,
+        user_extras,
         user_prefs,
     )
     from backend.routes.media_routes.catalog import scan_local_media
@@ -126,6 +127,7 @@ except ImportError:
         subtitles_sprites,
         transfers,
         uploads,
+        user_extras,
         user_prefs,
     )
     from routes.media_routes.catalog import scan_local_media  # type: ignore
@@ -192,6 +194,7 @@ router.include_router(transfers.router)
 router.include_router(uploads.router)
 router.include_router(user_prefs.router)
 router.include_router(browser_app_prefs.router)
+router.include_router(user_extras.router)
 router.include_router(feeds.router)
 router.include_router(enrichment.router)
 router.include_router(analytics.router)

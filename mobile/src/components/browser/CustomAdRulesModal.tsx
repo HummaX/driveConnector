@@ -66,8 +66,9 @@ export const CustomAdRulesModal: React.FC<CustomAdRulesModalProps> = ({
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={{ flex: 1 }}>
-      <Pressable style={styles.modalBackdrop} onPress={onClose}>
-        <Pressable style={[styles.sheetCard, local.card, { paddingBottom: Math.max(insets.bottom + 12, 18) }]} onPress={(e) => e.stopPropagation()}>
+      <View style={styles.modalBackdrop}>
+        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
+        <View style={[styles.sheetCard, local.card, { paddingBottom: Math.max(insets.bottom + 12, 18) }]}>
           <View style={styles.sheetHeader}>
             <View style={styles.shieldsTitleRow}>
               <ShieldAlert size={19} color="#f87171" />
@@ -110,12 +111,12 @@ export const CustomAdRulesModal: React.FC<CustomAdRulesModalProps> = ({
             </View>
           )}
 
-          <ScrollView style={local.scroll} showsVerticalScrollIndicator={false}>
+          <ScrollView style={local.scroll} showsVerticalScrollIndicator={false} nestedScrollEnabled overScrollMode="always" keyboardShouldPersistTaps="handled">
             {totalCount === 0 && (
               <View style={local.emptyBox}>
                 <Text style={local.emptyTitle}>No custom ad rules yet</Text>
                 <Text style={local.emptySub}>
-                  Long-press any ad banner, popup, or image on a webpage and tap "Block This Ad".
+                  When an ad popup is blocked, tap "Block" on the banner to permanently block that domain in MongoDB.
                 </Text>
               </View>
             )}
@@ -149,8 +150,8 @@ export const CustomAdRulesModal: React.FC<CustomAdRulesModalProps> = ({
               </View>
             ))}
           </ScrollView>
-        </Pressable>
-      </Pressable>
+        </View>
+      </View>
       </KeyboardAvoidingView>
     </Modal>
   );

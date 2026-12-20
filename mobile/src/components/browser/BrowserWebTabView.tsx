@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import { Text, TouchableOpacity, View } from 'react-native';
 import WebView, { WebViewMessageEvent, WebViewNavigation } from 'react-native-webview';
 import { BrowserTab, SniffedMediaItem } from '../../types';
@@ -47,13 +47,16 @@ export const BrowserWebTabView: React.FC<BrowserWebTabViewProps> = React.memo(({
   onStartDownload,
   onNotify,
   onWebViewMessage,
-}) => (
+}) => {
+  // Capture latest URL on mount so waking a hibernated tab restores its last page without reloading live tabs
+  const mountUriRef = useRef(tab.url && !isNewTabUrl(tab.url) ? tab.url : tab.initialUrl);
+  return (
   <View style={[styles.webWrap, !isCurrent && styles.hiddenWebView]} pointerEvents={isCurrent ? 'auto' : 'none'}>
     <WebView
       ref={(el) => {
         webViewRefs.current[tab.id] = el;
       }}
-      source={{ uri: tab.initialUrl }}
+      source={{ uri: mountUriRef.current }}
       userAgent={tab.desktopMode ? DESKTOP_CHROME_UA : MOBILE_CHROME_UA}
       incognito={Boolean(tab.isPrivate)}
       javaScriptEnabled
@@ -161,4 +164,5 @@ export const BrowserWebTabView: React.FC<BrowserWebTabViewProps> = React.memo(({
       </View>
     )}
   </View>
-));
+  );
+});

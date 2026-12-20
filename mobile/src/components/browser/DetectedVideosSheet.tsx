@@ -1,5 +1,5 @@
 import React from 'react';
-import { ActivityIndicator, FlatList, Modal, Pressable, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, FlatList, Modal, Pressable, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { CircleCheck, Cloud, Download, Play, X } from 'lucide-react-native';
 import { BrowserTab, PlayerLaunchRequest, SniffedMediaItem } from '../../types';
 import { api } from '../../services/api';
@@ -39,8 +39,9 @@ export const DetectedVideosSheet: React.FC<DetectedVideosSheetProps> = ({
   onNotify,
 }) => (
   <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-    <Pressable style={styles.modalBackdrop} onPress={onClose}>
-      <Pressable style={styles.mediaSheetCard} onPress={(e) => e.stopPropagation()}>
+    <View style={styles.modalBackdrop}>
+      <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
+      <View style={styles.mediaSheetCard}>
         <View style={styles.sheetHeader}>
           <Text style={styles.sheetTitle}>Detected Files ({rankedSniffed.length})</Text>
           <TouchableOpacity onPress={onClose} style={styles.closeIconBtn}>
@@ -52,6 +53,8 @@ export const DetectedVideosSheet: React.FC<DetectedVideosSheetProps> = ({
           data={rankedSniffed}
           keyExtractor={(it) => it.url}
           style={{ maxHeight: 420 }}
+          nestedScrollEnabled
+          overScrollMode="always"
           contentContainerStyle={{ gap: 10, paddingBottom: 12 }}
           renderItem={({ item }) => {
             const isSaving = ingestingUrl === item.url;
@@ -173,7 +176,7 @@ export const DetectedVideosSheet: React.FC<DetectedVideosSheetProps> = ({
             </Text>
           </TouchableOpacity>
         ) : null}
-      </Pressable>
-    </Pressable>
+      </View>
+    </View>
   </Modal>
 );

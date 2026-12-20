@@ -335,6 +335,38 @@ export const api = {
     });
   },
 
+  async getAdblockFeed(sinceVersion = ''): Promise<{
+    up_to_date: boolean;
+    version: string;
+    refreshed_at: string;
+    sources: string[];
+    count: number;
+    domains: string[];
+  }> {
+    const q = sinceVersion ? `?since=${encodeURIComponent(sinceVersion)}` : '';
+    return request(`/api/media/adblock/feed${q}`);
+  },
+
+  async getVideoBookmarks(videoKey: string): Promise<{
+    video_key: string;
+    bookmarks: Array<{ id: string; timeSec: number; label: string; createdAt: number }>;
+  }> {
+    return request(`/api/media/video-bookmarks?video_key=${encodeURIComponent(videoKey)}`);
+  },
+
+  async saveVideoBookmarks(
+    videoKey: string,
+    bookmarks: Array<{ id: string; timeSec: number; label: string; createdAt: number }>
+  ): Promise<{
+    video_key: string;
+    bookmarks: Array<{ id: string; timeSec: number; label: string; createdAt: number }>;
+  }> {
+    return request('/api/media/video-bookmarks', {
+      method: 'PUT',
+      body: JSON.stringify({ video_key: videoKey, bookmarks }),
+    });
+  },
+
   async getAppPrefs(): Promise<{
     has_saved: boolean;
     rg_trans_focus: boolean;

@@ -6,15 +6,26 @@ import {
 } from '../utils/rgPreloadQueue';
 
 const CACHE_DIR = FileSystem.cacheDirectory ? `${FileSystem.cacheDirectory}rg_preload/` : '';
-const MAX_CONCURRENT = 2;
+const MAX_CONCURRENT = 3;
 const MIN_VALID_BYTES = 32 * 1024; // avoid caching small HTML error responses
 
+type CacheReadyListener = (url: string, fileUri: string) => void;
+
 class RgPreloadCache {
-  private lru = new RgLruIndex(24, 75 * 1024 * 1024);
+  private lru = new RgLruIndex(28, 90 * 1024 * 1024);
   private inFlight = new Map<string, FileSystem.DownloadResumable>();
   private queue: Array<{ url: string; headers?: Record<string, string> }> = [];
+  private listeners = new Set<CacheReadyListener>();
   private initPromise: Promise<void> | null = null;
   private initialized = false;
+
+  /** Subscribe to be notified the instant a preloaded MP4 lands on disk. */
+  onCached(cb: CacheReadyListener): () => void {
+    this.listeners.add(cb);
+    return () => {
+      this.listeners.delete(cb);
+    };
+  }
 
   private ensureInit(): Promise<void> {
     if (this.initialized) return Promise.resolve();
@@ -131,6 +142,13 @@ class RgPreloadCache {
         await FileSystem.moveAsync({ from: partUri, to: finalUri });
 
         const evicted = this.lru.put(url, finalUri, size);
+        for (const cb of this.listeners) {
+          try {
+            cb(url, finalUri);
+          } catch {
+            // ignore subscriber error
+          }
+        }
         for (const victim of evicted) {
           if (victim.fileUri !== finalUri) {
             FileSystem.deleteAsync(victim.fileUri, { idempotent: true }).catch(() => {});

@@ -71,11 +71,23 @@ export function useRgActivePlayer({
     }
     triedFallbackRef.current = false;
     triedRefreshRef.current = false;
-    setActiveUrl(rgPreloadCache.getCachedUri(streamUrl) || streamUrl);
+    const cached = rgPreloadCache.getCachedUri(streamUrl);
+    setActiveUrl(cached || streamUrl);
     setHasStarted(false);
     setPlaybackError(null);
-    setIsBuffering(!userPausedRef.current);
+    setIsBuffering(!cached && !userPausedRef.current);
   }, [streamUrl]);
+
+  // Upgrade pre-mounted inactive slides silently to local file:// the instant preload finishes
+  useEffect(() => {
+    if (!streamUrl || activeUrl.startsWith('file://')) return;
+    return rgPreloadCache.onCached((url, fileUri) => {
+      if (url === streamUrl && !isActiveRef.current) {
+        setActiveUrl(fileUri);
+        setIsBuffering(false);
+      }
+    });
+  }, [streamUrl, activeUrl]);
 
   const videoSource: VideoSource = useMemo(() => {
     if (!activeUrl) return null;
@@ -134,7 +146,9 @@ export function useRgActivePlayer({
   useEffect(() => {
     const s1 = player.addListener('statusChange', (ev) => {
       if (ev.status === 'loading') {
-        setIsBuffering(true);
+        if (!activeUrlRef.current.startsWith('file://')) {
+          setIsBuffering(true);
+        }
       } else if (ev.status === 'readyToPlay') {
         setIsBuffering(false);
         setPlaybackError(null);

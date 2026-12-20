@@ -20,6 +20,7 @@ export interface NativeDownloadSnapshot {
 interface CCBrowserBridgeNative {
   setAdblockEnabled(enabled: boolean): void;
   setCustomBlockedDomains?(domainsJson: string): void;
+  setRemoteBlockedDomains?(domainsJson: string): void;
   getNativeBlockedCount(): Promise<number>;
   getCookiesForUrl(url: string): Promise<string>;
   enqueueNativeDownload(
@@ -33,6 +34,7 @@ interface CCBrowserBridgeNative {
   installDownloadedApk(fileUri: string): Promise<string>;
   getActualSystemBrightness?(): Promise<number>;
   getVideoDimensions?(fileUri: string): Promise<string>;
+  generateVideoThumbnail?(fileUri: string, outputPath: string): Promise<string>;
   setKeepScreenOn?(enabled: boolean): void;
   setSecureWindow?(enabled: boolean): void;
   canUseBiometrics?(): Promise<boolean>;
@@ -70,6 +72,14 @@ export const nativeBrowserBridge = {
   setCustomBlockedDomains(domains: string[]): void {
     try {
       nativeBridge?.setCustomBlockedDomains?.(JSON.stringify(domains || []));
+    } catch {
+      // ignore when native module is absent
+    }
+  },
+
+  setRemoteBlockedDomains(domains: string[]): void {
+    try {
+      nativeBridge?.setRemoteBlockedDomains?.(JSON.stringify(domains || []));
     } catch {
       // ignore when native module is absent
     }
@@ -201,6 +211,16 @@ export const nativeBrowserBridge = {
       const w = Number(parsed?.width || 0);
       const h = Number(parsed?.height || 0);
       return w > 0 && h > 0 ? { width: w, height: h } : null;
+    } catch {
+      return null;
+    }
+  },
+
+  async generateVideoThumbnail(fileUri: string, outputPath: string): Promise<string | null> {
+    if (!nativeBridge?.generateVideoThumbnail || !fileUri || !outputPath) return null;
+    try {
+      const res = await nativeBridge.generateVideoThumbnail(fileUri, outputPath);
+      return res && res.trim() ? res.trim() : null;
     } catch {
       return null;
     }

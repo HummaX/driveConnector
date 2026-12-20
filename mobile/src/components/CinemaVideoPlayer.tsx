@@ -28,6 +28,7 @@ import { usePlayerTracksSprites } from './player/usePlayerTracksSprites';
 import { usePlayerGestures } from './player/usePlayerGestures';
 import { PlayerServerFetchOverlay } from './player/PlayerServerFetchOverlay';
 import { PlayerHudOverlay } from './player/PlayerHudOverlay';
+import { PlayerBookmarksOverlay, useVideoBookmarks } from './player/PlayerBookmarksOverlay';
 
 export type { CinemaVideoPlayerProps };
 
@@ -78,6 +79,7 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
   const [audioMenuOpen, setAudioMenuOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const bookmarks = useVideoBookmarks(request);
   const [nextDismissed, setNextDismissed] = useState(false);
   const [nextCountdown, setNextCountdown] = useState(5);
   const playStartRef = useRef<number>(Date.now());
@@ -253,8 +255,9 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
           displayTime={displayTime} displayDuration={displayDuration} effectiveBufferedSec={effectiveBufferedSec}
           loadedPct={loadedPct} drivePillText={drivePillText} spriteCues={spriteCues} spriteHeaders={spriteHeaders}
           canOpenTrackMenu={canOpenTrackMenu} loadingSubtitle={loadingSubtitle} selectedSubtitleTrack={selectedSubtitleTrack}
-          selectedAudioTrack={selectedAudioTrack} speed={SPEED_OPTIONS[speedIdx]} activeSubtitleText={tracksSprites.activeSubtitleText}
+          selectedAudioTrack={selectedAudioTrack} speed={SPEED_OPTIONS[speedIdx]} bookmarkCount={bookmarks.items.length} activeSubtitleText={tracksSprites.activeSubtitleText}
           onClose={onClose} onMinimize={onMinimize ? () => onMinimize(Math.floor(displayTimeRef.current || 0)) : undefined}
+          onOpenBookmarks={() => { setAudioMenuOpen(false); setHelpOpen(false); setMoreMenuOpen(false); bookmarks.setOpen(true); setHudVisible(true); }}
           onLock={() => setLocked(true)}
           onOpenMore={() => { setAudioMenuOpen(false); setHelpOpen(false); setMoreMenuOpen(true); setHudVisible(true); }}
           onTogglePlayPause={() => { try { isPlaying ? player.pause() : player.play(); } catch {} gestures.wakeHud(); }}
@@ -280,6 +283,16 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
             }}
             onOpenHelp={() => { setMoreMenuOpen(false); setHelpOpen(true); }}
             onClose={() => { setMoreMenuOpen(false); gestures.wakeHud(); }}
+          />
+        )}
+        {bookmarks.open && (
+          <PlayerBookmarksOverlay
+            currentTime={displayTime}
+            items={bookmarks.items}
+            onAdd={(sec, lbl) => { bookmarks.addBookmark(sec, lbl); flashBanner('audio', `Bookmarked ${Math.floor(sec)}s`); clearBannerSoon(1200); }}
+            onRemove={bookmarks.removeBookmark}
+            onJump={(sec) => { bookmarks.setOpen(false); gestures.handleScrubEnd(sec); }}
+            onClose={() => { bookmarks.setOpen(false); gestures.wakeHud(); }}
           />
         )}
         {helpOpen && <ControlsHelpOverlay onClose={() => { setHelpOpen(false); setMoreMenuOpen(false); gestures.wakeHud(); }} />}

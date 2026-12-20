@@ -121,6 +121,7 @@ public final class CCAdBlockEngine {
 
     private static volatile Set<String> blockedDomains = Collections.unmodifiableSet(DEFAULT_DOMAINS);
     private static volatile Set<String> customBlockedDomains = Collections.emptySet();
+    private static volatile Set<String> remoteBlockedDomains = Collections.emptySet();
     private static final AtomicBoolean loadStarted = new AtomicBoolean(false);
     private static volatile boolean enabled = true;
     private static final AtomicLong blockedCount = new AtomicLong(0);
@@ -179,6 +180,21 @@ public final class CCAdBlockEngine {
         customBlockedDomains = Collections.unmodifiableSet(next);
     }
 
+    public static void setRemoteBlockedDomains(java.util.Collection<String> domains) {
+        if (domains == null || domains.isEmpty()) {
+            remoteBlockedDomains = Collections.emptySet();
+            return;
+        }
+        Set<String> next = new HashSet<>();
+        for (String raw : domains) {
+            String clean = cleanHost(raw);
+            if (!clean.isEmpty() && clean.indexOf('.') != -1) {
+                next.add(clean);
+            }
+        }
+        remoteBlockedDomains = Collections.unmodifiableSet(next);
+    }
+
     public static boolean isEnabled() {
         return enabled;
     }
@@ -223,12 +239,13 @@ public final class CCAdBlockEngine {
         if (clean.isEmpty()) return false;
         Set<String> set = blockedDomains;
         Set<String> custom = customBlockedDomains;
-        if (set.contains(clean) || custom.contains(clean)) return true;
+        Set<String> remote = remoteBlockedDomains;
+        if (set.contains(clean) || custom.contains(clean) || remote.contains(clean)) return true;
         int idx = clean.indexOf('.');
         while (idx != -1) {
             String parent = clean.substring(idx + 1);
             if (parent.indexOf('.') == -1) break;
-            if (set.contains(parent) || custom.contains(parent)) return true;
+            if (set.contains(parent) || custom.contains(parent) || remote.contains(parent)) return true;
             idx = clean.indexOf('.', idx + 1);
         }
         return false;
@@ -475,6 +492,22 @@ class CCBrowserBridgeModule(private val reactContext: ReactApplicationContext) :
                 }
             }
             CCAdBlockEngine.setCustomBlockedDomains(list)
+        } catch (_: Throwable) {
+        }
+    }
+
+    @ReactMethod
+    fun setRemoteBlockedDomains(domainsJson: String) {
+        try {
+            val list = ArrayList<String>()
+            if (domainsJson.isNotBlank()) {
+                val arr = JSONArray(domainsJson)
+                for (i in 0 until arr.length()) {
+                    val d = arr.optString(i, "").trim()
+                    if (d.isNotEmpty()) list.add(d)
+                }
+            }
+            CCAdBlockEngine.setRemoteBlockedDomains(list)
         } catch (_: Throwable) {
         }
     }
@@ -868,6 +901,56 @@ class CCBrowserBridgeModule(private val reactContext: ReactApplicationContext) :
             obj.put("width", w)
             obj.put("height", h)
             promise.resolve(obj.toString())
+        } catch (_: Throwable) {
+            promise.resolve("")
+        } finally {
+            try { retriever.release() } catch (_: Throwable) {}
+        }
+    }
+
+    @ReactMethod
+    fun generateVideoThumbnail(fileUri: String, outputPath: String, promise: Promise) {
+        val retriever = android.media.MediaMetadataRetriever()
+        try {
+            if (fileUri.startsWith("content://", ignoreCase = true)) {
+                retriever.setDataSource(reactContext, Uri.parse(fileUri))
+            } else {
+                val path = if (fileUri.startsWith("file://", ignoreCase = true)) {
+                    Uri.parse(fileUri).path ?: fileUri.removePrefix("file://")
+                } else {
+                    fileUri
+                }
+                retriever.setDataSource(path)
+            }
+            val durMs = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+            val targetUs = if (durMs > 4000L) (durMs * 150L) else 1500000L
+            val rawBmp = retriever.getFrameAtTime(targetUs, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                ?: retriever.getFrameAtTime(0L, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+            if (rawBmp == null) {
+                promise.resolve("")
+                return
+            }
+            val maxW = 480
+            val bmp = if (rawBmp.width > maxW && rawBmp.height > 0) {
+                val scaledH = (rawBmp.height.toFloat() * (maxW.toFloat() / rawBmp.width.toFloat())).toInt().coerceAtLeast(1)
+                val scaled = android.graphics.Bitmap.createScaledBitmap(rawBmp, maxW, scaledH, true)
+                if (scaled !== rawBmp) rawBmp.recycle()
+                scaled
+            } else {
+                rawBmp
+            }
+            val cleanOut = if (outputPath.startsWith("file://", ignoreCase = true)) {
+                Uri.parse(outputPath).path ?: outputPath.removePrefix("file://")
+            } else {
+                outputPath
+            }
+            val outFile = File(cleanOut)
+            outFile.parentFile?.mkdirs()
+            java.io.FileOutputStream(outFile).use { fos ->
+                bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 82, fos)
+            }
+            bmp.recycle()
+            promise.resolve("file://" + outFile.absolutePath)
         } catch (_: Throwable) {
             promise.resolve("")
         } finally {

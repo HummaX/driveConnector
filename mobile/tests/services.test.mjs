@@ -1013,6 +1013,28 @@ test('computeCumulativeSkip stacks double-tap jumps and native adblock syncs cus
   const here = path.dirname(fileURLToPath(import.meta.url));
   const pluginSrc = fs.readFileSync(path.join(here, '..', 'plugins', 'withNativeAdblock.js'), 'utf8');
   assert.match(pluginSrc, /customBlockedDomains/);
+  assert.match(pluginSrc, /remoteBlockedDomains/);
   assert.match(pluginSrc, /fun setCustomBlockedDomains\(/);
+  assert.match(pluginSrc, /fun setRemoteBlockedDomains\(/);
+  assert.match(pluginSrc, /fun getVideoDimensions\(/);
+  assert.match(pluginSrc, /fun generateVideoThumbnail\(/);
   assert.match(pluginSrc, /exdynsrv\.com/);
+});
+
+test('computeLiveTabIds keeps active + 2 recent tabs live and freezes older WebViews', async () => {
+  const { computeLiveTabIds } = await import('../src/components/browser/browserTypes.ts');
+  const tabs = [
+    { id: 't1', url: 'https://a.example' },
+    { id: 't2', url: 'https://b.example' },
+    { id: 't3', url: 'https://c.example' },
+    { id: 't4', url: 'https://d.example' },
+    { id: 't5', url: 'about:newtab' },
+  ];
+  const live = computeLiveTabIds(tabs, 't4', ['t4', 't2', 't1', 't3'], 3);
+  assert.equal(live.size, 3);
+  assert.equal(live.has('t4'), true);
+  assert.equal(live.has('t2'), true);
+  assert.equal(live.has('t1'), true);
+  assert.equal(live.has('t3'), false);
+  assert.equal(live.has('t5'), false);
 });

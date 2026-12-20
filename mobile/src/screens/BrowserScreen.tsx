@@ -7,7 +7,7 @@ import { BrowserTab, PlayerLaunchRequest, SniffedMediaItem } from '../types';
 import { buildAdblockAndSnifferScript, buildLiveHideRuleJs } from '../services/adblock';
 import { nativeBrowserBridge } from '../services/nativeBrowserBridge';
 import { BrowserModals, isNewTabUrl, NEWTAB_URL } from '../components/BrowserModals';
-import { LongPressTarget } from '../components/browser/browserTypes';
+import { computeLiveTabIds, LongPressTarget } from '../components/browser/browserTypes';
 import { browserStyles as styles } from '../components/browser/browserScreenStyles';
 import { browserBottomStyles as bStyles } from '../components/browser/browserBottomStyles';
 import { BlockedRedirectToast } from '../components/browser/BlockedRedirectToast';
@@ -51,6 +51,7 @@ export const BrowserScreen = React.memo(function BrowserScreen({
   const [findQuery, setFindQuery] = useState(''); const [selectedFolder, setSelectedFolder] = useState<string>('All');
   const [editingDials, setEditingDials] = useState(false); const [quickSearchSiteHost, setQuickSearchSiteHost] = useState<string | null>(null);
   const [blockedRedirect, setBlockedRedirect] = useState<{ url: string; host: string } | null>(null);
+  const [recentTabOrder, setRecentTabOrder] = useState<string[]>([]);
   const [siteInfoOpen, setSiteInfoOpen] = useState(false); const [customRulesOpen, setCustomRulesOpen] = useState(false);
   const [longPressLink, setLongPressLink] = useState<LongPressTarget | null>(null);
 
@@ -164,7 +165,13 @@ export const BrowserScreen = React.memo(function BrowserScreen({
 
   const isHttps = Boolean(activeTab && /^https:\/\//i.test(activeTab.url));
   const isNtp = !activeTab || isNewTabUrl(activeTab.url);
-  useEffect(() => { setBottomBarHidden(false); }, [resolvedActiveId, isNtp]);
+  useEffect(() => {
+    setBottomBarHidden(false);
+    if (resolvedActiveId) {
+      setRecentTabOrder((prev) => [resolvedActiveId, ...prev.filter((id) => id !== resolvedActiveId)].slice(0, 6));
+    }
+  }, [resolvedActiveId, isNtp]);
+  const liveTabIds = useMemo(() => computeLiveTabIds(tabs, resolvedActiveId, recentTabOrder, 3), [tabs, resolvedActiveId, recentTabOrder]);
 
   return (
     <View style={styles.root}>
@@ -203,6 +210,7 @@ export const BrowserScreen = React.memo(function BrowserScreen({
               />
             );
           }
+          if (!liveTabIds.has(tab.id)) return null;
           return (
             <BrowserWebTabView
               key={`${tab.id}-${tab.reloadNonce || 0}`} tab={tab} isCurrent={isCurrent}

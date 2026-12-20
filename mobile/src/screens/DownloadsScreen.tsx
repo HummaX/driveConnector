@@ -8,11 +8,13 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { Image } from 'expo-image';
 import {
   ChevronDown,
   ChevronUp,
   CloudDownload,
   Download,
+  Film,
   Pause,
   Play,
   RotateCw,
@@ -24,6 +26,7 @@ import {
 import { PlayerLaunchRequest } from '../types';
 import { api } from '../services/api';
 import { useDownloads } from '../services/downloadManager';
+import { ensureLocalVideoThumb, getCachedLocalThumb } from '../services/localThumbCache';
 import { useServerTransfers } from '../services/transferStream';
 import { formatBytes, formatDisplayTitle, formatEta, formatSpeed, parseMagnetLink } from '../utils/format';
 import { compileTransferPacks } from '../utils/transferGrouping';
@@ -53,6 +56,7 @@ export const DownloadsScreen: React.FC<DownloadsScreenProps> = React.memo(({
   const [subTab, setSubTab] = useState<'phone' | 'server'>(initialSubTab?.subTab || 'phone');
   const [pasteUrl, setPasteUrl] = useState('');
   const [expandedPacks, setExpandedPacks] = useState<Record<string, boolean>>({});
+  const [localThumbs, setLocalThumbs] = useState<Record<string, string>>({});
 
   useEffect(() => {
     if (initialSubTab) {
@@ -77,6 +81,27 @@ export const DownloadsScreen: React.FC<DownloadsScreenProps> = React.memo(({
     deleteDownload,
     shareDownload,
   } = useDownloads();
+
+  useEffect(() => {
+    if (!isActive || subTab !== 'phone') return;
+    let cancelled = false;
+    const completed = localItems.filter((it) => it.status === 'completed' && it.fileUri);
+    completed.forEach((it) => {
+      const cached = getCachedLocalThumb(it.id);
+      if (cached) {
+        setLocalThumbs((prev) => (prev[it.id] === cached ? prev : { ...prev, [it.id]: cached }));
+        return;
+      }
+      ensureLocalVideoThumb(it.id, it.fileUri).then((thumbUri) => {
+        if (!cancelled && thumbUri) {
+          setLocalThumbs((prev) => (prev[it.id] === thumbUri ? prev : { ...prev, [it.id]: thumbUri }));
+        }
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isActive, subTab, localItems]);
 
   const phoneSummary = useMemo(() => {
     const saved = localItems.filter((item) => item.status === 'completed');
@@ -245,17 +270,43 @@ export const DownloadsScreen: React.FC<DownloadsScreenProps> = React.memo(({
                 : item.totalBytes > 0
                 ? Math.min(100, (item.downloadedBytes / item.totalBytes) * 100)
                 : 0;
+            const thumbUri = localThumbs[item.id] || getCachedLocalThumb(item.id);
             return (
               <View style={styles.card}>
-                <View style={styles.cardTop}>
-                  <Text numberOfLines={1} style={styles.cardTitle}>
-                    {item.title}
-                  </Text>
-                  <Text style={styles.pctText}>{Math.round(pct)}%</Text>
-                </View>
+                <View style={styles.cardHeaderRow}>
+                  {item.status === 'completed' && (
+                    <TouchableOpacity
+                      activeOpacity={0.85}
+                      onPress={() =>
+                        onLaunchPlayer({
+                          uri: item.fileUri,
+                          title: item.title,
+                          subtitle: 'Offline Playback',
+                          videoId: item.videoId,
+                          isLocalFile: true,
+                        })
+                      }
+                      style={styles.thumbBox}
+                    >
+                      {thumbUri ? (
+                        <Image source={{ uri: thumbUri }} style={styles.thumbImg} contentFit="cover" cachePolicy="memory-disk" />
+                      ) : (
+                        <Film size={20} color="#52525b" />
+                      )}
+                    </TouchableOpacity>
+                  )}
+                  <View style={styles.cardHeaderBody}>
+                    <View style={styles.cardTop}>
+                      <Text numberOfLines={1} style={styles.cardTitle}>
+                        {item.title}
+                      </Text>
+                      <Text style={styles.pctText}>{Math.round(pct)}%</Text>
+                    </View>
 
-                <View style={styles.progressTrack}>
-                  <View style={[styles.progressFill, styles.progressFillPhone, { width: `${pct}%` }]} />
+                    <View style={styles.progressTrack}>
+                      <View style={[styles.progressFill, styles.progressFillPhone, { width: `${pct}%` }]} />
+                    </View>
+                  </View>
                 </View>
 
                 <View style={styles.metaRow}>
@@ -313,6 +364,7 @@ export const DownloadsScreen: React.FC<DownloadsScreenProps> = React.memo(({
                             uri: item.fileUri,
                             title: item.title,
                             subtitle: 'Offline Playback',
+                            videoId: item.videoId,
                             isLocalFile: true,
                           })
                         }
@@ -688,6 +740,20 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(255,255,255,0.09)',
     gap: 8,
   },
+  cardHeaderRow: { flexDirection: 'row', alignItems: 'center', gap: 11 },
+  cardHeaderBody: { flex: 1, gap: 7, minWidth: 0 },
+  thumbBox: {
+    width: 82,
+    height: 50,
+    borderRadius: 10,
+    backgroundColor: '#1a1a26',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.1)',
+    overflow: 'hidden',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  thumbImg: { width: '100%', height: '100%' },
   cardTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
   cardTitle: { color: '#fafafa', fontSize: 13, fontWeight: '700', flex: 1 },
   pctText: { color: '#c4b5fd', fontSize: 12, fontWeight: '800' },

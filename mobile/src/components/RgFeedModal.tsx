@@ -155,7 +155,7 @@ export const RgFeedModal: React.FC<RgFeedModalProps> = ({
       return;
     }
     if (items.length > 0 && activeIndex >= items.length) setActiveIndex(items.length - 1);
-    for (let offset = 1; offset <= 3; offset += 1) {
+    for (let offset = 1; offset <= 4; offset += 1) {
       const nextPoster = items[activeIndex + offset]?.posterUrl || items[activeIndex + offset]?.thumbnailUrl;
       if (nextPoster) Image.prefetch(nextPoster).catch(() => {});
     }
@@ -251,9 +251,9 @@ export const RgFeedModal: React.FC<RgFeedModalProps> = ({
             showsVerticalScrollIndicator={false}
             contentOffset={{ x: 0, y: safeInitialIndex * containerHeight }}
             initialScrollIndex={safeInitialIndex}
-            windowSize={3}
-            maxToRenderPerBatch={2}
-            initialNumToRender={2}
+            windowSize={5}
+            maxToRenderPerBatch={3}
+            initialNumToRender={3}
             onLayout={() => {
               if (!didInitialAlignRef.current) {
                 didInitialAlignRef.current = true;
@@ -274,7 +274,7 @@ export const RgFeedModal: React.FC<RgFeedModalProps> = ({
               <RgSlide
                 item={item} index={index} totalCount={items.length} slideHeight={containerHeight}
                 topInset={topInset} bottomSafe={bottomSafe} isActive={index === activeIndex}
-                shouldMountVideo={Math.abs(index - activeIndex) <= 1} muted={act.muted} quality={act.quality}
+                shouldMountVideo={index >= activeIndex - 1 && index <= activeIndex + 2} muted={act.muted} quality={act.quality}
                 isFavorited={Boolean(favoriteIds[item.id])}
                 isFollowed={Boolean(followedCreators[(item.userName || '').toLowerCase()])}
                 loungeMode={loungeMode} savingCloud={act.savingId === item.id} savedCloud={Boolean(act.savedIds[item.id])}

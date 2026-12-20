@@ -1,7 +1,7 @@
 import React from 'react';
 import { Animated, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { ArrowLeft, Captions, ChevronDown, Cloud, EllipsisVertical, Lock, Pause, Play } from 'lucide-react-native';
+import { ArrowLeft, Bookmark, Captions, ChevronDown, Cloud, EllipsisVertical, Lock, Pause, Play } from 'lucide-react-native';
 import { PlayerLaunchRequest } from '../../types';
 import { SpriteCue } from '../../utils/spriteParser';
 import { formatCleanTitle, formatDuration } from '../../utils/format';
@@ -27,9 +27,11 @@ interface PlayerHudOverlayProps {
   selectedSubtitleTrack: number | null;
   selectedAudioTrack: number;
   speed: number;
+  bookmarkCount?: number;
   activeSubtitleText: string | null;
   onClose: () => void;
   onMinimize?: (currentPositionSec: number) => void;
+  onOpenBookmarks?: () => void;
   onLock: () => void;
   onOpenMore: () => void;
   onTogglePlayPause: () => void;
@@ -59,9 +61,11 @@ export const PlayerHudOverlay: React.FC<PlayerHudOverlayProps> = ({
   selectedSubtitleTrack,
   selectedAudioTrack,
   speed,
+  bookmarkCount = 0,
   activeSubtitleText,
   onClose,
   onMinimize,
+  onOpenBookmarks,
   onLock,
   onOpenMore,
   onTogglePlayPause,
@@ -109,6 +113,11 @@ export const PlayerHudOverlay: React.FC<PlayerHudOverlayProps> = ({
         </View>
 
         <View style={styles.topActions}>
+          {onOpenBookmarks ? (
+            <TouchableOpacity onPress={onOpenBookmarks} style={styles.iconPill} accessibilityLabel="Video bookmarks">
+              <Bookmark size={17} color={bookmarkCount > 0 ? '#c4b5fd' : '#fafafa'} fill={bookmarkCount > 0 ? 'rgba(196,181,253,0.35)' : 'none'} />
+            </TouchableOpacity>
+          ) : null}
           <TouchableOpacity onPress={onLock} style={styles.iconPill} accessibilityLabel="Lock screen">
             <Lock size={17} color="#fafafa" />
           </TouchableOpacity>

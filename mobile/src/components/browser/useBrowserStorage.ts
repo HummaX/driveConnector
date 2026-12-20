@@ -76,6 +76,20 @@ export function useBrowserStorage(
   }, [customAdRules.domains]);
 
   useEffect(() => {
+    let active = true;
+    api
+      .getAdblockFeed()
+      .then((feed) => {
+        if (!active || !feed || !Array.isArray(feed.domains) || feed.domains.length === 0) return;
+        nativeBrowserBridge.setRemoteBlockedDomains(feed.domains);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
     let mounted = true;
     // Purge any legacy local browser keys so browser data & custom ad rules live in MongoDB only.
     AsyncStorage.multiRemove(LEGACY_BROWSER_KEYS).catch(() => {});
