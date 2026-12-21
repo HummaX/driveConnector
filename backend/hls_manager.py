@@ -158,10 +158,16 @@ def build_hls_ffmpeg_command(
         ])
 
     audio_map = f"0:a:{int(audio_track)}?" if audio_track is not None and int(audio_track) >= 0 else ("0:a:0?" if optional_audio else "0:a:0")
+    try:
+        from backend.config import settings as _hls_cfg
+    except ImportError:
+        from config import settings as _hls_cfg
+    hls_threads = str(max(1, int(getattr(_hls_cfg, "processing_cpu_threads", 2) or 2)))
     return [
         bin_path,
         "-y",
         "-loglevel", "warning",
+        "-threads", hls_threads,
         "-ss", f"{offset:.3f}",
         "-i", str(source_url),
         "-map", "0:v:0",
@@ -309,6 +315,7 @@ class HLSSessionManager:
         self.idle_timeout_seconds = max(10, int(idle_timeout_seconds or 120))
         self.max_sessions = max(1, int(max_sessions or 4))
         self.sessions: Dict[str, HLSSession] = {}
+        self._start_lock: asyncio.Lock = asyncio.Lock()
         self._reaper_task: Optional[asyncio.Task] = None
 
     async def _run_ffmpeg_attempt(
@@ -443,41 +450,50 @@ class HLSSessionManager:
         if duration <= 0.0:
             duration = await probe_source_duration(source_url)
 
-        while len(self.sessions) >= self.max_sessions:
-            oldest = min(self.sessions.values(), key=lambda s: s.last_activity)
-            await self.stop_session(oldest.session_id)
+        async with self._start_lock:
+            while len(self.sessions) >= self.max_sessions:
+                oldest = min(self.sessions.values(), key=lambda s: s.last_activity)
+                await self.stop_session(oldest.session_id)
 
-        session_id = uuid.uuid4().hex[:20]
-        session_dir = (self.hls_ram_dir / session_id).resolve()
-        session_dir.mkdir(parents=True, exist_ok=True)
+            try:
+                usage = await asyncio.to_thread(shutil.disk_usage, self.hls_ram_dir)
+                if usage.free < 150 * 1024 * 1024 and self.sessions:
+                    oldest = min(self.sessions.values(), key=lambda s: s.last_activity)
+                    await self.stop_session(oldest.session_id)
+            except Exception:
+                pass
 
-        offset_sec = max(0.0, float(start_sec or 0.0))
-        if duration > 10.0 and offset_sec >= (duration - 5.0):
-            offset_sec = 0.0
+            session_id = uuid.uuid4().hex[:20]
+            session_dir = (self.hls_ram_dir / session_id).resolve()
+            await asyncio.to_thread(session_dir.mkdir, parents=True, exist_ok=True)
 
-        session = HLSSession(
-            session_id=session_id,
-            source_url=source_url,
-            media_key=media_key,
-            session_dir=session_dir,
-            stream_offset_sec=offset_sec,
-            duration_seconds=duration,
-            quality=quality if quality in ABR_PROFILES else "source",
-            video_codec=video_codec,
-            audio_track=audio_track,
-            owner_username=owner_username,
-        )
-        self.sessions[session_id] = session
+            offset_sec = max(0.0, float(start_sec or 0.0))
+            if duration > 10.0 and offset_sec >= (duration - 5.0):
+                offset_sec = 0.0
+
+            session = HLSSession(
+                session_id=session_id,
+                source_url=source_url,
+                media_key=media_key,
+                session_dir=session_dir,
+                stream_offset_sec=offset_sec,
+                duration_seconds=duration,
+                quality=quality if quality in ABR_PROFILES else "source",
+                video_codec=video_codec,
+                audio_track=audio_track,
+                owner_username=owner_username,
+            )
+            self.sessions[session_id] = session
         try:
             ok = await self._spawn_ffmpeg(session, session.stream_offset_sec, wait_timeout=wait_timeout)
         except asyncio.CancelledError:
             await _stop_process(session.process)
             self.sessions.pop(session_id, None)
-            shutil.rmtree(session_dir, ignore_errors=True)
+            await asyncio.to_thread(shutil.rmtree, session_dir, True)
             raise
         if not ok:
             self.sessions.pop(session_id, None)
-            shutil.rmtree(session_dir, ignore_errors=True)
+            await asyncio.to_thread(shutil.rmtree, session_dir, True)
             reason = f" ({session.last_error[:140]})" if session.last_error else ""
             raise HTTPException(status_code=500, detail=f"FFmpeg failed to initialize HLS playback.{reason}")
         session.last_activity = time.monotonic()

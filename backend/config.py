@@ -33,7 +33,10 @@ class Settings(BaseSettings):
     STORAGE_DIR: str = "./storage"
 
     # Authentication & JWT
-    DISABLE_AUTH: bool = True
+    DISABLE_AUTH: bool = False
+    ALLOW_PUBLIC_REGISTRATION: bool = False
+    TRUST_CF_CONNECTING_IP: bool = False
+    ALLOW_AUTO_CATALOG_RESET: bool = False
     REQUIRE_WEB_CODE: bool = False
     JWT_SECRET_KEY: str = "development-secret-key-at-least-32-characters-long"
     JWT_ALGORITHM: str = "HS256"
@@ -43,7 +46,8 @@ class Settings(BaseSettings):
     CSRF_ENFORCE_COOKIE_AUTH: bool = True
     ADMIN_USERNAME: str = "admin"
     ADMIN_DEFAULT_PASSWORD: str = "admin123"
-    ENABLE_EXTERNAL_URLS: bool = False
+    ENABLE_EXTERNAL_URLS: bool = True
+    MAX_URL_DOWNLOAD_BYTES: int = 25 * 1024 * 1024 * 1024  # 25 GB safety cap
 
     # Observability
     LOG_FORMAT: str = "text"
@@ -176,50 +180,92 @@ class Settings(BaseSettings):
             raise RuntimeError("MONGODB_URL and DATABASE_NAME disagree; restore the original database selection.")
         if len(self.JWT_SECRET_KEY) < 32:
             raise RuntimeError("Configure the original JWT signing key privately (at least 32 characters).")
+        env_name = (os.getenv("ENVIRONMENT") or "").strip().lower()
+        if (
+            env_name == "production"
+            and not self.DISABLE_AUTH
+            and self.JWT_SECRET_KEY == "development-secret-key-at-least-32-characters-long"
+        ):
+            raise RuntimeError("Refusing to start in production with the placeholder JWT_SECRET_KEY.")
+
+    @staticmethod
+    def _effective_cpu_count() -> int:
+        """Respect Docker cgroup v2/v1 CPU quotas instead of blind host os.cpu_count()."""
+        try:
+            host = os.cpu_count() or 1
+        except Exception:
+            host = 1
+        # cgroup v2: /sys/fs/cgroup/cpu.max -> "<quota> <period>"
+        try:
+            cg2 = Path("/sys/fs/cgroup/cpu.max")
+            if cg2.is_file():
+                parts = cg2.read_text(encoding="utf-8").strip().split()
+                if len(parts) == 2 and parts[0] != "max":
+                    quota = int(parts[0])
+                    period = max(1, int(parts[1]))
+                    return max(1, min(host, int(quota / period)))
+        except Exception:
+            pass
+        # cgroup v1 fallback
+        try:
+            q_p = Path("/sys/fs/cgroup/cpu/cpu.cfs_quota_us")
+            p_p = Path("/sys/fs/cgroup/cpu/cpu.cfs_period_us")
+            if q_p.is_file() and p_p.is_file():
+                quota = int(q_p.read_text(encoding="utf-8").strip())
+                period = max(1, int(p_p.read_text(encoding="utf-8").strip()))
+                if quota > 0:
+                    return max(1, min(host, int(quota / period)))
+        except Exception:
+            pass
+        return max(1, host)
 
     @property
     def ffmpeg_worker_threads(self) -> int:
         if self.FFMPEG_THREADS is not None and self.FFMPEG_THREADS > 0:
             return self.FFMPEG_THREADS
-        try:
-            total = os.cpu_count() or 1
-        except Exception:
-            total = 1
+        total = self._effective_cpu_count()
         return max(1, total - self.RESERVED_CPU_CORES)
 
     @property
     def processing_cpu_threads(self) -> int:
-        """Use up to 90% of CPU cores while always leaving at least 1 core (~10%) free."""
+        """Use up to 90% of container CPU cores while keeping headroom."""
         if self.FFMPEG_THREADS is not None and self.FFMPEG_THREADS > 0:
             return self.FFMPEG_THREADS
-        try:
-            total = os.cpu_count() or 1
-        except Exception:
-            total = 1
+        total = self._effective_cpu_count()
         if total <= 1:
             return 1
         return max(1, min(total - 1, int(total * self.PROCESSING_CPU_RATIO)))
 
     @property
     def processing_ram_limit_bytes(self) -> int:
-        """Cap processing RAM at 90% of total host RAM, keeping 10% for other processes."""
+        """Cap processing RAM at 90% of effective container RAM."""
         return max(256 * 1024 * 1024, int(self.total_ram_bytes * self.PROCESSING_RAM_RATIO))
 
     @property
     def whisper_worker_threads(self) -> int:
-        try:
-            total = os.cpu_count() or 1
-        except Exception:
-            total = 1
+        total = self._effective_cpu_count()
         return max(1, int(round(total * self.WHISPER_CPU_RATIO)))
 
     @property
     def total_ram_bytes(self) -> int:
+        host_bytes = int(self.TOTAL_RAM_GB * (1024**3))
         try:
             import psutil
-            return psutil.virtual_memory().total
+            host_bytes = psutil.virtual_memory().total
         except Exception:
-            return int(self.TOTAL_RAM_GB * (1024**3))
+            pass
+        # Respect Docker cgroup v2/v1 memory cap so container budgets stay accurate
+        for cg_path in (Path("/sys/fs/cgroup/memory.max"), Path("/sys/fs/cgroup/memory/memory.limit_in_bytes")):
+            try:
+                if cg_path.is_file():
+                    raw = cg_path.read_text(encoding="utf-8").strip()
+                    if raw.isdigit():
+                        val = int(raw)
+                        if 64 * 1024 * 1024 <= val < host_bytes:
+                            return val
+            except Exception:
+                pass
+        return host_bytes
 
     @property
     def total_ram_gb(self) -> float:
@@ -288,14 +334,18 @@ class Settings(BaseSettings):
 
     @property
     def storage_dir(self) -> Path:
+        p = Path(self.STORAGE_DIR).resolve()
         try:
-            p = Path(self.STORAGE_DIR).resolve()
             p.mkdir(parents=True, exist_ok=True)
             return p
         except (PermissionError, OSError):
-            fallback = (Path(__file__).resolve().parent.parent / "storage").resolve()
-            fallback.mkdir(parents=True, exist_ok=True)
-            return fallback
+            # Only fall back for local non-mounted relative ./storage dev runs; never silently
+            # redirect an absolute mounted volume like /mnt/storage to /app/storage (prevents data loss).
+            if not Path(self.STORAGE_DIR).is_absolute():
+                fallback = (Path(__file__).resolve().parent.parent / "storage").resolve()
+                fallback.mkdir(parents=True, exist_ok=True)
+                return fallback
+            raise
 
     @property
     def videos_dir(self) -> Path:

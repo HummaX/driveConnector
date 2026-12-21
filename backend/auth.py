@@ -19,29 +19,43 @@ from fastapi import Depends, HTTPException, Query, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 
+def _is_trusted_proxy_peer(peer_host: str) -> bool:
+    if not peer_host:
+        return False
+    try:
+        ip_obj = ipaddress.ip_address(peer_host)
+        return bool(ip_obj.is_private or ip_obj.is_loopback or ip_obj.is_link_local)
+    except ValueError:
+        return peer_host in ("localhost", "testclient")
+
+
 def extract_client_ip(request: Request) -> str:
-    """Resolve real client IP across Cloudflare, nginx X-Forwarded-For, X-Real-IP, or peer socket."""
-    cf_ip = (request.headers.get("CF-Connecting-IP") or "").strip()
-    if cf_ip:
-        return cf_ip
-    fwd = (request.headers.get("X-Forwarded-For") or "").strip()
-    if fwd:
-        candidates = [part.strip() for part in fwd.split(",") if part.strip()]
-        for cand in candidates:
-            try:
-                ip_obj = ipaddress.ip_address(cand)
-                if not (ip_obj.is_private or ip_obj.is_loopback or ip_obj.is_link_local):
-                    return cand
-            except ValueError:
-                continue
-        if candidates:
-            return candidates[0]
-    real_ip = (request.headers.get("X-Real-IP") or "").strip()
-    if real_ip:
-        return real_ip
-    if request.client and request.client.host:
-        return str(request.client.host).strip()
-    return "unknown"
+    """Resolve client IP safely — only trust proxy headers when peer is a local/private reverse proxy."""
+    peer_host = str(request.client.host).strip() if (request.client and request.client.host) else ""
+    if _is_trusted_proxy_peer(peer_host):
+        app_state = getattr(getattr(request, "app", None), "state", None)
+        cur_settings = getattr(app_state, "settings", settings) if app_state else settings
+        if getattr(cur_settings, "TRUST_CF_CONNECTING_IP", False):
+            cf_ip = (request.headers.get("CF-Connecting-IP") or "").strip()
+            if cf_ip:
+                return cf_ip
+        real_ip = (request.headers.get("X-Real-IP") or "").strip()
+        if real_ip:
+            return real_ip
+        fwd = (request.headers.get("X-Forwarded-For") or "").strip()
+        if fwd:
+            # Rightmost non-private IP in X-Forwarded-For cannot be spoofed by client prefixing
+            candidates = [part.strip() for part in fwd.split(",") if part.strip()]
+            for cand in reversed(candidates):
+                try:
+                    ip_obj = ipaddress.ip_address(cand)
+                    if not (ip_obj.is_private or ip_obj.is_loopback or ip_obj.is_link_local):
+                        return cand
+                except ValueError:
+                    continue
+            if candidates:
+                return candidates[-1]
+    return peer_host or "unknown"
 import jwt
 from pydantic import BaseModel
 
@@ -105,14 +119,30 @@ class LoginRateLimiter:
     def attach_redis(self, redis_client: Any) -> None:
         self._redis = redis_client
 
+    def _prune_stale(self, now: float) -> None:
+        if len(self._attempts) <= 2048:
+            return
+        window_start = now - self.window_seconds
+        dead = [k for k, v in self._attempts.items() if not v or v[-1] <= window_start]
+        for k in dead:
+            self._attempts.pop(k, None)
+        while len(self._attempts) > 4096:
+            self._attempts.pop(next(iter(self._attempts)), None)
+
     def is_allowed(self, client_ip: str) -> bool:
         now = time.time()
         window_start = now - self.window_seconds
-        self._attempts[client_ip] = [t for t in self._attempts[client_ip] if t > window_start]
-        return len(self._attempts[client_ip]) < self.max_attempts
+        recent = [t for t in self._attempts.get(client_ip, []) if t > window_start]
+        if recent:
+            self._attempts[client_ip] = recent
+        else:
+            self._attempts.pop(client_ip, None)
+        return len(recent) < self.max_attempts
 
     def record_attempt(self, client_ip: str) -> None:
-        self._attempts[client_ip].append(time.time())
+        now = time.time()
+        self._prune_stale(now)
+        self._attempts[client_ip].append(now)
 
     def reset(self, client_ip: str) -> None:
         if client_ip in self._attempts:
@@ -1134,7 +1164,14 @@ async def get_current_user(
     app_settings = getattr(getattr(request, "app", None), "state", None)
     current_settings = getattr(app_settings, "settings", settings) if app_settings else settings
 
-    raw_token = credentials.credentials if credentials else request.cookies.get("access_token")
+    has_auth_hdr = bool((request.headers.get("authorization") or "").strip())
+    if credentials:
+        raw_token = credentials.credentials
+    elif has_auth_hdr:
+        # Never fall back to cookie when an Authorization header was supplied (prevents CSRF bypass)
+        raw_token = None
+    else:
+        raw_token = request.cookies.get("access_token")
     if getattr(current_settings, "DISABLE_AUTH", False) and not raw_token:
         return {"username": current_settings.ADMIN_USERNAME, "role": "admin"}
     if not raw_token:
@@ -1177,7 +1214,14 @@ async def get_current_user_strict(
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(security),
 ) -> Dict[str, Any]:
     """Enforce real Bearer JWT or cookie auth regardless of DISABLE_AUTH (used for mobile/code auth)."""
-    raw_token = credentials.credentials if credentials else request.cookies.get("access_token")
+    has_auth_hdr = bool((request.headers.get("authorization") or "").strip())
+    if credentials:
+        raw_token = credentials.credentials
+    elif has_auth_hdr:
+        # Never fall back to cookie when an Authorization header was supplied (prevents CSRF bypass)
+        raw_token = None
+    else:
+        raw_token = request.cookies.get("access_token")
     if not raw_token:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,

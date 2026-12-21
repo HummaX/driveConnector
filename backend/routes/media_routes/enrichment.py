@@ -202,28 +202,31 @@ async def fetch_external_subtitle_to_video(
             cur_url = safe_url
             raw_text = ""
             for _ in range(4):
-                resp = await client.get(cur_url)
-                if 300 <= resp.status_code < 400 and resp.headers.get("location"):
-                    resp_url = getattr(resp, "url", None)
-                    next_url = (
-                        str(resp_url.join(resp.headers["location"]))
-                        if hasattr(resp_url, "join")
-                        else resp.headers["location"]
-                    )
-                    cur_url = await asyncio.to_thread(sub_validator, next_url)
-                    continue
-                resp.raise_for_status()
-                cl_hdr = resp.headers.get("content-length") if isinstance(getattr(resp, "headers", None), dict) else None
-                if cl_hdr:
-                    try:
-                        if int(cl_hdr) > max_bytes:
+                async with client.stream("GET", cur_url) as resp:
+                    if 300 <= resp.status_code < 400 and resp.headers.get("location"):
+                        resp_url = getattr(resp, "url", None)
+                        next_url = (
+                            str(resp_url.join(resp.headers["location"]))
+                            if hasattr(resp_url, "join")
+                            else resp.headers["location"]
+                        )
+                        cur_url = await asyncio.to_thread(sub_validator, next_url)
+                        continue
+                    resp.raise_for_status()
+                    cl_hdr = resp.headers.get("content-length") if getattr(resp, "headers", None) is not None else None
+                    if cl_hdr:
+                        try:
+                            if int(cl_hdr) > max_bytes:
+                                raise HTTPException(status_code=400, detail="Subtitle file exceeds 5 MB limit.")
+                        except ValueError:
+                            pass
+                    buf = bytearray()
+                    async for chunk in resp.aiter_bytes(chunk_size=65536):
+                        buf.extend(chunk)
+                        if len(buf) > max_bytes:
                             raise HTTPException(status_code=400, detail="Subtitle file exceeds 5 MB limit.")
-                    except ValueError:
-                        pass
-                if len(resp.content) > max_bytes:
-                    raise HTTPException(status_code=400, detail="Subtitle file exceeds 5 MB limit.")
-                raw_text = resp.text
-                break
+                    raw_text = buf.decode("utf-8", errors="replace")
+                    break
             else:
                 raise HTTPException(status_code=502, detail="Too many redirects downloading subtitle.")
     except HTTPException:

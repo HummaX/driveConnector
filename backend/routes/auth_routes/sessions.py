@@ -145,7 +145,9 @@ async def verify_web_login_code(
 ) -> Dict[str, Any]:
     """Exchange a valid 6-digit code from the mobile app for a web browser session."""
     client_ip = extract_client_ip(request)
-    if not await rate_limiter.is_allowed_async(client_ip, bucket="webcode"):
+    if not await rate_limiter.is_allowed_async(client_ip, bucket="webcode") or not await rate_limiter.is_allowed_async(
+        "global", bucket="webcode_global"
+    ):
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail="Too many code attempts. Please wait a few minutes.",
@@ -161,6 +163,7 @@ async def verify_web_login_code(
     entry = await web_code_store.consume(clean_code)
     if not entry or not entry.get("username"):
         await rate_limiter.record_attempt_async(client_ip, bucket="webcode")
+        await rate_limiter.record_attempt_async("global", bucket="webcode_global")
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or expired login code. Generate a fresh code in the app.",

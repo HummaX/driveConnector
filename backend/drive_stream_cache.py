@@ -93,14 +93,26 @@ class DriveStreamAccelerator:
             self._blocks.move_to_end(key)
         return data
 
+    @staticmethod
+    def _provider_key(provider: Any) -> int:
+        # Attach a monotonic unique integer ID to each provider instance to avoid id() address-reuse collisions
+        key = getattr(provider, "_dc_cache_uid", None)
+        if key is None:
+            key = time.monotonic_ns() ^ (id(provider) & 0xFFFF)
+            try:
+                setattr(provider, "_dc_cache_uid", key)
+            except Exception:
+                return id(provider)
+        return int(key)
+
     def is_range_cached(self, provider: Any, file_id: str, start: int) -> bool:
         """Return True if the starting aligned block is already warm in RAM cache."""
         block_idx = max(0, int(start)) // self.block_size
-        return (id(provider), file_id, block_idx) in self._blocks
+        return (self._provider_key(provider), file_id, block_idx) in self._blocks
 
     async def get_metadata_cached(self, provider: Any, file_id: str) -> Any:
         """Fetch file metadata with 10-minute per-(provider, file_id) TTL cache."""
-        key = (id(provider), file_id)
+        key = (self._provider_key(provider), file_id)
         now = time.monotonic()
         cached = self._meta_cache.get(key)
         if cached is not None:
@@ -144,6 +156,10 @@ class DriveStreamAccelerator:
                 "updated_at": now,
             }
             self._telemetry[video_id] = entry
+            if len(self._telemetry) > 128:
+                oldest_vid = min(self._telemetry, key=lambda k: float(self._telemetry[k].get("updated_at") or 0.0))
+                if oldest_vid != video_id:
+                    self._telemetry.pop(oldest_vid, None)
 
         if file_size > 0:
             entry["total_bytes"] = int(file_size)
@@ -168,7 +184,7 @@ class DriveStreamAccelerator:
         *,
         video_id: Optional[str] = None,
     ) -> bytes:
-        prov_id = id(provider)
+        prov_id = self._provider_key(provider)
         existing = self._get_block(prov_id, file_id, block_idx)
         if existing is not None:
             return existing
@@ -250,7 +266,7 @@ class DriveStreamAccelerator:
     ) -> Optional[asyncio.Task[bytes]]:
         if block_idx < 0 or block_idx * self.block_size >= file_size:
             return None
-        prov_id = id(provider)
+        prov_id = self._provider_key(provider)
         if self._get_block(prov_id, file_id, block_idx) is not None:
             return None
         loop_id = id(asyncio.get_running_loop())
@@ -309,7 +325,7 @@ class DriveStreamAccelerator:
         if file_size <= 0 or start < 0 or end < start or end >= file_size:
             return
 
-        prov_id = id(provider)
+        prov_id = self._provider_key(provider)
         loop_id = id(asyncio.get_running_loop())
         first_block = start // self.block_size
         last_block = end // self.block_size
@@ -320,8 +336,10 @@ class DriveStreamAccelerator:
             self._touch_telemetry(video_id, file_size=file_size, prov_id=prov_id, file_id=file_id, fetching=True)
 
         try:
-            # Always keep lookahead window running concurrently across next blocks.
-            prefetch_ceiling = min(max_file_block, last_block + 1)
+            # Skip multi-block readahead for tiny metadata/probe requests (<256 KB like Safari bytes=0-1 or MKV EOF moov)
+            req_len = max(0, end - start + 1)
+            is_tiny_probe = req_len < 256 * 1024
+            prefetch_ceiling = first_block if is_tiny_probe else min(max_file_block, last_block + 1)
 
             # Fast first-block delivery
             b0_start = first_block * self.block_size
@@ -453,7 +471,7 @@ class DriveStreamAccelerator:
         if tasks:
             await asyncio.gather(*tasks)
 
-        prov_id = id(provider)
+        prov_id = self._provider_key(provider)
         warmed = 0
         for idx in targets:
             blk = self._get_block(prov_id, file_id, idx)

@@ -554,13 +554,18 @@ class CCBrowserBridgeModule(private val reactContext: ReactApplicationContext) :
         promise: Promise
     ) {
         try {
+            val cleanUrl = url.trim()
+            if (!cleanUrl.startsWith("http://", ignoreCase = true) && !cleanUrl.startsWith("https://", ignoreCase = true)) {
+                promise.reject("INVALID_URL", "Only http/https download URLs are permitted")
+                return
+            }
             val dm = reactContext.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
             val safeFilename = filename
                 .replace(Regex("[\\\\/:*?\\"<>|]+"), "_")
                 .trim()
                 .ifBlank { "video_" + System.currentTimeMillis() + ".mp4" }
 
-            val req = DownloadManager.Request(Uri.parse(url))
+            val req = DownloadManager.Request(Uri.parse(cleanUrl))
                 .setTitle(title.ifBlank { safeFilename })
                 .setDescription("Lumio")
                 .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
@@ -569,7 +574,6 @@ class CCBrowserBridgeModule(private val reactContext: ReactApplicationContext) :
                 .setDestinationInExternalFilesDir(reactContext, Environment.DIRECTORY_DOWNLOADS, safeFilename)
 
             var hasCookie = false
-            var refererUrl = ""
             if (headersJson.isNotBlank()) {
                 val obj = JSONObject(headersJson)
                 val keys = obj.keys()
@@ -581,9 +585,6 @@ class CCBrowserBridgeModule(private val reactContext: ReactApplicationContext) :
                         if (key.equals("Cookie", ignoreCase = true)) {
                             hasCookie = true
                         }
-                        if (key.equals("Referer", ignoreCase = true)) {
-                            refererUrl = rawVal
-                        }
                     }
                 }
             }
@@ -591,10 +592,8 @@ class CCBrowserBridgeModule(private val reactContext: ReactApplicationContext) :
             if (!hasCookie) {
                 try {
                     val cm = CookieManager.getInstance()
-                    var cookie = cm.getCookie(url) ?: ""
-                    if (cookie.isBlank() && refererUrl.isNotBlank()) {
-                        cookie = cm.getCookie(refererUrl) ?: ""
-                    }
+                    // Only attach cookies scoped to the exact download URL — never fall back to Referer cookies.
+                    val cookie = cm.getCookie(cleanUrl) ?: ""
                     if (cookie.isNotBlank()) {
                         req.addRequestHeader("Cookie", cookie)
                     }
@@ -812,7 +811,7 @@ class CCBrowserBridgeModule(private val reactContext: ReactApplicationContext) :
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 val bm = reactContext.getSystemService(android.hardware.biometrics.BiometricManager::class.java)
                 val status = bm?.canAuthenticate(
-                    android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_WEAK or
+                    android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG or
                         android.hardware.biometrics.BiometricManager.Authenticators.DEVICE_CREDENTIAL
                 )
                 promise.resolve(status == android.hardware.biometrics.BiometricManager.BIOMETRIC_SUCCESS)
@@ -858,7 +857,7 @@ class CCBrowserBridgeModule(private val reactContext: ReactApplicationContext) :
                         .setSubtitle(if (subtitle.isNotBlank()) subtitle else "Confirm your identity")
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                         builder.setAllowedAuthenticators(
-                            android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_WEAK or
+                            android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG or
                                 android.hardware.biometrics.BiometricManager.Authenticators.DEVICE_CREDENTIAL
                         )
                     } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -1456,8 +1455,6 @@ const withNativeAdblock = (config) => {
         `<?xml version="1.0" encoding="utf-8"?>
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
   <external-files-path name="apk_downloads" path="Download/" />
-  <files-path name="internal_files" path="." />
-  <cache-path name="cache_files" path="." />
 </paths>
 `,
         'utf8'

@@ -425,9 +425,9 @@ def _build_hls_ingest_ffmpeg_command(
         header_blob = "".join(f"{k}: {v}\r\n" for k, v in clean_hdrs.items())
         cmd.extend(["-headers", header_blob])
     whitelist = (
-        "http,https,tcp,tls,crypto"
+        "http,https,tls,crypto"
         if str(url).strip().lower().startswith(("http://", "https://"))
-        else "file,http,https,tcp,tls,crypto"
+        else "file,http,https,tls,crypto"
     )
     cmd.extend(
         [
@@ -453,8 +453,61 @@ def _build_hls_ingest_ffmpeg_command(
     return cmd
 
 
+async def _validate_hls_playlist_urls(
+    playlist_url: str,
+    headers: Dict[str, str],
+    *,
+    depth: int = 0,
+) -> None:
+    """Validate every URI and #EXT-X-KEY URI inside an HLS playlist against SSRF rules."""
+    if depth > 2:
+        return
+    await asyncio.to_thread(validate_external_url, playlist_url)
+    async with httpx.AsyncClient(timeout=15.0, follow_redirects=False) as client:
+        cur = playlist_url
+        for _ in range(4):
+            resp = await client.get(cur, headers=headers or None)
+            if resp.status_code in (301, 302, 303, 307, 308) and resp.headers.get("location"):
+                cur = urljoin(cur, resp.headers["location"])
+                await asyncio.to_thread(validate_external_url, cur)
+                continue
+            if resp.status_code != 200:
+                return
+            body = resp.text[:512 * 1024]
+            break
+        else:
+            raise RuntimeError("Too many redirects fetching HLS playlist.")
+
+    seen_hosts: set[str] = set()
+    nested_playlists: List[str] = []
+    for raw_line in body.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        if line.startswith("#"):
+            m = re.search(r'URI="([^"]+)"', line)
+            if m:
+                target = urljoin(cur, m.group(1))
+                host = (urlparse(target).hostname or "").lower()
+                if host not in seen_hosts:
+                    await asyncio.to_thread(validate_external_url, target)
+                    seen_hosts.add(host)
+            continue
+        target = urljoin(cur, line)
+        host = (urlparse(target).hostname or "").lower()
+        if host not in seen_hosts:
+            await asyncio.to_thread(validate_external_url, target)
+            seen_hosts.add(host)
+        if ".m3u8" in urlparse(target).path.lower() and len(nested_playlists) < 3:
+            nested_playlists.append(target)
+
+    for sub_url in nested_playlists:
+        await _validate_hls_playlist_urls(sub_url, headers, depth=depth + 1)
+
+
 async def _remux_hls_to_mp4(url: str, output_mp4: Path, headers: Dict[str, str]) -> None:
     """Remux a remote HLS playlist into a playable local MP4 using FFmpeg stream copy."""
+    await _validate_hls_playlist_urls(url, headers)
     cmd = _build_hls_ingest_ffmpeg_command(url, output_mp4, headers=headers)
     log_path = output_mp4.with_suffix(".ffmpeg.log")
     output_mp4.parent.mkdir(parents=True, exist_ok=True)
@@ -644,7 +697,12 @@ async def run_download_url_job(
                         total_bytes = max(0, int(resp.headers.get("content-length") or 0))
                     except (TypeError, ValueError):
                         total_bytes = 0
+                    max_dl_bytes = int(getattr(app_settings, "MAX_URL_DOWNLOAD_BYTES", 25 * 1024**3) or 25 * 1024**3)
+                    if total_bytes > max_dl_bytes:
+                        raise RuntimeError(f"File exceeds maximum allowed download size ({max_dl_bytes // (1024**3)} GB).")
                     downloaded = 0
+                    last_disk_check = 0
+                    min_free_bytes = app_settings.effective_min_free_disk_bytes(app_settings.videos_dir)
                     tracker = _ProgressTracker()
                     entry.update({"stage": "Downloading from URL", "total_bytes": total_bytes})
 
@@ -655,8 +713,15 @@ async def run_download_url_job(
                     fh = await asyncio.to_thread(_open_part)
                     try:
                         async for chunk in resp.aiter_bytes(chunk_size=1024 * 1024):
-                            await asyncio.to_thread(fh.write, chunk)
                             downloaded += len(chunk)
+                            if downloaded > max_dl_bytes:
+                                raise RuntimeError("Download exceeded maximum allowed file size.")
+                            if downloaded - last_disk_check >= 16 * 1024 * 1024:
+                                last_disk_check = downloaded
+                                usage = await asyncio.to_thread(shutil.disk_usage, app_settings.videos_dir)
+                                if usage.free < min_free_bytes:
+                                    raise RuntimeError("Server storage reserve reached — aborting download.")
+                            await asyncio.to_thread(fh.write, chunk)
                             upd = tracker.sample(downloaded, total_bytes)
                             if upd:
                                 entry.update(upd)

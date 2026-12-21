@@ -1,10 +1,20 @@
 # Production Caddy reverse proxy with automatic Let's Encrypt HTTPS, HTTP/2, and HTTP/3
 # Usage: DOMAIN=www.driveconnector.site bash start.sh
 {$DOMAIN::80} {
+	# Standard security headers
+	header {
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		-Server
+	}
+
 	# WebSockets: live transfer telemetry with zero buffering and no compression
 	@ws path /ws/transfers
 	handle @ws {
 		reverse_proxy backend:8000 {
+			header_up -CF-Connecting-IP
 			flush_interval -1
 		}
 	}
@@ -13,6 +23,7 @@
 	@sse path /api/media/transfers/stream
 	handle @sse {
 		reverse_proxy backend:8000 {
+			header_up -CF-Connecting-IP
 			flush_interval -1
 		}
 	}
@@ -21,20 +32,25 @@
 	@upload path /api/media/upload
 	handle @upload {
 		reverse_proxy backend:8000 {
+			header_up -CF-Connecting-IP
 			flush_interval -1
 		}
 	}
 
-	# Block internal resolver endpoint from public access
-	@internal path /internal/*
-	handle @internal {
+	# Block internal sidecar resolver and Prometheus metrics from public access
+	@blocked path /internal/* /api/metrics
+	handle @blocked {
 		respond 404
 	}
 
-	# Local video streams, RAM HLS segments, audio tracks, and metadata assets -> Go streaming sidecar
+	# Local video streams, RAM HLS segments, audio tracks, and metadata -> Go sidecar with FastAPI failover
 	@streams path /api/media/*/stream /api/media/*/audio/* /api/hls/* /metadata/*
 	handle @streams {
-		reverse_proxy go-streamer:8090 {
+		reverse_proxy go-streamer:8090 backend:8000 {
+			lb_policy first
+			fail_duration 5s
+			max_fails 2
+			header_up -CF-Connecting-IP
 			flush_interval -1
 		}
 	}
@@ -43,6 +59,7 @@
 	@torrent_streams path /api/stream/*
 	handle @torrent_streams {
 		reverse_proxy backend:8000 {
+			header_up -CF-Connecting-IP
 			flush_interval -1
 		}
 	}
@@ -50,6 +67,8 @@
 	# All API and SPA routes
 	handle {
 		encode gzip
-		reverse_proxy backend:8000
+		reverse_proxy backend:8000 {
+			header_up -CF-Connecting-IP
+		}
 	}
 }

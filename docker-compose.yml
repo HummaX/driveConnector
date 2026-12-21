@@ -3,6 +3,9 @@ services:
     image: mongo:7.0
     container_name: media_mongodb
     restart: unless-stopped
+    mem_limit: ${MONGO_MEM_LIMIT:-4g}
+    security_opt:
+      - no-new-privileges:true
     command: ["mongod", "--wiredTigerCacheSizeGB", "${MONGO_CACHE_GB:-2}"]
     ports:
       # Restricted to localhost (127.0.0.1) to prevent public internet access on OVHcloud
@@ -48,7 +51,10 @@ services:
     image: redis:7-alpine
     container_name: media_redis
     restart: unless-stopped
-    command: ["redis-server", "--appendonly", "yes"]
+    mem_limit: ${REDIS_MEM_LIMIT:-512m}
+    security_opt:
+      - no-new-privileges:true
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "384mb", "--maxmemory-policy", "noeviction"]
     ports:
       # Localhost only; the queue is never exposed publicly
       - "127.0.0.1:6379:6379"
@@ -69,9 +75,10 @@ services:
     container_name: media_backend
     restart: unless-stopped
     init: true
-    shm_size: 4g
     cpus: ${PROCESSING_CPUS:-2}
     mem_limit: ${PROCESSING_MEM_LIMIT:-4g}
+    security_opt:
+      - no-new-privileges:true
     ports:
       - "127.0.0.1:8000:8000"
     environment: &backend_environment
@@ -81,7 +88,9 @@ services:
       - REDIS_WORKER_CONCURRENCY=${REDIS_WORKER_CONCURRENCY:-4}
       - LOG_FORMAT=${LOG_FORMAT:-json}
       - SENTRY_DSN=${SENTRY_DSN:-}
-      - ENABLE_EXTERNAL_URLS=${ENABLE_EXTERNAL_URLS:-false}
+      - ENABLE_EXTERNAL_URLS=${ENABLE_EXTERNAL_URLS:-true}
+      - ALLOW_PUBLIC_REGISTRATION=${ALLOW_PUBLIC_REGISTRATION:-false}
+      - ALLOW_AUTO_CATALOG_RESET=${ALLOW_AUTO_CATALOG_RESET:-false}
       - PYTHONDONTWRITEBYTECODE=1
       - MEDIA_WORKER_CONCURRENCY=${MEDIA_WORKER_CONCURRENCY:-4}
       - STORAGE_DIR=${STORAGE_DIR:-/mnt/storage}
@@ -122,13 +131,14 @@ services:
       - HTTPS_PROXY=${VPN_HTTP_PROXY:-}
       - http_proxy=${VPN_HTTP_PROXY:-}
       - https_proxy=${VPN_HTTP_PROXY:-}
-      - NO_PROXY=${VPN_NO_PROXY:-localhost,127.0.0.1,mongodb,redis,gluetun,backend,nginx,caddy,googleapis.com,.googleapis.com,accounts.google.com,oauth2.googleapis.com,drive.google.com,.googleusercontent.com}
-      - no_proxy=${VPN_NO_PROXY:-localhost,127.0.0.1,mongodb,redis,gluetun,backend,nginx,caddy,googleapis.com,.googleapis.com,accounts.google.com,oauth2.googleapis.com,drive.google.com,.googleusercontent.com}
+      - NO_PROXY=${VPN_NO_PROXY:-localhost,127.0.0.1,mongodb,redis,gluetun,backend,go-streamer,nginx,caddy,googleapis.com,.googleapis.com,accounts.google.com,oauth2.googleapis.com,drive.google.com,.googleusercontent.com}
+      - no_proxy=${VPN_NO_PROXY:-localhost,127.0.0.1,mongodb,redis,gluetun,backend,go-streamer,nginx,caddy,googleapis.com,.googleapis.com,accounts.google.com,oauth2.googleapis.com,drive.google.com,.googleusercontent.com}
     volumes:
       # Mount 1TB block storage for media, metadata, and database
       - ${STORAGE_DIR:-/mnt/storage}:${STORAGE_DIR:-/mnt/storage}
       - ${HLS_RAM_DIR:-/mnt/hls-ram}:${HLS_RAM_DIR:-/mnt/hls-ram}
-      - ./gluetun:/gluetun
+      - ./gluetun:/gluetun:ro
+      - ./gluetun/wireguard:/gluetun/wireguard
       - ./backend:/app/backend:ro
       - ./frontend:/frontend:ro
     depends_on:
@@ -207,7 +217,7 @@ services:
     command:
       - |
         while true; do
-          line=$$(awk '/^[[:space:]]*(tun|wg)[0-9]+:/{f=$$0; exit} /^[[:space:]]*eth0:/{e=$$0} END{if (f) print f; else if (e) print e}' /proc/net/dev 2>/dev/null || true)
+          line=$$(awk '/^[[:space:]]*(tun|wg)[0-9]+:/{f=$$0; exit} END{if (f) print f}' /proc/net/dev 2>/dev/null || true)
           if [ -n "$$line" ]; then
             iface=$$(echo "$$line" | awk -F: '{gsub(/^[[:space:]]+|[[:space:]]+$$/, "", $$1); print $$1}')
             stats=$$(echo "$$line" | awk -F: '{print $$2}' | awk '{print $$1, $$9}')
@@ -252,6 +262,7 @@ services:
   media-worker:
     build: *backend_build
     container_name: media_worker
+    profiles: ["legacy"]
     restart: unless-stopped
     init: true
     cpus: ${WORKER_CPUS:-2}
@@ -300,7 +311,9 @@ services:
     restart: unless-stopped
     init: true
     cpus: ${STREAMER_CPUS:-2}
-    mem_limit: ${STREAMER_MEM_LIMIT:-256m}
+    mem_limit: ${STREAMER_MEM_LIMIT:-512m}
+    security_opt:
+      - no-new-privileges:true
     environment:
       - LISTEN_ADDR=:8090
       - BACKEND_URL=http://backend:8000
@@ -320,6 +333,9 @@ services:
     image: nginx:alpine
     container_name: media_nginx
     restart: unless-stopped
+    mem_limit: 256m
+    security_opt:
+      - no-new-privileges:true
     ports:
       - "80:80"
     volumes:
@@ -335,6 +351,9 @@ services:
     container_name: media_caddy
     profiles: ["caddy"]
     restart: unless-stopped
+    mem_limit: 256m
+    security_opt:
+      - no-new-privileges:true
     ports:
       - "80:80"
       - "443:443"

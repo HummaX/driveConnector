@@ -47,7 +47,8 @@ def build_sprite_ffmpeg_command(
     args = [
         bin_path,
         "-y",
-        "-threads", str(max(1, int(threads or 4))),
+        "-loglevel", "error",
+        "-threads", str(max(1, int(threads or 2))),
         "-skip_frame", "noref",
         "-i", str(source_url),
         "-vf", "fps=1,scale=160:90,tile=10x10",
@@ -123,44 +124,44 @@ class AnimatedSpriteQueue:
         return self.get_status(clean_key)
 
     async def _run_job(self, clean_key: str, source_url: str, sprite_dir: Path) -> None:
-        async with self.semaphore:
-            self._jobs[clean_key] = {"status": "processing", "error": None}
-            sprite_dir.mkdir(parents=True, exist_ok=True)
-            cmd = build_sprite_ffmpeg_command(source_url, sprite_dir, threads=self.worker_threads)
         try:
-            proc = None
-            try:
-                proc = await asyncio.create_subprocess_exec(
-                    *cmd,
-                    stdout=asyncio.subprocess.DEVNULL,
-                    stderr=asyncio.subprocess.PIPE,
-                )
-                _, stderr_data = await asyncio.wait_for(proc.communicate(), timeout=1800)
-                sheets = self._list_sheets(sprite_dir)
-                if proc.returncode == 0 or sheets:
-                    self._jobs[clean_key] = {"status": "ready", "error": None}
-                else:
-                    msg = stderr_data.decode("utf-8", errors="ignore").strip()[:250] if stderr_data else "FFmpeg exited with error"
-                    self._jobs[clean_key] = {"status": "failed", "error": msg}
-            except asyncio.TimeoutError:
-                if proc is not None and proc.returncode is None:
-                    try:
-                        proc.kill()
-                        await proc.communicate()
-                    except Exception:
-                        pass
-                self._jobs[clean_key] = {"status": "failed", "error": "timed out"}
-            except asyncio.CancelledError:
-                if proc is not None and proc.returncode is None:
-                    try:
-                        proc.kill()
-                        await proc.communicate()
-                    except Exception:
-                        pass
-                self._jobs[clean_key] = {"status": "failed", "error": "cancelled"}
-                raise
-            except Exception as exc:
-                self._jobs[clean_key] = {"status": "failed", "error": str(exc)}
+            async with self.semaphore:
+                self._jobs[clean_key] = {"status": "processing", "error": None}
+                await asyncio.to_thread(sprite_dir.mkdir, parents=True, exist_ok=True)
+                cmd = build_sprite_ffmpeg_command(source_url, sprite_dir, threads=self.worker_threads)
+                proc = None
+                try:
+                    proc = await asyncio.create_subprocess_exec(
+                        *cmd,
+                        stdout=asyncio.subprocess.DEVNULL,
+                        stderr=asyncio.subprocess.PIPE,
+                    )
+                    _, stderr_data = await asyncio.wait_for(proc.communicate(), timeout=1800)
+                    sheets = await asyncio.to_thread(self._list_sheets, sprite_dir)
+                    if proc.returncode == 0 or sheets:
+                        self._jobs[clean_key] = {"status": "ready", "error": None}
+                    else:
+                        msg = stderr_data.decode("utf-8", errors="ignore").strip()[:250] if stderr_data else "FFmpeg exited with error"
+                        self._jobs[clean_key] = {"status": "failed", "error": msg}
+                except asyncio.TimeoutError:
+                    if proc is not None and proc.returncode is None:
+                        try:
+                            proc.kill()
+                            await proc.communicate()
+                        except Exception:
+                            pass
+                    self._jobs[clean_key] = {"status": "failed", "error": "timed out"}
+                except asyncio.CancelledError:
+                    if proc is not None and proc.returncode is None:
+                        try:
+                            proc.kill()
+                            await proc.communicate()
+                        except Exception:
+                            pass
+                    self._jobs[clean_key] = {"status": "failed", "error": "cancelled"}
+                    raise
+                except Exception as exc:
+                    self._jobs[clean_key] = {"status": "failed", "error": str(exc)}
         finally:
             self._tasks.pop(clean_key, None)
             if len(self._jobs) > 200:

@@ -156,10 +156,10 @@ func verifyHS256JWT(rawToken, jwtSecret string, nowUnix int64) (string, string, 
 	if err := json.Unmarshal(payloadBytes, &claims); err != nil {
 		return "", "", false
 	}
-	if claims.Typ == "refresh" || claims.Sub == "" {
+	if claims.Typ == "refresh" || (claims.Typ != "" && claims.Typ != "access") || claims.Sub == "" {
 		return "", "", false
 	}
-	if claims.Exp > 0 && claims.Exp < nowUnix {
+	if claims.Exp <= 0 || claims.Exp < nowUnix {
 		return "", "", false
 	}
 	return claims.Sub, claims.SID, true
@@ -492,8 +492,12 @@ func (s *streamerServer) resolveResource(ctx context.Context, kind, id string, a
 	if err := json.Unmarshal(body, &res); err != nil {
 		return resolveResult{}, err
 	}
-	if res.Allowed && !res.FallbackProxy && ttl > 0 {
-		s.cache.set(cacheKey, res, ttl, now)
+	if res.Allowed && ttl > 0 {
+		cacheTTL := ttl
+		if res.FallbackProxy && cacheTTL > 8*time.Second {
+			cacheTTL = 8 * time.Second
+		}
+		s.cache.set(cacheKey, res, cacheTTL, now)
 	}
 	return res, nil
 }

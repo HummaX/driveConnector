@@ -132,6 +132,10 @@ async def _get_cloud_provider(
         if not isinstance(by_user, dict):
             by_user = {}
             request.app.state.cloud_providers_by_user = by_user
+        if clean_acct_id:
+            fast_key = f"{username}:{clean_acct_id}"
+            if fast_key in by_user and by_user[fast_key] is not None:
+                return by_user[fast_key]
         repo = getattr(request.app.state, "repository", None) or get_repository()
         try:
             accts = await da_mod.list_drive_accounts(repo, username, include_secrets=True)

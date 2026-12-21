@@ -203,10 +203,10 @@ async def _require_vpn_connected(request: Request) -> None:
     api_key = getattr(app_settings, "GLUETUN_API_KEY", "") or ""
     tracker = _get_vpn_tracker(request)
     vpn = await tracker.get_status(control_url, api_key=api_key, force=False)
-    if not vpn.get("connected"):
+    if not vpn.get("connected") or (vpn.get("tunnel_verified") is False):
         raise HTTPException(
             status_code=403,
-            detail="VPN is not connected. Enable VPN in Admin before downloading.",
+            detail="VPN tunnel is not verified/connected. Enable VPN in Admin before downloading.",
         )
 
 

@@ -27,7 +27,14 @@ export function getInjectedCoreJs(): string {
   if (window === window.top) {
     window.addEventListener('message', function(ev) {
       try {
-        if (ev && ev.data && ev.data.__ccRelay && ev.data.payload) {
+        if (
+          ev &&
+          ev.data &&
+          ev.data.__ccRelay &&
+          ev.data.payload &&
+          typeof ev.data.payload === 'object' &&
+          ev.data.payload.type === 'MEDIA_FOUND'
+        ) {
           post(ev.data.payload);
         }
       } catch (e) {}

@@ -52,8 +52,8 @@ async def health_check(request: Request) -> Any:
     storage_dir = app_settings.storage_dir
     storage_stats = {"total_bytes": 0, "used_bytes": 0, "free_bytes": 0, "percent_free": 100.0}
     try:
-        if storage_dir.exists():
-            usage = shutil.disk_usage(storage_dir)
+        if await asyncio.to_thread(storage_dir.exists):
+            usage = await asyncio.to_thread(shutil.disk_usage, storage_dir)
             total, free, used = usage.total, usage.free, usage.used
             percent_free = round((free / total) * 100, 2) if total > 0 else 0.0
             storage_stats = {
@@ -80,7 +80,20 @@ async def health_check(request: Request) -> Any:
         try:
             _, media_count = await repo.list_videos(skip=0, limit=1)
         except Exception:
-            pass
+            db_status = "disconnected"
+
+    # Determine if caller is authenticated (Bearer header, cookie, or DISABLE_AUTH)
+    has_auth = bool(
+        getattr(app_settings, "DISABLE_AUTH", False)
+        or request.headers.get("authorization")
+        or request.cookies.get("access_token")
+    )
+    if not has_auth:
+        return {
+            "status": "healthy" if db_status == "connected" else "degraded",
+            "database": db_status,
+            "uptime_seconds": round(uptime, 2),
+        }
 
     system_stats: Dict[str, Any] = {
         "cpu_percent": 0.0,
@@ -196,7 +209,7 @@ async def readiness_probe(request: Request) -> Any:
     return JSONResponse(payload, status_code=200 if ready else 503)
 
 
-@router.get("/metrics", include_in_schema=False)
+@router.get("/metrics", include_in_schema=False, dependencies=[Depends(require_admin)])
 async def prometheus_metrics() -> PlainTextResponse:
     """Expose Prometheus text exposition format metrics."""
     return PlainTextResponse(

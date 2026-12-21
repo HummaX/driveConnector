@@ -47,13 +47,23 @@ async def ingest_external_url(
 ) -> Dict[str, Any]:
     """Validate and download a direct media URL safely with redirect SSRF checks."""
     _assert_can_write(current_user)
+    app_settings = _get_settings(request)
+    if not getattr(app_settings, "ENABLE_EXTERNAL_URLS", True):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="External URL ingestion is disabled.")
+    try:
+        from backend.permissions import has_feature as _has_feat
+    except ImportError:
+        from permissions import has_feature as _has_feat
+    if not _has_feat(current_user, "downloads"):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Your account does not have Download access.")
+    if payload.is_hidden and not _has_feat(current_user, "vault"):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Your account does not have Vault access.")
     url = payload.url.strip()
     try:
         await asyncio.to_thread(_dep("validate_external_url", validate_external_url), url)
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
-    app_settings = _get_settings(request)
     _dep("_ensure_ssd_reserve_available", _ensure_ssd_reserve_available)(app_settings)
     repo = getattr(request.app.state, "repository", None) or get_repository()
     transfers = _get_transfers(request)

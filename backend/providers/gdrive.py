@@ -42,12 +42,23 @@ _RETRYABLE_403_MARKERS = (
 )
 
 
+_NON_RETRYABLE_403_MARKERS = (
+    "storageQuotaExceeded",
+    "downloadQuotaExceeded",
+    "cannotDownloadAbusiveFile",
+    "cannotDownloadFile",
+)
+
+
 def _is_retryable_drive_error(status_code: int, body_text: str) -> bool:
     """Return True for transient Google Drive 403 rate-limit, 429, or 5xx responses."""
     if status_code in (429, 500, 502, 503, 504):
         return True
-    if status_code == 403 and "storageQuotaExceeded" not in (body_text or ""):
-        return any(marker in (body_text or "") for marker in _RETRYABLE_403_MARKERS)
+    body = body_text or ""
+    if status_code == 403:
+        if any(marker in body for marker in _NON_RETRYABLE_403_MARKERS):
+            return False
+        return any(marker in body for marker in _RETRYABLE_403_MARKERS)
     return False
 
 
@@ -113,7 +124,7 @@ class GoogleDriveProvider:
     async def _get_client(self) -> httpx.AsyncClient:
         if self._http_client is None or self._http_client.is_closed:
             self._http_client = httpx.AsyncClient(
-                http2=_HTTP2_AVAILABLE,
+                http2=False,
                 trust_env=False,
                 timeout=httpx.Timeout(30.0, read=300.0, write=300.0),
                 follow_redirects=True,
@@ -195,12 +206,26 @@ class GoogleDriveProvider:
 
         return None
 
-    async def _ensure_access_token(self) -> Optional[str]:
-        if self._access_token and time.time() < self._token_expiry - 60:
+    async def _ensure_access_token(
+        self,
+        *,
+        force_refresh: bool = False,
+        failed_token: Optional[str] = None,
+    ) -> Optional[str]:
+        if not force_refresh and self._access_token and time.time() < self._token_expiry - 60:
             return self._access_token
 
         async with self._token_lock:
-            if self._access_token and time.time() < self._token_expiry - 60:
+            # If another coroutine already refreshed away from failed_token, reuse the fresh token
+            if (
+                force_refresh
+                and failed_token
+                and self._access_token
+                and self._access_token != failed_token
+                and time.time() < self._token_expiry - 60
+            ):
+                return self._access_token
+            if not force_refresh and self._access_token and time.time() < self._token_expiry - 60:
                 return self._access_token
 
             creds = self._build_credentials()
@@ -208,7 +233,7 @@ class GoogleDriveProvider:
                 return None
 
             def _refresh_sync() -> Optional[str]:
-                if not creds.valid or not creds.token:
+                if force_refresh or not creds.valid or not creds.token:
                     creds.refresh(GoogleAuthRequest())
                 return creds.token
 
@@ -224,15 +249,17 @@ class GoogleDriveProvider:
                     self._token_expiry = time.time() + 3300.0
             return self._access_token
 
-    def _get_auth_headers(self) -> Dict[str, str]:
+    def _get_auth_headers(self, token: Optional[str] = None) -> Dict[str, str]:
+        tok = token if token is not None else self._access_token
         headers = {}
-        if self._access_token:
-            headers["Authorization"] = f"Bearer {self._access_token}"
+        if tok:
+            headers["Authorization"] = f"Bearer {tok}"
         return headers
 
-    def _get_auth_params(self) -> Dict[str, str]:
+    def _get_auth_params(self, token: Optional[str] = None) -> Dict[str, str]:
+        tok = token if token is not None else self._access_token
         params = {}
-        if self.api_key and not self._access_token:
+        if self.api_key and not tok:
             params["key"] = self.api_key
         return params
 
@@ -321,31 +348,43 @@ class GoogleDriveProvider:
         url = f"{self.DRIVE_API_BASE}/files/{file_id}"
         eff_chunk = max(16 * 1024, int(chunk_size))
 
-        for attempt in range(2):
-            await self._ensure_access_token()
-            params = self._get_auth_params()
+        force_refresh_next = False
+        last_failed_token: Optional[str] = None
+        for attempt in range(4):
+            tok = await self._ensure_access_token(
+                force_refresh=force_refresh_next,
+                failed_token=last_failed_token,
+            )
+            force_refresh_next = False
+            params = self._get_auth_params(tok)
             params["alt"] = "media"
             params["supportsAllDrives"] = "true"
 
-            headers = self._get_auth_headers()
+            headers = self._get_auth_headers(tok)
             headers["Range"] = f"bytes={start}-{end}"
 
             sent_any = False
             try:
                 async with client.stream("GET", url, params=params, headers=headers) as resp:
-                    if resp.status_code == 401 and attempt == 0:
-                        self._access_token = None
+                    if resp.status_code == 401 and attempt < 2:
+                        force_refresh_next = True
+                        last_failed_token = tok
                         continue
                     if resp.status_code not in (200, 206):
-                        await resp.aread()
+                        raw_body = await resp.aread()
+                        body_txt = raw_body.decode("utf-8", errors="ignore")
+                        if attempt < 3 and _is_retryable_drive_error(resp.status_code, body_txt):
+                            delay = _compute_backoff_delay(attempt, 0.6, resp.headers.get("Retry-After"))
+                            await asyncio.sleep(delay)
+                            continue
                         resp.raise_for_status()
                     async for chunk in resp.aiter_bytes(chunk_size=eff_chunk):
                         sent_any = True
                         yield chunk
                     return
             except httpx.TransportError:
-                if attempt == 0 and not sent_any:
-                    await asyncio.sleep(0.15)
+                if attempt < 2 and not sent_any:
+                    await asyncio.sleep(_compute_backoff_delay(attempt, 0.25))
                     continue
                 raise
 
@@ -476,8 +515,15 @@ class GoogleDriveProvider:
                             raise RuntimeError(f"Parallel Drive download failed ({start}-{end}): {exc}") from exc
                         await asyncio.sleep(_compute_backoff_delay(attempt, 1.5, retry_after))
 
+        tasks = [asyncio.create_task(_download_part(s, e)) for s, e in ranges]
         try:
-            await asyncio.gather(*(_download_part(s, e) for s, e in ranges))
+            await asyncio.gather(*tasks)
+        except BaseException:
+            for t in tasks:
+                if not t.done():
+                    t.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            raise
         finally:
             await asyncio.to_thread(fh.close)
 
@@ -490,7 +536,7 @@ class GoogleDriveProvider:
         folder_id: Optional[str] = None,
         mime_type: Optional[str] = None,
         progress_cb: Optional[Callable[[int, int], None]] = None,
-        chunk_size: int = 64 * 1024 * 1024,
+        chunk_size: int = 32 * 1024 * 1024,
         status_cb: Optional[Callable[[str], None]] = None,
         max_retries: int = 8,
         retry_base_delay: float = 2.0,

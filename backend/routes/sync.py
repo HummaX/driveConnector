@@ -64,10 +64,15 @@ except ImportError:
         _resolve_google_oauth_client,
     )
 
+try:
+    from backend.permissions import require_feature as _require_sync_feature
+except ImportError:
+    from permissions import require_feature as _require_sync_feature
+
 router = APIRouter(
     prefix="/api/sync",
     tags=["sync"],
-    dependencies=[Depends(get_current_user)],
+    dependencies=[Depends(_require_sync_feature("drive"))],
 )
 
 router.include_router(config.router)

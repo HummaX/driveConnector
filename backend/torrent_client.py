@@ -263,29 +263,53 @@ async def add_magnet(
         return False
 
 
-async def get_torrents(
+_SHARED_QBIT_CLIENT: Optional[httpx.AsyncClient] = None
+
+
+def _get_qbit_client() -> httpx.AsyncClient:
+    global _SHARED_QBIT_CLIENT
+    if _SHARED_QBIT_CLIENT is None or _SHARED_QBIT_CLIENT.is_closed:
+        _SHARED_QBIT_CLIENT = httpx.AsyncClient(
+            timeout=3.5,
+            follow_redirects=False,
+            limits=httpx.Limits(max_connections=20, max_keepalive_connections=10),
+        )
+    return _SHARED_QBIT_CLIENT
+
+
+async def get_torrents_with_status(
     base_url: str,
     hashes: Optional[str] = None,
     category: Optional[str] = None,
-) -> List[Dict[str, Any]]:
-    """Fetch torrent status objects from /api/v2/torrents/info."""
+) -> Tuple[bool, List[Dict[str, Any]]]:
+    """Return (reachable, torrents_list) so callers distinguish qBittorrent restarts from deleted torrents."""
     clean = (base_url or "").strip().rstrip("/")
     if not clean:
-        return []
+        return False, []
     params: Dict[str, str] = {}
     if hashes:
         params["hashes"] = hashes.strip().lower()
     if category:
         params["category"] = category
     try:
-        async with httpx.AsyncClient(timeout=3.0, follow_redirects=True) as client:
-            resp = await client.get(f"{clean}/api/v2/torrents/info", params=params)
-            if resp.status_code == 200:
-                data = resp.json()
-                return data if isinstance(data, list) else []
+        client = _get_qbit_client()
+        resp = await client.get(f"{clean}/api/v2/torrents/info", params=params)
+        if resp.status_code == 200:
+            data = resp.json()
+            return True, (data if isinstance(data, list) else [])
+        return False, []
     except Exception:
-        pass
-    return []
+        return False, []
+
+
+async def get_torrents(
+    base_url: str,
+    hashes: Optional[str] = None,
+    category: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    """Fetch torrent status objects from /api/v2/torrents/info."""
+    _ok, items = await get_torrents_with_status(base_url, hashes=hashes, category=category)
+    return items
 
 
 async def get_torrent_files(base_url: str, infohash: str) -> List[Dict[str, Any]]:

@@ -78,6 +78,7 @@ def create_app(
     """Instantiate and configure FastAPI application with modular routers and DI."""
     app_settings = settings or global_settings
     if not testing:
+        app_settings.validate_runtime()
         configure_logging(
             getattr(app_settings, "LOG_LEVEL", "INFO"),
             getattr(app_settings, "LOG_FORMAT", "text"),
@@ -166,6 +167,26 @@ def create_app(
             except Exception as e:
                 logger.info(f"Drive config restore notice: {e}")
 
+            # 1) Re-attach active qBittorrent transfers FIRST so recovery/reconcile do not delete them
+            try:
+                recovered_torrents = await recover_torrent_transfers_on_startup(app)
+                if recovered_torrents:
+                    logger.info("Re-attached %d in-flight cloud downloads", recovered_torrents)
+            except Exception as e:
+                logger.info(f"Download startup recovery notice: {e}")
+
+            # 2) Hydrate active Redis-worker transfer IDs so startup recovery skips live worker jobs
+            active_redis_ids: set[str] = set()
+            try:
+                broker = getattr(app.state, "transfer_broker", None)
+                if broker is not None and hasattr(broker, "get_active_processing_video_ids"):
+                    active_redis_ids = await broker.get_active_processing_video_ids()
+                    for rid in active_redis_ids:
+                        app.state.transfers.setdefault(rid, {"video_id": rid, "status": "DOWNLOADING"})
+            except Exception as e:
+                logger.debug("Redis active ID hydration notice: %s", e)
+
+            # 3) Recover interrupted jobs (skipping live qBittorrent & Redis-worker video IDs)
             try:
                 recovery = await recover_interrupted_jobs(
                     app.state.repository, app_settings, app.state.transfers, resume_metadata=True
@@ -175,6 +196,7 @@ def create_app(
             except Exception as e:
                 logger.warning(f"Startup recovery notice: {e}")
 
+            # 4) Reconcile catalog with disk LAST
             try:
                 reconciled = await reconcile_catalog_with_disk(
                     app.state.repository,
@@ -201,13 +223,6 @@ def create_app(
                     logger.info("Startup cleanup removed %d disconnected Google Drive videos", removed_cloud)
             except Exception as e:
                 logger.warning(f"Startup disconnected Drive cleanup notice: {e}")
-
-            try:
-                recovered_torrents = await recover_torrent_transfers_on_startup(app)
-                if recovered_torrents:
-                    logger.info("Re-attached %d in-flight cloud downloads", recovered_torrents)
-            except Exception as e:
-                logger.info(f"Download startup recovery notice: {e}")
 
         # Seed Admin User if not testing
         if not testing:
@@ -430,15 +445,15 @@ def create_app(
             "/api/auth/token",
             "/api/auth/register",
             "/api/auth/web-code/verify",
-            "/api/auth/refresh",
-            "/api/auth/logout",
         }
+        auth_hdr = (request.headers.get("authorization") or "").strip().lower()
+        is_bearer_auth = auth_hdr.startswith("bearer ")
         if (
             getattr(app_settings, "CSRF_ENFORCE_COOKIE_AUTH", True)
             and request.method in ("POST", "PUT", "PATCH", "DELETE")
             and request.url.path.startswith("/api/")
             and request.url.path not in _csrf_exempt_paths
-            and not request.headers.get("authorization")
+            and not is_bearer_auth
             and "access_token" in request.cookies
         ):
             cookie_csrf = request.cookies.get("csrf_token", "")

@@ -386,6 +386,9 @@ async def generate_hover_preview(
         )
         try:
             await asyncio.wait_for(proc.communicate(), timeout=60)
+        except asyncio.CancelledError:
+            await _terminate_proc(proc)
+            raise
         except asyncio.TimeoutError:
             logger.warning("Hover preview generation timed out for %s", video_path.name)
             await _terminate_proc(proc)
@@ -436,6 +439,9 @@ async def generate_vtt_sprites(
             )
             try:
                 await asyncio.wait_for(proc.communicate(), timeout=90)
+            except asyncio.CancelledError:
+                await _terminate_proc(proc)
+                raise
             except asyncio.TimeoutError:
                 logger.warning("VTT sprite generation timed out for %s", video_path.name)
                 await _terminate_proc(proc)

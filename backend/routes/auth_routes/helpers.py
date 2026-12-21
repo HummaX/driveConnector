@@ -178,18 +178,21 @@ async def _issue_session_cookies(
     if not is_admin_role:
         device_label, platform = detect_device_info(request)
         client_ip = extract_client_ip(request)
-        await device_session_store.register(
-            session_id=session_id,
-            username=username,
-            role=role,
-            device_label=device_label,
-            platform=platform,
-            ip=client_ip,
-            refresh_jti=jti,
-            ttl_seconds=refresh_ttl,
-            device_id=device_id,
-            increment_login=not is_refresh,
-        )
+    else:
+        # Track admin session ID for instant revocation without logging IP or device identifiers
+        device_label, platform, client_ip = "Admin Session", "admin", ""
+    await device_session_store.register(
+        session_id=session_id,
+        username=username,
+        role=role,
+        device_label=device_label,
+        platform=platform,
+        ip=client_ip,
+        refresh_jti=jti,
+        ttl_seconds=refresh_ttl,
+        device_id=device_id,
+        increment_login=not is_refresh,
+    )
 
     csrf_token = generate_csrf_token()
     response.set_cookie(

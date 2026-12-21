@@ -44,7 +44,28 @@ export const AppLockOverlay: React.FC<AppLockOverlayProps> = ({
   const [firstPin, setFirstPin] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [bioAvailable, setBioAvailable] = useState(false);
+  const [failedAttempts, setFailedAttempts] = useState(0);
+  const [lockoutUntil, setLockoutUntil] = useState(0);
+  const [lockoutSecsLeft, setLockoutSecsLeft] = useState(0);
   const bioAttemptedRef = useRef(false);
+
+  useEffect(() => {
+    if (!lockoutUntil) {
+      setLockoutSecsLeft(0);
+      return;
+    }
+    const tick = () => {
+      const rem = Math.max(0, Math.ceil((lockoutUntil - Date.now()) / 1000));
+      setLockoutSecsLeft(rem);
+      if (rem <= 0) {
+        setLockoutUntil(0);
+        setErrorMsg(null);
+      }
+    };
+    tick();
+    const timer = setInterval(tick, 1000);
+    return () => clearInterval(timer);
+  }, [lockoutUntil]);
 
   const tryBiometric = useCallback(async () => {
     const ok = await nativeBrowserBridge.authenticateBiometric(
@@ -54,6 +75,8 @@ export const AppLockOverlay: React.FC<AppLockOverlayProps> = ({
     if (ok) {
       setDigits('');
       setErrorMsg(null);
+      setFailedAttempts(0);
+      setLockoutUntil(0);
       onUnlocked();
     }
   }, [onUnlocked]);
@@ -85,6 +108,7 @@ export const AppLockOverlay: React.FC<AppLockOverlayProps> = ({
   }, [visible, mode, biometricEnabled, tryBiometric]);
 
   const handleDigit = (d: string) => {
+    if (mode === 'unlock' && lockoutUntil > Date.now()) return;
     if (digits.length >= PIN_LEN) return;
     const next = digits + d;
     setDigits(next);
@@ -114,10 +138,20 @@ export const AppLockOverlay: React.FC<AppLockOverlayProps> = ({
     if (verifyPin(next, expectedPinHash)) {
       setDigits('');
       setErrorMsg(null);
+      setFailedAttempts(0);
+      setLockoutUntil(0);
       onUnlocked();
     } else {
-      setErrorMsg('Incorrect PIN');
+      const nextFails = failedAttempts + 1;
+      setFailedAttempts(nextFails);
       setDigits('');
+      if (nextFails >= 5) {
+        const cooldownSecs = nextFails >= 11 ? 300 : nextFails >= 8 ? 120 : 30;
+        setLockoutUntil(Date.now() + cooldownSecs * 1000);
+        setErrorMsg(`Too many attempts — wait ${cooldownSecs}s`);
+      } else {
+        setErrorMsg(`Incorrect PIN (${5 - nextFails} left)`);
+      }
     }
   };
 
@@ -186,7 +220,11 @@ export const AppLockOverlay: React.FC<AppLockOverlayProps> = ({
       </View>
 
       <View style={styles.errorSlot}>
-        {errorMsg ? <Text style={styles.errorText}>{errorMsg}</Text> : null}
+        {lockoutSecsLeft > 0 ? (
+          <Text style={styles.errorText}>{`Too many attempts — try again in ${lockoutSecsLeft}s`}</Text>
+        ) : errorMsg ? (
+          <Text style={styles.errorText}>{errorMsg}</Text>
+        ) : null}
       </View>
 
       <View style={styles.keypad}>
@@ -196,7 +234,8 @@ export const AppLockOverlay: React.FC<AppLockOverlayProps> = ({
               <TouchableOpacity
                 key={num}
                 onPress={() => handleDigit(num)}
-                style={styles.keyBtn}
+                disabled={lockoutSecsLeft > 0}
+                style={[styles.keyBtn, lockoutSecsLeft > 0 && { opacity: 0.35 }]}
                 activeOpacity={0.7}
               >
                 <Text style={styles.keyText}>{num}</Text>
@@ -223,7 +262,8 @@ export const AppLockOverlay: React.FC<AppLockOverlayProps> = ({
 
           <TouchableOpacity
             onPress={() => handleDigit('0')}
-            style={styles.keyBtn}
+            disabled={lockoutSecsLeft > 0}
+            style={[styles.keyBtn, lockoutSecsLeft > 0 && { opacity: 0.35 }]}
             activeOpacity={0.7}
           >
             <Text style={styles.keyText}>0</Text>

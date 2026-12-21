@@ -36,6 +36,30 @@ interface UseBrowserMediaActionsParams {
   onLinkLongPress?: (info: LongPressTarget) => void;
 }
 
+const MULTI_PART_TLDS = new Set(['co.uk', 'org.uk', 'ac.uk', 'com.au', 'net.au', 'co.jp', 'co.kr', 'com.br', 'com.mx', 'co.in']);
+
+function registrableDomain(urlStr: string): string {
+  try {
+    const host = new URL(urlStr).hostname.toLowerCase().replace(/\.$/, '');
+    if (!host || /^[\d.]+$/.test(host) || host.includes(':')) return host;
+    const parts = host.split('.');
+    if (parts.length <= 2) return host;
+    const lastTwo = parts.slice(-2).join('.');
+    if (MULTI_PART_TLDS.has(lastTwo) && parts.length >= 3) {
+      return parts.slice(-3).join('.');
+    }
+    return lastTwo;
+  } catch {
+    return '';
+  }
+}
+
+function isSameSiteUrl(targetUrl: string, refUrl: string): boolean {
+  const a = registrableDomain(targetUrl);
+  const b = registrableDomain(refUrl);
+  return Boolean(a && b && a === b);
+}
+
 /** Handles native WebView download/media intercepts, WebView JS bridge messages, and App Player auto-launch. */
 export function useBrowserMediaActions({
   isActive,
@@ -149,7 +173,8 @@ export function useBrowserMediaActions({
 
   const tryAutoLaunchAppPlayer = useCallback(async (tabId: string, desktopMode: boolean | undefined, tabUrl: string, msg: Record<string, unknown>) => {
     if (!isActiveRef.current || tabId !== activeTabRef.current?.id) return;
-    const pageUrl = String(msg.pageUrl || tabUrl || '');
+    // Always bind page context to the WebView's verified tabUrl — never trust JS-supplied pageUrl/pageOrigin.
+    const pageUrl = String(tabUrl || '').trim();
     const pageBase = pageUrl.split('#')[0];
     const fallbackToSiteFs = () => {
       try {
@@ -172,13 +197,14 @@ export function useBrowserMediaActions({
     try {
       webViewRefs.current[tabId]?.injectJavaScript('try{if(document.exitFullscreen)document.exitFullscreen();document.querySelectorAll("video").forEach(function(v){v.pause();});}catch(e){};true;');
     } catch {}
-    const cookieStr = await nativeBrowserBridge.getCookiesForUrl(pageUrl).catch(() => '');
+    // Only attach cookies for the stream host itself, and only when same-site with the active tab.
+    const cookieStr = isSameSiteUrl(streamUrl, pageUrl)
+      ? await nativeBrowserBridge.getCookiesForUrl(streamUrl).catch(() => '')
+      : '';
     if (!isActiveRef.current || tabId !== activeTabRef.current?.id) return;
     const ua = desktopMode ? DESKTOP_CHROME_UA : MOBILE_CHROME_UA;
-    let origin = typeof msg.pageOrigin === 'string' ? msg.pageOrigin : '';
-    if (!origin) {
-      try { origin = new URL(pageUrl).origin; } catch { origin = ''; }
-    }
+    let origin = '';
+    try { origin = new URL(pageUrl).origin; } catch { origin = ''; }
     const headers: Record<string, string> = { ...(topSniffed?.headers || {}), Referer: pageUrl, 'User-Agent': ua, Accept: '*/*' };
     if (origin) headers.Origin = origin;
     if (cookieStr) headers.Cookie = cookieStr;
@@ -258,21 +284,24 @@ export function useBrowserMediaActions({
         }
         if (msg.type === 'OPEN_TAB' && typeof msg.url === 'string') {
           if (!isActiveRef.current || tabId !== activeTabRef.current?.id) return;
-          return openNewTab(msg.url, Boolean(tabsRef.current.find((t) => t.id === tabId)?.isPrivate));
+          const targetUrl = msg.url.trim();
+          if (!/^https?:\/\//i.test(targetUrl)) return;
+          return openNewTab(targetUrl, Boolean(tabsRef.current.find((t) => t.id === tabId)?.isPrivate));
         }
         if (msg.type === 'MEDIA_FOUND' && typeof msg.url === 'string') {
-          const kind = msg.kind || classifySniffedMediaKind(msg.url);
+          const mediaUrl = msg.url.trim();
+          if (!/^https?:\/\//i.test(mediaUrl)) return;
+          const kind = msg.kind || classifySniffedMediaKind(mediaUrl);
           if (!kind) return;
           const ua = desktopMode ? DESKTOP_CHROME_UA : MOBILE_CHROME_UA;
-          const resolvedPageUrl = String(msg.pageUrl || tabUrl);
-          let resolvedOrigin = typeof msg.pageOrigin === 'string' ? msg.pageOrigin : '';
-          if (!resolvedOrigin) {
-            try { resolvedOrigin = new URL(resolvedPageUrl).origin; } catch { resolvedOrigin = ''; }
-          }
-          const headers: Record<string, string> = { Referer: resolvedPageUrl, 'User-Agent': ua, Accept: '*/*' };
+          const resolvedPageUrl = String(tabUrl || '').trim();
+          let resolvedOrigin = '';
+          try { resolvedOrigin = new URL(resolvedPageUrl).origin; } catch { resolvedOrigin = ''; }
+          const headers: Record<string, string> = { 'User-Agent': ua, Accept: '*/*' };
+          if (resolvedPageUrl && /^https?:\/\//i.test(resolvedPageUrl)) headers.Referer = resolvedPageUrl;
           if (resolvedOrigin) headers.Origin = resolvedOrigin;
           const item: SniffedMediaItem = {
-            url: msg.url, kind, title: String(msg.title || getHostLabel(tabUrl) || 'Web Video'),
+            url: mediaUrl, kind, title: String(msg.title || getHostLabel(tabUrl) || 'Web Video'),
             pageUrl: resolvedPageUrl, detectedAt: Date.now(), headers,
             width: typeof msg.width === 'number' ? msg.width : undefined,
             height: typeof msg.height === 'number' ? msg.height : undefined,

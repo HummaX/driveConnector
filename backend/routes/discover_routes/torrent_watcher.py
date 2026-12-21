@@ -59,9 +59,19 @@ def _spawn_torrent_watcher(
                 if transfers.get(video_id, {}).get("status") == "CANCELLED":
                     return
                 torrents_fn = _dep("get_torrents", get_torrents)
+                qbit_reachable = True
+                if torrents_fn is get_torrents:
+                    from backend.torrent_client import get_torrents_with_status as _gtws
+                    qbit_reachable, raw_items = await _gtws(torrent_url, hashes=infohash)
+                else:
+                    raw_items = await torrents_fn(torrent_url, hashes=infohash)
+                if not qbit_reachable:
+                    # qBittorrent is temporarily unreachable/restarting — wait without marking FAILED
+                    await asyncio.sleep(3.0)
+                    continue
                 infos = [
                     it
-                    for it in await torrents_fn(torrent_url, hashes=infohash)
+                    for it in raw_items
                     if str(it.get("hash") or "").strip().lower() == infohash.strip().lower()
                 ]
                 if not infos:

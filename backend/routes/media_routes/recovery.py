@@ -207,12 +207,13 @@ async def recover_interrupted_jobs(
             clean_id = None
 
         if clean_id:
-            part_path = app_settings.videos_dir / f"{clean_id}.part"
-            if part_path.is_file():
-                try:
-                    part_path.unlink()
-                except OSError:
-                    pass
+            for pattern in (f"{clean_id}.part", f"{clean_id}.*.part*", f"tmp_{clean_id}_*.mp4"):
+                for part_candidate in app_settings.videos_dir.glob(pattern):
+                    if part_candidate.is_file():
+                        try:
+                            part_candidate.unlink()
+                        except OSError:
+                            pass
 
         local_file: Optional[Path] = None
         if video.get("local_path"):

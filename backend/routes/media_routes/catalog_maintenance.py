@@ -155,6 +155,22 @@ async def auto_reset_catalog_on_new_server(
             "cleared_continue_watching": 0,
         }
 
+    # Safety guard: refuse destructive catalog wipe unless explicitly opted in via ALLOW_AUTO_CATALOG_RESET=true
+    if not getattr(app_settings, "ALLOW_AUTO_CATALOG_RESET", False):
+        logger.warning(
+            "Server instance ID changed (%s -> %s) but ALLOW_AUTO_CATALOG_RESET is false; preserving catalog.",
+            prev_id[:8],
+            local_id[:8],
+        )
+        return {
+            "status": "mismatch_preserved",
+            "reset": False,
+            "instance_id": local_id,
+            "previous_instance_id": prev_id,
+            "deleted_videos": 0,
+            "cleared_continue_watching": 0,
+        }
+
     deleted_videos = 0
     if hasattr(repo, "videos_col") and repo.videos_col is not None:
         res = await repo.videos_col.delete_many({})

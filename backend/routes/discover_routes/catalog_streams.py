@@ -3,7 +3,7 @@
 import asyncio
 import re
 from typing import Any, Dict, List, Optional
-from urllib.parse import quote
+from urllib.parse import quote, urljoin
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 import httpx
@@ -11,10 +11,12 @@ import httpx
 try:
     from backend.auth import get_current_user
     from backend.downloader import validate_external_url
+    from backend.permissions import require_feature
     from backend.torrent_parser import parse_torrent_filename
 except ImportError:
     from auth import get_current_user
     from downloader import validate_external_url
+    from permissions import require_feature
     from torrent_parser import parse_torrent_filename
 
 from .helpers import _dep, _get_settings, _normalize_addon_base, _require_vpn_connected, _safe_int
@@ -128,7 +130,7 @@ async def list_discover_streams(
     type: str = Query(..., pattern="^(movie|series)$"),
     id: str = Query(..., min_length=1, max_length=128),
     addon_url: Optional[str] = Query(None),
-    _user: Dict[str, Any] = Depends(get_current_user),
+    _user: Dict[str, Any] = Depends(require_feature("discover")),
 ) -> Dict[str, Any]:
     """Fetch torrent stream candidates (infohash, seeds, size, quality) with automatic failover."""
     await _require_vpn_connected(request)
@@ -162,19 +164,28 @@ async def list_discover_streams(
 
     async with httpx_mod.AsyncClient(
         timeout=12.0,
-        follow_redirects=True,
+        follow_redirects=False,
         headers={"Accept": "application/json", "User-Agent": "CloudCinema/2.1"},
     ) as client:
         for candidate_base in candidates:
             target_url = f"{candidate_base}{stream_path}"
+            resp = None
             try:
-                resp = await client.get(target_url)
+                cur_url = target_url
+                for _hop in range(4):
+                    resp = await client.get(cur_url)
+                    if resp.status_code in (301, 302, 303, 307, 308) and resp.headers.get("location"):
+                        next_url = urljoin(cur_url, resp.headers["location"])
+                        await asyncio.to_thread(validate_external_url, next_url)
+                        cur_url = next_url
+                        continue
+                    break
             except Exception as exc:
                 last_error = f"Failed to query {candidate_base}: {exc}"
                 continue
 
-            if resp.status_code != 200:
-                last_error = f"Stream provider ({candidate_base}) returned HTTP {resp.status_code}"
+            if resp is None or resp.status_code != 200:
+                last_error = f"Stream provider ({candidate_base}) returned HTTP {resp.status_code if resp is not None else 'ERR'}"
                 continue
 
             try:

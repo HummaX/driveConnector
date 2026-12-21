@@ -73,7 +73,14 @@ async def register_user(
     request: Request,
     response: Response,
 ) -> Dict[str, Any]:
-    """Create a new personal user account and issue a rotating session."""
+    """Create a new personal user account (disabled by default unless ALLOW_PUBLIC_REGISTRATION=true)."""
+    app_state = getattr(getattr(request, "app", None), "state", None)
+    cur_settings = getattr(app_state, "settings", settings) if app_state else settings
+    if not getattr(cur_settings, "ALLOW_PUBLIC_REGISTRATION", False):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Public registration is disabled. Ask an administrator to create your account.",
+        )
     client_ip = extract_client_ip(request)
     if not await rate_limiter.is_allowed_async(client_ip):
         raise HTTPException(

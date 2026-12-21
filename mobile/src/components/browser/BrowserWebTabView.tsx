@@ -65,7 +65,7 @@ export const BrowserWebTabView: React.FC<BrowserWebTabViewProps> = React.memo(({
       allowsFullscreenVideo
       pullToRefreshEnabled
       mediaPlaybackRequiresUserAction={false}
-      mixedContentMode="compatibility"
+      mixedContentMode="never"
       setSupportMultipleWindows={false}
       injectedJavaScriptBeforeContentLoaded={tab.adblockEnabled ? injectedScriptOn : injectedScriptOff}
       injectedJavaScriptBeforeContentLoadedForMainFrameOnly={false}

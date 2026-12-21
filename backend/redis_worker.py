@@ -42,8 +42,15 @@ async def _worker_loop(name: str, broker: TransferJobBroker, stop: asyncio.Event
             # Leave the job in the processing list: it is recovered on next start.
             raise
         except Exception as exc:  # noqa: BLE001
+            attempts = int(job.get("attempts") or 0) + 1
+            delay = min(15.0, 2.0 ** min(attempts, 4))
+            logger.warning("%s: job %s failed (%s); backing off %.1fs before requeue", name, job.get("job_id"), exc, delay)
+            try:
+                await asyncio.wait_for(stop.wait(), timeout=delay)
+            except asyncio.TimeoutError:
+                pass
             requeued = await broker.requeue_or_fail_job(raw, job, str(exc))
-            logger.warning("%s: job %s failed (%s); requeued=%s", name, job.get("job_id"), exc, requeued)
+            logger.warning("%s: job %s requeued=%s", name, job.get("job_id"), requeued)
 
 
 async def run_worker(stop: Optional[asyncio.Event] = None) -> None:

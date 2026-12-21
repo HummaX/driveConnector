@@ -86,6 +86,13 @@ async def list_media_folders(
     app_settings = _get_settings(request)
     repo = getattr(request.app.state, "repository", None) or get_repository()
     is_admin = _is_admin_user(current_user, app_settings)
+    if include_hidden and not is_admin:
+        try:
+            from backend.permissions import has_feature as _has_feat
+        except ImportError:
+            from permissions import has_feature as _has_feat
+        if not _has_feat(current_user, "vault"):
+            raise HTTPException(status_code=403, detail="Your account does not have Vault access.")
     items, _ = await repo.list_videos(
         skip=0,
         limit=5000,
@@ -128,6 +135,9 @@ async def bulk_media_action(
     allowed = {"delete", "favorite", "unfavorite", "watch_later", "unwatch_later", "watched", "unwatched", "download"}
     if action not in allowed:
         raise HTTPException(status_code=400, detail=f"Unsupported bulk action: {action}")
+    if action in {"delete", "download"}:
+        from .helpers import _assert_can_write as _assert_bulk_write
+        _assert_bulk_write(current_user)
 
     app_settings = _get_settings(request)
     repo = getattr(request.app.state, "repository", None) or get_repository()

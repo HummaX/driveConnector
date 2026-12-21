@@ -99,7 +99,14 @@ async def get_thumbnails_vtt(
             headers={"X-Sprites-Status": "generating" if clean_id in _SPRITE_GEN_INFLIGHT else "unavailable"},
         )
     content = await asyncio.to_thread(vtt_path.read_text, encoding="utf-8")
-    raw_qs = f"?{request.url.query}" if request.url.query else ""
+    # Forward ONLY explicit scoped signed-URL parameters; never echo raw ?token= JWTs
+    signed_parts = []
+    for k in ("u", "exp", "sig"):
+        v = request.query_params.get(k)
+        if v:
+            from urllib.parse import quote as _q
+            signed_parts.append(f"{k}={_q(v, safe='')}")
+    raw_qs = f"?{'&'.join(signed_parts)}" if signed_parts else ""
     target_sprite_url = f"/api/media/{clean_id}/sprites.jpg{raw_qs}"
     content = re.sub(
         r"^(?:sprites\.jpg|/metadata/[^/#\s]+/sprites\.jpg|/api/media/[^/#\s]+/sprites\.jpg)(#xywh=.*)$",

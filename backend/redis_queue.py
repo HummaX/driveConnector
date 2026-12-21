@@ -116,16 +116,31 @@ class TransferJobBroker:
                 pass
 
     async def _pubsub_listener(self) -> None:
-        try:
-            pubsub = self.redis.pubsub()
-            await pubsub.subscribe(CHANNEL_TRANSFERS)
-            async for message in pubsub.listen():
-                if message and message.get("type") == "message":
-                    self._wake_subscribers()
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("Redis pub/sub listener stopped: %s", exc)
+        backoff = 1.0
+        while True:
+            pubsub = None
+            try:
+                if self.redis is None:
+                    await asyncio.sleep(2.0)
+                    continue
+                pubsub = self.redis.pubsub()
+                await pubsub.subscribe(CHANNEL_TRANSFERS)
+                backoff = 1.0
+                async for message in pubsub.listen():
+                    if message and message.get("type") == "message":
+                        self._wake_subscribers()
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("Redis pub/sub listener interrupted (%s); reconnecting in %.1fs", exc, backoff)
+                await asyncio.sleep(backoff)
+                backoff = min(15.0, backoff * 2.0)
+            finally:
+                if pubsub is not None:
+                    try:
+                        await pubsub.close()
+                    except Exception:
+                        pass
 
     def _wake_subscribers(self) -> None:
         for q in list(self._subscribers):
@@ -263,11 +278,16 @@ class TransferJobBroker:
             "created_at": datetime.utcnow().isoformat(),
         }
         if self.use_redis and not force_local:
-            await self.redis.lpush(KEY_QUEUE, _dumps(job))
-            await self.redis.hset(
-                KEY_JOB_STATE, job["job_id"], _dumps({"status": "queued", "job_type": job_type})
-            )
-            return {"job_id": job["job_id"], "backend": "redis"}
+            try:
+                await self.redis.lpush(KEY_QUEUE, _dumps(job))
+                await self.redis.hset(
+                    KEY_JOB_STATE, job["job_id"], _dumps({"status": "queued", "job_type": job_type})
+                )
+                return {"job_id": job["job_id"], "backend": "redis"}
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("Redis enqueue_job failed (%s); falling back to local runner", exc)
+                if local_runner is None:
+                    raise
         if local_runner is None:
             raise RuntimeError("No Redis queue configured and no local runner supplied")
 
@@ -349,6 +369,37 @@ class TransferJobBroker:
                 recovered += 1
         return recovered
 
+    async def get_active_processing_video_ids(self) -> set[str]:
+        """Return video_ids currently queued or running in Redis so startup recovery won't clobber them."""
+        ids: set[str] = set()
+        if not self.use_redis or self.redis is None:
+            return ids
+        try:
+            for key in (KEY_PROCESSING, KEY_QUEUE):
+                raws = await self.redis.lrange(key, 0, -1)
+                for raw in raws or []:
+                    try:
+                        j = json.loads(raw)
+                        vid = str((j.get("payload") or {}).get("video_id") or "").strip()
+                        if vid:
+                            ids.add(vid)
+                    except Exception:
+                        continue
+            all_t = await self.redis.hgetall(KEY_TRANSFERS)
+            for tid, raw in (all_t or {}).items():
+                try:
+                    item = json.loads(raw)
+                    st = str(item.get("status") or "").upper()
+                    if st in ("DOWNLOADING", "UPLOADING", "PROCESSING", "PAUSED"):
+                        vid = str(item.get("video_id") or tid or "").strip()
+                        if vid:
+                            ids.add(vid)
+                except Exception:
+                    continue
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Could not read active Redis transfer IDs: %s", exc)
+        return ids
+
     # ------------------------------------------------------------------ SSE
     async def iter_sse_events(
         self,
@@ -357,7 +408,7 @@ class TransferJobBroker:
         extra_refresh_fn: Optional[Callable[[], Awaitable[Any]]] = None,
         once: bool = False,
         heartbeat_seconds: float = 15.0,
-        tick_seconds: float = 0.5,
+        tick_seconds: float = 2.0,
         include_hidden: bool = False,
     ) -> AsyncIterator[str]:
         queue: "asyncio.Queue[None]" = asyncio.Queue(maxsize=32)
@@ -371,29 +422,34 @@ class TransferJobBroker:
             last_beat = time.monotonic()
             last_refresh = 0.0
             while True:
+                woke_by_event = False
                 try:
                     await asyncio.wait_for(queue.get(), timeout=tick_seconds)
-                    await asyncio.sleep(0.1)  # coalesce bursts
+                    woke_by_event = True
+                    await asyncio.sleep(0.15)  # coalesce bursts
                     while not queue.empty():
                         queue.get_nowait()
                 except asyncio.TimeoutError:
                     pass
                 now = time.monotonic()
-                if extra_refresh_fn is not None and (now - last_refresh) >= 1.5:
+                did_refresh = False
+                if extra_refresh_fn is not None and (now - last_refresh) >= 3.0:
                     last_refresh = now
+                    did_refresh = True
                     try:
                         await extra_refresh_fn()
                     except Exception:  # noqa: BLE001
                         pass
-                transfers = await self.list_transfers(username, is_admin, include_hidden=include_hidden)
-                payload = _dumps({"transfers": transfers})
-                if payload != last_payload:
-                    last_payload = payload
-                    last_beat = now
-                    yield f"event: transfers\ndata: {payload}\n\n"
-                elif (now - last_beat) >= heartbeat_seconds:
-                    last_beat = now
-                    yield ": heartbeat\n\n"
+                if woke_by_event or did_refresh or (now - last_beat) >= heartbeat_seconds:
+                    transfers = await self.list_transfers(username, is_admin, include_hidden=include_hidden)
+                    payload = _dumps({"transfers": transfers})
+                    if payload != last_payload:
+                        last_payload = payload
+                        last_beat = now
+                        yield f"event: transfers\ndata: {payload}\n\n"
+                    elif (now - last_beat) >= heartbeat_seconds:
+                        last_beat = now
+                        yield ": heartbeat\n\n"
         finally:
             try:
                 self._subscribers.remove(queue)
