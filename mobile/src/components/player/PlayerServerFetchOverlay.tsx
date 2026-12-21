@@ -54,9 +54,9 @@ export const PlayerServerFetchOverlay: React.FC<PlayerServerFetchOverlayProps> =
         {request.isCloudStream && !switchingAudio ? (
           <View style={styles.driveFetchCard}>
             <View style={styles.driveFetchTop}>
-              <Cloud size={17} color="#c4b5fd" />
+              <Cloud size={17} color="#38bdf8" />
               <Text style={styles.driveFetchTitle}>Fetching from Google Drive...</Text>
-              <ActivityIndicator size="small" color="#a78bfa" />
+              <ActivityIndicator size="small" color="#38bdf8" />
             </View>
             <Text style={styles.driveFetchMeta}>{driveTelemetryText}</Text>
             <View style={styles.driveFetchTrack}>
@@ -91,7 +91,7 @@ export const PlayerServerFetchOverlay: React.FC<PlayerServerFetchOverlayProps> =
         <View style={fetchStyles.serverFetchCard}>
           <View style={fetchStyles.serverFetchTopRow}>
             <View style={fetchStyles.serverFetchIconBox}>
-              <Cloud size={18} color="#c4b5fd" />
+              <Cloud size={18} color="#38bdf8" />
             </View>
             <View style={{ flex: 1 }}>
               <Text style={fetchStyles.serverFetchHeading}>Downloading to Server First</Text>
@@ -142,9 +142,9 @@ export const PlayerServerFetchOverlay: React.FC<PlayerServerFetchOverlayProps> =
     {boost2x && (
       <View style={styles.topCenterBoost} pointerEvents="none">
         <View style={styles.boostPill}>
-          <Zap size={14} color="#ddd6fe" fill="#c4b5fd" />
+          <Zap size={14} color="#bae6fd" fill="#38bdf8" />
           <Text style={styles.boostText}>2× Speed</Text>
-          <FastForward size={13} color="#c4b5fd" />
+          <FastForward size={13} color="#38bdf8" />
         </View>
       </View>
     )}

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ActivityIndicator, Modal, Pressable, Share, Switch, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Modal, Pressable, Share, StyleSheet, Switch, Text, TouchableOpacity, View } from 'react-native';
 import {
   Ban,
   Cloud,
@@ -63,8 +63,9 @@ export const BrowserContextModals: React.FC<BrowserContextModalsProps> = ({
   return (
     <>
       <Modal visible={siteInfoOpen && Boolean(currentUrl)} transparent animationType="fade" onRequestClose={onCloseSiteInfo}>
-        <Pressable style={styles.modalBackdrop} onPress={onCloseSiteInfo}>
-          <Pressable style={styles.sheetCard} onPress={(e) => e.stopPropagation()}>
+        <View style={styles.modalBackdrop}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={onCloseSiteInfo} />
+          <View style={styles.sheetCard}>
             <View style={styles.sheetHeader}>
               <View style={styles.shieldsTitleRow}>
                 <FaviconBadge url={currentUrl} size={32} radius={10} />
@@ -84,7 +85,7 @@ export const BrowserContextModals: React.FC<BrowserContextModalsProps> = ({
             </View>
 
             <View style={styles.shieldToggleRow}>
-              <Play size={16} color="#c4b5fd" />
+              <Play size={16} color="#38bdf8" />
               <View style={{ flex: 1 }}>
                 <Text style={styles.shieldToggleText}>App Player on this site</Text>
                 <Text style={styles.shieldToggleSub}>
@@ -139,13 +140,14 @@ export const BrowserContextModals: React.FC<BrowserContextModalsProps> = ({
                 <Text style={styles.shieldToggleSub}>Clear storage &amp; cookies for {currentHost}</Text>
               </View>
             </TouchableOpacity>
-          </Pressable>
-        </Pressable>
+          </View>
+        </View>
       </Modal>
 
-      <Modal visible={Boolean(longPressLink)} transparent animationType="fade" onRequestClose={onCloseLongPressLink}>
-        <Pressable style={styles.modalBackdrop} onPress={onCloseLongPressLink}>
-          <Pressable style={mStyles.menuCard} onPress={(e) => e.stopPropagation()}>
+      <Modal visible={Boolean(longPressLink?.url)} transparent animationType="fade" onRequestClose={onCloseLongPressLink}>
+        <View style={styles.modalBackdrop}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={onCloseLongPressLink} />
+          <View style={mStyles.menuCard}>
             {longPressLink && (
               <>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 10, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: 'rgba(255,255,255,0.08)' }}>
@@ -219,15 +221,15 @@ export const BrowserContextModals: React.FC<BrowserContextModalsProps> = ({
                         }
                       }}
                     >
-                      {sendingToCloud ? <ActivityIndicator size="small" color="#c4b5fd" /> : <Cloud size={18} color="#a78bfa" />}
+                      {sendingToCloud ? <ActivityIndicator size="small" color="#38bdf8" /> : <Cloud size={18} color="#38bdf8" />}
                       <Text style={mStyles.menuRowText}>Send to Server (yt-dlp)</Text>
                     </TouchableOpacity>
                   </>
                 )}
               </>
             )}
-          </Pressable>
-        </Pressable>
+          </View>
+        </View>
       </Modal>
     </>
   );

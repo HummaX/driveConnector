@@ -72,9 +72,8 @@ const ReadyToWatchBanner: React.FC<{
   onWatch: (videoId: string, title: string) => void;
   onDismiss: () => void;
 }> = ({ banner, onWatch, onDismiss }) => {
-  const insets = useSafeAreaInsets();
   return (
-    <View style={[styles.readyBanner, { top: Math.max(insets.top + 8, 14), zIndex: 60 }]}>
+    <View style={[styles.readyBanner, { top: 10, zIndex: 60 }]}>
       <TouchableOpacity onPress={() => onWatch(banner.videoId, banner.title)} style={styles.readyBannerHit}>
         <View style={{ flex: 1 }}>
           <Text style={styles.readyBannerEyebrow}>READY TO WATCH</Text>
@@ -725,7 +724,7 @@ export default function App() {
                     />
                   ) : (
                     <View style={styles.miniPosterFallback}>
-                      <Play size={14} color="#c4b5fd" fill="#c4b5fd" />
+                      <Play size={14} color="#38bdf8" fill="#38bdf8" />
                     </View>
                   )}
                   <View style={{ flex: 1 }}>
@@ -753,7 +752,7 @@ export default function App() {
               </View>
             )}
 
-            {/* Upgraded Floating Bottom Dock (filtered by user role/permissions) */}
+            {/* Floating Expanding Capsule Island Dock (filtered by user role/permissions) */}
             <View style={styles.tabBarOuter}>
               <View style={styles.tabBar}>
                 {(canCinema || allowedTabs[0] === 'cinema') && (
@@ -773,100 +772,103 @@ export default function App() {
                     lastHomeTapRef.current = { at: now, fromOtherTab: activeTab !== 'cinema' };
                     switchTab('cinema');
                   }}
-                  style={styles.tabBtn}
-                  activeOpacity={0.75}
+                  style={[styles.tabPill, activeTab === 'cinema' && styles.tabWrapHome]}
+                  activeOpacity={0.8}
+                  accessibilityLabel="Home"
                 >
-                  <View style={[styles.tabIconWrap, activeTab === 'cinema' && styles.tabWrapHome]}>
-                    <House
-                      size={19}
-                      color={activeTab === 'cinema' ? '#38bdf8' : '#64748b'}
-                      fill={activeTab === 'cinema' ? 'rgba(56,189,248,0.22)' : 'none'}
-                      strokeWidth={activeTab === 'cinema' ? 2.25 : 1.75}
-                    />
-                  </View>
-                  <Text
-                    numberOfLines={1}
-                    maxFontSizeMultiplier={1.15}
-                    style={[styles.tabLabel, activeTab === 'cinema' && styles.tabLabelHome]}
-                  >
-                    Home
-                  </Text>
+                  <House
+                    size={19}
+                    color={activeTab === 'cinema' ? '#38bdf8' : '#64748b'}
+                    fill={activeTab === 'cinema' ? 'rgba(56,189,248,0.22)' : 'none'}
+                    strokeWidth={activeTab === 'cinema' ? 2.25 : 1.8}
+                  />
+                  {activeTab === 'cinema' && (
+                    <Text numberOfLines={1} maxFontSizeMultiplier={1.1} style={[styles.tabLabel, styles.tabLabelHome]}>
+                      Home
+                    </Text>
+                  )}
                 </TouchableOpacity>
                 )}
                 {canDiscover && (
-                <TouchableOpacity onPress={() => switchTab('discover')} style={styles.tabBtn} activeOpacity={0.75}>
-                  <View style={[styles.tabIconWrap, activeTab === 'discover' && styles.tabWrapDiscover]}>
-                    <Compass
-                      size={19}
-                      color={activeTab === 'discover' ? '#818cf8' : '#64748b'}
-                      fill={activeTab === 'discover' ? 'rgba(129,140,248,0.22)' : 'none'}
-                      strokeWidth={activeTab === 'discover' ? 2.25 : 1.75}
-                    />
-                  </View>
-                  <Text
-                    numberOfLines={1}
-                    maxFontSizeMultiplier={1.15}
-                    style={[styles.tabLabel, activeTab === 'discover' && styles.tabLabelDiscover]}
-                  >
-                    Discover
-                  </Text>
+                <TouchableOpacity
+                  onPress={() => switchTab('discover')}
+                  style={[styles.tabPill, activeTab === 'discover' && styles.tabWrapDiscover]}
+                  activeOpacity={0.8}
+                  accessibilityLabel="Discover"
+                >
+                  <Compass
+                    size={19}
+                    color={activeTab === 'discover' ? '#818cf8' : '#64748b'}
+                    fill={activeTab === 'discover' ? 'rgba(129,140,248,0.22)' : 'none'}
+                    strokeWidth={activeTab === 'discover' ? 2.25 : 1.8}
+                  />
+                  {activeTab === 'discover' && (
+                    <Text numberOfLines={1} maxFontSizeMultiplier={1.1} style={[styles.tabLabel, styles.tabLabelDiscover]}>
+                      Discover
+                    </Text>
+                  )}
                 </TouchableOpacity>
                 )}
                 {canRg && (
-                <TouchableOpacity onPress={() => switchTab('rg')} style={styles.tabBtn} activeOpacity={0.75}>
-                  <View style={[styles.tabIconWrap, activeTab === 'rg' && styles.tabWrapRg]}>
-                    <Flame
-                      size={19}
-                      color={activeTab === 'rg' ? '#fb7185' : '#64748b'}
-                      fill={activeTab === 'rg' ? 'rgba(251,113,133,0.26)' : 'none'}
-                      strokeWidth={activeTab === 'rg' ? 2.25 : 1.75}
-                    />
-                  </View>
-                  <Text
-                    numberOfLines={1}
-                    maxFontSizeMultiplier={1.15}
-                    style={[styles.tabLabel, activeTab === 'rg' && styles.tabLabelRg]}
-                  >
-                    RG
-                  </Text>
+                <TouchableOpacity
+                  onPress={() => switchTab('rg')}
+                  style={[styles.tabPill, activeTab === 'rg' && styles.tabWrapRg]}
+                  activeOpacity={0.8}
+                  accessibilityLabel="RG"
+                >
+                  <Flame
+                    size={19}
+                    color={activeTab === 'rg' ? '#fb7185' : '#64748b'}
+                    fill={activeTab === 'rg' ? 'rgba(251,113,133,0.26)' : 'none'}
+                    strokeWidth={activeTab === 'rg' ? 2.25 : 1.8}
+                  />
+                  {activeTab === 'rg' && (
+                    <Text numberOfLines={1} maxFontSizeMultiplier={1.1} style={[styles.tabLabel, styles.tabLabelRg]}>
+                      RG
+                    </Text>
+                  )}
                 </TouchableOpacity>
                 )}
                 {canBrowser && (
-                <TouchableOpacity onPress={() => switchTab('browser')} style={styles.tabBtn} activeOpacity={0.75}>
-                  <View style={[styles.tabIconWrap, activeTab === 'browser' && styles.tabWrapBrowser]}>
-                    <Globe
-                      size={19}
-                      color={activeTab === 'browser' ? '#22d3ee' : '#64748b'}
-                      fill={activeTab === 'browser' ? 'rgba(34,211,238,0.22)' : 'none'}
-                      strokeWidth={activeTab === 'browser' ? 2.25 : 1.75}
-                    />
-                  </View>
-                  <Text
-                    numberOfLines={1}
-                    maxFontSizeMultiplier={1.15}
-                    style={[styles.tabLabel, activeTab === 'browser' && styles.tabLabelBrowser]}
-                  >
-                    Browser
-                  </Text>
+                <TouchableOpacity
+                  onPress={() => switchTab('browser')}
+                  style={[styles.tabPill, activeTab === 'browser' && styles.tabWrapBrowser]}
+                  activeOpacity={0.8}
+                  accessibilityLabel="Browser"
+                >
+                  <Globe
+                    size={19}
+                    color={activeTab === 'browser' ? '#22d3ee' : '#64748b'}
+                    fill={activeTab === 'browser' ? 'rgba(34,211,238,0.22)' : 'none'}
+                    strokeWidth={activeTab === 'browser' ? 2.25 : 1.8}
+                  />
+                  {activeTab === 'browser' && (
+                    <Text numberOfLines={1} maxFontSizeMultiplier={1.1} style={[styles.tabLabel, styles.tabLabelBrowser]}>
+                      Web
+                    </Text>
+                  )}
                 </TouchableOpacity>
                 )}
                 {canDownloads && (
-                <TouchableOpacity onPress={() => switchTab('downloads')} style={styles.tabBtn} activeOpacity={0.75}>
-                  <View style={[styles.tabIconWrap, activeTab === 'downloads' && styles.tabWrapDownloads]}>
+                <TouchableOpacity
+                  onPress={() => switchTab('downloads')}
+                  style={[styles.tabPill, activeTab === 'downloads' && styles.tabWrapDownloads]}
+                  activeOpacity={0.8}
+                  accessibilityLabel="Downloads"
+                >
+                  <View style={{ position: 'relative' }}>
                     <ArrowDownToLine
                       size={19}
                       color={activeTab === 'downloads' ? '#34d399' : '#64748b'}
-                      strokeWidth={activeTab === 'downloads' ? 2.25 : 1.75}
+                      strokeWidth={activeTab === 'downloads' ? 2.25 : 1.8}
                     />
                     <DownloadsTabBadge enabled={Boolean(user)} />
                   </View>
-                  <Text
-                    numberOfLines={1}
-                    maxFontSizeMultiplier={1.15}
-                    style={[styles.tabLabel, activeTab === 'downloads' && styles.tabLabelDownloads]}
-                  >
-                    Downloads
-                  </Text>
+                  {activeTab === 'downloads' && (
+                    <Text numberOfLines={1} maxFontSizeMultiplier={1.1} style={[styles.tabLabel, styles.tabLabelDownloads]}>
+                      Queue
+                    </Text>
+                  )}
                 </TouchableOpacity>
                 )}
               </View>
@@ -979,50 +981,57 @@ const styles = StyleSheet.create({
   content: { flex: 1 },
   tabBarOuter: {
     backgroundColor: '#050814',
-    paddingHorizontal: 12,
+    paddingHorizontal: 16,
     paddingTop: 6,
-    paddingBottom: 8,
+    paddingBottom: 10,
   },
   tabBar: {
     flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
     backgroundColor: '#0b1124',
-    borderRadius: 24,
+    borderRadius: 999,
     borderWidth: 1,
-    borderColor: 'rgba(56,189,248,0.2)',
+    borderColor: 'rgba(56,189,248,0.24)',
     paddingVertical: 6,
-    paddingHorizontal: 6,
-    elevation: 12,
+    paddingHorizontal: 8,
+    gap: 4,
+    elevation: 14,
     shadowColor: '#020617',
-    shadowOpacity: 0.65,
-    shadowRadius: 16,
-    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.72,
+    shadowRadius: 18,
+    shadowOffset: { width: 0, height: 10 },
   },
-  tabBtn: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 3, paddingVertical: 2 },
-  tabIconWrap: {
-    paddingHorizontal: 13,
-    paddingVertical: 6,
-    borderRadius: 15,
+  tabPill: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    height: 44,
+    paddingHorizontal: 10,
+    borderRadius: 999,
     borderWidth: 1,
     borderColor: 'transparent',
   },
-  tabWrapHome: { backgroundColor: 'rgba(56,189,248,0.16)', borderColor: 'rgba(56,189,248,0.38)' },
-  tabWrapDiscover: { backgroundColor: 'rgba(99,102,241,0.18)', borderColor: 'rgba(129,140,248,0.4)' },
-  tabWrapRg: { backgroundColor: 'rgba(244,63,94,0.16)', borderColor: 'rgba(251,113,133,0.38)' },
-  tabWrapBrowser: { backgroundColor: 'rgba(34,211,238,0.16)', borderColor: 'rgba(34,211,238,0.4)' },
-  tabWrapDownloads: { backgroundColor: 'rgba(52,211,153,0.16)', borderColor: 'rgba(52,211,153,0.38)' },
-  tabLabel: { fontSize: 10.5, color: '#64748b', fontFamily: FONTS.semibold, letterSpacing: 0.1 },
-  tabLabelHome: { color: '#bae6fd', fontFamily: FONTS.bold },
-  tabLabelDiscover: { color: '#c7d2fe', fontFamily: FONTS.bold },
-  tabLabelRg: { color: '#fecdd3', fontFamily: FONTS.bold },
-  tabLabelBrowser: { color: '#a5f3fc', fontFamily: FONTS.bold },
-  tabLabelDownloads: { color: '#a7f3d0', fontFamily: FONTS.bold },
+  tabWrapHome: { flex: 1.55, backgroundColor: 'rgba(56,189,248,0.16)', borderColor: 'rgba(56,189,248,0.4)' },
+  tabWrapDiscover: { flex: 1.65, backgroundColor: 'rgba(99,102,241,0.18)', borderColor: 'rgba(129,140,248,0.42)' },
+  tabWrapRg: { flex: 1.4, backgroundColor: 'rgba(244,63,94,0.16)', borderColor: 'rgba(251,113,133,0.4)' },
+  tabWrapBrowser: { flex: 1.5, backgroundColor: 'rgba(34,211,238,0.16)', borderColor: 'rgba(34,211,238,0.42)' },
+  tabWrapDownloads: { flex: 1.55, backgroundColor: 'rgba(52,211,153,0.16)', borderColor: 'rgba(52,211,153,0.4)' },
+  tabLabel: { fontSize: 11.5, color: '#64748b', fontFamily: FONTS.bold, letterSpacing: 0.1 },
+  tabLabelHome: { color: '#bae6fd', fontFamily: FONTS.extrabold },
+  tabLabelDiscover: { color: '#c7d2fe', fontFamily: FONTS.extrabold },
+  tabLabelRg: { color: '#fecdd3', fontFamily: FONTS.extrabold },
+  tabLabelBrowser: { color: '#a5f3fc', fontFamily: FONTS.extrabold },
+  tabLabelDownloads: { color: '#a7f3d0', fontFamily: FONTS.extrabold },
   badge: {
     position: 'absolute',
-    top: 1,
-    right: 6,
-    minWidth: 17,
-    height: 17,
-    borderRadius: 9,
+    top: -6,
+    right: -8,
+    minWidth: 16,
+    height: 16,
+    borderRadius: 8,
     backgroundColor: '#22d3ee',
     borderWidth: 1.5,
     borderColor: '#0b1124',

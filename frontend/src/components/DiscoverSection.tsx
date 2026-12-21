@@ -170,7 +170,7 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
         episode: Number(v.episode),
         title: v.title || v.name,
       }))
-      .sort((a, b) => a.season - a.season || a.episode - b.episode);
+      .sort((a, b) => a.season - b.season || a.episode - b.episode);
     if (eps.length === 0 && Array.isArray(meta.seasons) && meta.seasons.length > 0) {
       eps = meta.seasons
         .filter((s) => Number(s) > 0)
@@ -371,51 +371,58 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
   };
 
   return (
-    <section id="explore-section" className="space-y-4">
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5">
-          <Compass className="w-5 h-5 text-accent shrink-0" />
-          <h2 className="text-lg sm:text-xl font-bold text-white tracking-tight">Discover Movies &amp; Shows</h2>
+    <section id="explore-section" className="space-y-6">
+      {/* Editorial Discovery Search Banner */}
+      <div className="dc-bento-card rounded-3xl p-5 sm:p-7 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+        <div className="space-y-1.5 min-w-0">
+          <div className="inline-flex items-center gap-2 text-[10px] font-mono uppercase tracking-[0.2em] text-cyan-300">
+            <Compass className="w-3.5 h-3.5" />
+            <span>Global Catalog</span>
+          </div>
+          <h2 className="font-display text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
+            Find your next watch
+          </h2>
+          <p className="text-xs text-slate-400">
+            Search movies and TV shows to pull verified 4K &amp; 1080p sources directly to your studio.
+          </p>
         </div>
 
-        <div className="flex flex-col sm:flex-row sm:items-center gap-2 w-full md:w-auto">
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              applySearch(searchInput.trim());
-            }}
-            className="flex items-center gap-2 w-full sm:w-auto"
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            applySearch(searchInput.trim());
+          }}
+          className="flex items-center gap-2 w-full lg:w-[440px] shrink-0 p-1.5 rounded-full bg-[#060b19] border border-cyan-400/20 focus-within:border-cyan-400/60 transition"
+        >
+          <div className="relative flex-1 min-w-0">
+            <input
+              type="text"
+              value={searchInput}
+              onChange={(e) => setSearchInput(e.target.value)}
+              placeholder="Search movies & shows..."
+              className="w-full h-10 pl-4 pr-8 bg-transparent text-sm text-white placeholder-slate-500 focus:outline-none"
+            />
+            {(searchInput || activeSearch) && (
+              <button
+                type="button"
+                aria-label="Clear catalog search"
+                onClick={() => {
+                  setSearchInput('');
+                  applySearch('');
+                }}
+                className="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded-full text-slate-400 hover:text-white"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+          <button
+            type="submit"
+            className="h-10 px-5 rounded-full text-xs font-bold btn-cinema transition shrink-0"
           >
-            <div className="relative flex-1 min-w-0 sm:w-56">
-              <input
-                type="text"
-                value={searchInput}
-                onChange={(e) => setSearchInput(e.target.value)}
-                placeholder="Search movies & shows..."
-                className="w-full h-10 sm:h-9 pl-3.5 pr-8 rounded-xl bg-[#0b1124] border border-slate-700/60 text-sm sm:text-xs text-white placeholder-slate-500 focus:outline-none focus:border-cyan-400/60"
-              />
-              {(searchInput || activeSearch) && (
-                <button
-                  type="button"
-                  aria-label="Clear catalog search"
-                  onClick={() => {
-                    setSearchInput('');
-                    applySearch('');
-                  }}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 rounded text-slate-400 hover:text-white"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              )}
-            </div>
-            <button
-              type="submit"
-              className="h-10 sm:h-9 px-4 rounded-xl text-xs font-bold btn-cinema transition shrink-0"
-            >
-              Search
-            </button>
-          </form>
-        </div>
+            Search
+          </button>
+        </form>
       </div>
 
       {(loading || statusError || items.length === 0 || activeSearch) && (
@@ -513,14 +520,14 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
           role="dialog"
           aria-modal="true"
           aria-label={selectedTitle.name}
-          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 dc-backdrop"
+          className="!mt-0 fixed inset-0 z-[70] bg-black/80 backdrop-blur-md flex items-end sm:items-stretch sm:justify-end p-0 dc-backdrop"
           onClick={(e) => {
             if (e.target === e.currentTarget) {
               setSelectedTitle(null);
             }
           }}
         >
-          <div className="dc-modal-panel w-full sm:max-w-xl rounded-t-3xl sm:rounded-3xl bg-[#0b1124]/95 backdrop-blur-2xl border border-cyan-400/20 shadow-2xl overflow-hidden max-h-[90dvh] flex flex-col">
+          <div className="dc-modal-panel w-full sm:max-w-2xl rounded-t-3xl sm:rounded-none sm:rounded-l-3xl bg-[#0b1124]/98 backdrop-blur-2xl border-t sm:border-t-0 sm:border-l border-cyan-400/20 shadow-2xl overflow-hidden max-h-[92dvh] sm:max-h-none sm:h-full flex flex-col">
             <div className="px-5 py-4 border-b border-white/10 flex items-start justify-between gap-3">
               <div className="flex items-center gap-3.5 min-w-0">
                 {selectedTitle.poster && !brokenPosters[`modal-${selectedTitle.id}`] && (

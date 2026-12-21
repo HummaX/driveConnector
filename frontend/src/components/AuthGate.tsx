@@ -165,28 +165,69 @@ export const AuthGate: React.FC<AuthGateProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-[90] bg-[#050814] flex items-center justify-center p-4 overflow-y-auto dc-backdrop"
+      className="dc-on-dark fixed inset-0 z-[90] bg-[#050814] flex items-stretch justify-center overflow-y-auto dc-backdrop"
       style={{
         backgroundImage:
-          'radial-gradient(ellipse 75% 45% at 50% -5%, rgba(34, 211, 238, 0.18), transparent 62%), radial-gradient(ellipse 60% 45% at 85% 95%, rgba(99, 102, 241, 0.16), transparent 60%)',
+          'radial-gradient(ellipse 65% 50% at 15% 15%, rgba(34, 211, 238, 0.16), transparent 62%), radial-gradient(ellipse 60% 50% at 85% 90%, rgba(99, 102, 241, 0.16), transparent 60%)',
       }}
     >
-      <div className="dc-auth-card w-full max-w-md rounded-3xl bg-[#0b1124]/90 backdrop-blur-2xl border border-cyan-400/20 shadow-2xl shadow-cyan-950/50 p-6 sm:p-8 space-y-6">
-        <div className="text-center space-y-2.5">
-          <div className="w-14 h-14 mx-auto rounded-2xl bg-gradient-to-br from-cyan-400/20 via-sky-500/15 to-indigo-500/25 border border-cyan-300/35 flex items-center justify-center text-white shadow-lg shadow-cyan-500/15">
-            {mode === 'admin' ? <Shield className="w-6 h-6 text-cyan-300" /> : <BrandLogo className="w-8 h-8 text-white" />}
+      <div className="w-full max-w-5xl mx-auto grid grid-cols-1 lg:grid-cols-12 items-center gap-8 p-5 sm:p-10">
+        {/* Left Editorial Studio Showcase (Desktop) */}
+        <div className="hidden lg:flex lg:col-span-6 flex-col justify-between space-y-10 pr-6">
+          <div className="flex items-center gap-3">
+            <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-cyan-400/20 via-sky-500/15 to-indigo-500/25 border border-cyan-300/35 flex items-center justify-center shadow-lg shadow-cyan-500/15">
+              {mode === 'admin' ? <Shield className="w-6 h-6 text-cyan-300" /> : <BrandLogo className="w-7 h-7 text-white" />}
+            </div>
+            <div>
+              <p className="font-display text-xl font-extrabold text-white tracking-tight leading-none">Lumio</p>
+              <p className="text-[10px] font-mono uppercase tracking-[0.2em] text-cyan-300/80 mt-1">Cinema Studio</p>
+            </div>
           </div>
-          <div>
-            <h1 className="text-xl font-bold text-white tracking-tight">
-              {mode === 'admin' ? 'Admin Console' : 'Lumio'}
-            </h1>
-            <p className="text-xs text-neutral-400 mt-1">
+
+          <div className="space-y-4">
+            <h2 className="font-display text-4xl xl:text-5xl font-extrabold text-white leading-[1.06] tracking-tight">
+              {mode === 'admin' ? 'Control every stream & device.' : 'Your private cinema, reimagined.'}
+            </h2>
+            <p className="text-sm text-slate-300 leading-relaxed max-w-md">
               {mode === 'admin'
-                ? 'Sign in with an administrator username and password.'
-                : 'Open the Lumio app on your phone, open Settings → Login on Browser, and enter the 6-digit code.'}
+                ? 'Manage user access roles, storage vaults, VPN routing, and live transfer queues from one unified console.'
+                : 'Stream full-bitrate media from your personal cloud and server with zero ads, adaptive HLS, and seamless resume across devices.'}
             </p>
           </div>
+
+          <div className="grid grid-cols-3 gap-3 pt-2">
+            {[
+              { k: '4K HDR', v: 'Direct & HLS' },
+              { k: 'Cloud Sync', v: 'Multi-Drive' },
+              { k: 'Private', v: 'Encrypted Vault' },
+            ].map((item) => (
+              <div key={item.k} className="rounded-2xl bg-[#0b1124]/80 border border-cyan-400/15 p-3.5">
+                <p className="font-display text-sm font-bold text-white">{item.k}</p>
+                <p className="text-[11px] font-mono text-slate-400 mt-0.5">{item.v}</p>
+              </div>
+            ))}
+          </div>
         </div>
+
+        {/* Right Sign-In Form Panel */}
+        <div className="lg:col-span-6 flex justify-center">
+          <div className="dc-auth-card w-full max-w-md rounded-3xl bg-[#0b1124]/92 backdrop-blur-2xl border border-cyan-400/20 shadow-2xl shadow-cyan-950/60 p-6 sm:p-8 space-y-6">
+            <div className="space-y-2">
+              <div className="lg:hidden w-12 h-12 rounded-2xl bg-gradient-to-br from-cyan-400/20 to-indigo-500/25 border border-cyan-300/35 flex items-center justify-center mb-3">
+                {mode === 'admin' ? <Shield className="w-5 h-5 text-cyan-300" /> : <BrandLogo className="w-7 h-7 text-white" />}
+              </div>
+              <p className="text-[10px] font-mono uppercase tracking-[0.2em] text-cyan-300">
+                {mode === 'admin' ? 'Administrator Access' : 'Device Pairing'}
+              </p>
+              <h1 className="font-display text-2xl font-extrabold text-white tracking-tight">
+                {mode === 'admin' ? 'Sign in to Console' : 'Unlock Your Studio'}
+              </h1>
+              <p className="text-xs text-slate-400 leading-relaxed">
+                {mode === 'admin'
+                  ? 'Enter your administrator credentials to manage users, VPN, and media.'
+                  : 'Open Lumio on your phone → Settings → Login on Browser, then enter your 6-digit code.'}
+              </p>
+            </div>
 
         {mode === 'code' ? (
           <form onSubmit={handleCodeSubmit} className="space-y-5">
@@ -216,7 +257,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                     onPaste={handleDigitPaste}
                     onKeyDown={(e) => handleDigitKeyDown(idx, e)}
                     aria-label={`Code digit ${idx + 1}`}
-                    className="h-12 text-center text-lg font-mono font-bold rounded-xl bg-[#060b19] border border-cyan-400/20 text-white focus:outline-none focus:border-cyan-400 transition"
+                    className="h-14 text-center text-xl font-mono font-bold rounded-2xl bg-[#060b19] border border-cyan-400/20 text-white focus:outline-none focus:border-cyan-400 transition"
                   />
                 ))}
               </div>
@@ -314,6 +355,8 @@ export const AuthGate: React.FC<AuthGateProps> = ({
             )}
           </form>
         )}
+          </div>
+        </div>
       </div>
     </div>
   );

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Modal, Pressable, Text, TouchableOpacity, View } from 'react-native';
+import { Modal, Pressable, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Image } from 'expo-image';
 import { Film, Info, Play } from 'lucide-react-native';
 import { VideoItem } from '../../types';
@@ -27,8 +27,9 @@ export const CinemaQuickPreviewModal: React.FC<CinemaQuickPreviewModalProps> = (
 }) => (
   <Modal visible={Boolean(video)} transparent animationType="fade" onRequestClose={onClose}>
     {video && (
-      <Pressable style={mStyles.quickBackdrop} onPress={onClose}>
-        <Pressable style={mStyles.quickCard} onPress={(e) => e.stopPropagation()}>
+      <View style={mStyles.quickBackdrop}>
+        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
+        <View style={mStyles.quickCard}>
           {video.poster_url ? (
             <Image
               source={{ uri: resolveAbsoluteUrl(serverBase, video.poster_url) || undefined }}
@@ -80,8 +81,8 @@ export const CinemaQuickPreviewModal: React.FC<CinemaQuickPreviewModalProps> = (
               </TouchableOpacity>
             </View>
           </View>
-        </Pressable>
-      </Pressable>
+        </View>
+      </View>
     )}
   </Modal>
 );

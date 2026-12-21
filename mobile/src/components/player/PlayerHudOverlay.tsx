@@ -105,7 +105,7 @@ export const PlayerHudOverlay: React.FC<PlayerHudOverlayProps> = ({
             </Text>
             {request.isCloudStream && (
               <View style={styles.driveHudPill}>
-                <Cloud size={11} color="#c4b5fd" />
+                <Cloud size={11} color="#38bdf8" />
                 <Text style={styles.driveHudPillText}>{drivePillText}</Text>
               </View>
             )}

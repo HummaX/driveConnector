@@ -129,7 +129,7 @@ export const PlayerBookmarksOverlay: React.FC<PlayerBookmarksOverlayProps> = ({
       <View style={styles.card}>
         <View style={styles.header}>
           <View style={styles.titleRow}>
-            <Bookmark size={16} color="#c4b5fd" />
+            <Bookmark size={16} color="#38bdf8" />
             <Text style={styles.title}>Bookmarks ({items.length})</Text>
           </View>
           <TouchableOpacity onPress={onClose} style={styles.closeBtn} accessibilityLabel="Close bookmarks">

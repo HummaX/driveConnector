@@ -43,7 +43,6 @@ import { AuthGate } from './components/AuthGate';
 import { BrandLogo } from './components/BrandLogo';
 import { HomeSpotlightHero } from './components/HomeSpotlightHero';
 import { Navbar, NavTab } from './components/Navbar';
-import { ContinueWatching } from './components/ContinueWatching';
 import { MediaCard } from './components/MediaCard';
 import { MediaDetailModal } from './components/MediaDetailModal';
 import { FilterType, MediaLibrary, SortType, ViewMode } from './components/MediaLibrary';
@@ -207,6 +206,9 @@ const AppContent: React.FC<AppContentProps> = ({
   const [activeTab, setActiveTab] = useState<NavTab>('home');
   const canDiscover = !user || canAccessFeature(user, 'discover');
   const canVault = !user || canAccessFeature(user, 'vault');
+  const canDrive = !user || canAccessFeature(user, 'drive');
+  const canUploads = !user || canAccessFeature(user, 'uploads');
+  const canDownloads = !user || canAccessFeature(user, 'downloads');
   useEffect(() => {
     if (activeTab === 'discover' && !canDiscover) setActiveTab('home');
   }, [activeTab, canDiscover]);
@@ -305,7 +307,7 @@ const AppContent: React.FC<AppContentProps> = ({
 
   const { data: homeCatalogData } = useQuery<{ items: CatalogItem[] }>({
     queryKey: ['catalog-home'],
-    enabled: Boolean(user) && !isAdminRoute && !isVaultRoute,
+    enabled: Boolean(user) && canDiscover && !isAdminRoute && !isVaultRoute,
     staleTime: 5 * 60_000,
     queryFn: async () => {
       const [mRes, sRes] = await Promise.all([
@@ -713,9 +715,9 @@ const AppContent: React.FC<AppContentProps> = ({
     inspectedVideo,
   ]);
 
-  // Global Window Drag-and-Drop Overlay (disabled on admin, vault, or open upload modals)
+  // Global Window Drag-and-Drop Overlay (disabled on admin, vault, non-upload roles, or open upload modals)
   useEffect(() => {
-    if (!user || isAdminRoute || isVaultRoute || isSourcesOpen || isDriveOpen || Boolean(activePlayerVideo)) {
+    if (!user || !canUploads || isAdminRoute || isVaultRoute || isSourcesOpen || isDriveOpen || Boolean(activePlayerVideo)) {
       dragDepthRef.current = 0;
       setDraggingFiles(false);
       return;
@@ -755,7 +757,7 @@ const AppContent: React.FC<AppContentProps> = ({
       window.removeEventListener('dragover', onOver);
       window.removeEventListener('drop', onDrop);
     };
-  }, [user, isAdminRoute, isVaultRoute, isSourcesOpen, isDriveOpen, activePlayerVideo, uploadFiles, currentFolder]);
+  }, [user, canUploads, isAdminRoute, isVaultRoute, isSourcesOpen, isDriveOpen, activePlayerVideo, uploadFiles, currentFolder]);
 
   // Client-Side Filtering + Sorting
   const filteredVideos = useMemo(() => {
@@ -790,8 +792,8 @@ const AppContent: React.FC<AppContentProps> = ({
     if (allMainVideos.length === 0) return null;
     return (
       allMainVideos.find((v) => Boolean(v.poster_url) && isPlayableVideo(v)) ||
-      allMainVideos.find((v) => Boolean(v.poster_url)) ||
       allMainVideos.find((v) => isPlayableVideo(v)) ||
+      allMainVideos.find((v) => Boolean(v.poster_url)) ||
       allMainVideos[0]
     );
   }, [allMainVideos]);
@@ -1042,7 +1044,7 @@ const AppContent: React.FC<AppContentProps> = ({
 
     return (
       <>
-        <Suspense fallback={<div className="min-h-screen bg-[#050814]" />}>
+        <Suspense fallback={<div className="min-h-screen" />}>
           <AdminConsole
             theme={theme}
             onToggleTheme={toggleTheme}
@@ -1102,7 +1104,7 @@ const AppContent: React.FC<AppContentProps> = ({
     }
     return (
       <div className="min-h-screen flex flex-col">
-        <header className="sticky top-0 z-30 border-b border-cyan-400/15 bg-[#050814]/88 backdrop-blur-2xl">
+        <header className="sticky top-0 z-30 border-b border-cyan-400/15 bg-[#050814]/[0.88] backdrop-blur-2xl">
           <div className="max-w-7xl mx-auto px-3 sm:px-6 h-16 flex items-center justify-between gap-2 sm:gap-3">
             <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
               <div className="w-9 h-9 rounded-xl bg-cyan-400/15 border border-cyan-400/35 flex items-center justify-center shrink-0">
@@ -1430,9 +1432,9 @@ const AppContent: React.FC<AppContentProps> = ({
   }
 
   return (
-    <div className="min-h-screen flex flex-col pb-24 sm:pb-16">
+    <div className="min-h-screen flex flex-col pb-28 md:pb-12 md:pl-[78px] xl:pl-[248px]">
       {draggingFiles && (
-        <div className="fixed inset-0 z-[75] bg-[#050814]/88 backdrop-blur-xl border-4 border-dashed border-cyan-400/60 flex flex-col items-center justify-center gap-3 pointer-events-none">
+        <div className="dc-on-dark fixed inset-0 z-[75] bg-[#050814]/[0.88] backdrop-blur-xl border-4 border-dashed border-cyan-400/60 flex flex-col items-center justify-center gap-3 pointer-events-none">
           <div className="w-16 h-16 rounded-2xl bg-cyan-400/15 border border-cyan-300/35 flex items-center justify-center text-cyan-200 shadow-lg shadow-cyan-500/20">
             <UploadCloud className="w-8 h-8" />
           </div>
@@ -1472,21 +1474,57 @@ const AppContent: React.FC<AppContentProps> = ({
 
       <MobileAppBanner />
 
+      {/* Minimal Desktop Canvas Context Header */}
+      <div className="hidden md:flex items-center justify-between gap-4 max-w-[1440px] w-full mx-auto px-6 lg:px-10 pt-6 pb-1">
+        <div className="flex items-baseline gap-3 min-w-0">
+          <h2 className="font-display text-2xl font-extrabold tracking-tight text-white">
+            {activeTab === 'home' ? 'Studio Home' : activeTab === 'library' ? 'Media Library' : 'Discover Cinema'}
+          </h2>
+          <span className="text-xs font-mono text-slate-400">
+            {activeTab === 'home'
+              ? `${allMainVideos.length} ${allMainVideos.length === 1 ? 'title' : 'titles'}`
+              : activeTab === 'library'
+              ? `${filteredVideos.length} shown`
+              : 'Movies & Series'}
+          </span>
+        </div>
+        <div className="flex items-center gap-2">
+          {canUploads && activeTab !== 'discover' && (
+            <button
+              type="button"
+              onClick={() => {
+                setSourcesTab('upload');
+                setIsSourcesOpen(true);
+              }}
+              className="btn-cinema h-9 px-4 rounded-full text-xs font-bold inline-flex items-center gap-1.5 transition"
+            >
+              <UploadCloud className="w-3.5 h-3.5" />
+              <span>Upload</span>
+            </button>
+          )}
+          {canDrive && (
+            <button
+              type="button"
+              onClick={() => setIsDriveOpen(true)}
+              className="h-9 px-3.5 rounded-full bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-xs font-semibold text-slate-200 inline-flex items-center gap-1.5 transition"
+            >
+              <span>Cloud Sync</span>
+            </button>
+          )}
+        </div>
+      </div>
+
       <main className="flex-1 w-full">
         {activeTab === 'home' && (
-          <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-5 sm:py-7 space-y-8 sm:space-y-10">
+          <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-10 py-5 sm:py-6 space-y-10 sm:space-y-12">
             <HomeSpotlightHero
               featuredVideo={featuredSpotlightVideo}
-              fallbackCatalog={heroCatalogMovies[0] || null}
+              fallbackCatalog={!loadingLibrary && canDiscover ? heroCatalogMovies[0] || null : null}
+              continueItems={dedupedContinueWatching}
+              libraryVideos={allMainVideos}
               onPlayVideo={(vid, sec) => handlePlay(vid, sec)}
               onInspectVideo={(vid) => setInspectedVideo(vid)}
-              onSelectCatalog={canDiscover ? selectCatalogTitle : undefined}
-            />
-
-            <ContinueWatching
-              items={dedupedContinueWatching}
-              libraryVideos={allMainVideos}
-              onResume={(item) => {
+              onResumeItem={(item) => {
                 const match = allMainVideos.find((v) => v.video_id === item.item_id);
                 if (match) {
                   handlePlay(match, item.position_seconds);
@@ -1506,13 +1544,18 @@ const AppContent: React.FC<AppContentProps> = ({
                   );
                 }
               }}
-              onRemove={async (itemId) => {
+              onRemoveContinue={async (itemId) => {
                 try {
                   const items = await api.removeContinueWatching(itemId);
                   setContinueWatching(items);
                 } catch {
                   // ignore
                 }
+              }}
+              onSelectCatalog={canDiscover ? selectCatalogTitle : undefined}
+              onOpenLibrary={() => {
+                setActiveTab('library');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
               }}
             />
 
@@ -1554,8 +1597,8 @@ const AppContent: React.FC<AppContentProps> = ({
                 .filter((shelf) => !(shelf.id === 'continue' && dedupedContinueWatching.length > 0))
                 .map((shelf) => (
                   <section key={shelf.id} className="space-y-3.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <h2 className="text-base sm:text-lg font-bold text-white tracking-tight inline-flex items-center gap-2.5">
+                    <div className="flex items-center justify-between gap-2 pb-1">
+                      <h2 className="font-display text-lg sm:text-xl font-extrabold text-white tracking-tight inline-flex items-center gap-2.5">
                         {renderShelfIcon(shelf.id)}
                         <span>{shelf.title}</span>
                       </h2>
@@ -1566,16 +1609,16 @@ const AppContent: React.FC<AppContentProps> = ({
                             setActiveTab('library');
                             window.scrollTo({ top: 0, behavior: 'smooth' });
                           }}
-                          className="inline-flex items-center gap-1 text-xs font-semibold text-neutral-300 hover:text-white transition"
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-xs font-semibold text-slate-200 hover:text-white transition"
                         >
-                          <span>Browse All</span>
-                          <ArrowRight className="w-3.5 h-3.5" />
+                          <span>View Library</span>
+                          <ArrowRight className="w-3.5 h-3.5 text-cyan-300" />
                         </button>
                       )}
                     </div>
 
                     {shelf.kind === 'mixed' && shelf.entries ? (
-                      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3.5 sm:gap-5">
+                      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4 sm:gap-6">
                         {shelf.entries.map((entry) =>
                           entry.kind === 'series' ? (
                             <button
@@ -1671,7 +1714,7 @@ const AppContent: React.FC<AppContentProps> = ({
         )}
 
         {activeTab === 'library' && (
-          <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-5 sm:py-6">
+          <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-10 py-5 sm:py-6">
             <MediaLibrary
               videos={filteredVideos}
               allLoadedVideos={allVideos}
@@ -1753,7 +1796,7 @@ const AppContent: React.FC<AppContentProps> = ({
         )}
 
         {activeTab === 'discover' && (
-          <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-5 sm:py-6">
+          <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-10 py-5 sm:py-6">
             <Suspense fallback={<div className="h-64 rounded-2xl dc-skeleton" />}>
               <DiscoverSection
                 externalSelectedTitle={externalCatalogTitle}
@@ -1938,24 +1981,33 @@ const AppContent: React.FC<AppContentProps> = ({
       <CommandPalette
         isOpen={isCmdOpen}
         videos={allMainVideos}
-        catalogItems={heroCatalogMovies}
+        catalogItems={canDiscover ? heroCatalogMovies : []}
+        canDiscover={canDiscover}
         onClose={() => setIsCmdOpen(false)}
         onPlayVideo={(v) => handlePlay(v)}
-        onSelectCatalog={selectCatalogTitle}
+        onSelectCatalog={canDiscover ? selectCatalogTitle : undefined}
         onSelectTab={(tab) => {
           setActiveTab(tab);
           window.scrollTo({ top: 0, behavior: 'smooth' });
         }}
-        onOpenDrive={() => setIsDriveOpen(true)}
-        onOpenUpload={() => {
-          setSourcesTab('upload');
-          setIsSourcesOpen(true);
-        }}
-        onOpenUrl={() => {
-          setSourcesTab('url');
-          setIsSourcesOpen(true);
-        }}
-        onOpenTransfers={openTransfers}
+        onOpenDrive={canDrive ? () => setIsDriveOpen(true) : undefined}
+        onOpenUpload={
+          canUploads
+            ? () => {
+                setSourcesTab('upload');
+                setIsSourcesOpen(true);
+              }
+            : undefined
+        }
+        onOpenUrl={
+          canDownloads
+            ? () => {
+                setSourcesTab('url');
+                setIsSourcesOpen(true);
+              }
+            : undefined
+        }
+        onOpenTransfers={canDownloads || canUploads ? openTransfers : undefined}
       />
 
       <MediaDetailModal

@@ -19,7 +19,7 @@ import { BrandLogo } from './BrandLogo';
 import { LinearFade } from './ui/LinearFade';
 
 const LOGIN_FADE_COLORS = ['rgba(34,211,238,0.22)', 'rgba(99,102,241,0.12)', 'rgba(5,8,20,0)'] as const;
-const LOGIN_FADE_STYLE = { height: 340 } as const;
+const LOGIN_FADE_STYLE = { bottom: undefined, height: 340 } as const;
 
 interface LoginScreenProps {
   onSuccess: (user: UserSession) => void;
@@ -70,13 +70,19 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess }) => {
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.card}>
-          <View style={styles.brandCenter}>
-            <View style={styles.logoWrap}>
-              <BrandLogo size={30} />
+          <View style={styles.brandHeader}>
+            <View style={styles.logoRow}>
+              <View style={styles.logoWrap}>
+                <BrandLogo size={24} />
+              </View>
+              <View>
+                <Text style={styles.brandEyebrow}>LUMIO STUDIO</Text>
+                <Text style={styles.brandName}>Personal Cinema</Text>
+              </View>
             </View>
-            <Text style={styles.title}>Lumio</Text>
+            <Text style={styles.title}>Welcome back</Text>
             <Text style={styles.subtitle}>
-              Sign in to stream and download your personal library.
+              Sign in to stream full-bitrate media and sync downloads across your devices.
             </Text>
           </View>
 
@@ -198,65 +204,63 @@ const styles = StyleSheet.create({
   scrollContent: {
     flexGrow: 1,
     justifyContent: 'center',
-    padding: 20,
+    paddingHorizontal: 24,
+    paddingVertical: 32,
   },
   card: {
-    backgroundColor: '#0b1124',
-    borderRadius: 26,
-    borderWidth: 1,
-    borderColor: 'rgba(56,189,248,0.24)',
-    padding: 22,
-    gap: 14,
+    gap: 18,
   },
-  brandCenter: { alignItems: 'center', gap: 6, marginBottom: 4 },
+  brandHeader: { gap: 10, marginBottom: 8 },
+  logoRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 8 },
   logoWrap: {
-    width: 64,
-    height: 64,
-    borderRadius: 20,
-    backgroundColor: 'rgba(34,211,238,0.12)',
+    width: 48,
+    height: 48,
+    borderRadius: 16,
+    backgroundColor: 'rgba(34,211,238,0.14)',
     borderWidth: 1,
     borderColor: 'rgba(56,189,248,0.42)',
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 6,
   },
-  title: { color: '#f8fafc', fontSize: 24, fontFamily: FONTS.extrabold, letterSpacing: -0.5 },
-  subtitle: { color: '#94a3b8', fontSize: 12.5, fontFamily: FONTS.regular, textAlign: 'center', lineHeight: 18 },
-  field: { gap: 6 },
-  label: { color: '#cbd5e1', fontSize: 12, fontFamily: FONTS.semibold },
+  brandEyebrow: { color: '#38bdf8', fontSize: 10, fontFamily: FONTS.extrabold, letterSpacing: 1.8 },
+  brandName: { color: '#cbd5e1', fontSize: 13, fontFamily: FONTS.semibold, marginTop: 1 },
+  title: { color: '#f8fafc', fontSize: 32, fontFamily: FONTS.extrabold, letterSpacing: -0.9 },
+  subtitle: { color: '#94a3b8', fontSize: 13.5, fontFamily: FONTS.regular, lineHeight: 20 },
+  field: { gap: 7 },
+  label: { color: '#cbd5e1', fontSize: 12, fontFamily: FONTS.semibold, letterSpacing: 0.2 },
   inputRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    backgroundColor: '#060a18',
-    borderRadius: 14,
+    gap: 10,
+    backgroundColor: '#0b1124',
+    borderRadius: 18,
     borderWidth: 1,
     borderColor: 'rgba(148,163,184,0.2)',
-    paddingHorizontal: 12,
-    height: 46,
+    paddingHorizontal: 16,
+    height: 54,
   },
   inputRowFocused: {
     borderColor: '#38bdf8',
-    backgroundColor: '#0a1228',
+    backgroundColor: '#0e1730',
   },
-  input: { flex: 1, color: '#f8fafc', fontSize: 14, fontFamily: FONTS.medium },
+  input: { flex: 1, color: '#f8fafc', fontSize: 14.5, fontFamily: FONTS.medium },
   errBox: {
     backgroundColor: 'rgba(244,63,94,0.14)',
     borderWidth: 1,
     borderColor: 'rgba(251,113,133,0.42)',
-    borderRadius: 12,
-    padding: 10,
-  },
-  errText: { color: '#fecdd3', fontSize: 12 },
-  submitBtn: {
-    height: 48,
     borderRadius: 14,
+    padding: 12,
+  },
+  errText: { color: '#fecdd3', fontSize: 12.5 },
+  submitBtn: {
+    height: 54,
+    borderRadius: 999,
     backgroundColor: '#38bdf8',
     alignItems: 'center',
     justifyContent: 'center',
-    marginTop: 4,
+    marginTop: 6,
   },
-  submitText: { color: '#040814', fontSize: 14.5, fontFamily: FONTS.extrabold },
+  submitText: { color: '#040814', fontSize: 15, fontFamily: FONTS.extrabold },
   serverToggleBtn: {
     flexDirection: 'row',
     alignItems: 'center',

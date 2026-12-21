@@ -1,5 +1,5 @@
 import React from 'react';
-import { Modal, Pressable, ScrollView, Text, TouchableOpacity, View } from 'react-native';
+import { Modal, Pressable, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Image } from 'expo-image';
 import { Check, Film, Play, X } from 'lucide-react-native';
 import { VideoItem } from '../../types';
@@ -30,8 +30,9 @@ export const CinemaSeriesModal: React.FC<CinemaSeriesModalProps> = ({
 }) => (
   <Modal visible={Boolean(series)} animationType="slide" transparent onRequestClose={onClose}>
     {series && (
-      <Pressable style={mStyles.sheetBackdrop} onPress={onClose}>
-        <Pressable style={mStyles.sheet} onPress={(e) => e.stopPropagation()}>
+      <View style={mStyles.sheetBackdrop}>
+        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
+        <View style={mStyles.sheet}>
           <View style={mStyles.detailHeader}>
             {series.posterUrl ? (
               <Image
@@ -62,7 +63,7 @@ export const CinemaSeriesModal: React.FC<CinemaSeriesModalProps> = ({
             </TouchableOpacity>
           </View>
 
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+          <ScrollView horizontal style={{ flexGrow: 0, flexShrink: 0 }} showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
             {series.seasons.map((s) => (
               <TouchableOpacity
                 key={s}
@@ -125,8 +126,8 @@ export const CinemaSeriesModal: React.FC<CinemaSeriesModalProps> = ({
                 );
               })}
           </ScrollView>
-        </Pressable>
-      </Pressable>
+        </View>
+      </View>
     )}
   </Modal>
 );

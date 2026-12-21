@@ -161,7 +161,7 @@ export const BrowserTopBar: React.FC<BrowserTopBarProps> = ({
         accessibilityLabel="Ad Shield"
       >
         {activeTab?.adblockEnabled ? (
-          <Shield size={18} color="#a78bfa" fill="rgba(167,139,250,0.22)" />
+          <Shield size={18} color="#38bdf8" fill="rgba(56,189,248,0.22)" />
         ) : (
           <ShieldOff size={18} color="#71717a" />
         )}

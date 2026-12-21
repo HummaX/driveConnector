@@ -8,6 +8,7 @@ import {
   View,
 } from 'react-native';
 import { Delete, Fingerprint, Lock, X } from 'lucide-react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { nativeBrowserBridge } from '../services/nativeBrowserBridge';
 import { hashPin, verifyPin } from '../utils/securityLock';
 import { BrandLogo } from './BrandLogo';
@@ -38,6 +39,7 @@ export const AppLockOverlay: React.FC<AppLockOverlayProps> = ({
   onPinCreated,
   onCancelSetup,
 }) => {
+  const insets = useSafeAreaInsets();
   const [digits, setDigits] = useState('');
   const [firstPin, setFirstPin] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -150,8 +152,12 @@ export const AppLockOverlay: React.FC<AppLockOverlayProps> = ({
       <StatusBar hidden={false} barStyle="light-content" backgroundColor="#050814" />
       <View style={styles.overlay}>
       {mode === 'setup' && onCancelSetup ? (
-        <TouchableOpacity onPress={onCancelSetup} style={styles.cancelBtn} hitSlop={10}>
-          <X size={20} color="#a1a1aa" />
+        <TouchableOpacity
+          onPress={onCancelSetup}
+          style={[styles.cancelBtn, { top: Math.max(insets.top + 10, 22) }]}
+          hitSlop={10}
+        >
+          <X size={20} color="#94a3b8" />
         </TouchableOpacity>
       ) : null}
 

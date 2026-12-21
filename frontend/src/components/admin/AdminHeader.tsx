@@ -16,7 +16,7 @@ export const AdminHeader: React.FC<AdminHeaderProps> = ({
   onBackToCinema,
   onRefresh,
 }) => (
-  <header className="sticky top-0 z-40 border-b border-cyan-400/15 bg-[#050814]/88 backdrop-blur-2xl">
+  <header className="sticky top-0 z-40 border-b border-cyan-400/15 bg-[#050814]/[0.88] backdrop-blur-2xl">
     <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-2.5 sm:py-3 flex flex-nowrap items-center justify-between gap-2">
       <div className="flex items-center gap-2.5 min-w-0">
         <a

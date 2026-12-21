@@ -43,8 +43,9 @@ export const MoreOptionsOverlay: React.FC<MoreOptionsOverlayProps> = ({
   onOpenHelp,
   onClose,
 }) => (
-  <Pressable style={styles.overlayBackdrop} onPress={onClose}>
-    <Pressable style={styles.overlayCard} onPress={(e) => e.stopPropagation()}>
+  <View style={styles.overlayBackdrop}>
+    <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
+    <View style={styles.overlayCard}>
       <View style={styles.overlayHeader}>
         <View style={styles.overlayTitleRow}>
           <EllipsisVertical size={16} color="#fafafa" />
@@ -117,13 +118,14 @@ export const MoreOptionsOverlay: React.FC<MoreOptionsOverlayProps> = ({
           </View>
         </TouchableOpacity>
       </View>
-    </Pressable>
-  </Pressable>
+    </View>
+  </View>
 );
 
 export const ControlsHelpOverlay: React.FC<{ onClose: () => void }> = ({ onClose }) => (
-  <Pressable style={styles.overlayBackdrop} onPress={onClose}>
-    <Pressable style={styles.overlayCard} onPress={(e) => e.stopPropagation()}>
+  <View style={styles.overlayBackdrop}>
+    <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
+    <View style={styles.overlayCard}>
       <View style={styles.overlayHeader}>
         <View style={styles.overlayTitleRow}>
           <CircleHelp size={16} color="#fafafa" />
@@ -141,8 +143,8 @@ export const ControlsHelpOverlay: React.FC<{ onClose: () => void }> = ({ onClose
         <Text style={styles.helpItem}>• Drag across the screen to jump forward/back</Text>
         <Text style={styles.helpItem}>• Press and hold anywhere for 2x fast playback</Text>
       </View>
-    </Pressable>
-  </Pressable>
+    </View>
+  </View>
 );
 
 interface AudioSubtitlesOverlayProps {
@@ -164,8 +166,9 @@ export const AudioSubtitlesOverlay: React.FC<AudioSubtitlesOverlayProps> = ({
   onSelectSubtitleTrack,
   onClose,
 }) => (
-  <Pressable style={styles.overlayBackdrop} onPress={onClose}>
-    <Pressable style={[styles.overlayCard, { maxHeight: '82%' }]} onPress={(e) => e.stopPropagation()}>
+  <View style={styles.overlayBackdrop}>
+    <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
+    <View style={[styles.overlayCard, { maxHeight: '82%' }]}>
       <View style={styles.overlayHeader}>
         <View style={styles.overlayTitleRow}>
           <Captions size={17} color="#38bdf8" />
@@ -253,8 +256,8 @@ export const AudioSubtitlesOverlay: React.FC<AudioSubtitlesOverlayProps> = ({
           )}
         </View>
       </ScrollView>
-    </Pressable>
-  </Pressable>
+    </View>
+  </View>
 );
 
 interface NextEpisodeOverlayProps {
@@ -304,6 +307,8 @@ const styles = StyleSheet.create({
   },
   overlayBackdrop: {
     ...StyleSheet.absoluteFillObject,
+    zIndex: 35,
+    elevation: 16,
     backgroundColor: 'rgba(3,6,18,0.8)',
     alignItems: 'center',
     justifyContent: 'center',
@@ -380,6 +385,8 @@ const styles = StyleSheet.create({
     position: 'absolute',
     right: 16,
     bottom: 84,
+    zIndex: 24,
+    elevation: 12,
     width: 265,
     backgroundColor: 'rgba(11,17,36,0.95)',
     borderRadius: 18,

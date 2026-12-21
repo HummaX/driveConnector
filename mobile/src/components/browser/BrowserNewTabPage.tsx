@@ -50,18 +50,34 @@ export const BrowserNewTabPage: React.FC<BrowserNewTabPageProps> = ({
     contentContainerStyle={styles.ntpContent}
     showsVerticalScrollIndicator={false}
   >
-    <TouchableOpacity
-      onPress={onOpenShields}
-      activeOpacity={0.8}
-      style={[styles.shieldSlimPill, tab.isPrivate && styles.shieldSlimPillPrivate]}
-    >
-      {tab.isPrivate ? <EyeOff size={14} color="#c084fc" /> : <ShieldCheck size={14} color="#a78bfa" />}
-      <Text style={styles.shieldSlimTitle}>{tab.isPrivate ? 'Private' : 'Ad Shield'}</Text>
-      <Text style={styles.shieldSlimStats} numberOfLines={1}>
-        {lifetimeBlocked} blocked · {formatBytes(estimatedDataSavedBytes)} saved
-      </Text>
-      <ChevronRight size={14} color="#71717a" />
-    </TouchableOpacity>
+    {/* Editorial Telemetry Bento Row */}
+    <View style={styles.ntpBentoRow}>
+      <TouchableOpacity
+        onPress={onOpenShields}
+        activeOpacity={0.82}
+        style={[styles.ntpBentoCard, tab.isPrivate && styles.shieldSlimPillPrivate]}
+      >
+        <View style={styles.ntpBentoTop}>
+          {tab.isPrivate ? <EyeOff size={15} color="#c084fc" /> : <ShieldCheck size={15} color="#38bdf8" />}
+          <Text style={styles.ntpBentoEyebrow}>{tab.isPrivate ? 'PRIVATE' : 'AD SHIELD'}</Text>
+        </View>
+        <Text style={styles.ntpBentoValue}>{lifetimeBlocked.toLocaleString()}</Text>
+        <Text style={styles.ntpBentoSub}>Ads &amp; trackers blocked</Text>
+      </TouchableOpacity>
+
+      <TouchableOpacity
+        onPress={onOpenShields}
+        activeOpacity={0.82}
+        style={[styles.ntpBentoCard, tab.isPrivate && styles.shieldSlimPillPrivate]}
+      >
+        <View style={styles.ntpBentoTop}>
+          <ChevronRight size={14} color="#34d399" />
+          <Text style={styles.ntpBentoEyebrow}>SAVED</Text>
+        </View>
+        <Text style={[styles.ntpBentoValue, { color: '#6ee7b7' }]}>{formatBytes(estimatedDataSavedBytes)}</Text>
+        <Text style={styles.ntpBentoSub}>Bandwidth saved</Text>
+      </TouchableOpacity>
+    </View>
 
     <View style={styles.ntpHeaderRow}>
       <Text style={styles.ntpSectionTitle}>Top Sites</Text>
@@ -129,9 +145,9 @@ export const BrowserNewTabPage: React.FC<BrowserNewTabPageProps> = ({
       <View style={styles.dialTileWrap}>
         <TouchableOpacity style={[styles.dialTile, styles.dialAddTile]} onPress={onOpenAddDial} activeOpacity={0.8}>
           <View style={[styles.dialAvatar, styles.dialAddAvatar]}>
-            <Plus size={20} color="#c4b5fd" />
+            <Plus size={20} color="#38bdf8" />
           </View>
-          <Text style={[styles.dialLabel, { color: '#c4b5fd' }]} numberOfLines={1}>Add Site</Text>
+          <Text style={[styles.dialLabel, { color: '#bae6fd' }]} numberOfLines={1}>Add Site</Text>
         </TouchableOpacity>
       </View>
     </View>

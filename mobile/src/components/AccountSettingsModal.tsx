@@ -547,7 +547,7 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
                   </Text>
                   <View style={styles.codeCenter}>
                     {loading ? (
-                      <ActivityIndicator size="large" color="#fafafa" />
+                      <ActivityIndicator size="large" color="#38bdf8" />
                     ) : errorMsg ? (
                       <Text style={styles.errText}>{errorMsg}</Text>
                     ) : (
@@ -598,7 +598,7 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
               {devicesOpen && (
                 <View style={styles.expandPanel}>
                   {devicesLoading ? (
-                    <ActivityIndicator size="small" color="#fafafa" />
+                    <ActivityIndicator size="small" color="#38bdf8" />
                   ) : devices.length === 0 ? (
                     <Text style={styles.codeHint}>No active device sessions reported yet.</Text>
                   ) : (

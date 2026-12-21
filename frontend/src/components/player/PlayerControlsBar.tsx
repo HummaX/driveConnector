@@ -107,7 +107,7 @@ export const PlayerControlsBar: React.FC<PlayerControlsBarProps> = ({
               style={{
                 width: `${matchedCue.w}px`,
                 height: `${matchedCue.h}px`,
-                backgroundImage: `url(${matchedCue.url})`,
+                backgroundImage: `url("${matchedCue.url.replace(/"/g, '\\"')}")`,
                 backgroundPosition: `-${matchedCue.x}px -${matchedCue.y}px`,
                 backgroundRepeat: 'no-repeat',
               }}

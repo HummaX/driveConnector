@@ -1,6 +1,7 @@
 import React from 'react';
 import { ActivityIndicator, FlatList, Modal, Pressable, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { CircleCheck, Cloud, Download, Play, X } from 'lucide-react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BrowserTab, PlayerLaunchRequest, SniffedMediaItem } from '../../types';
 import { api } from '../../services/api';
 import { nativeBrowserBridge } from '../../services/nativeBrowserBridge';
@@ -37,11 +38,13 @@ export const DetectedVideosSheet: React.FC<DetectedVideosSheetProps> = ({
   onLaunchPlayer,
   onStartDownload,
   onNotify,
-}) => (
+}) => {
+  const insets = useSafeAreaInsets();
+  return (
   <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
     <View style={styles.modalBackdrop}>
       <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
-      <View style={styles.mediaSheetCard}>
+      <View style={[styles.mediaSheetCard, { maxHeight: '85%', paddingBottom: Math.max(insets.bottom + 12, 16) }]}>
         <View style={styles.sheetHeader}>
           <Text style={styles.sheetTitle}>Detected Files ({rankedSniffed.length})</Text>
           <TouchableOpacity onPress={onClose} style={styles.closeIconBtn}>
@@ -138,7 +141,7 @@ export const DetectedVideosSheet: React.FC<DetectedVideosSheetProps> = ({
                     ) : isSaved ? (
                       <CircleCheck size={14} color="#34d399" />
                     ) : (
-                      <Cloud size={14} color="#a78bfa" />
+                      <Cloud size={14} color="#38bdf8" />
                     )}
                     <Text style={mStyles.mediaSecondaryBtnText}>{isSaved ? 'Saved' : 'Cloud'}</Text>
                   </TouchableOpacity>
@@ -170,7 +173,7 @@ export const DetectedVideosSheet: React.FC<DetectedVideosSheetProps> = ({
               }
             }}
           >
-            {ingestingUrl === activeTab.url ? <ActivityIndicator size="small" color="#c4b5fd" /> : <Cloud size={15} color="#c4b5fd" />}
+            {ingestingUrl === activeTab.url ? <ActivityIndicator size="small" color="#38bdf8" /> : <Cloud size={15} color="#38bdf8" />}
             <Text style={mStyles.extractPageBtnText}>
               {ingestedUrls[activeTab.url] ? 'Queued Current Page on Server' : 'Extract Current Page on Server (yt-dlp)'}
             </Text>
@@ -179,4 +182,5 @@ export const DetectedVideosSheet: React.FC<DetectedVideosSheetProps> = ({
       </View>
     </View>
   </Modal>
-);
+  );
+};

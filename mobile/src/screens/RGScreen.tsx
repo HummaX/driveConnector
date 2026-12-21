@@ -214,6 +214,8 @@ export const RGScreen: React.FC<RGScreenProps> = React.memo(({
               refreshing={st.refreshing}
               onRefresh={() => st.loadFeed(1, { refresh: true })}
               tintColor="#fb7185"
+              colors={['#fb7185']}
+              progressBackgroundColor="#0b1124"
             />
           }
           ListEmptyComponent={

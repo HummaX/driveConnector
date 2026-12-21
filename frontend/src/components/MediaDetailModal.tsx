@@ -109,18 +109,21 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-5 dc-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label={displayTitle}
+      className="fixed inset-0 z-[70] bg-black/80 backdrop-blur-md flex items-end sm:items-stretch sm:justify-end p-0 dc-backdrop"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="dc-modal-panel w-full sm:max-w-2xl rounded-t-3xl sm:rounded-3xl bg-[#0b1124]/95 backdrop-blur-2xl border border-cyan-400/25 shadow-2xl overflow-hidden max-h-[90dvh] flex flex-col">
+      <div className="dc-modal-panel w-full sm:max-w-xl rounded-t-3xl sm:rounded-none sm:rounded-l-3xl bg-[#0b1124]/98 backdrop-blur-2xl border-t sm:border-t-0 sm:border-l border-cyan-400/25 shadow-2xl overflow-hidden max-h-[92dvh] sm:max-h-none sm:h-full flex flex-col">
         {/* Atmospheric Banner */}
-        <div className="relative p-5 sm:p-6 bg-[#080e20] border-b border-cyan-400/15 flex items-end gap-4 sm:gap-5 overflow-hidden">
+        <div className="dc-on-dark relative p-5 sm:p-6 bg-[#080e20] border-b border-cyan-400/15 flex items-end gap-4 sm:gap-5 overflow-hidden">
           {video.poster_url && (
             <div
               className="absolute inset-0 bg-cover bg-center opacity-25 blur-xl scale-110 pointer-events-none"
-              style={{ backgroundImage: `url(${video.poster_url})` }}
+              style={{ backgroundImage: `url("${video.poster_url.replace(/"/g, '\\"')}")` }}
             />
           )}
           <div className="relative z-10 w-24 sm:w-32 aspect-[2/3] rounded-2xl bg-black/50 border border-white/15 overflow-hidden shrink-0 shadow-2xl flex items-center justify-center">

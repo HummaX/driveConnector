@@ -383,6 +383,18 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
     }
   }, [activeSeriesSeasons, selectedSeason]);
 
+  useEffect(() => {
+    if (!activeSeriesEntry) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setActiveSeriesKey(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeSeriesEntry]);
+
   // Build folder summary groups for folders view
   const folderGroups = React.useMemo(() => {
     const map = new Map<
@@ -430,17 +442,21 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
   }, [allLoadedVideos, resolveDriveEmail]);
 
   return (
-    <section className="space-y-3.5">
-      {/* Row 1: Title & Utility Controls */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+    <section className="space-y-5">
+      {/* Studio Workspace Control Card */}
+      <div className="dc-bento-card rounded-3xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5">
         <div className="flex flex-wrap items-center gap-2.5">
-          <h1 className="text-lg sm:text-xl font-bold text-white tracking-tight inline-flex items-center gap-2">
-            <Clapperboard className="w-5 h-5 text-accent" />
-            <span>Media Library</span>
-          </h1>
-          <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-white/5 text-neutral-300 border border-white/10">
-            {videos.length} {videos.length === 1 ? 'video' : 'videos'}
-          </span>
+          <div className="w-9 h-9 rounded-2xl bg-cyan-400/15 border border-cyan-400/30 flex items-center justify-center shrink-0">
+            <Clapperboard className="w-4 h-4 text-cyan-300" />
+          </div>
+          <div>
+            <h1 className="font-display text-lg sm:text-xl font-extrabold text-white tracking-tight leading-none">
+              Collection
+            </h1>
+            <p className="text-[11px] font-mono text-slate-400 mt-1">
+              {videos.length} {videos.length === 1 ? 'item' : 'items'} available
+            </p>
+          </div>
 
           {currentFolder && (
             <div className="flex items-center gap-1 text-xs text-neutral-400 font-mono">
@@ -913,7 +929,15 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
               </button>
             ) : (
               <article
+                role="button"
+                tabIndex={0}
                 onClick={() => setDriveView('root')}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    setDriveView('root');
+                  }
+                }}
                 className="cinema-card dc-card-enter group flex flex-col cursor-pointer select-none"
               >
                 <div className="relative aspect-[2/3] w-full rounded-2xl bg-gradient-to-b from-neutral-800/80 to-neutral-950 overflow-hidden border border-white/15 group-hover:border-white/35 shadow-lg flex items-center justify-center">
@@ -953,12 +977,24 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
             entry.kind === 'series' ? (
               <article
                 key={`series-${entry.key}`}
+                role="button"
+                tabIndex={0}
                 onClick={() => {
                   const seasons = [...new Set(entry.episodes.map((ep) => Number(ep.season_number || 1)))].sort(
                     (a, b) => a - b
                   );
                   setSelectedSeason(seasons[0] || 1);
                   setActiveSeriesKey(entry.key);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    const seasons = [...new Set(entry.episodes.map((ep) => Number(ep.season_number || 1)))].sort(
+                      (a, b) => a - b
+                    );
+                    setSelectedSeason(seasons[0] || 1);
+                    setActiveSeriesKey(entry.key);
+                  }
                 }}
                 className="cinema-card dc-card-enter group flex flex-col cursor-pointer select-none"
               >
@@ -1035,12 +1071,12 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
           role="dialog"
           aria-modal="true"
           aria-label={activeSeriesEntry.name}
-          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5 dc-backdrop"
+          className="!mt-0 fixed inset-0 z-[70] bg-black/80 backdrop-blur-md flex items-end sm:items-stretch sm:justify-end p-0 dc-backdrop"
           onClick={(e) => {
             if (e.target === e.currentTarget) setActiveSeriesKey(null);
           }}
         >
-          <div className="dc-modal-panel w-full max-w-2xl rounded-2xl bg-[#0b1124]/95 backdrop-blur-2xl border border-cyan-400/25 shadow-2xl overflow-hidden max-h-[88dvh] flex flex-col">
+          <div className="dc-modal-panel w-full sm:max-w-xl rounded-t-3xl sm:rounded-none sm:rounded-l-3xl bg-[#0b1124]/98 backdrop-blur-2xl border-t sm:border-t-0 sm:border-l border-cyan-400/25 shadow-2xl overflow-hidden max-h-[92dvh] sm:max-h-none sm:h-full flex flex-col">
             <div className="px-4 sm:px-5 py-3.5 border-b border-white/10 flex items-center justify-between gap-3">
               <div className="min-w-0">
                 <h2 className="text-base font-bold text-white truncate flex items-center gap-2">

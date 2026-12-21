@@ -189,28 +189,42 @@ export const DownloadsScreen: React.FC<DownloadsScreenProps> = React.memo(({
 
   return (
     <View style={styles.root}>
-      {/* Header + Phone / Cloud Queue Switcher */}
+      {/* Editorial Header + 2-Card Bento Metric Switcher */}
       <View style={styles.header}>
-        <Text style={styles.title}>Downloads</Text>
-        <View style={styles.switcher}>
+        <View>
+          <Text style={styles.eyebrow}>OFFLINE &amp; CLOUD</Text>
+          <Text style={styles.title}>Transfer Hub</Text>
+        </View>
+        <View style={styles.bentoSwitcher}>
           <TouchableOpacity
             onPress={() => setSubTab('phone')}
-            style={[styles.switchBtn, subTab === 'phone' && styles.switchActive]}
+            activeOpacity={0.85}
+            style={[styles.bentoCard, subTab === 'phone' && styles.bentoCardActive]}
           >
-            <Smartphone size={13} color={subTab === 'phone' ? '#09090b' : '#a1a1aa'} />
-            <Text style={[styles.switchText, subTab === 'phone' && styles.switchTextActive]}>
-              On Phone ({localItems.length})
+            <View style={styles.bentoTopRow}>
+              <Smartphone size={14} color={subTab === 'phone' ? '#040814' : '#38bdf8'} />
+              <Text style={[styles.bentoLabel, subTab === 'phone' && styles.bentoLabelActive]}>ON PHONE</Text>
+            </View>
+            <Text style={[styles.bentoCount, subTab === 'phone' && styles.bentoCountActive]}>
+              {localItems.length}
             </Text>
           </TouchableOpacity>
+
           <TouchableOpacity
             onPress={() => setSubTab('server')}
-            style={[styles.switchBtn, subTab === 'server' && styles.switchActive]}
+            activeOpacity={0.85}
+            style={[styles.bentoCard, subTab === 'server' && styles.bentoCardActive]}
           >
-            <CloudDownload size={13} color={subTab === 'server' ? '#09090b' : '#a1a1aa'} />
-            <Text style={[styles.switchText, subTab === 'server' && styles.switchTextActive]}>
-              Cloud Queue ({compiledServerTransfers.length})
+            <View style={styles.bentoTopRow}>
+              <CloudDownload size={14} color={subTab === 'server' ? '#040814' : '#818cf8'} />
+              <Text style={[styles.bentoLabel, subTab === 'server' && styles.bentoLabelActive]}>CLOUD QUEUE</Text>
+              {connectionState === 'live' && (
+                <View style={[styles.liveDot, subTab === 'server' && { backgroundColor: '#042f2e', borderWidth: 1.5, borderColor: '#040814' }]} />
+              )}
+            </View>
+            <Text style={[styles.bentoCount, subTab === 'server' && styles.bentoCountActive]}>
+              {compiledServerTransfers.length}
             </Text>
-            {connectionState === 'live' && <View style={styles.liveDot} />}
           </TouchableOpacity>
         </View>
       </View>
@@ -455,7 +469,7 @@ export const DownloadsScreen: React.FC<DownloadsScreenProps> = React.memo(({
           ListEmptyComponent={
             <View style={styles.emptyBox}>
               <View style={[styles.emptyIconCircle, styles.emptyIconCloud]}>
-                <CloudDownload size={26} color="#a78bfa" />
+                <CloudDownload size={26} color="#38bdf8" />
               </View>
               <Text style={styles.emptyTitle}>Cloud queue is empty</Text>
             </View>
@@ -496,7 +510,7 @@ export const DownloadsScreen: React.FC<DownloadsScreenProps> = React.memo(({
                 </Text>
 
                 <View style={styles.progressTrack}>
-                  <View style={[styles.progressFill, styles.progressFillPhone, { width: `${pct}%` }]} />
+                  <View style={[styles.progressFill, { width: `${pct}%` }]} />
                 </View>
 
                 <View style={styles.metaRow}>
@@ -632,14 +646,36 @@ export const DownloadsScreen: React.FC<DownloadsScreenProps> = React.memo(({
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: '#050814' },
   header: {
-    paddingHorizontal: 14,
+    paddingHorizontal: 16,
     paddingTop: 12,
     paddingBottom: 10,
-    gap: 10,
-    borderBottomWidth: 1,
-    borderBottomColor: 'rgba(56,189,248,0.12)',
+    gap: 12,
   },
-  title: { color: '#f8fafc', fontSize: 18, fontFamily: FONTS.extrabold, letterSpacing: -0.3 },
+  eyebrow: { color: '#38bdf8', fontSize: 9.5, fontFamily: FONTS.extrabold, letterSpacing: 1.6 },
+  title: { color: '#f8fafc', fontSize: 24, fontFamily: FONTS.extrabold, letterSpacing: -0.6, marginTop: 1 },
+  bentoSwitcher: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  bentoCard: {
+    flex: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderRadius: 20,
+    backgroundColor: '#0b1124',
+    borderWidth: 1,
+    borderColor: 'rgba(148,163,184,0.16)',
+    gap: 4,
+  },
+  bentoCardActive: {
+    backgroundColor: '#38bdf8',
+    borderColor: '#7dd3fc',
+  },
+  bentoTopRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  bentoLabel: { color: '#94a3b8', fontSize: 10, fontFamily: FONTS.extrabold, letterSpacing: 1 },
+  bentoLabelActive: { color: '#040814' },
+  bentoCount: { color: '#f8fafc', fontSize: 24, fontFamily: FONTS.extrabold, letterSpacing: -0.6 },
+  bentoCountActive: { color: '#040814' },
   switcher: {
     flexDirection: 'row',
     padding: 3,
@@ -850,12 +886,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 999,
-    backgroundColor: 'rgba(139,92,246,0.16)',
+    backgroundColor: 'rgba(56,189,248,0.16)',
     borderWidth: 1,
-    borderColor: 'rgba(139,92,246,0.35)',
+    borderColor: 'rgba(56,189,248,0.38)',
   },
   packBadgeText: {
-    color: '#c4b5fd',
+    color: '#bae6fd',
     fontSize: 11,
     fontWeight: '700',
   },

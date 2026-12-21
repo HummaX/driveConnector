@@ -6,7 +6,6 @@ import { Film, RefreshCw, Search } from 'lucide-react-native';
 import { PlayerLaunchRequest, VideoItem } from '../types';
 import { useCompletedDownloadVideoIds } from '../services/downloadManager';
 import { useServerTransfers } from '../services/transferStream';
-import { extractLibraryVideoIdFromUrl } from '../utils/downloadQueue';
 import { SeriesGroup } from '../utils/libraryGrouping';
 import { ServerStatusModal } from '../components/ServerStatusModal';
 import { PosterSkeletonGrid } from '../components/ui/PosterSkeletonGrid';
@@ -145,6 +144,8 @@ const CinemaScreenInner: React.FC<CinemaScreenProps> = ({
                 lib.loadVideos();
               }}
               tintColor="#38bdf8"
+              colors={['#38bdf8']}
+              progressBackgroundColor="#0b1124"
             />
           }
           ListEmptyComponent={

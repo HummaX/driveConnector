@@ -1,5 +1,5 @@
 import React from 'react';
-import { Alert, Linking, Modal, Pressable, ScrollView, Text, TouchableOpacity, View } from 'react-native';
+import { Alert, Linking, Modal, Pressable, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Image } from 'expo-image';
 import { Download, ExternalLink, Film, Heart, Play, Trash2, X } from 'lucide-react-native';
 import { VideoItem } from '../../types';
@@ -39,8 +39,9 @@ export const CinemaDetailModal: React.FC<CinemaDetailModalProps> = ({
   return (
     <Modal visible={Boolean(video)} animationType="slide" transparent onRequestClose={onClose}>
       {video && (
-        <Pressable style={mStyles.sheetBackdrop} onPress={onClose}>
-          <Pressable style={mStyles.sheet} onPress={(e) => e.stopPropagation()}>
+        <View style={mStyles.sheetBackdrop}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
+          <View style={mStyles.sheet}>
             <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: 14 }}>
               <View style={mStyles.detailHeader}>
                 {video.poster_url ? (
@@ -233,8 +234,8 @@ export const CinemaDetailModal: React.FC<CinemaDetailModalProps> = ({
                 );
               })()}
             </ScrollView>
-          </Pressable>
-        </Pressable>
+          </View>
+        </View>
       )}
     </Modal>
   );

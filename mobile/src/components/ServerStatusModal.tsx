@@ -77,7 +77,7 @@ export const ServerStatusModal: React.FC<ServerStatusModalProps> = ({
           <View style={styles.header}>
             <View style={styles.headerLeft}>
               <View style={styles.headerIcon}>
-                <Server size={16} color="#a78bfa" />
+                <Server size={16} color="#38bdf8" />
               </View>
               <View>
                 <Text style={styles.title}>Server &amp; VPN Status</Text>
@@ -207,7 +207,7 @@ export const ServerStatusModal: React.FC<ServerStatusModalProps> = ({
             <View style={styles.sectionCard}>
               <View style={styles.sectionTop}>
                 <View style={styles.sectionTitleRow}>
-                  <HardDrive size={16} color="#c4b5fd" />
+                  <HardDrive size={16} color="#38bdf8" />
                   <Text style={styles.sectionTitle}>Server Disk Space</Text>
                 </View>
                 <Text style={styles.freeHeadline}>
@@ -221,7 +221,7 @@ export const ServerStatusModal: React.FC<ServerStatusModalProps> = ({
                     styles.diskFill,
                     {
                       width: totalBytes > 0 ? `${Math.max(2, usedPct)}%` : '0%',
-                      backgroundColor: usedPct >= 90 ? '#ef4444' : '#a78bfa',
+                      backgroundColor: usedPct >= 90 ? '#ef4444' : '#22d3ee',
                     },
                   ]}
                 />

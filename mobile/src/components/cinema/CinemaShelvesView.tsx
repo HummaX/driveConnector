@@ -33,7 +33,13 @@ export const CinemaShelvesView: React.FC<CinemaShelvesViewProps> = ({
   <ScrollView
     contentContainerStyle={styles.gridContent}
     refreshControl={
-      <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#fafafa" />
+      <RefreshControl
+        refreshing={refreshing}
+        onRefresh={onRefresh}
+        tintColor="#38bdf8"
+        colors={['#38bdf8']}
+        progressBackgroundColor="#0b1124"
+      />
     }
   >
     {featuredSpotlight ? (
@@ -68,7 +74,7 @@ export const CinemaShelvesView: React.FC<CinemaShelvesViewProps> = ({
               maxToRenderPerBatch={4}
               windowSize={3}
               removeClippedSubviews
-              getItemLayout={(_d, i) => ({ length: 134, offset: 134 * i, index: i })}
+              getItemLayout={(_d, i) => ({ length: 136, offset: 136 * i, index: i })}
               renderItem={({ item: entry }) =>
                 entry.kind === 'series' ? (
                   <SeriesCardItem sg={entry.series} serverBase={serverBase} onPress={onOpenSeries} />
@@ -95,7 +101,7 @@ export const CinemaShelvesView: React.FC<CinemaShelvesViewProps> = ({
               maxToRenderPerBatch={4}
               windowSize={3}
               removeClippedSubviews
-              getItemLayout={(_d, i) => ({ length: 134, offset: 134 * i, index: i })}
+              getItemLayout={(_d, i) => ({ length: 136, offset: 136 * i, index: i })}
               renderItem={({ item: sg }) => <SeriesCardItem sg={sg} serverBase={serverBase} onPress={onOpenSeries} />}
             />
           ) : (
@@ -109,7 +115,7 @@ export const CinemaShelvesView: React.FC<CinemaShelvesViewProps> = ({
               maxToRenderPerBatch={4}
               windowSize={3}
               removeClippedSubviews
-              getItemLayout={(_d, i) => ({ length: 134, offset: 134 * i, index: i })}
+              getItemLayout={(_d, i) => ({ length: 136, offset: 136 * i, index: i })}
               renderItem={({ item }) => (
                 <VideoCardItem
                   item={item}

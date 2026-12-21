@@ -177,6 +177,10 @@ const PlayerSeekBarInner: React.FC<PlayerSeekBarProps> = ({
   });
 
   const scrubRatio = duration > 0 ? Math.max(0, Math.min(1, scrubTimeSec / duration)) : 0;
+  const tooltipLeft = Math.max(
+    0,
+    Math.min(Math.max(0, safeWidth - 52), scrubRatio * safeWidth - 26)
+  );
   const spriteCardLeft = Math.max(
     4,
     Math.min(Math.max(4, safeWidth - SPRITE_CARD_W - 4), scrubRatio * safeWidth - SPRITE_CARD_W / 2)
@@ -215,7 +219,14 @@ const PlayerSeekBarInner: React.FC<PlayerSeekBarProps> = ({
         </View>
       ) : null}
 
-      {isDragging && duration > 0 && activeSpriteCue && sheetSize && sheetSize.w > 0 && sheetSize.h > 0 ? (
+      {isDragging &&
+      duration > 0 &&
+      activeSpriteCue &&
+      activeSpriteCue.w > 0 &&
+      activeSpriteCue.h > 0 &&
+      sheetSize &&
+      sheetSize.w > 0 &&
+      sheetSize.h > 0 ? (
         <View
           pointerEvents="none"
           style={[
@@ -245,19 +256,19 @@ const PlayerSeekBarInner: React.FC<PlayerSeekBarProps> = ({
       ) : (
         isDragging &&
         duration > 0 && (
-          <Animated.View
+          <View
             pointerEvents="none"
             style={[
               styles.tooltip,
               {
-                transform: [{ translateX: thumbTranslateX }],
+                left: tooltipLeft,
               },
             ]}
           >
             <View style={styles.tooltipInner}>
               <Text style={styles.tooltipText}>{formatDuration(scrubTimeSec) || '0:00'}</Text>
             </View>
-          </Animated.View>
+          </View>
         )
       )}
 
@@ -341,7 +352,7 @@ const styles = StyleSheet.create({
   },
   tooltip: {
     position: 'absolute',
-    left: -26,
+    left: 0,
     bottom: 28,
     width: 52,
     alignItems: 'center',

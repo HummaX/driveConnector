@@ -7,7 +7,6 @@ import {
   HardDriveDownload,
   Heart,
   Info,
-  MoreHorizontal,
   Play,
   Trash2,
   User,
@@ -165,7 +164,7 @@ export const MediaCard: React.FC<MediaCardProps> = React.memo(({
                   className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] ${
                     isFailed
                       ? 'bg-rose-500/20 text-rose-300 border-rose-400/35 font-bold'
-                      : 'bg-black/80 text-white border-white/25'
+                      : 'dc-poster-overlay-pill bg-black/80 text-white border-white/25'
                   }`}
                 >
                   {fromCloud && <Cloud className="w-3 h-3 shrink-0" />}
@@ -319,7 +318,7 @@ export const MediaCard: React.FC<MediaCardProps> = React.memo(({
     >
       <div
         className={`relative aspect-[2/3] w-full rounded-2xl bg-[#0b1124] overflow-hidden border ${
-          selected ? 'border-cyan-400 ring-2 ring-cyan-400/40' : 'border-slate-700/50 group-hover:border-cyan-400/55'
+          selected ? 'border-cyan-400 ring-2 ring-cyan-400/40' : 'border-white/[0.08] group-hover:border-cyan-400/50'
         } shadow-lg flex items-center justify-center transition`}
       >
         {video.poster_url ? (
@@ -331,92 +330,89 @@ export const MediaCard: React.FC<MediaCardProps> = React.memo(({
             className="card-poster w-full h-full object-cover"
           />
         ) : (
-          <div className="w-full p-3 text-center space-y-2 flex flex-col items-center justify-center overflow-hidden">
-            <Film className="w-9 h-9 text-neutral-600 shrink-0" />
-            <span className="w-full px-1 text-[11px] font-medium text-neutral-300 line-clamp-3 break-words leading-snug">
+          <div className="w-full p-4 text-center space-y-2 flex flex-col items-center justify-center overflow-hidden">
+            <Film className="w-9 h-9 text-slate-600 shrink-0" />
+            <span className="w-full px-1 text-[11px] font-medium text-slate-300 line-clamp-3 break-words leading-snug">
               {displayTitle}
             </span>
           </div>
         )}
 
-        <div className="absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-black/75 via-black/20 to-transparent pointer-events-none" />
+        <div className="absolute inset-x-0 bottom-0 h-28 bg-gradient-to-t from-[#050814]/90 via-[#050814]/35 to-transparent pointer-events-none" />
 
-        {/* Desktop Centered 1-Click Play Overlay */}
-        {!bulkMode && isPlayable && (
-          <div className="card-overlay opacity-0 hidden sm:flex absolute inset-0 bg-black/35 items-center justify-center">
-            <button
-              type="button"
-              aria-label={`Play ${displayTitle}`}
-              onClick={(e) => {
-                e.stopPropagation();
-                onPlay(video);
-              }}
-              className="card-play-btn btn-cinema w-12 h-12 rounded-full flex items-center justify-center shadow-2xl"
-            >
-              <Play className="w-5 h-5 ml-0.5 fill-current" />
-            </button>
-          </div>
-        )}
-
-        {/* Top-Left Movie/Series Tag + Cloud / Episode Pill */}
-        <div className="absolute top-2.5 left-2.5 flex items-center gap-1 flex-wrap pr-8">
-          <span
-            className={`dc-poster-overlay-pill px-2 py-0.5 rounded-full border text-[10px] font-bold uppercase tracking-wide backdrop-blur-md ${
-              isSeriesItem
-                ? 'bg-indigo-500/85 text-white border-indigo-300/40'
-                : 'bg-cyan-500/85 text-slate-950 border-cyan-200/50'
-            }`}
-          >
-            {isSeriesItem ? 'Series' : 'Movie'}
-          </span>
-          {fromCloud && (
-            <span
-              title={isRemoteOnly ? 'Cloud Stream' : 'Synced with Google Drive'}
-              className="dc-poster-overlay-pill inline-flex items-center justify-center w-6 h-6 rounded-full border backdrop-blur-md bg-black/75 text-sky-400 border-white/20"
-            >
-              <Cloud className="w-3 h-3" />
-            </span>
-          )}
-          {epTag && (
-            <span className="dc-poster-overlay-pill px-1.5 py-0.5 rounded-md border text-[10px] font-mono font-bold backdrop-blur-md bg-black/75 text-white border-white/20">
-              {epTag}
-            </span>
-          )}
-          {isFailed && (
-            <span className="dc-poster-overlay-pill px-1.5 py-0.5 rounded-md border text-[10px] font-mono font-bold backdrop-blur-md bg-rose-500/85 text-white border-rose-300/40">
-              FAILED
-            </span>
-          )}
-        </div>
-
-        {/* Top-Right Checkbox (Bulk) or Subtle Inspect Button */}
+        {/* Clean Single Top-Right Status/Resolution Micro-Tag or Bulk Checkbox */}
         {bulkMode ? (
           <input
             type="checkbox"
             checked={selected}
             onClick={(e) => e.stopPropagation()}
             onChange={() => onToggleSelect(video.video_id)}
-            className="absolute top-2.5 right-2.5 z-10 w-4 h-4 accent-white"
+            className="absolute top-3 right-3 z-10 w-4 h-4 accent-cyan-400"
           />
-        ) : (
-          onInspect && (
-            <button
-              type="button"
-              aria-label={`Options for ${displayTitle}`}
-              onClick={(e) => {
-                e.stopPropagation();
-                onInspect(video);
-              }}
-              className="dc-poster-overlay-pill opacity-100 sm:opacity-0 sm:group-hover:opacity-100 absolute top-2.5 right-2.5 z-10 w-7 h-7 rounded-full border backdrop-blur-md bg-black/75 text-white border-white/20 flex items-center justify-center transition"
-            >
-              <MoreHorizontal className="w-3.5 h-3.5" />
-            </button>
-          )
+        ) : (resTag || epTag || isFailed) ? (
+          <span
+            className={`dc-poster-overlay-pill absolute top-2.5 right-2.5 z-10 px-2 py-0.5 rounded-lg border text-[10px] font-mono font-bold tracking-wider backdrop-blur-md ${
+              isFailed
+                ? 'bg-rose-500/85 text-white border-rose-300/40'
+                : 'bg-black/75 text-white border-white/20'
+            }`}
+          >
+            {isFailed ? 'FAILED' : epTag || resTag}
+          </span>
+        ) : null}
+
+        {/* Bottom-Left Subtle Network Badge */}
+        {platformName && (
+          <div className="absolute bottom-3 left-3 z-10 pointer-events-none group-hover:opacity-0 transition">
+            <PlatformBadge network={platformName} size="sm" />
+          </div>
         )}
 
-        {platformName && (
-          <div className="absolute bottom-2.5 left-2.5 z-10 pointer-events-none">
-            <PlatformBadge network={platformName} size="sm" />
+        {/* Slide-Up Floating Glass Action Dock on Hover (Desktop) */}
+        {!bulkMode && (
+          <div className="card-overlay opacity-0 hidden sm:flex absolute inset-x-2.5 bottom-2.5 z-20 items-center gap-1.5 p-1.5 rounded-2xl bg-[#050814]/90 border border-cyan-400/25 backdrop-blur-xl shadow-2xl">
+            {isPlayable && (
+              <button
+                type="button"
+                aria-label={`Play ${displayTitle}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onPlay(video);
+                }}
+                className="btn-cinema flex-1 h-8 px-3 rounded-xl inline-flex items-center justify-center gap-1.5 text-[11px] font-bold transition"
+              >
+                <Play className="w-3.5 h-3.5 fill-current" />
+                <span>Play</span>
+              </button>
+            )}
+            <button
+              type="button"
+              aria-label={video.is_favorite ? 'Remove favorite' : 'Add favorite'}
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleFlag(video.video_id, 'is_favorite', !video.is_favorite);
+              }}
+              className={`w-8 h-8 rounded-xl flex items-center justify-center border transition ${
+                video.is_favorite
+                  ? 'bg-rose-500/20 border-rose-400/40 text-rose-300'
+                  : 'bg-white/10 border-white/15 text-white hover:bg-white/20'
+              }`}
+            >
+              <Heart className={`w-3.5 h-3.5 ${video.is_favorite ? 'fill-current' : ''}`} />
+            </button>
+            {onInspect && (
+              <button
+                type="button"
+                aria-label={`Options for ${displayTitle}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onInspect(video);
+                }}
+                className="w-8 h-8 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-white flex items-center justify-center transition"
+              >
+                <Info className="w-3.5 h-3.5" />
+              </button>
+            )}
           </div>
         )}
 
@@ -427,16 +423,24 @@ export const MediaCard: React.FC<MediaCardProps> = React.memo(({
         )}
       </div>
 
-      <div className="pt-2 px-0.5 space-y-0.5 min-w-0">
-        <h3 title={video.title} className="text-xs sm:text-sm font-semibold text-white truncate">
-          {displayTitle}
-        </h3>
-        <div className="flex items-center justify-between gap-1.5 text-[11px] text-neutral-400">
+      {/* Structured 2-Row Editorial Caption Block */}
+      <div className="pt-2.5 px-0.5 space-y-1 min-w-0">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <span
+            className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+              isFailed ? 'bg-rose-400' : fromCloud ? 'bg-sky-400' : 'bg-cyan-400'
+            }`}
+          />
+          <h3 title={video.title} className="font-display text-[13.5px] font-bold text-white truncate">
+            {displayTitle}
+          </h3>
+        </div>
+        <div className="flex items-center justify-between gap-1.5 text-[11px] font-mono text-slate-400 pl-3">
           <span className="truncate">
-            {metaLine || (isFailed ? 'Failed' : isRemoteOnly ? 'Cloud' : isLocalReady ? 'Local' : video.status || 'Media')}
+            {[isSeriesItem ? 'Series' : 'Movie', metaLine || (fromCloud ? 'Cloud' : 'Local')].filter(Boolean).join(' · ')}
           </span>
           {isAdmin && video.owner_username && video.owner_username !== 'admin' && (
-            <span className="font-mono text-[10px] text-neutral-400 shrink-0">@{video.owner_username}</span>
+            <span className="text-[10px] text-slate-500 shrink-0">@{video.owner_username}</span>
           )}
         </div>
       </div>

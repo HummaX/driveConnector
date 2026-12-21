@@ -66,6 +66,9 @@ export const SourcesModal: React.FC<SourcesModalProps> = ({
 
   return (
     <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={activeTab === 'upload' ? 'Upload Video Files' : 'Add Video Link'}
       className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 dc-backdrop"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();

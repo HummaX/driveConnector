@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Activity,
   Cloud,
@@ -12,7 +12,6 @@ import {
   Moon,
   Plus,
   Search,
-  Settings,
   SlidersHorizontal,
   Smartphone,
   Sparkles,
@@ -29,7 +28,7 @@ import { ANDROID_APK_DOWNLOAD_URL, isMobileBrowser } from './MobileAppBanner';
 
 export type NavTab = 'home' | 'library' | 'discover';
 
-const NavbarTransfersButton: React.FC = React.memo(() => {
+const SidebarTransfersRow: React.FC = React.memo(() => {
   const { activeCount, isLive } = useTransfersState();
   const { openTransfers } = useTransfersActions();
   return (
@@ -38,15 +37,42 @@ const NavbarTransfersButton: React.FC = React.memo(() => {
       onClick={openTransfers}
       aria-label="Open active transfers"
       title={isLive ? 'Transfers (Live)' : 'Transfers'}
-      className={`relative inline-flex items-center gap-1.5 min-h-[38px] px-2.5 rounded-xl text-xs font-medium border transition ${
+      className={`group w-full flex items-center justify-center xl:justify-between gap-2.5 h-10 px-3 rounded-xl text-[13px] font-medium transition border ${
         activeCount > 0
-          ? 'bg-cyan-400/15 border-cyan-400/40 text-cyan-100 shadow-sm shadow-cyan-500/20'
-          : 'bg-slate-900/60 hover:bg-slate-800/80 border-slate-700/50 text-slate-200'
+          ? 'bg-cyan-400/15 border-cyan-400/35 text-cyan-200'
+          : 'border-transparent text-slate-300 hover:text-white hover:bg-white/[0.06]'
       }`}
     >
-      <Activity className={`w-4 h-4 sm:w-3.5 sm:h-3.5 ${activeCount > 0 ? 'animate-pulse text-cyan-300' : ''}`} />
+      <span className="flex items-center gap-3 min-w-0">
+        <Activity className={`w-4 h-4 shrink-0 ${activeCount > 0 ? 'animate-pulse text-cyan-300' : 'text-slate-400 group-hover:text-cyan-300'}`} />
+        <span className="hidden xl:inline truncate">Transfers</span>
+      </span>
       {activeCount > 0 && (
-        <span className="px-1.5 py-0.5 text-[10px] font-mono font-bold rounded-full bg-cyan-400 text-slate-950">
+        <span className="hidden xl:inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full bg-cyan-400 text-slate-950 font-mono text-[10px] font-bold">
+          {activeCount}
+        </span>
+      )}
+    </button>
+  );
+});
+
+const MobileTransfersIconBtn: React.FC = React.memo(() => {
+  const { activeCount } = useTransfersState();
+  const { openTransfers } = useTransfersActions();
+  return (
+    <button
+      type="button"
+      onClick={openTransfers}
+      aria-label="Open active transfers"
+      className={`relative w-9 h-9 rounded-full flex items-center justify-center border transition ${
+        activeCount > 0
+          ? 'bg-cyan-400/15 border-cyan-400/40 text-cyan-300'
+          : 'bg-white/[0.05] border-white/10 text-slate-300'
+      }`}
+    >
+      <Activity className={`w-4 h-4 ${activeCount > 0 ? 'animate-pulse' : ''}`} />
+      {activeCount > 0 && (
+        <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-cyan-400 text-slate-950 font-mono text-[9px] font-bold flex items-center justify-center">
           {activeCount}
         </span>
       )}
@@ -62,11 +88,11 @@ const MobileMiniTransferBar: React.FC = React.memo(() => {
     <button
       type="button"
       onClick={openTransfers}
-      className="sm:hidden fixed bottom-[calc(4.15rem+env(safe-area-inset-bottom))] inset-x-3 z-40 dc-surface bg-[#0b1124]/95 backdrop-blur-2xl border border-cyan-400/25 rounded-2xl px-3.5 py-2.5 text-left shadow-2xl space-y-1.5"
+      className="md:hidden fixed bottom-[calc(5.2rem+env(safe-area-inset-bottom))] inset-x-4 z-40 dc-surface bg-[#0b1124]/95 backdrop-blur-2xl border border-cyan-400/25 rounded-2xl px-4 py-2.5 text-left shadow-2xl space-y-1.5"
     >
       <div className="flex items-center justify-between gap-2 text-[11px]">
         <span className="font-semibold text-white truncate">{activeSummary.title}</span>
-        <span className="font-mono text-neutral-300 shrink-0">
+        <span className="font-mono text-slate-300 shrink-0">
           {Math.round(activeSummary.pct)}%
           {activeSummary.speedText ? ` · ${activeSummary.speedText}` : ''}
         </span>
@@ -118,13 +144,8 @@ export const Navbar: React.FC<NavbarProps> = React.memo(({
   onNavigateAdmin,
   onLogout,
 }) => {
-  const [scrolled, setScrolled] = useState(false);
-  const [addMenuOpen, setAddMenuOpen] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
   const [mobileAddOpen, setMobileAddOpen] = useState(false);
-
-  const addMenuRef = useRef<HTMLDivElement>(null);
-  const settingsRef = useRef<HTMLDivElement>(null);
+  const [mobileAccountOpen, setMobileAccountOpen] = useState(false);
 
   const isAdmin = Boolean(user && user.role === 'admin');
   const canDiscover = !user || canAccessFeature(user, 'discover');
@@ -136,418 +157,429 @@ export const Navbar: React.FC<NavbarProps> = React.memo(({
   const initial = displayLabel.charAt(0).toUpperCase() || 'U';
 
   useEffect(() => {
-    const onScroll = () => setScrolled(window.scrollY > 12);
-    onScroll();
-    window.addEventListener('scroll', onScroll, { passive: true });
-    return () => window.removeEventListener('scroll', onScroll);
-  }, []);
-
-  useEffect(() => {
-    const onDocClick = (e: MouseEvent) => {
-      const target = e.target as Node | null;
-      if (addMenuOpen && addMenuRef.current && target && !addMenuRef.current.contains(target)) {
-        setAddMenuOpen(false);
-      }
-      if (settingsOpen && settingsRef.current && target && !settingsRef.current.contains(target)) {
-        setSettingsOpen(false);
-      }
-    };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        setAddMenuOpen(false);
-        setSettingsOpen(false);
         setMobileAddOpen(false);
+        setMobileAccountOpen(false);
       }
     };
-    document.addEventListener('mousedown', onDocClick);
     window.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('mousedown', onDocClick);
-      window.removeEventListener('keydown', onKey);
-    };
-  }, [addMenuOpen, settingsOpen]);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
-  const tabItems: Array<{ id: NavTab; label: string; Icon: typeof Home; activeColor: string }> = [
-    { id: 'home', label: 'Home', Icon: Home, activeColor: 'text-cyan-300' },
-    { id: 'library', label: 'Library', Icon: Film, activeColor: 'text-indigo-300' },
-    ...(canDiscover ? [{ id: 'discover' as NavTab, label: 'Discover', Icon: Compass, activeColor: 'text-sky-300' }] : []),
+  const tabItems: Array<{ id: NavTab; label: string; Icon: typeof Home }> = [
+    { id: 'home', label: 'Home', Icon: Home },
+    { id: 'library', label: 'Library', Icon: Film },
+    ...(canDiscover ? [{ id: 'discover' as NavTab, label: 'Discover', Icon: Compass }] : []),
   ];
 
   return (
     <>
-      <header
-        className={`sticky top-0 z-40 overflow-x-clip border-b border-cyan-400/10 bg-[#050814]/82 backdrop-blur-2xl ${
-          scrolled ? 'dc-header-scrolled border-cyan-400/20' : ''
-        }`}
+      {/* ─── DESKTOP STUDIO LEFT SIDEBAR RAIL (md+) ─── */}
+      <aside
+        aria-label="Primary sidebar navigation"
+        className="hidden md:flex fixed inset-y-0 left-0 z-40 w-[78px] xl:w-[248px] dc-sidebar flex-col justify-between py-5 px-3 xl:px-4 select-none"
       >
-        <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8">
-          <div className="py-2.5 sm:py-3 flex flex-nowrap items-center justify-between gap-2.5">
-            {/* Left: Brand + Tab Switcher */}
-            <div className="flex items-center gap-3 sm:gap-5 min-w-0">
-              <a
-                href="/"
-                onClick={(e) => {
-                  e.preventDefault();
-                  onSelectTab('home');
-                }}
-                className="group flex items-center gap-2.5 focus:outline-none min-w-0 shrink-0"
-              >
-                <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-gradient-to-br from-cyan-400/20 via-sky-500/15 to-indigo-500/25 border border-cyan-300/35 flex items-center justify-center shadow-lg shadow-cyan-500/15 transition-transform duration-300 group-hover:scale-105 shrink-0">
-                  <BrandLogo className="w-5 h-5 sm:w-6 sm:h-6" />
-                </div>
-                <span className="text-sm sm:text-base font-extrabold tracking-tight text-white truncate">
-                  Lumio
-                </span>
-              </a>
-
-              <nav
-                aria-label="Primary sections"
-                className="hidden sm:inline-flex items-center p-1 rounded-2xl bg-slate-900/70 border border-slate-700/50 shrink-0"
-              >
-                {tabItems.map((tab) => {
-                  const isActive = activeTab === tab.id;
-                  const TabIcon = tab.Icon;
-                  return (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      aria-current={isActive ? 'page' : undefined}
-                      onClick={() => onSelectTab(tab.id)}
-                      className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs transition ${
-                        isActive
-                          ? 'bg-gradient-to-r from-cyan-500/20 to-indigo-500/25 text-white border border-cyan-400/35 font-semibold shadow-sm shadow-cyan-500/10'
-                          : 'font-medium text-slate-400 hover:text-white border border-transparent'
-                      }`}
-                    >
-                      <TabIcon className={`w-3.5 h-3.5 ${isActive ? tab.activeColor : 'text-slate-400'}`} />
-                      <span>{tab.label}</span>
-                    </button>
-                  );
-                })}
-              </nav>
+        <div className="space-y-6 overflow-y-auto no-scrollbar">
+          {/* Brand Lockup */}
+          <a
+            href="/"
+            onClick={(e) => {
+              e.preventDefault();
+              onSelectTab('home');
+            }}
+            className="group flex items-center justify-center xl:justify-start gap-3 px-1 focus:outline-none"
+          >
+            <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-cyan-400/20 via-sky-500/15 to-indigo-500/25 border border-cyan-300/35 flex items-center justify-center shadow-lg shadow-cyan-500/15 group-hover:scale-105 transition shrink-0">
+              <BrandLogo className="w-6 h-6" />
             </div>
-
-            {/* Center: Unified Spotlight Search */}
-            <div className="hidden md:flex flex-1 min-w-0 max-w-xs lg:max-w-sm mx-2">
-              <button
-                type="button"
-                onClick={onOpenSearch}
-                aria-label="Open Spotlight Search"
-                className="w-full h-9 px-3.5 rounded-2xl bg-slate-900/65 hover:bg-slate-800/75 border border-slate-700/50 hover:border-cyan-400/35 flex items-center justify-between gap-2 text-xs text-slate-400 transition"
-              >
-                <span className="inline-flex items-center gap-2 truncate">
-                  <Search className="w-3.5 h-3.5 text-cyan-400/80 shrink-0" />
-                  <span className="truncate">Search library &amp; movies...</span>
-                </span>
-                <kbd className="px-1.5 py-0.5 rounded-md bg-slate-800/90 border border-slate-700/70 text-[10px] font-mono text-cyan-200/80 shrink-0">
-                  ⌘K
-                </kbd>
-              </button>
+            <div className="hidden xl:flex flex-col min-w-0">
+              <span className="font-display text-lg font-extrabold tracking-tight text-white leading-none">
+                Lumio
+              </span>
+              <span className="text-[10px] font-mono uppercase tracking-[0.2em] text-cyan-300/80 mt-1">
+                Cinema Studio
+              </span>
             </div>
+          </a>
 
-            {/* Right: 3 Calm Controls (+ Add, Activity, Settings) */}
-            <div className="flex items-center gap-1.5 shrink-0">
-              {/* Compact search icon for small/mobile screens */}
-              <button
-                type="button"
-                onClick={onOpenSearch}
-                aria-label="Search library and movies"
-                className="md:hidden min-h-[38px] min-w-[38px] inline-flex items-center justify-center rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-neutral-200 transition"
-              >
-                <Search className="w-4 h-4" />
-              </button>
+          {/* Embedded Sidebar Search Trigger */}
+          <button
+            type="button"
+            onClick={onOpenSearch}
+            aria-label="Open Spotlight Search"
+            className="w-full h-10 px-2.5 xl:px-3.5 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/10 hover:border-cyan-400/35 flex items-center justify-center xl:justify-between gap-2 text-xs text-slate-400 transition"
+          >
+            <span className="inline-flex items-center gap-2.5 min-w-0">
+              <Search className="w-4 h-4 text-cyan-400 shrink-0" />
+              <span className="hidden xl:inline truncate">Quick search...</span>
+            </span>
+            <kbd className="hidden xl:inline px-1.5 py-0.5 rounded-md bg-slate-800/90 border border-slate-700/70 text-[10px] font-mono text-slate-300 shrink-0">
+              ⌘K
+            </kbd>
+          </button>
 
-              {/* Desktop + Add Dropdown */}
-              {canAddAnything && (
-              <div ref={addMenuRef} className="relative hidden sm:block">
+          {/* Browse Navigation Group */}
+          <nav aria-label="Primary sections" className="space-y-1">
+            <p className="hidden xl:block px-3 pb-1.5 text-[10px] font-mono uppercase tracking-[0.18em] text-slate-500">
+              Browse
+            </p>
+            {tabItems.map((tab) => {
+              const isActive = activeTab === tab.id;
+              const TabIcon = tab.Icon;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  aria-current={isActive ? 'page' : undefined}
+                  title={tab.label}
+                  onClick={() => onSelectTab(tab.id)}
+                  className={`relative w-full h-11 px-3 rounded-xl flex items-center justify-center xl:justify-start gap-3 text-[13.5px] transition ${
+                    isActive
+                      ? 'bg-gradient-to-r from-cyan-500/18 to-indigo-500/15 text-white font-semibold border border-cyan-400/30 shadow-sm shadow-cyan-500/10'
+                      : 'text-slate-400 hover:text-white hover:bg-white/[0.05] font-medium border border-transparent'
+                  }`}
+                >
+                  {isActive && (
+                    <span className="absolute left-0 top-2.5 bottom-2.5 w-[3px] rounded-r-full bg-cyan-400" />
+                  )}
+                  <TabIcon className={`w-[18px] h-[18px] shrink-0 ${isActive ? 'text-cyan-300' : ''}`} />
+                  <span className="hidden xl:inline truncate">{tab.label}</span>
+                </button>
+              );
+            })}
+          </nav>
+
+          {/* Direct One-Click Media Actions Group */}
+          {(canAddAnything || canDownloads) && (
+            <div className="space-y-1 pt-2 border-t border-white/[0.07]">
+              <p className="hidden xl:block px-3 pb-1.5 text-[10px] font-mono uppercase tracking-[0.18em] text-slate-500">
+                Workspace
+              </p>
+              {canUploads && (
                 <button
                   type="button"
-                  aria-expanded={addMenuOpen}
-                  aria-haspopup="menu"
-                  onClick={() => {
-                    setAddMenuOpen((o) => !o);
-                    setSettingsOpen(false);
-                  }}
-                  className="btn-cinema inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl text-xs font-semibold transition"
+                  onClick={onOpenUpload}
+                  title="Upload Video Files"
+                  className="group w-full h-10 px-3 rounded-xl flex items-center justify-center xl:justify-start gap-3 text-[13px] font-medium text-slate-300 hover:text-white hover:bg-white/[0.06] transition"
                 >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>Add</span>
+                  <Upload className="w-4 h-4 shrink-0 text-slate-400 group-hover:text-cyan-300" />
+                  <span className="hidden xl:inline truncate">Upload Files</span>
                 </button>
-
-                {addMenuOpen && (
-                  <div
-                    role="menu"
-                    className="dc-glass-popover dc-modal-panel absolute right-0 mt-2 w-64 rounded-2xl p-1.5 shadow-2xl space-y-0.5 z-50"
-                  >
-                    {canUploads && (
-                      <>
-                        <button
-                          type="button"
-                          role="menuitem"
-                          onClick={() => {
-                            setAddMenuOpen(false);
-                            onOpenUpload();
-                          }}
-                          className="w-full px-2.5 py-2 rounded-xl hover:bg-white/10 text-left flex items-center gap-2.5 text-xs font-medium text-neutral-100 transition"
-                        >
-                          <span className="w-6 h-6 rounded-lg bg-emerald-500/15 border border-emerald-400/25 flex items-center justify-center shrink-0">
-                            <Upload className="w-3.5 h-3.5 text-emerald-400" />
-                          </span>
-                          <span>Upload Video Files</span>
-                        </button>
-                        <button
-                          type="button"
-                          role="menuitem"
-                          onClick={() => {
-                            setAddMenuOpen(false);
-                            onOpenUrl();
-                          }}
-                          className="w-full px-2.5 py-2 rounded-xl hover:bg-white/10 text-left flex items-center gap-2.5 text-xs font-medium text-neutral-100 transition"
-                        >
-                          <span className="w-6 h-6 rounded-lg bg-amber-500/15 border border-amber-400/25 flex items-center justify-center shrink-0">
-                            <Link2 className="w-3.5 h-3.5 text-amber-400" />
-                          </span>
-                          <span>Paste Video or Magnet Link</span>
-                        </button>
-                      </>
-                    )}
-                    {canDrive && (
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => {
-                          setAddMenuOpen(false);
-                          onOpenDrive();
-                        }}
-                        className="w-full px-2.5 py-2 rounded-xl hover:bg-white/10 text-left flex items-center gap-2.5 text-xs font-medium text-neutral-100 transition"
-                      >
-                        <span className="w-6 h-6 rounded-lg bg-sky-500/15 border border-sky-400/25 flex items-center justify-center shrink-0">
-                          <Cloud className="w-3.5 h-3.5 text-sky-400" />
-                        </span>
-                        <span>Google Drive Sync</span>
-                      </button>
-                    )}
-                    {canUploads && onEnrichLibrary && (
-                      <button
-                        type="button"
-                        role="menuitem"
-                        disabled={enrichingLibrary}
-                        onClick={() => {
-                          setAddMenuOpen(false);
-                          onEnrichLibrary();
-                        }}
-                        className="w-full px-2.5 py-2 rounded-xl hover:bg-white/10 text-left flex items-center gap-2.5 text-xs font-medium text-neutral-100 transition disabled:opacity-50"
-                      >
-                        <span className="w-6 h-6 rounded-lg bg-fuchsia-500/15 border border-fuchsia-400/25 flex items-center justify-center shrink-0">
-                          <Sparkles className="w-3.5 h-3.5 text-fuchsia-400" />
-                        </span>
-                        <span>{enrichingLibrary ? 'Matching Posters...' : 'Auto-Match Posters'}</span>
-                      </button>
-                    )}
-
-                    {isAdmin && (
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => {
-                          setAddMenuOpen(false);
-                          onScanLocal();
-                        }}
-                        className="w-full px-2.5 py-2 rounded-xl hover:bg-white/10 text-left flex items-center gap-2.5 text-xs font-medium text-neutral-100 transition"
-                      >
-                        <span className="w-6 h-6 rounded-lg bg-indigo-500/15 border border-indigo-400/25 flex items-center justify-center shrink-0">
-                          <FolderSearch className="w-3.5 h-3.5 text-indigo-400" />
-                        </span>
-                        <span>Scan Server Folder</span>
-                      </button>
-                    )}
-                  </div>
-                )}
-              </div>
               )}
-
-              {/* Activity / Transfers Button */}
-              {canDownloads && <NavbarTransfersButton />}
-
-              {/* Settings Popover (Theme, Admin Console, User / Sign Out) */}
-              <div ref={settingsRef} className="relative">
+              {canDownloads && (
                 <button
                   type="button"
-                  aria-label="Open settings menu"
-                  aria-expanded={settingsOpen}
-                  aria-haspopup="menu"
-                  onClick={() => {
-                    setSettingsOpen((o) => !o);
-                    setAddMenuOpen(false);
-                  }}
-                  className="min-h-[38px] min-w-[38px] inline-flex items-center justify-center rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-neutral-200 transition"
+                  onClick={onOpenUrl}
+                  title="Paste Video or Magnet Link"
+                  className="group w-full h-10 px-3 rounded-xl flex items-center justify-center xl:justify-start gap-3 text-[13px] font-medium text-slate-300 hover:text-white hover:bg-white/[0.06] transition"
                 >
-                  <Settings className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+                  <Link2 className="w-4 h-4 shrink-0 text-slate-400 group-hover:text-cyan-300" />
+                  <span className="hidden xl:inline truncate">Paste Link / Magnet</span>
                 </button>
-
-                {settingsOpen && (
-                  <div
-                    role="menu"
-                    className="dc-glass-popover dc-modal-panel absolute right-0 mt-2 w-56 rounded-2xl p-1.5 shadow-2xl space-y-0.5 z-50"
-                  >
-                    {user && (
-                      <div className="px-3 py-2 border-b border-white/10 mb-1 flex items-center gap-2">
-                        <span className="w-6 h-6 rounded-lg bg-white/15 text-white font-bold flex items-center justify-center text-[11px] shrink-0">
-                          {initial}
-                        </span>
-                        <div className="min-w-0">
-                          <p className="text-xs font-semibold text-white truncate">{displayLabel}</p>
-                          <p className="text-[10px] font-mono text-neutral-400 uppercase">{user.role}</p>
-                        </div>
-                      </div>
-                    )}
-
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={(e) => {
-                        setSettingsOpen(false);
-                        onToggleTheme(e);
-                      }}
-                      className="w-full px-2.5 py-2 rounded-xl hover:bg-white/10 text-left flex items-center justify-between gap-2 text-xs font-medium text-neutral-100 transition"
-                    >
-                      <span className="inline-flex items-center gap-2.5">
-                        <span className="w-6 h-6 rounded-lg bg-amber-500/15 border border-amber-400/25 flex items-center justify-center shrink-0">
-                          {theme === 'dark' ? (
-                            <Sun className="w-3.5 h-3.5 text-amber-300" />
-                          ) : (
-                            <Moon className="w-3.5 h-3.5 text-indigo-400" />
-                          )}
-                        </span>
-                        <span>{theme === 'dark' ? 'Switch to Light' : 'Switch to Dark'}</span>
-                      </span>
-                    </button>
-
-                    {onOpenDevices && (
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => {
-                          setSettingsOpen(false);
-                          onOpenDevices();
-                        }}
-                        className="w-full px-2.5 py-2 rounded-xl hover:bg-white/10 text-left flex items-center gap-2.5 text-xs font-medium text-neutral-100 transition"
-                      >
-                        <span className="w-6 h-6 rounded-lg bg-violet-500/15 border border-violet-400/25 flex items-center justify-center shrink-0">
-                          <Smartphone className="w-3.5 h-3.5 text-violet-400" />
-                        </span>
-                        <span>Devices &amp; Playback</span>
-                      </button>
-                    )}
-
-                    {isMobileBrowser() && (
-                      <a
-                        href={ANDROID_APK_DOWNLOAD_URL}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        role="menuitem"
-                        onClick={() => setSettingsOpen(false)}
-                        className="w-full px-2.5 py-2 rounded-xl hover:bg-white/10 text-left flex items-center gap-2.5 text-xs font-medium text-neutral-100 transition"
-                      >
-                        <span className="w-6 h-6 rounded-lg bg-sky-500/15 border border-sky-400/25 flex items-center justify-center shrink-0">
-                          <Download className="w-3.5 h-3.5 text-sky-400" />
-                        </span>
-                        <span>Download App</span>
-                      </a>
-                    )}
-
-                    {isAdmin && (
-                      <a
-                        href="/admin"
-                        role="menuitem"
-                        onClick={(e) => {
-                          setSettingsOpen(false);
-                          if (onNavigateAdmin && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
-                            e.preventDefault();
-                            onNavigateAdmin();
-                          }
-                        }}
-                        className="w-full px-2.5 py-2 rounded-xl hover:bg-white/10 text-left flex items-center gap-2.5 text-xs font-medium text-neutral-100 transition"
-                      >
-                        <span className="w-6 h-6 rounded-lg bg-indigo-500/15 border border-indigo-400/25 flex items-center justify-center shrink-0">
-                          <SlidersHorizontal className="w-3.5 h-3.5 text-indigo-400" />
-                        </span>
-                        <span>Server Admin</span>
-                      </a>
-                    )}
-
-                    {authRequired && user && (
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => {
-                          setSettingsOpen(false);
-                          onLogout();
-                        }}
-                        className="w-full px-2.5 py-2 rounded-xl hover:bg-rose-500/10 text-left flex items-center gap-2.5 text-xs font-medium text-rose-200 transition"
-                      >
-                        <span className="w-6 h-6 rounded-lg bg-rose-500/15 border border-rose-400/25 flex items-center justify-center shrink-0">
-                          <LogOut className="w-3.5 h-3.5 text-rose-400" />
-                        </span>
-                        <span>Sign Out</span>
-                      </button>
-                    )}
-                  </div>
-                )}
-              </div>
+              )}
+              {canDrive && (
+                <button
+                  type="button"
+                  onClick={onOpenDrive}
+                  title="Google Drive Sync"
+                  className="group w-full h-10 px-3 rounded-xl flex items-center justify-center xl:justify-start gap-3 text-[13px] font-medium text-slate-300 hover:text-white hover:bg-white/[0.06] transition"
+                >
+                  <Cloud className="w-4 h-4 shrink-0 text-slate-400 group-hover:text-cyan-300" />
+                  <span className="hidden xl:inline truncate">Google Drive</span>
+                </button>
+              )}
+              {canDownloads && <SidebarTransfersRow />}
+              {canUploads && onEnrichLibrary && (
+                <button
+                  type="button"
+                  onClick={onEnrichLibrary}
+                  disabled={enrichingLibrary}
+                  title="Auto-Match Posters & Info"
+                  className="group w-full h-10 px-3 rounded-xl flex items-center justify-center xl:justify-start gap-3 text-[13px] font-medium text-slate-300 hover:text-white hover:bg-white/[0.06] disabled:opacity-50 transition"
+                >
+                  <Sparkles className="w-4 h-4 shrink-0 text-slate-400 group-hover:text-cyan-300" />
+                  <span className="hidden xl:inline truncate">
+                    {enrichingLibrary ? 'Matching Posters...' : 'Auto-Match Info'}
+                  </span>
+                </button>
+              )}
+              {isAdmin && (
+                <button
+                  type="button"
+                  onClick={onScanLocal}
+                  title="Scan Server Folder"
+                  className="group w-full h-10 px-3 rounded-xl flex items-center justify-center xl:justify-start gap-3 text-[13px] font-medium text-slate-300 hover:text-white hover:bg-white/[0.06] transition"
+                >
+                  <FolderSearch className="w-4 h-4 shrink-0 text-slate-400 group-hover:text-cyan-300" />
+                  <span className="hidden xl:inline truncate">Scan Folder</span>
+                </button>
+              )}
             </div>
+          )}
+        </div>
+
+        {/* Bottom System & Profile Dock */}
+        <div className="pt-3 border-t border-white/[0.08] space-y-2">
+          <div className="flex flex-col xl:flex-row items-center gap-1.5">
+            <button
+              type="button"
+              onClick={onToggleTheme}
+              aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+              title={theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+              className="w-full xl:flex-1 h-9 px-2.5 rounded-xl bg-white/[0.04] hover:bg-white/[0.09] border border-white/10 flex items-center justify-center gap-2 text-xs font-medium text-slate-300 hover:text-white transition"
+            >
+              {theme === 'dark' ? <Sun className="w-3.5 h-3.5 text-amber-300" /> : <Moon className="w-3.5 h-3.5 text-indigo-400" />}
+              <span className="hidden xl:inline">{theme === 'dark' ? 'Light' : 'Dark'}</span>
+            </button>
+            {onOpenDevices && (
+              <button
+                type="button"
+                onClick={onOpenDevices}
+                aria-label="Devices and Playback"
+                title="Devices & Playback"
+                className="w-full xl:w-9 h-9 rounded-xl bg-white/[0.04] hover:bg-white/[0.09] border border-white/10 flex items-center justify-center text-slate-300 hover:text-white transition"
+              >
+                <Smartphone className="w-3.5 h-3.5" />
+              </button>
+            )}
+            {isAdmin && onNavigateAdmin && (
+              <button
+                type="button"
+                onClick={onNavigateAdmin}
+                aria-label="Admin Console"
+                title="Admin Console"
+                className="w-full xl:w-9 h-9 rounded-xl bg-white/[0.04] hover:bg-white/[0.09] border border-white/10 flex items-center justify-center text-slate-300 hover:text-cyan-300 transition"
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+
+          {user && (
+            <div className="flex items-center justify-center xl:justify-between gap-2.5 p-2 rounded-xl bg-white/[0.03] border border-white/[0.07]">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-cyan-400/25 to-indigo-500/30 border border-cyan-400/35 flex items-center justify-center text-xs font-bold text-white shrink-0">
+                  {initial}
+                </div>
+                <div className="hidden xl:block min-w-0">
+                  <p className="text-xs font-semibold text-white truncate">{displayLabel}</p>
+                  <p className="text-[10px] font-mono uppercase tracking-wider text-slate-400 truncate">
+                    {user.role || 'member'}
+                  </p>
+                </div>
+              </div>
+              {authRequired && (
+                <button
+                  type="button"
+                  onClick={onLogout}
+                  aria-label="Sign Out"
+                  title="Sign Out"
+                  className="hidden xl:flex w-8 h-8 rounded-lg hover:bg-rose-500/15 text-slate-400 hover:text-rose-300 items-center justify-center transition shrink-0"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      </aside>
+
+      {/* ─── MOBILE MINIMAL TOP STRIP (< md) ─── */}
+      <header className="md:hidden sticky top-0 z-40 border-b border-cyan-400/10 bg-[#050814]/[0.85] backdrop-blur-2xl">
+        <div className="px-4 h-14 flex items-center justify-between gap-3">
+          <a
+            href="/"
+            onClick={(e) => {
+              e.preventDefault();
+              onSelectTab('home');
+            }}
+            className="flex items-center gap-2.5 min-w-0"
+          >
+            <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-cyan-400/20 to-indigo-500/25 border border-cyan-300/35 flex items-center justify-center shrink-0">
+              <BrandLogo className="w-5 h-5" />
+            </div>
+            <span className="font-display text-base font-extrabold tracking-tight text-white">Lumio</span>
+          </a>
+
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={onOpenSearch}
+              aria-label="Search"
+              className="w-9 h-9 rounded-full bg-white/[0.05] border border-white/10 flex items-center justify-center text-slate-200"
+            >
+              <Search className="w-4 h-4" />
+            </button>
+            {canDownloads && <MobileTransfersIconBtn />}
+            <button
+              type="button"
+              onClick={() => setMobileAccountOpen(true)}
+              aria-label="Account and settings"
+              className="w-9 h-9 rounded-full bg-gradient-to-br from-cyan-400/20 to-indigo-500/25 border border-cyan-400/35 flex items-center justify-center text-xs font-bold text-white"
+            >
+              {initial}
+            </button>
           </div>
         </div>
       </header>
 
-      {/* Mobile Slim Mini-Transfer Bar above bottom tab bar */}
+      {/* Mobile Slim Mini-Transfer Bar */}
       <MobileMiniTransferBar />
 
-      {/* Mobile + Add Bottom Sheet */}
+      {/* Mobile Account Drawer */}
+      {mobileAccountOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Account and settings"
+          className="md:hidden fixed inset-0 z-[70] bg-black/80 backdrop-blur-sm flex items-end dc-backdrop"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setMobileAccountOpen(false);
+          }}
+        >
+          <div className="dc-modal-panel dc-surface w-full rounded-t-3xl bg-[#090f22] border-t border-cyan-400/25 p-5 pb-[calc(1.4rem+env(safe-area-inset-bottom))] space-y-2.5 shadow-2xl">
+            <div className="flex items-center justify-between pb-3 border-b border-white/10">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-cyan-400/20 to-indigo-500/25 border border-cyan-400/35 flex items-center justify-center text-sm font-bold text-white">
+                  {initial}
+                </div>
+                <div>
+                  <p className="text-sm font-bold text-white">{displayLabel}</p>
+                  <p className="text-[11px] font-mono uppercase tracking-wider text-slate-400">
+                    {user?.role || 'member'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                aria-label="Close account menu"
+                onClick={() => setMobileAccountOpen(false)}
+                className="p-2 rounded-xl bg-white/5 text-slate-300"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={(e) => {
+                onToggleTheme(e);
+                setMobileAccountOpen(false);
+              }}
+              className="w-full min-h-[46px] px-3.5 rounded-xl bg-white/5 text-left flex items-center justify-between text-sm font-medium text-white"
+            >
+              <span className="flex items-center gap-3">
+                {theme === 'dark' ? <Sun className="w-4 h-4 text-amber-300" /> : <Moon className="w-4 h-4 text-indigo-400" />}
+                <span>{theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}</span>
+              </span>
+            </button>
+
+            {onOpenDevices && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileAccountOpen(false);
+                  onOpenDevices();
+                }}
+                className="w-full min-h-[46px] px-3.5 rounded-xl bg-white/5 text-left flex items-center gap-3 text-sm font-medium text-white"
+              >
+                <Smartphone className="w-4 h-4 text-cyan-300" />
+                <span>Devices &amp; Playback</span>
+              </button>
+            )}
+
+            {isAdmin && onNavigateAdmin && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileAccountOpen(false);
+                  onNavigateAdmin();
+                }}
+                className="w-full min-h-[46px] px-3.5 rounded-xl bg-white/5 text-left flex items-center gap-3 text-sm font-medium text-white"
+              >
+                <SlidersHorizontal className="w-4 h-4 text-indigo-300" />
+                <span>Admin Console</span>
+              </button>
+            )}
+
+            {isMobileBrowser() && (
+              <a
+                href={ANDROID_APK_DOWNLOAD_URL}
+                download
+                onClick={() => setMobileAccountOpen(false)}
+                className="w-full min-h-[46px] px-3.5 rounded-xl bg-cyan-400/10 border border-cyan-400/25 text-left flex items-center gap-3 text-sm font-medium text-cyan-200"
+              >
+                <Download className="w-4 h-4" />
+                <span>Download Android App</span>
+              </a>
+            )}
+
+            {authRequired && user && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileAccountOpen(false);
+                  onLogout();
+                }}
+                className="w-full min-h-[46px] px-3.5 rounded-xl bg-rose-500/10 border border-rose-400/20 text-left flex items-center gap-3 text-sm font-semibold text-rose-300"
+              >
+                <LogOut className="w-4 h-4" />
+                <span>Sign Out</span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Mobile + Add Action Sheet */}
       {mobileAddOpen && (
         <div
-          className="sm:hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end dc-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Add to Lumio"
+          className="md:hidden fixed inset-0 z-[70] bg-black/80 backdrop-blur-sm flex items-end dc-backdrop"
           onClick={(e) => {
             if (e.target === e.currentTarget) setMobileAddOpen(false);
           }}
         >
-          <div className="dc-modal-panel dc-surface w-full rounded-t-3xl bg-[#0b1124] border-t border-cyan-400/20 p-4 pb-[calc(1.25rem+env(safe-area-inset-bottom))] space-y-2">
-            <div className="flex items-center justify-between pb-2 border-b border-white/10">
-              <span className="text-sm font-bold text-white">Add to Lumio</span>
+          <div className="dc-modal-panel dc-surface w-full rounded-t-3xl bg-[#090f22] border-t border-cyan-400/25 p-5 pb-[calc(1.4rem+env(safe-area-inset-bottom))] space-y-2.5 shadow-2xl">
+            <div className="flex items-center justify-between pb-2.5 border-b border-white/10">
+              <span className="font-display text-base font-bold text-white">Add to Studio</span>
               <button
                 type="button"
                 aria-label="Close add menu"
                 onClick={() => setMobileAddOpen(false)}
-                className="p-1.5 rounded-lg bg-white/5 text-neutral-300"
+                className="p-2 rounded-xl bg-white/5 text-slate-300"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
             {canUploads && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMobileAddOpen(false);
-                    onOpenUpload();
-                  }}
-                  className="w-full min-h-[44px] px-3.5 rounded-xl bg-white/5 text-left flex items-center gap-3 text-sm font-medium text-white"
-                >
-                  <Upload className="w-4 h-4 text-neutral-300" />
-                  <span>Upload Video Files</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMobileAddOpen(false);
-                    onOpenUrl();
-                  }}
-                  className="w-full min-h-[44px] px-3.5 rounded-xl bg-white/5 text-left flex items-center gap-3 text-sm font-medium text-white"
-                >
-                  <Link2 className="w-4 h-4 text-neutral-300" />
-                  <span>Paste Video or Magnet Link</span>
-                </button>
-              </>
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileAddOpen(false);
+                  onOpenUpload();
+                }}
+                className="w-full min-h-[46px] px-3.5 rounded-xl bg-white/5 text-left flex items-center gap-3 text-sm font-medium text-white"
+              >
+                <Upload className="w-4 h-4 text-cyan-300" />
+                <span>Upload Video Files</span>
+              </button>
+            )}
+            {canDownloads && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileAddOpen(false);
+                  onOpenUrl();
+                }}
+                className="w-full min-h-[46px] px-3.5 rounded-xl bg-white/5 text-left flex items-center gap-3 text-sm font-medium text-white"
+              >
+                <Link2 className="w-4 h-4 text-sky-300" />
+                <span>Paste Video or Magnet Link</span>
+              </button>
             )}
             {canDrive && (
               <button
@@ -556,23 +588,10 @@ export const Navbar: React.FC<NavbarProps> = React.memo(({
                   setMobileAddOpen(false);
                   onOpenDrive();
                 }}
-                className="w-full min-h-[44px] px-3.5 rounded-xl bg-white/5 text-left flex items-center gap-3 text-sm font-medium text-white"
+                className="w-full min-h-[46px] px-3.5 rounded-xl bg-white/5 text-left flex items-center gap-3 text-sm font-medium text-white"
               >
-                <Cloud className="w-4 h-4 text-neutral-300" />
+                <Cloud className="w-4 h-4 text-indigo-300" />
                 <span>Google Drive Sync</span>
-              </button>
-            )}
-            {canUploads && onEnrichLibrary && (
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileAddOpen(false);
-                  onEnrichLibrary();
-                }}
-                className="w-full min-h-[44px] px-3.5 rounded-xl bg-white/5 text-left flex items-center gap-3 text-sm font-medium text-white"
-              >
-                <Sparkles className="w-4 h-4 text-neutral-300" />
-                <span>Auto-Match Posters &amp; Info</span>
               </button>
             )}
             {isAdmin && (
@@ -582,9 +601,9 @@ export const Navbar: React.FC<NavbarProps> = React.memo(({
                   setMobileAddOpen(false);
                   onScanLocal();
                 }}
-                className="w-full min-h-[44px] px-3.5 rounded-xl bg-white/5 text-left flex items-center gap-3 text-sm font-medium text-white"
+                className="w-full min-h-[46px] px-3.5 rounded-xl bg-white/5 text-left flex items-center gap-3 text-sm font-medium text-white"
               >
-                <FolderSearch className="w-4 h-4 text-neutral-300" />
+                <FolderSearch className="w-4 h-4 text-slate-300" />
                 <span>Scan Server Folder</span>
               </button>
             )}
@@ -592,53 +611,39 @@ export const Navbar: React.FC<NavbarProps> = React.memo(({
         </div>
       )}
 
-      {/* Mobile Bottom Tab Bar */}
+      {/* ─── MOBILE FLOATING CAPSULE DOCK (< md) ─── */}
       <nav
         aria-label="Mobile navigation"
-        className="sm:hidden fixed bottom-0 inset-x-0 z-40 dc-surface bg-[#050918]/92 backdrop-blur-2xl border-t border-cyan-400/15 px-2 pt-1 pb-[calc(0.35rem+env(safe-area-inset-bottom))] flex items-center justify-around text-[11px] font-medium text-slate-400"
+        className="md:hidden fixed bottom-[calc(0.75rem+env(safe-area-inset-bottom))] inset-x-4 z-40 dc-floating-dock rounded-full px-2 py-1.5 flex items-center justify-around gap-1 text-[11px] font-medium text-slate-400"
       >
-        <button
-          type="button"
-          onClick={() => onSelectTab('home')}
-          className={`flex-1 flex flex-col items-center justify-center gap-0.5 min-h-[48px] rounded-xl transition ${
-            activeTab === 'home' ? 'text-cyan-200 font-semibold' : ''
-          }`}
-        >
-          <Home className={`w-5 h-5 ${activeTab === 'home' ? 'text-cyan-400' : ''}`} />
-          <span>Home</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => onSelectTab('library')}
-          className={`flex-1 flex flex-col items-center justify-center gap-0.5 min-h-[48px] rounded-xl transition ${
-            activeTab === 'library' ? 'text-indigo-200 font-semibold' : ''
-          }`}
-        >
-          <Film className={`w-5 h-5 ${activeTab === 'library' ? 'text-indigo-400' : ''}`} />
-          <span>Library</span>
-        </button>
-        {canDiscover && (
-          <button
-            type="button"
-            onClick={() => onSelectTab('discover')}
-            className={`flex-1 flex flex-col items-center justify-center gap-0.5 min-h-[48px] rounded-xl transition ${
-              activeTab === 'discover' ? 'text-sky-200 font-semibold' : ''
-            }`}
-          >
-            <Compass className={`w-5 h-5 ${activeTab === 'discover' ? 'text-sky-400' : ''}`} />
-            <span>Discover</span>
-          </button>
-        )}
+        {tabItems.map((tab) => {
+          const isActive = activeTab === tab.id;
+          const TabIcon = tab.Icon;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              aria-current={isActive ? 'page' : undefined}
+              onClick={() => onSelectTab(tab.id)}
+              className={`flex-1 flex items-center justify-center gap-1.5 h-11 rounded-full transition ${
+                isActive
+                  ? 'bg-gradient-to-r from-cyan-500/20 to-indigo-500/20 text-cyan-200 border border-cyan-400/35 font-semibold'
+                  : 'hover:text-white'
+              }`}
+            >
+              <TabIcon className={`w-[18px] h-[18px] ${isActive ? 'text-cyan-300' : ''}`} />
+              <span>{tab.label}</span>
+            </button>
+          );
+        })}
         {canAddAnything && (
           <button
             type="button"
             onClick={() => setMobileAddOpen(true)}
-            className="flex-1 flex flex-col items-center justify-center gap-0.5 min-h-[48px] rounded-xl text-slate-200"
+            aria-label="Add media"
+            className="btn-cinema w-11 h-11 rounded-full flex items-center justify-center shrink-0"
           >
-            <span className="w-8 h-5 rounded-full bg-gradient-to-r from-cyan-400 to-indigo-500 flex items-center justify-center text-white shadow-md shadow-cyan-500/30">
-              <Plus className="w-4 h-4" />
-            </span>
-            <span>Add</span>
+            <Plus className="w-5 h-5" />
           </button>
         )}
       </nav>

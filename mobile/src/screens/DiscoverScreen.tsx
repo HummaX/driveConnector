@@ -350,23 +350,24 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = React.memo(({
     <View style={styles.root}>
       <View style={styles.header}>
         <View style={{ flex: 1 }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-            <Compass size={20} color="#38bdf8" />
-            <Text style={styles.title}>Discover</Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            <Compass size={13} color="#38bdf8" />
+            <Text style={styles.eyebrow}>GLOBAL CATALOG</Text>
           </View>
+          <Text style={styles.title}>Explore Cinema</Text>
         </View>
       </View>
 
       <View style={styles.searchRow}>
         <View style={styles.searchBox}>
-          <Search size={15} color="#71717a" />
+          <Search size={15} color="#38bdf8" />
           <TextInput
             value={searchInput}
             onChangeText={setSearchInput}
             onSubmitEditing={() => setActiveSearch(searchInput.trim())}
             returnKeyType="search"
-            placeholder="Search movies & shows..."
-            placeholderTextColor="#71717a"
+            placeholder="Search movies, shows, actors..."
+            placeholderTextColor="#64748b"
             style={styles.searchInput}
           />
           {searchInput.length > 0 && (
@@ -377,19 +378,19 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = React.memo(({
               }}
               hitSlop={6}
             >
-              <X size={15} color="#a1a1aa" />
+              <X size={15} color="#94a3b8" />
             </TouchableOpacity>
           )}
+          <TouchableOpacity onPress={() => setActiveSearch(searchInput.trim())} style={styles.searchGoBtn}>
+            <Text style={styles.toggleTextActive}>Go</Text>
+          </TouchableOpacity>
         </View>
-        <TouchableOpacity onPress={() => setActiveSearch(searchInput.trim())} style={styles.searchGoBtn}>
-          <Text style={styles.toggleTextActive}>Go</Text>
-        </TouchableOpacity>
       </View>
 
-      <View style={styles.typeFilterRow}>
+      <View style={styles.typeFilterTrack}>
         {(
           [
-            { id: 'all', label: 'All' },
+            { id: 'all', label: 'All Titles' },
             { id: 'movie', label: 'Movies' },
             { id: 'series', label: 'Series' },
           ] as const
@@ -424,7 +425,9 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = React.memo(({
             <RefreshControl
               refreshing={refreshing}
               onRefresh={() => loadCatalog(true)}
-              tintColor="#fafafa"
+              tintColor="#38bdf8"
+              colors={['#38bdf8']}
+              progressBackgroundColor="#0b1124"
             />
           }
           ListEmptyComponent={
@@ -518,7 +521,7 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = React.memo(({
                 {matchedLibraryItem && (
                   <TouchableOpacity
                     onPress={() => {
-                      setSelectedTitle(null);
+                      dismissTitleSheet();
                       onPlayLibraryVideo?.(matchedLibraryItem);
                     }}
                     style={styles.inLibPill}
@@ -553,7 +556,7 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = React.memo(({
                 <View style={{ gap: 8 }}>
                   {seriesSeasons.length > 0 && (
                     <>
-                      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
+                      <ScrollView horizontal style={{ flexGrow: 0, flexShrink: 0 }} showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
                         {seriesSeasons.map((s) => (
                           <TouchableOpacity
                             key={s}
@@ -575,7 +578,7 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = React.memo(({
                       </ScrollView>
 
                       {selectedSeasonEpisodes.length > 0 && (
-                        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
+                        <ScrollView horizontal style={{ flexGrow: 0, flexShrink: 0 }} showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
                           {selectedSeasonEpisodes.map((ep) => (
                             <TouchableOpacity
                               key={ep.id}
@@ -651,7 +654,7 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = React.memo(({
               })()}
 
               {!loadingStreams && streams.length > 0 && (
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+                <ScrollView horizontal style={{ flexGrow: 0, flexShrink: 0 }} showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
                   {(
                     [
                       { id: 'all', label: `All (${streams.length})` },
@@ -674,7 +677,7 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = React.memo(({
               )}
 
               {loadingStreams ? (
-                <ActivityIndicator size="large" color="#fafafa" style={{ marginVertical: 24 }} />
+                <ActivityIndicator size="large" color="#38bdf8" style={{ marginVertical: 24 }} />
               ) : (
                 <FlatList
                   data={filteredStreams}
@@ -780,35 +783,46 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 14,
-    paddingVertical: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: 'rgba(56,189,248,0.12)',
+    paddingTop: 12,
+    paddingBottom: 6,
   },
-  title: { color: '#f8fafc', fontSize: 18, fontFamily: FONTS.extrabold, letterSpacing: -0.3 },
+  eyebrow: { color: '#38bdf8', fontSize: 9.5, fontFamily: FONTS.extrabold, letterSpacing: 1.6 },
+  title: { color: '#f8fafc', fontSize: 24, fontFamily: FONTS.extrabold, letterSpacing: -0.6, marginTop: 2 },
   toggleActive: { backgroundColor: '#38bdf8' },
   toggleText: { color: '#94a3b8', fontSize: 12, fontFamily: FONTS.semibold },
   toggleTextActive: { color: '#040814', fontSize: 12, fontFamily: FONTS.extrabold },
-  searchRow: { flexDirection: 'row', gap: 8, padding: 14, paddingBottom: 8 },
+  searchRow: { paddingHorizontal: 16, paddingTop: 6, paddingBottom: 10 },
   searchBox: {
-    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    height: 43,
-    borderRadius: 15,
+    height: 48,
+    borderRadius: 999,
     backgroundColor: '#0b1124',
     borderWidth: 1,
-    borderColor: 'rgba(148,163,184,0.18)',
-    paddingHorizontal: 12,
+    borderColor: 'rgba(56,189,248,0.24)',
+    paddingLeft: 16,
+    paddingRight: 5,
   },
-  searchInput: { flex: 1, color: '#f8fafc', fontSize: 13 },
+  searchInput: { flex: 1, color: '#f8fafc', fontSize: 13.5 },
   searchGoBtn: {
-    height: 43,
+    height: 38,
     paddingHorizontal: 16,
-    borderRadius: 15,
+    borderRadius: 999,
     backgroundColor: '#38bdf8',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  typeFilterTrack: {
+    flexDirection: 'row',
+    marginHorizontal: 16,
+    marginBottom: 8,
+    padding: 4,
+    borderRadius: 999,
+    backgroundColor: '#0b1124',
+    borderWidth: 1,
+    borderColor: 'rgba(148,163,184,0.14)',
+    gap: 4,
   },
   typeFilterRow: {
     flexDirection: 'row',
@@ -817,16 +831,14 @@ const styles = StyleSheet.create({
     paddingBottom: 6,
   },
   typeChip: {
-    paddingHorizontal: 14,
-    paddingVertical: 6.5,
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 8,
     borderRadius: 999,
-    backgroundColor: '#0b1124',
-    borderWidth: 1,
-    borderColor: 'rgba(148,163,184,0.16)',
   },
   typeChipActive: {
     backgroundColor: '#38bdf8',
-    borderColor: '#38bdf8',
   },
   typeChipText: { color: '#94a3b8', fontSize: 12, fontWeight: '600' },
   typeChipTextActive: { color: '#040814', fontWeight: '800' },
@@ -863,7 +875,7 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     borderWidth: 1,
   },
-  typeBadgeMovie: { backgroundColor: 'rgba(6,182,212,0.9)', borderColor: 'rgba(165,243,252,0.5)' },
+  typeBadgeMovie: { backgroundColor: 'rgba(14,116,144,0.94)', borderColor: 'rgba(165,243,252,0.5)' },
   typeBadgeSeries: { backgroundColor: 'rgba(99,102,241,0.9)', borderColor: 'rgba(165,180,252,0.5)' },
   typeBadgeText: { color: '#ffffff', fontSize: 10, fontWeight: '800', textTransform: 'uppercase' },
   cardTitle: { color: '#f8fafc', fontSize: 13, fontWeight: '600', flexShrink: 1 },

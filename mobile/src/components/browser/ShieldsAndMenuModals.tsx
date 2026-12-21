@@ -88,7 +88,13 @@ export const ShieldsAndMenuModals: React.FC<ShieldsAndMenuModalsProps> = ({
               thumbColor="#ffffff"
             />
           </View>
-          <ScrollView style={{ flexShrink: 1 }} showsVerticalScrollIndicator={false} nestedScrollEnabled overScrollMode="always">
+          <ScrollView
+            style={{ flexShrink: 1 }}
+            contentContainerStyle={{ gap: 10 }}
+            showsVerticalScrollIndicator={false}
+            nestedScrollEnabled
+            overScrollMode="always"
+          >
 
           <View style={styles.shieldsMetricBox}>
             <Text style={styles.shieldsMetricNum}>{activeTab?.blockedCount || 0}</Text>
@@ -210,7 +216,13 @@ export const ShieldsAndMenuModals: React.FC<ShieldsAndMenuModalsProps> = ({
       <View style={styles.modalBackdrop}>
         <Pressable style={StyleSheet.absoluteFill} onPress={onCloseMenu} />
         <View style={[mStyles.menuCard, { maxHeight: '82%', paddingBottom: safeBottom }]}>
-          <ScrollView style={{ flexShrink: 1 }} showsVerticalScrollIndicator={false} nestedScrollEnabled overScrollMode="always">
+          <ScrollView
+            style={{ flexShrink: 1 }}
+            contentContainerStyle={{ gap: 10 }}
+            showsVerticalScrollIndicator={false}
+            nestedScrollEnabled
+            overScrollMode="always"
+          >
           <TouchableOpacity style={mStyles.menuRow} onPress={() => onOpenNewTab(NEWTAB_URL, false)}>
             <Plus size={18} color="#e4e4e7" />
             <Text style={mStyles.menuRowText}>New tab</Text>

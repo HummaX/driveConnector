@@ -77,9 +77,9 @@ export const BrowserOmniboxSuggestions: React.FC<BrowserOmniboxSuggestionsProps>
 
 const styles = StyleSheet.create({
   wrap: {
-    backgroundColor: '#101018',
+    backgroundColor: '#0b1124',
     borderBottomWidth: 1,
-    borderBottomColor: 'rgba(255,255,255,0.08)',
+    borderBottomColor: 'rgba(56,189,248,0.14)',
     paddingHorizontal: 10,
     paddingVertical: 6,
     gap: 2,

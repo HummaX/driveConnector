@@ -26,7 +26,7 @@ export const ToastContainer: React.FC<{
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -10, scale: 0.96 }}
             transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-            className={`pointer-events-auto flex items-center justify-between gap-2.5 px-4 py-2.5 rounded-xl border text-xs font-medium shadow-2xl backdrop-blur-xl w-full ${
+            className={`dc-on-dark pointer-events-auto flex items-center justify-between gap-2.5 px-4 py-2.5 rounded-xl border text-xs font-medium shadow-2xl backdrop-blur-xl w-full ${
               t.type === 'error'
                 ? 'border-rose-400/40 bg-[#0b1124]/95 text-rose-100'
                 : t.type === 'success'
@@ -184,7 +184,7 @@ export const PlaylistModal: React.FC<{
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+          className="fixed inset-0 z-[70] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
           onClick={(e) => {
             if (e.target === e.currentTarget) onClose();
           }}
@@ -261,18 +261,20 @@ export const CommandPalette: React.FC<{
   isOpen: boolean;
   videos: VideoItem[];
   catalogItems?: CatalogItem[];
+  canDiscover?: boolean;
   onClose: () => void;
   onPlayVideo: (v: VideoItem) => void;
   onSelectCatalog?: (item: CatalogItem) => void;
   onSelectTab?: (tab: 'home' | 'library' | 'discover') => void;
-  onOpenDrive: () => void;
-  onOpenUpload: () => void;
-  onOpenUrl: () => void;
-  onOpenTransfers: () => void;
+  onOpenDrive?: () => void;
+  onOpenUpload?: () => void;
+  onOpenUrl?: () => void;
+  onOpenTransfers?: () => void;
 }> = ({
   isOpen,
   videos,
   catalogItems = [],
+  canDiscover = true,
   onClose,
   onPlayVideo,
   onSelectCatalog,
@@ -296,7 +298,7 @@ export const CommandPalette: React.FC<{
   const term = query.trim().toLowerCase();
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen || !onSelectCatalog) return;
     const q = query.trim();
     if (q.length < 2) {
       setRemoteCatalog([]);
@@ -317,20 +319,20 @@ export const CommandPalette: React.FC<{
       active = false;
       window.clearTimeout(timer);
     };
-  }, [isOpen, query]);
+  }, [isOpen, query, onSelectCatalog]);
 
   const actions = [
     ...(onSelectTab
       ? [
           { label: 'Go to Home', hint: 'Tab', fn: () => onSelectTab('home') },
           { label: 'Go to Library', hint: 'Tab', fn: () => onSelectTab('library') },
-          { label: 'Go to Discover', hint: 'Tab', fn: () => onSelectTab('discover') },
+          ...(canDiscover ? [{ label: 'Go to Discover', hint: 'Tab', fn: () => onSelectTab('discover') }] : []),
         ]
       : []),
-    { label: 'Google Drive Sync', hint: 'Cloud', fn: onOpenDrive },
-    { label: 'Upload Video Files', hint: 'Upload', fn: onOpenUpload },
-    { label: 'Paste Video or Magnet Link', hint: 'Link', fn: onOpenUrl },
-    { label: 'Open Active Transfers', hint: 'Activity', fn: onOpenTransfers },
+    ...(onOpenDrive ? [{ label: 'Google Drive Sync', hint: 'Cloud', fn: onOpenDrive }] : []),
+    ...(onOpenUpload ? [{ label: 'Upload Video Files', hint: 'Upload', fn: onOpenUpload }] : []),
+    ...(onOpenUrl ? [{ label: 'Paste Video or Magnet Link', hint: 'Link', fn: onOpenUrl }] : []),
+    ...(onOpenTransfers ? [{ label: 'Open Active Transfers', hint: 'Activity', fn: onOpenTransfers }] : []),
   ].filter((a) => !term || a.label.toLowerCase().includes(term));
 
   const playableLookups = useMemo(() => {

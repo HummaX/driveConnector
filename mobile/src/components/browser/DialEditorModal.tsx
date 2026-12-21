@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { X } from 'lucide-react-native';
 import { normalizeSpeedDialUrl, SpeedDialItem } from '../../utils/browserConfig';
 import { DIAL_COLORS, getHostLabel } from './browserTypes';
@@ -25,10 +25,16 @@ export const DialEditorModal: React.FC<DialEditorModalProps> = ({
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-      <Pressable style={styles.modalBackdrop} onPress={onClose}>
+      <View style={styles.modalBackdrop}>
+        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
         <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={{ width: '100%' }}>
-          <Pressable style={styles.sheetCard} onPress={(e) => e.stopPropagation()}>
-            <ScrollView bounces={false} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+          <View style={styles.sheetCard}>
+            <ScrollView
+              bounces={false}
+              keyboardShouldPersistTaps="handled"
+              showsVerticalScrollIndicator={false}
+              contentContainerStyle={{ gap: 12 }}
+            >
               <View style={styles.sheetHeader}>
                 <Text style={styles.sheetTitle}>Add Speed Dial Site</Text>
                 <TouchableOpacity onPress={onClose} hitSlop={10} style={styles.closeIconBtn}>
@@ -100,9 +106,9 @@ export const DialEditorModal: React.FC<DialEditorModalProps> = ({
                 <Text style={styles.dialSaveBtnText}>Save Speed Dial</Text>
               </TouchableOpacity>
             </ScrollView>
-          </Pressable>
+          </View>
         </KeyboardAvoidingView>
-      </Pressable>
+      </View>
     </Modal>
   );
 };

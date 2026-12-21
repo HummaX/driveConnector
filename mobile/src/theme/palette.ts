@@ -29,6 +29,6 @@ export const MIDNIGHT = {
   borderIndigo: 'rgba(129, 140, 248, 0.36)',
   glassCyan: 'rgba(56, 189, 248, 0.14)',
   glassIndigo: 'rgba(99, 102, 241, 0.18)',
-  ctaBg: '#f0f9ff',
+  ctaBg: '#38bdf8',
   ctaText: '#040814',
 } as const;

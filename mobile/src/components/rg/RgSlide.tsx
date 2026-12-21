@@ -122,8 +122,8 @@ export const RgSlide: React.FC<RgSlideProps> = React.memo(
               onPress={onToggleLounge}
               style={[styles.qualityPill, loungeMode && sheetStyles.loungePillActive]}
             >
-              <Shuffle size={11} color={loungeMode ? '#e9d5ff' : '#d4d4d8'} />
-              <Text style={[styles.qualityPillText, loungeMode && { color: '#e9d5ff' }]}>
+              <Shuffle size={11} color={loungeMode ? '#bae6fd' : '#d4d4d8'} />
+              <Text style={[styles.qualityPillText, loungeMode && { color: '#bae6fd' }]}>
                 {loungeMode ? 'Lounge' : 'Auto'}
               </Text>
             </TouchableOpacity>

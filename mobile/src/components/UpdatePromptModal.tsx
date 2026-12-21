@@ -178,13 +178,14 @@ export const UpdatePromptModal: React.FC<UpdatePromptModalProps> = ({
         if (phase !== 'downloading') onDismiss();
       }}
     >
-      <Pressable
-        style={styles.backdrop}
-        onPress={() => {
-          if (phase !== 'downloading') onDismiss();
-        }}
-      >
-        <Pressable style={styles.card} onPress={(e) => e.stopPropagation()}>
+      <View style={styles.backdrop}>
+        <Pressable
+          style={StyleSheet.absoluteFill}
+          onPress={() => {
+            if (phase !== 'downloading') onDismiss();
+          }}
+        />
+        <View style={styles.card}>
           <View style={styles.header}>
             <View style={styles.titleRow}>
               <View style={styles.iconCircle}>
@@ -305,8 +306,8 @@ export const UpdatePromptModal: React.FC<UpdatePromptModalProps> = ({
               <Text style={styles.laterBtnText}>Later</Text>
             </TouchableOpacity>
           </View>
-        </Pressable>
-      </Pressable>
+        </View>
+      </View>
     </Modal>
   );
 };

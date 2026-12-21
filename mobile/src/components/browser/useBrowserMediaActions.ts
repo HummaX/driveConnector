@@ -236,11 +236,11 @@ export function useBrowserMediaActions({
           tryAutoLaunchAppPlayer(tabId, desktopMode, tabUrl, msg as Record<string, unknown>);
           return;
         }
-        if (msg.type === 'ELEMENT_LONG_PRESS' || (msg.type === 'LINK_LONG_PRESS' && typeof msg.url === 'string')) {
+        if ((msg.type === 'ELEMENT_LONG_PRESS' || msg.type === 'LINK_LONG_PRESS') && typeof msg.url === 'string' && msg.url.trim().length > 0) {
           if (!isActiveRef.current || tabId !== activeTabRef.current?.id) return;
           Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
           onLinkLongPress?.({
-            url: typeof msg.url === 'string' ? msg.url : undefined,
+            url: msg.url.trim(),
             text: typeof msg.text === 'string' ? msg.text : undefined,
             selector: typeof msg.selector === 'string' ? msg.selector : undefined,
             adDomain: typeof msg.adDomain === 'string' ? msg.adDomain : undefined,

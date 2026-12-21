@@ -68,6 +68,9 @@ export const rgFeedStyles = StyleSheet.create({
     gap: 8,
   },
   qualityPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
     paddingHorizontal: 11,
     paddingVertical: 6,
     borderRadius: 999,

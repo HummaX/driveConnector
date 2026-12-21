@@ -9,7 +9,7 @@ interface AppSplashIntroProps {
 
 const MIN_INTRO_MS = 950;
 
-/** Smooth native-driven startup reveal matching the native #060814 splash background. */
+/** Smooth native-driven startup reveal matching the native #050814 splash background. */
 export const AppSplashIntro: React.FC<AppSplashIntroProps> = ({ ready, onFinish }) => {
   const [exiting, setExiting] = useState(false);
   const minElapsedRef = useRef(false);
@@ -186,6 +186,7 @@ const styles = StyleSheet.create({
   overlay: {
     ...StyleSheet.absoluteFillObject,
     zIndex: 999,
+    elevation: 24,
     backgroundColor: '#050814',
     alignItems: 'center',
     justifyContent: 'center',

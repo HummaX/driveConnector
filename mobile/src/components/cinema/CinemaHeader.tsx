@@ -1,5 +1,5 @@
-import React from 'react';
-import { ScrollView, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import React, { useState } from 'react';
+import { Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { CircleUserRound, Cloud, HardDrive, Heart, LayoutGrid, Search, X } from 'lucide-react-native';
 import { HealthInfo, StorageBreakdownInfo, VpnStatusInfo } from '../../types';
 import { formatBytes } from '../../utils/format';
@@ -34,74 +34,111 @@ export const CinemaHeader: React.FC<CinemaHeaderProps> = ({
   searchInputRef,
   onOpenStatus,
   onOpenAccount,
-}) => (
-  <>
-    <View style={styles.header}>
-      <View style={styles.brandRow}>
-        <View style={styles.logoBox}>
-          <BrandLogo size={20} />
-        </View>
-        <Text style={styles.brandTitle}>Lumio</Text>
-      </View>
+}) => {
+  const [searchExpanded, setSearchExpanded] = useState(false);
+  const showSearchBar = searchExpanded || search.length > 0;
+  const freeBytes = storageBreakdown?.free_bytes ?? serverHealth?.storage?.free_bytes ?? 0;
 
-      <View style={styles.headerRight}>
-        <TouchableOpacity
-          onPress={onOpenStatus}
-          style={[styles.vpnQuickPill, vpnStatus?.connected ? styles.vpnQuickPillOk : styles.vpnQuickPillOff]}
-          accessibilityLabel="Server VPN and disk status"
-        >
-          <View style={[styles.vpnQuickDot, { backgroundColor: vpnStatus?.connected ? '#34d399' : '#f87171' }]} />
-          <Text numberOfLines={1} style={styles.vpnQuickText}>
-            {vpnStatus?.connected ? `VPN${vpnStatus.country_code ? ` · ${vpnStatus.country_code}` : ''}` : 'VPN Off'}
-            {(storageBreakdown?.free_bytes ?? serverHealth?.storage?.free_bytes ?? 0) > 0
-              ? ` · ${formatBytes(storageBreakdown?.free_bytes ?? serverHealth?.storage?.free_bytes)}`
-              : ''}
-          </Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity onPress={onOpenAccount} style={styles.userBtn} accessibilityLabel="Account and settings">
-          <CircleUserRound size={20} color="#fafafa" />
-          {hasAppUpdate && <View style={styles.updateDot} />}
-        </TouchableOpacity>
-      </View>
-    </View>
-
+  return (
     <View style={styles.controls}>
-      <View style={styles.searchBox}>
-        <Search size={15} color="#71717a" />
-        <TextInput
-          ref={searchInputRef}
-          value={search}
-          onChangeText={setSearch}
-          placeholder="Search your movies & shows..."
-          placeholderTextColor="#71717a"
-          style={styles.searchInput}
-        />
-        {search.length > 0 && (
-          <TouchableOpacity onPress={() => setSearch('')} hitSlop={10} accessibilityLabel="Clear search">
-            <X size={15} color="#a1a1aa" />
+      {/* Row 1: Editorial Title + Compact Action Ring */}
+      <View style={styles.header}>
+        <View style={styles.brandRow}>
+          <View style={styles.logoBox}>
+            <BrandLogo size={18} />
+          </View>
+          <View>
+            <Text style={styles.brandEyebrow}>LUMIO STUDIO</Text>
+            <Text style={styles.brandTitle}>Cinema</Text>
+          </View>
+        </View>
+
+        <View style={styles.headerRight}>
+          <TouchableOpacity
+            onPress={() => {
+              if (showSearchBar && !search) {
+                setSearchExpanded(false);
+              } else {
+                setSearchExpanded(true);
+                setTimeout(() => searchInputRef.current?.focus(), 60);
+              }
+            }}
+            style={[styles.userBtn, showSearchBar && { borderColor: '#38bdf8', backgroundColor: 'rgba(56,189,248,0.16)' }]}
+            accessibilityLabel="Toggle library search"
+          >
+            <Search size={17} color={showSearchBar ? '#38bdf8' : '#cbd5e1'} />
           </TouchableOpacity>
-        )}
+
+          <TouchableOpacity
+            onPress={onOpenStatus}
+            style={[styles.vpnQuickPill, vpnStatus?.connected ? styles.vpnQuickPillOk : styles.vpnQuickPillOff]}
+            accessibilityLabel="Server VPN and disk status"
+          >
+            <View style={[styles.vpnQuickDot, { backgroundColor: vpnStatus?.connected ? '#34d399' : '#f87171' }]} />
+            <Text numberOfLines={1} style={styles.vpnQuickText}>
+              {vpnStatus?.connected ? (vpnStatus.country_code || 'VPN') : 'Off'}
+              {freeBytes > 0 ? ` · ${formatBytes(freeBytes)}` : ''}
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity onPress={onOpenAccount} style={styles.userBtn} accessibilityLabel="Account and settings">
+            <CircleUserRound size={19} color="#f8fafc" />
+            {hasAppUpdate && <View style={styles.updateDot} />}
+          </TouchableOpacity>
+        </View>
       </View>
 
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
+      {/* Collapsible Inline Search Bar */}
+      {showSearchBar && (
+        <View style={styles.searchBox}>
+          <Search size={15} color="#38bdf8" />
+          <TextInput
+            ref={searchInputRef}
+            value={search}
+            onChangeText={setSearch}
+            placeholder="Search movies, series, folders..."
+            placeholderTextColor="#64748b"
+            style={styles.searchInput}
+          />
+          <TouchableOpacity
+            onPress={() => {
+              setSearch('');
+              setSearchExpanded(false);
+            }}
+            hitSlop={10}
+            accessibilityLabel="Close search"
+          >
+            <X size={16} color="#94a3b8" />
+          </TouchableOpacity>
+        </View>
+      )}
+
+      {/* Row 2: Full-Width Recessed Segmented Filter Capsule */}
+      <View style={styles.segmentTrack}>
         {(
           [
             { id: 'all', label: 'All', Icon: LayoutGrid },
-            { id: 'REMOTE_ONLY', label: 'Online', Icon: Cloud },
-            { id: 'LOCAL_READY', label: 'Ready', Icon: HardDrive },
-            { id: 'favorites', label: 'Favorites', Icon: Heart },
+            { id: 'REMOTE_ONLY', label: 'Cloud', Icon: Cloud },
+            { id: 'LOCAL_READY', label: 'Local', Icon: HardDrive },
+            { id: 'favorites', label: 'Favs', Icon: Heart },
           ] as const
         ).map(({ id, label, Icon }) => {
           const active = filter === id;
           return (
-            <TouchableOpacity key={id} onPress={() => setFilter(id)} style={[styles.chip, active && styles.chipActive]}>
-              <Icon size={12} color={active ? '#09090b' : '#a1a1aa'} />
-              <Text style={[styles.chipText, active && styles.chipTextActive]}>{label}</Text>
+            <TouchableOpacity
+              key={id}
+              onPress={() => setFilter(id)}
+              style={[styles.segmentBtn, active && styles.segmentBtnActive]}
+              activeOpacity={0.8}
+            >
+              <Icon size={12} color={active ? '#040814' : '#94a3b8'} />
+              <Text numberOfLines={1} style={[styles.chipText, active && styles.chipTextActive]}>
+                {label}
+              </Text>
             </TouchableOpacity>
           );
         })}
-      </ScrollView>
+      </View>
     </View>
-  </>
-);
+  );
+};
