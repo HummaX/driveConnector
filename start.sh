@@ -283,12 +283,12 @@ if [ -n "${DOMAIN}" ] && [ "${DOMAIN}" != ":80" ]; then
   $SUDO mkdir -p "${STORAGE_DIR}/caddy/data" "${STORAGE_DIR}/caddy/config"
   $SUDO docker compose stop nginx >/dev/null 2>&1 || true
   $SUDO docker compose rm -f nginx >/dev/null 2>&1 || true
-  $SUDO -E DOMAIN="${DOMAIN}" docker compose --profile caddy up -d --build mongodb redis backend redis-worker media-worker caddy
+  $SUDO -E DOMAIN="${DOMAIN}" docker compose --profile caddy up -d --build mongodb redis backend redis-worker go-streamer caddy
 else
-  $SUDO -E docker compose up -d --build mongodb redis backend redis-worker media-worker nginx
+  $SUDO -E docker compose up -d --build mongodb redis backend redis-worker go-streamer nginx
 fi
-# Remove legacy standalone stremio container unless optional profile is explicitly active
-$SUDO docker compose rm -sf stremio >/dev/null 2>&1 || true
+# Remove legacy standalone containers unless optional/legacy profile is explicitly active
+$SUDO docker compose rm -sf stremio media-worker >/dev/null 2>&1 || true
 if [ -s "${REPO_ROOT}/gluetun/wireguard/wg0.conf" ] || grep -qE '^WIREGUARD_PRIVATE_KEY=.+' "${REPO_ROOT}/.env" 2>/dev/null; then
   # Ensure qbittorrent & vpn-stats re-attach to gluetun's network namespace whenever gluetun is updated
   $SUDO docker compose up -d --force-recreate qbittorrent vpn-stats >/dev/null 2>&1 || true

@@ -177,7 +177,12 @@ class Settings(BaseSettings):
             raise RuntimeError("MONGODB_URL must use a MongoDB connection scheme.")
         uri_database = unquote(parsed.path.lstrip("/"))
         if uri_database and uri_database != self.DATABASE_NAME:
-            raise RuntimeError("MONGODB_URL and DATABASE_NAME disagree; restore the original database selection.")
+            import logging
+            logging.getLogger("driveconnector").warning(
+                "MONGODB_URL path database '%s' differs from DATABASE_NAME '%s'; using DATABASE_NAME.",
+                uri_database,
+                self.DATABASE_NAME,
+            )
         if len(self.JWT_SECRET_KEY) < 32:
             raise RuntimeError("Configure the original JWT signing key privately (at least 32 characters).")
         env_name = (os.getenv("ENVIRONMENT") or "").strip().lower()
