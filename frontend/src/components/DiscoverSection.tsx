@@ -392,7 +392,7 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
                 value={searchInput}
                 onChange={(e) => setSearchInput(e.target.value)}
                 placeholder="Search movies & shows..."
-                className="w-full h-10 sm:h-8 pl-3 pr-8 rounded-xl bg-white/5 border border-white/10 text-sm sm:text-xs text-white placeholder-neutral-500 focus:outline-none focus:border-white/50"
+                className="w-full h-10 sm:h-9 pl-3.5 pr-8 rounded-xl bg-[#0b1124] border border-slate-700/60 text-sm sm:text-xs text-white placeholder-slate-500 focus:outline-none focus:border-cyan-400/60"
               />
               {(searchInput || activeSearch) && (
                 <button
@@ -402,7 +402,7 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
                     setSearchInput('');
                     applySearch('');
                   }}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 rounded text-neutral-400 hover:text-white"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 rounded text-slate-400 hover:text-white"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -410,7 +410,7 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
             </div>
             <button
               type="submit"
-              className="h-10 sm:h-8 px-4 sm:px-3 rounded-xl text-xs font-semibold btn-accent transition shrink-0"
+              className="h-10 sm:h-9 px-4 rounded-xl text-xs font-bold btn-cinema transition shrink-0"
             >
               Search
             </button>
@@ -463,7 +463,7 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
               style={{ animationDelay: `${Math.min(idx, 10) * 20}ms` }}
               className="explore-card dc-card-enter group text-left flex flex-col select-none"
             >
-              <div className="relative aspect-[2/3] w-full rounded-2xl bg-neutral-900 overflow-hidden border border-white/10 group-hover:border-white/35 shadow-lg">
+              <div className="relative aspect-[2/3] w-full rounded-2xl bg-[#0b1124] overflow-hidden border border-slate-700/50 group-hover:border-cyan-400/55 shadow-lg transition">
                 {item.poster && !brokenPosters[`${item.type}-${item.id}`] ? (
                   <img
                     src={item.poster}
@@ -483,8 +483,8 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
                 <span
                   className={`dc-poster-overlay-pill absolute top-2.5 left-2.5 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wide border backdrop-blur-md ${
                     item.type === 'series'
-                      ? 'bg-sky-500/85 text-white border-sky-300/40'
-                      : 'bg-violet-500/85 text-white border-violet-300/40'
+                      ? 'bg-indigo-500/85 text-white border-indigo-300/40'
+                      : 'bg-cyan-500/85 text-slate-950 border-cyan-200/50'
                   }`}
                 >
                   {item.type === 'series' ? 'Series' : 'Movie'}
@@ -520,7 +520,7 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
             }
           }}
         >
-          <div className="dc-modal-panel w-full sm:max-w-xl rounded-t-3xl sm:rounded-3xl bg-[#111114] border border-white/15 shadow-2xl overflow-hidden max-h-[90dvh] flex flex-col">
+          <div className="dc-modal-panel w-full sm:max-w-xl rounded-t-3xl sm:rounded-3xl bg-[#0b1124]/95 backdrop-blur-2xl border border-cyan-400/20 shadow-2xl overflow-hidden max-h-[90dvh] flex flex-col">
             <div className="px-5 py-4 border-b border-white/10 flex items-start justify-between gap-3">
               <div className="flex items-center gap-3.5 min-w-0">
                 {selectedTitle.poster && !brokenPosters[`modal-${selectedTitle.id}`] && (
@@ -687,9 +687,9 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
                         type="button"
                         disabled={seasonPackLoading}
                         onClick={handleDownloadSeasonPack}
-                        className="w-full py-2.5 px-4 rounded-xl bg-violet-500/15 hover:bg-violet-500/25 border border-violet-400/30 text-white font-semibold flex items-center justify-center gap-2 transition disabled:opacity-50"
+                        className="w-full py-2.5 px-4 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/35 text-cyan-100 font-semibold flex items-center justify-center gap-2 transition disabled:opacity-50"
                       >
-                        <Download className="w-3.5 h-3.5 text-violet-300" />
+                        <Download className="w-3.5 h-3.5 text-cyan-300" />
                         <span>
                           {seasonPackLoading
                             ? `Queuing Season ${selectedSeason}...`
@@ -701,7 +701,7 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
 
                   {/* 1-Click Smart Download Hero Card */}
                   {!loadingStreams && bestStream && (
-                    <div className="p-3.5 rounded-2xl bg-white/[0.06] border border-white/20 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="p-3.5 rounded-2xl bg-gradient-to-r from-cyan-500/10 via-sky-500/10 to-indigo-500/10 border border-cyan-400/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                       <div className="min-w-0 space-y-1">
                         <span className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-neutral-300">
                           <Sparkles className="w-3 h-3" />
@@ -727,7 +727,7 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
                       <button
                         type="button"
                         onClick={() => handleQueueStream(bestStream)}
-                        className="btn-accent inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-bold shrink-0 shadow-lg"
+                        className="btn-cinema inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-bold shrink-0 shadow-lg"
                       >
                         <Download className="w-3.5 h-3.5" />
                         <span>Smart Download</span>

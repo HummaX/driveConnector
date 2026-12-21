@@ -50,9 +50,9 @@ export const ContinueWatching: React.FC<ContinueWatchingProps> = ({
             <div
               key={item.item_id}
               onClick={() => onResume(item)}
-              className="cinema-card group relative shrink-0 w-52 sm:w-60 rounded-xl bg-white/5 border border-white/10 hover:border-white/40 overflow-hidden cursor-pointer"
+              className="cinema-card group relative shrink-0 w-52 sm:w-64 rounded-2xl bg-[#0b1124]/90 border border-slate-700/50 hover:border-cyan-400/50 overflow-hidden cursor-pointer"
             >
-              <div className="relative aspect-video bg-neutral-900 flex items-center justify-center">
+              <div className="relative aspect-video bg-[#080d1d] flex items-center justify-center">
                 {poster ? (
                   <img src={poster} alt={displayTitle} className="card-poster w-full h-full object-cover" />
                 ) : (
@@ -86,7 +86,7 @@ export const ContinueWatching: React.FC<ContinueWatchingProps> = ({
                   {remainingMin > 0 ? `${remainingMin}m left` : `Resume ${formatDuration(pos) || '0:00'}`}
                 </span>
 
-                <div className="absolute bottom-0 inset-x-0 h-1 bg-white/15">
+                <div className="absolute bottom-0 inset-x-0 h-1 bg-slate-800/80">
                   <div className="h-full bg-accent-fill" style={{ width: `${pct}%` }} />
                 </div>
               </div>

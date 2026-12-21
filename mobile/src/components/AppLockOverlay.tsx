@@ -147,7 +147,7 @@ export const AppLockOverlay: React.FC<AppLockOverlayProps> = ({
         }
       }}
     >
-      <StatusBar hidden={false} barStyle="light-content" backgroundColor="#060814" />
+      <StatusBar hidden={false} barStyle="light-content" backgroundColor="#050814" />
       <View style={styles.overlay}>
       {mode === 'setup' && onCancelSetup ? (
         <TouchableOpacity onPress={onCancelSetup} style={styles.cancelBtn} hitSlop={10}>
@@ -160,7 +160,7 @@ export const AppLockOverlay: React.FC<AppLockOverlayProps> = ({
           <BrandLogo size={38} />
         </View>
         <View style={styles.titleRow}>
-          <Lock size={14} color="#a78bfa" />
+          <Lock size={14} color="#38bdf8" />
           <Text style={styles.title}>{title}</Text>
         </View>
         <Text style={styles.subtitle}>{subtitle}</Text>
@@ -212,7 +212,7 @@ export const AppLockOverlay: React.FC<AppLockOverlayProps> = ({
               !(mode === 'unlock' && bioAvailable && biometricEnabled) && { opacity: 0.2 },
             ]}
           >
-            <Fingerprint size={24} color="#c4b5fd" />
+            <Fingerprint size={24} color="#38bdf8" />
           </TouchableOpacity>
 
           <TouchableOpacity
@@ -244,7 +244,7 @@ const styles = StyleSheet.create({
   overlay: {
     ...StyleSheet.absoluteFillObject,
     zIndex: 1100,
-    backgroundColor: '#060814',
+    backgroundColor: '#050814',
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 28,
@@ -264,9 +264,9 @@ const styles = StyleSheet.create({
     width: 68,
     height: 68,
     borderRadius: 20,
-    backgroundColor: '#131320',
+    backgroundColor: '#0b1124',
     borderWidth: 1,
-    borderColor: 'rgba(167,139,250,0.35)',
+    borderColor: 'rgba(56,189,248,0.42)',
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 4,
@@ -277,12 +277,12 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   title: {
-    color: '#fafafa',
+    color: '#f8fafc',
     fontSize: 19,
     fontWeight: '800',
   },
   subtitle: {
-    color: '#a1a1aa',
+    color: '#94a3b8',
     fontSize: 12.5,
   },
   dotsRow: {
@@ -295,22 +295,22 @@ const styles = StyleSheet.create({
     height: 14,
     borderRadius: 7,
     borderWidth: 1.5,
-    borderColor: 'rgba(255,255,255,0.28)',
+    borderColor: 'rgba(148,163,184,0.34)',
     backgroundColor: 'transparent',
   },
   dotFilled: {
-    backgroundColor: '#a78bfa',
-    borderColor: '#c4b5fd',
+    backgroundColor: '#22d3ee',
+    borderColor: '#7dd3fc',
   },
   dotError: {
-    borderColor: '#f87171',
+    borderColor: '#fb7185',
   },
   errorSlot: {
     height: 18,
     justifyContent: 'center',
   },
   errorText: {
-    color: '#fca5a5',
+    color: '#fecdd3',
     fontSize: 12,
     fontWeight: '600',
   },
@@ -326,17 +326,17 @@ const styles = StyleSheet.create({
     width: 70,
     height: 70,
     borderRadius: 35,
-    backgroundColor: '#141422',
+    backgroundColor: '#0b1124',
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.09)',
+    borderColor: 'rgba(56,189,248,0.2)',
     alignItems: 'center',
     justifyContent: 'center',
   },
   keyBtnMuted: {
-    backgroundColor: 'rgba(255,255,255,0.04)',
+    backgroundColor: 'rgba(15,23,48,0.55)',
   },
   keyText: {
-    color: '#fafafa',
+    color: '#f8fafc',
     fontSize: 24,
     fontWeight: '700',
   },

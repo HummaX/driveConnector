@@ -41,6 +41,7 @@ import {
 import { formatDisplayTitle, isCloudVideo } from './utils/format';
 import { AuthGate } from './components/AuthGate';
 import { BrandLogo } from './components/BrandLogo';
+import { HomeSpotlightHero } from './components/HomeSpotlightHero';
 import { Navbar, NavTab } from './components/Navbar';
 import { ContinueWatching } from './components/ContinueWatching';
 import { MediaCard } from './components/MediaCard';
@@ -79,49 +80,49 @@ const DiscoverSection = lazy(() =>
 function renderShelfIcon(shelfId: string): React.ReactNode {
   if (shelfId === 'continue') {
     return (
-      <span className="w-6 h-6 rounded-lg bg-violet-500/15 border border-violet-400/25 flex items-center justify-center shrink-0">
-        <Play className="w-3.5 h-3.5 text-violet-400 fill-current" />
+      <span className="w-7 h-7 rounded-xl bg-cyan-400/15 border border-cyan-400/30 flex items-center justify-center shrink-0">
+        <Play className="w-3.5 h-3.5 text-cyan-300 fill-current" />
       </span>
     );
   }
   if (shelfId === 'recent') {
     return (
-      <span className="w-6 h-6 rounded-lg bg-sky-500/15 border border-sky-400/25 flex items-center justify-center shrink-0">
-        <Clock className="w-3.5 h-3.5 text-sky-400" />
+      <span className="w-7 h-7 rounded-xl bg-sky-400/15 border border-sky-400/30 flex items-center justify-center shrink-0">
+        <Clock className="w-3.5 h-3.5 text-sky-300" />
       </span>
     );
   }
   if (shelfId === 'shows' || shelfId === 'library') {
     return (
-      <span className="w-6 h-6 rounded-lg bg-indigo-500/15 border border-indigo-400/25 flex items-center justify-center shrink-0">
-        <Tv className="w-3.5 h-3.5 text-indigo-400" />
+      <span className="w-7 h-7 rounded-xl bg-indigo-500/15 border border-indigo-400/30 flex items-center justify-center shrink-0">
+        <Tv className="w-3.5 h-3.5 text-indigo-300" />
       </span>
     );
   }
   if (shelfId === 'movies') {
     return (
-      <span className="w-6 h-6 rounded-lg bg-amber-500/15 border border-amber-400/25 flex items-center justify-center shrink-0">
-        <Film className="w-3.5 h-3.5 text-amber-400" />
+      <span className="w-7 h-7 rounded-xl bg-blue-500/15 border border-blue-400/30 flex items-center justify-center shrink-0">
+        <Film className="w-3.5 h-3.5 text-blue-300" />
       </span>
     );
   }
   if (shelfId === 'instant') {
     return (
-      <span className="w-6 h-6 rounded-lg bg-emerald-500/15 border border-emerald-400/25 flex items-center justify-center shrink-0">
-        <Zap className="w-3.5 h-3.5 text-emerald-400" />
+      <span className="w-7 h-7 rounded-xl bg-emerald-500/15 border border-emerald-400/30 flex items-center justify-center shrink-0">
+        <Zap className="w-3.5 h-3.5 text-emerald-300" />
       </span>
     );
   }
   if (shelfId === 'favorites') {
     return (
-      <span className="w-6 h-6 rounded-lg bg-rose-500/15 border border-rose-400/25 flex items-center justify-center shrink-0">
-        <Heart className="w-3.5 h-3.5 text-rose-400" />
+      <span className="w-7 h-7 rounded-xl bg-rose-500/15 border border-rose-400/30 flex items-center justify-center shrink-0">
+        <Heart className="w-3.5 h-3.5 text-rose-300" />
       </span>
     );
   }
   return (
-    <span className="w-6 h-6 rounded-lg bg-fuchsia-500/15 border border-fuchsia-400/25 flex items-center justify-center shrink-0">
-      <Sparkles className="w-3.5 h-3.5 text-fuchsia-400" />
+    <span className="w-7 h-7 rounded-xl bg-cyan-400/15 border border-indigo-400/30 flex items-center justify-center shrink-0">
+      <Sparkles className="w-3.5 h-3.5 text-cyan-300" />
     </span>
   );
 }
@@ -785,6 +786,15 @@ const AppContent: React.FC<AppContentProps> = ({
   }, [allVideos, isVaultRoute, statusFilter, activePlaylistId, playlists, currentFolder, sortBy]);
 
   const smartShelves = useMemo(() => buildSmartShelves(allMainVideos), [allMainVideos]);
+  const featuredSpotlightVideo = useMemo(() => {
+    if (allMainVideos.length === 0) return null;
+    return (
+      allMainVideos.find((v) => Boolean(v.poster_url) && isPlayableVideo(v)) ||
+      allMainVideos.find((v) => Boolean(v.poster_url)) ||
+      allMainVideos.find((v) => isPlayableVideo(v)) ||
+      allMainVideos[0]
+    );
+  }, [allMainVideos]);
 
   // Sub-second startup pre-warming on top Continue Watching video
   useEffect(() => {
@@ -1032,7 +1042,7 @@ const AppContent: React.FC<AppContentProps> = ({
 
     return (
       <>
-        <Suspense fallback={<div className="min-h-screen bg-[#09090b]" />}>
+        <Suspense fallback={<div className="min-h-screen bg-[#050814]" />}>
           <AdminConsole
             theme={theme}
             onToggleTheme={toggleTheme}
@@ -1092,11 +1102,11 @@ const AppContent: React.FC<AppContentProps> = ({
     }
     return (
       <div className="min-h-screen flex flex-col">
-        <header className="sticky top-0 z-30 border-b border-white/10 bg-[#09090b]/90 backdrop-blur-md">
+        <header className="sticky top-0 z-30 border-b border-cyan-400/15 bg-[#050814]/88 backdrop-blur-2xl">
           <div className="max-w-7xl mx-auto px-3 sm:px-6 h-16 flex items-center justify-between gap-2 sm:gap-3">
             <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
-              <div className="w-9 h-9 rounded-xl bg-violet-500/15 border border-violet-400/30 flex items-center justify-center shrink-0">
-                <Lock className="w-4 h-4 text-violet-400" />
+              <div className="w-9 h-9 rounded-xl bg-cyan-400/15 border border-cyan-400/35 flex items-center justify-center shrink-0">
+                <Lock className="w-4 h-4 text-cyan-300" />
               </div>
               <div className="min-w-0">
                 <h1 className="text-sm sm:text-base font-extrabold tracking-tight truncate">Private Vault</h1>
@@ -1422,12 +1432,12 @@ const AppContent: React.FC<AppContentProps> = ({
   return (
     <div className="min-h-screen flex flex-col pb-24 sm:pb-16">
       {draggingFiles && (
-        <div className="fixed inset-0 z-[75] bg-black/80 backdrop-blur-md border-4 border-dashed border-white/60 flex flex-col items-center justify-center gap-3 pointer-events-none">
-          <div className="w-16 h-16 rounded-2xl bg-white/10 border border-white/30 flex items-center justify-center text-white">
+        <div className="fixed inset-0 z-[75] bg-[#050814]/88 backdrop-blur-xl border-4 border-dashed border-cyan-400/60 flex flex-col items-center justify-center gap-3 pointer-events-none">
+          <div className="w-16 h-16 rounded-2xl bg-cyan-400/15 border border-cyan-300/35 flex items-center justify-center text-cyan-200 shadow-lg shadow-cyan-500/20">
             <UploadCloud className="w-8 h-8" />
           </div>
           <p className="text-lg font-bold text-white">Drop video files to upload</p>
-          <p className="text-xs text-neutral-300">MP4, MKV, WebM, MOV, AVI, TS — streamed straight to your library</p>
+          <p className="text-xs text-slate-300">MP4, MKV, WebM, MOV, AVI, TS — streamed straight to your library</p>
         </div>
       )}
 
@@ -1464,7 +1474,15 @@ const AppContent: React.FC<AppContentProps> = ({
 
       <main className="flex-1 w-full">
         {activeTab === 'home' && (
-          <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-6 space-y-8 sm:space-y-10">
+          <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-5 sm:py-7 space-y-8 sm:space-y-10">
+            <HomeSpotlightHero
+              featuredVideo={featuredSpotlightVideo}
+              fallbackCatalog={heroCatalogMovies[0] || null}
+              onPlayVideo={(vid, sec) => handlePlay(vid, sec)}
+              onInspectVideo={(vid) => setInspectedVideo(vid)}
+              onSelectCatalog={canDiscover ? selectCatalogTitle : undefined}
+            />
+
             <ContinueWatching
               items={dedupedContinueWatching}
               libraryVideos={allMainVideos}
@@ -1566,7 +1584,7 @@ const AppContent: React.FC<AppContentProps> = ({
                               onClick={() => setInspectedSeriesKey(entry.series.key)}
                               className="group text-left space-y-2 focus:outline-none"
                             >
-                              <div className="relative aspect-[2/3] w-full rounded-2xl bg-neutral-900 overflow-hidden border border-white/10 group-hover:border-white/35 shadow-lg flex items-center justify-center">
+                              <div className="relative aspect-[2/3] w-full rounded-2xl bg-[#0b1124] overflow-hidden border border-slate-700/50 group-hover:border-cyan-400/50 shadow-lg flex items-center justify-center transition">
                                 {entry.series.posterUrl ? (
                                   <img
                                     src={entry.series.posterUrl}
@@ -1575,9 +1593,9 @@ const AppContent: React.FC<AppContentProps> = ({
                                     className="w-full h-full object-cover group-hover:scale-105 transition duration-500"
                                   />
                                 ) : (
-                                  <Film className="w-8 h-8 text-neutral-600" />
+                                  <Film className="w-8 h-8 text-slate-600" />
                                 )}
-                                <span className="dc-poster-overlay-pill absolute top-2.5 left-2.5 px-2 py-0.5 rounded-full bg-sky-500/85 text-[10px] font-bold uppercase text-white border border-sky-300/40 backdrop-blur-md">
+                                <span className="dc-poster-overlay-pill absolute top-2.5 left-2.5 px-2.5 py-0.5 rounded-full bg-indigo-500/85 text-[10px] font-bold uppercase text-white border border-indigo-300/40 backdrop-blur-md">
                                   Series · {entry.series.totalCount} {entry.series.totalCount === 1 ? 'Ep' : 'Eps'}
                                 </span>
                                 {(entry.series.network ||
@@ -1759,16 +1777,16 @@ const AppContent: React.FC<AppContentProps> = ({
         )}
       </main>
 
-      {/* Monochrome Footer */}
-      <footer className="border-t border-white/10 bg-[#09090b]/80 mt-6">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 flex flex-wrap items-center justify-between gap-3 text-xs text-neutral-300">
+      {/* Midnight Glass Footer */}
+      <footer className="border-t border-cyan-400/10 bg-[#050814]/80 mt-6">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-300">
           <div className="flex flex-wrap items-center gap-2.5">
-            <span className="inline-flex items-center gap-1.5 font-semibold text-white">
+            <span className="inline-flex items-center gap-1.5 font-bold text-white">
               <BrandLogo className="w-4 h-4 text-white" />
               <span>Lumio</span>
             </span>
-            <span className="text-neutral-500">•</span>
-            <span className="text-[11px] text-neutral-400">Personal Cloud Media &amp; Drive</span>
+            <span className="text-slate-600">•</span>
+            <span className="text-[11px] text-slate-400">Personal Cloud Cinema</span>
           </div>
           {isAdmin && (
             <a
@@ -1779,9 +1797,9 @@ const AppContent: React.FC<AppContentProps> = ({
                   navigateTo('/admin');
                 }
               }}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-[11px] font-mono text-neutral-200 transition"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900/70 hover:bg-slate-800/80 border border-cyan-400/20 text-[11px] font-mono text-cyan-200 transition"
             >
-              <SlidersHorizontal className="w-3.5 h-3.5" />
+              <SlidersHorizontal className="w-3.5 h-3.5 text-cyan-400" />
               <span>Admin Console</span>
             </a>
           )}
@@ -1790,7 +1808,7 @@ const AppContent: React.FC<AppContentProps> = ({
 
       {/* Bulk Floating Action Bar */}
       {selectedIds.size > 0 && (
-        <div className="dc-drawer-spring dc-surface fixed bottom-20 sm:bottom-5 left-1/2 -translate-x-1/2 z-40 px-4 py-2.5 rounded-2xl bg-[#111114]/95 backdrop-blur-xl border border-white/20 shadow-2xl flex items-center gap-1.5 whitespace-nowrap max-w-[calc(100vw-1.5rem)] overflow-x-auto no-scrollbar text-xs">
+        <div className="dc-drawer-spring dc-surface fixed bottom-20 sm:bottom-5 left-1/2 -translate-x-1/2 z-40 px-4 py-2.5 rounded-2xl bg-[#0b1124]/95 backdrop-blur-2xl border border-cyan-400/30 shadow-2xl flex items-center gap-1.5 whitespace-nowrap max-w-[calc(100vw-1.5rem)] overflow-x-auto no-scrollbar text-xs">
           <span className="font-semibold text-white mr-1 shrink-0">{selectedIds.size} selected</span>
           <button
             type="button"

@@ -9,8 +9,8 @@ import { LinearFade } from '../ui/LinearFade';
 import { PlayerSeekBar } from '../PlayerSeekBar';
 import { hudStyles as styles } from './playerHudStyles';
 
-const TOP_HUD_FADE_COLORS = ['rgba(5,5,10,0.9)', 'rgba(5,5,10,0.48)', 'rgba(5,5,10,0)'] as const;
-const BOTTOM_HUD_FADE_COLORS = ['rgba(5,5,10,0)', 'rgba(5,5,10,0.54)', 'rgba(5,5,10,0.92)'] as const;
+const TOP_HUD_FADE_COLORS = ['rgba(4,8,20,0.92)', 'rgba(4,8,20,0.52)', 'rgba(4,8,20,0)'] as const;
+const BOTTOM_HUD_FADE_COLORS = ['rgba(4,8,20,0)', 'rgba(4,8,20,0.56)', 'rgba(4,8,20,0.94)'] as const;
 
 interface PlayerHudOverlayProps {
   request: PlayerLaunchRequest;
@@ -120,7 +120,7 @@ export const PlayerHudOverlay: React.FC<PlayerHudOverlayProps> = ({
         <View style={styles.topActions}>
           {onOpenBookmarks ? (
             <TouchableOpacity onPress={onOpenBookmarks} style={styles.iconPill} accessibilityLabel="Video bookmarks">
-              <Bookmark size={17} color={bookmarkCount > 0 ? '#c4b5fd' : '#fafafa'} fill={bookmarkCount > 0 ? 'rgba(196,181,253,0.35)' : 'none'} />
+              <Bookmark size={17} color={bookmarkCount > 0 ? '#38bdf8' : '#f8fafc'} fill={bookmarkCount > 0 ? 'rgba(56,189,248,0.35)' : 'none'} />
             </TouchableOpacity>
           ) : null}
           <TouchableOpacity onPress={onLock} style={styles.iconPill} accessibilityLabel="Lock screen">

@@ -37,7 +37,7 @@ export const PlayerHeaderBar: React.FC<PlayerHeaderBarProps> = ({
         type="button"
         onClick={onClose}
         aria-label="Back to library"
-        className="min-h-[38px] min-w-[38px] rounded-full bg-white/10 hover:bg-white/20 text-white border border-white/15 flex items-center justify-center shrink-0 backdrop-blur-md transition"
+        className="min-h-[38px] min-w-[38px] rounded-full bg-[#0b1124]/75 hover:bg-cyan-500/20 text-white border border-cyan-400/25 flex items-center justify-center shrink-0 backdrop-blur-md transition"
       >
         <ArrowLeft className="w-4 h-4" />
       </button>

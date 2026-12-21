@@ -97,7 +97,7 @@ export const BrowserContextModals: React.FC<BrowserContextModalsProps> = ({
                   const updated = toggleAppPlayerHostException(browserPrefs, currentUrl, nextVal);
                   onUpdatePrefs({ appPlayerExcludedHosts: updated, ...(nextVal && !browserPrefs.useAppPlayer ? { useAppPlayer: true } : {}) });
                 }}
-                trackColor={{ false: '#3f3f46', true: '#7c3aed' }}
+                trackColor={{ false: '#1e293b', true: '#0284c7' }}
                 thumbColor="#ffffff"
               />
             </View>

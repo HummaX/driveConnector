@@ -552,7 +552,7 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
       </div>
 
       {/* Row 2: Unified Filter & Search Command Bar */}
-      <div className="dc-surface p-1.5 rounded-2xl bg-white/[0.03] border border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+      <div className="dc-surface p-1.5 rounded-2xl bg-[#0b1124]/80 backdrop-blur-xl border border-cyan-400/15 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
         <div className="grid grid-cols-4 sm:inline-flex items-center gap-1 w-full sm:w-auto">
           {FILTER_PILLS.map((pill) => {
             const active = statusFilter === pill.value;
@@ -567,8 +567,8 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
                 }}
                 className={`whitespace-nowrap px-2.5 sm:px-3.5 py-2 sm:py-1.5 rounded-xl text-xs text-center transition ${
                   active
-                    ? 'btn-accent font-semibold shadow-sm'
-                    : 'font-medium text-neutral-400 hover:text-white hover:bg-white/5'
+                    ? 'btn-cinema font-semibold shadow-sm'
+                    : 'font-medium text-slate-400 hover:text-white hover:bg-slate-800/60'
                 }`}
               >
                 {pill.label}
@@ -578,13 +578,13 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
         </div>
 
         <div className="relative w-full sm:w-64">
-          <Search className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-neutral-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <Search className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-cyan-400/75 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="text"
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
             placeholder="Search your library..."
-            className="w-full h-9 sm:h-8 pl-9 pr-8 rounded-xl bg-white/5 border border-white/10 text-sm sm:text-xs text-white placeholder-neutral-500 focus:outline-none focus:border-white/40"
+            className="w-full h-9 sm:h-8 pl-9 pr-8 rounded-xl bg-[#060b19] border border-slate-700/60 text-sm sm:text-xs text-white placeholder-slate-500 focus:outline-none focus:border-cyan-400/60"
           />
           {searchQuery && (
             <button
@@ -1040,7 +1040,7 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
             if (e.target === e.currentTarget) setActiveSeriesKey(null);
           }}
         >
-          <div className="dc-modal-panel w-full max-w-2xl rounded-2xl bg-[#111114] border border-white/15 shadow-2xl overflow-hidden max-h-[88dvh] flex flex-col">
+          <div className="dc-modal-panel w-full max-w-2xl rounded-2xl bg-[#0b1124]/95 backdrop-blur-2xl border border-cyan-400/25 shadow-2xl overflow-hidden max-h-[88dvh] flex flex-col">
             <div className="px-4 sm:px-5 py-3.5 border-b border-white/10 flex items-center justify-between gap-3">
               <div className="min-w-0">
                 <h2 className="text-base font-bold text-white truncate flex items-center gap-2">

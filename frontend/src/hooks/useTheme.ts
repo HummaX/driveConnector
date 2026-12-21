@@ -12,7 +12,7 @@ export function useTheme(onThemeChange?: (next: Theme) => void) {
     root.classList.toggle('light', val === 'light');
     const meta = document.getElementById('meta-theme-color');
     if (meta) {
-      meta.setAttribute('content', val === 'light' ? '#f5f5f7' : '#09090b');
+      meta.setAttribute('content', val === 'light' ? '#f1f5f9' : '#050814');
     }
   }, []);
 

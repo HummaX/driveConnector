@@ -165,15 +165,16 @@ export const AuthGate: React.FC<AuthGateProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-[90] bg-[#09090b] flex items-center justify-center p-4 overflow-y-auto dc-backdrop"
+      className="fixed inset-0 z-[90] bg-[#050814] flex items-center justify-center p-4 overflow-y-auto dc-backdrop"
       style={{
-        backgroundImage: 'radial-gradient(circle at 50% 0%, rgba(255, 255, 255, 0.08), transparent 55%)',
+        backgroundImage:
+          'radial-gradient(ellipse 75% 45% at 50% -5%, rgba(34, 211, 238, 0.18), transparent 62%), radial-gradient(ellipse 60% 45% at 85% 95%, rgba(99, 102, 241, 0.16), transparent 60%)',
       }}
     >
-      <div className="dc-auth-card w-full max-w-md rounded-3xl bg-[#111114] border border-white/15 shadow-2xl p-6 sm:p-8 space-y-6">
+      <div className="dc-auth-card w-full max-w-md rounded-3xl bg-[#0b1124]/90 backdrop-blur-2xl border border-cyan-400/20 shadow-2xl shadow-cyan-950/50 p-6 sm:p-8 space-y-6">
         <div className="text-center space-y-2.5">
-          <div className="w-12 h-12 mx-auto rounded-2xl bg-white/10 border border-white/15 flex items-center justify-center text-white shadow-lg">
-            {mode === 'admin' ? <Shield className="w-6 h-6 text-white" /> : <BrandLogo className="w-8 h-8 text-white" />}
+          <div className="w-14 h-14 mx-auto rounded-2xl bg-gradient-to-br from-cyan-400/20 via-sky-500/15 to-indigo-500/25 border border-cyan-300/35 flex items-center justify-center text-white shadow-lg shadow-cyan-500/15">
+            {mode === 'admin' ? <Shield className="w-6 h-6 text-cyan-300" /> : <BrandLogo className="w-8 h-8 text-white" />}
           </div>
           <div>
             <h1 className="text-xl font-bold text-white tracking-tight">
@@ -215,7 +216,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                     onPaste={handleDigitPaste}
                     onKeyDown={(e) => handleDigitKeyDown(idx, e)}
                     aria-label={`Code digit ${idx + 1}`}
-                    className="h-12 text-center text-lg font-mono font-bold rounded-xl bg-black/45 border border-white/15 text-white focus:outline-none focus:border-white/60 transition"
+                    className="h-12 text-center text-lg font-mono font-bold rounded-xl bg-[#060b19] border border-cyan-400/20 text-white focus:outline-none focus:border-cyan-400 transition"
                   />
                 ))}
               </div>
@@ -228,7 +229,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
             <button
               type="submit"
               disabled={isLoading || codeDigits.join('').length !== 6}
-              className="btn-accent w-full py-2.5 rounded-xl text-sm font-semibold transition disabled:opacity-50"
+              className="btn-cinema w-full py-3 rounded-xl text-sm font-bold transition disabled:opacity-50"
             >
               {isLoading ? 'Verifying Code...' : 'Unlock Website'}
             </button>
@@ -268,7 +269,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
                 placeholder="Enter admin username"
-                className="w-full px-3.5 py-2.5 rounded-xl bg-black/40 border border-white/15 text-sm text-white placeholder-neutral-600 focus:outline-none focus:border-white/40"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-[#060b19] border border-cyan-400/20 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-cyan-400"
               />
             </div>
 
@@ -285,7 +286,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="Enter password"
-                className="w-full px-3.5 py-2.5 rounded-xl bg-black/40 border border-white/15 text-sm text-white placeholder-neutral-600 focus:outline-none focus:border-white/40"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-[#060b19] border border-cyan-400/20 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-cyan-400"
               />
             </div>
 
@@ -296,7 +297,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
             <button
               type="submit"
               disabled={isLoading}
-              className="btn-accent w-full py-2.5 rounded-xl text-sm font-semibold transition disabled:opacity-60"
+              className="btn-cinema w-full py-3 rounded-xl text-sm font-bold transition disabled:opacity-60"
             >
               {isLoading ? 'Signing In...' : 'Sign In to Admin'}
             </button>

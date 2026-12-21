@@ -40,13 +40,13 @@ const NavbarTransfersButton: React.FC = React.memo(() => {
       title={isLive ? 'Transfers (Live)' : 'Transfers'}
       className={`relative inline-flex items-center gap-1.5 min-h-[38px] px-2.5 rounded-xl text-xs font-medium border transition ${
         activeCount > 0
-          ? 'bg-white/15 border-white/30 text-white'
-          : 'bg-white/5 hover:bg-white/10 border-white/10 text-neutral-200'
+          ? 'bg-cyan-400/15 border-cyan-400/40 text-cyan-100 shadow-sm shadow-cyan-500/20'
+          : 'bg-slate-900/60 hover:bg-slate-800/80 border-slate-700/50 text-slate-200'
       }`}
     >
-      <Activity className={`w-4 h-4 sm:w-3.5 sm:h-3.5 ${activeCount > 0 ? 'animate-pulse' : ''}`} />
+      <Activity className={`w-4 h-4 sm:w-3.5 sm:h-3.5 ${activeCount > 0 ? 'animate-pulse text-cyan-300' : ''}`} />
       {activeCount > 0 && (
-        <span className="px-1.5 py-0.5 text-[10px] font-mono font-bold rounded-full bg-white text-black">
+        <span className="px-1.5 py-0.5 text-[10px] font-mono font-bold rounded-full bg-cyan-400 text-slate-950">
           {activeCount}
         </span>
       )}
@@ -62,7 +62,7 @@ const MobileMiniTransferBar: React.FC = React.memo(() => {
     <button
       type="button"
       onClick={openTransfers}
-      className="sm:hidden fixed bottom-[calc(4.15rem+env(safe-area-inset-bottom))] inset-x-3 z-40 dc-surface bg-[#111114]/95 backdrop-blur-xl border border-white/15 rounded-xl px-3 py-2 text-left shadow-xl space-y-1.5"
+      className="sm:hidden fixed bottom-[calc(4.15rem+env(safe-area-inset-bottom))] inset-x-3 z-40 dc-surface bg-[#0b1124]/95 backdrop-blur-2xl border border-cyan-400/25 rounded-2xl px-3.5 py-2.5 text-left shadow-2xl space-y-1.5"
     >
       <div className="flex items-center justify-between gap-2 text-[11px]">
         <span className="font-semibold text-white truncate">{activeSummary.title}</span>
@@ -168,16 +168,16 @@ export const Navbar: React.FC<NavbarProps> = React.memo(({
   }, [addMenuOpen, settingsOpen]);
 
   const tabItems: Array<{ id: NavTab; label: string; Icon: typeof Home; activeColor: string }> = [
-    { id: 'home', label: 'Home', Icon: Home, activeColor: 'text-violet-400' },
-    { id: 'library', label: 'Library', Icon: Film, activeColor: 'text-sky-400' },
-    ...(canDiscover ? [{ id: 'discover' as NavTab, label: 'Discover', Icon: Compass, activeColor: 'text-amber-400' }] : []),
+    { id: 'home', label: 'Home', Icon: Home, activeColor: 'text-cyan-300' },
+    { id: 'library', label: 'Library', Icon: Film, activeColor: 'text-indigo-300' },
+    ...(canDiscover ? [{ id: 'discover' as NavTab, label: 'Discover', Icon: Compass, activeColor: 'text-sky-300' }] : []),
   ];
 
   return (
     <>
       <header
-        className={`sticky top-0 z-40 overflow-x-clip border-b border-white/10 bg-[#09090b]/85 backdrop-blur-xl ${
-          scrolled ? 'dc-header-scrolled' : ''
+        className={`sticky top-0 z-40 overflow-x-clip border-b border-cyan-400/10 bg-[#050814]/82 backdrop-blur-2xl ${
+          scrolled ? 'dc-header-scrolled border-cyan-400/20' : ''
         }`}
       >
         <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8">
@@ -190,19 +190,19 @@ export const Navbar: React.FC<NavbarProps> = React.memo(({
                   e.preventDefault();
                   onSelectTab('home');
                 }}
-                className="group flex items-center gap-2 focus:outline-none min-w-0 shrink-0"
+                className="group flex items-center gap-2.5 focus:outline-none min-w-0 shrink-0"
               >
-                <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-gradient-to-br from-indigo-500/20 via-violet-500/15 to-sky-500/20 border border-indigo-400/30 flex items-center justify-center shadow-lg shadow-indigo-500/10 transition-transform duration-300 group-hover:scale-105 shrink-0">
+                <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-gradient-to-br from-cyan-400/20 via-sky-500/15 to-indigo-500/25 border border-cyan-300/35 flex items-center justify-center shadow-lg shadow-cyan-500/15 transition-transform duration-300 group-hover:scale-105 shrink-0">
                   <BrandLogo className="w-5 h-5 sm:w-6 sm:h-6" />
                 </div>
-                <span className="text-sm sm:text-base font-bold tracking-tight text-white truncate">
+                <span className="text-sm sm:text-base font-extrabold tracking-tight text-white truncate">
                   Lumio
                 </span>
               </a>
 
               <nav
                 aria-label="Primary sections"
-                className="hidden sm:inline-flex items-center p-1 rounded-xl bg-white/5 border border-white/10 shrink-0"
+                className="hidden sm:inline-flex items-center p-1 rounded-2xl bg-slate-900/70 border border-slate-700/50 shrink-0"
               >
                 {tabItems.map((tab) => {
                   const isActive = activeTab === tab.id;
@@ -213,13 +213,13 @@ export const Navbar: React.FC<NavbarProps> = React.memo(({
                       type="button"
                       aria-current={isActive ? 'page' : undefined}
                       onClick={() => onSelectTab(tab.id)}
-                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs transition ${
+                      className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs transition ${
                         isActive
-                          ? 'bg-white/15 text-white border border-white/20 font-semibold shadow-sm'
-                          : 'font-medium text-neutral-400 hover:text-white border border-transparent'
+                          ? 'bg-gradient-to-r from-cyan-500/20 to-indigo-500/25 text-white border border-cyan-400/35 font-semibold shadow-sm shadow-cyan-500/10'
+                          : 'font-medium text-slate-400 hover:text-white border border-transparent'
                       }`}
                     >
-                      <TabIcon className={`w-3.5 h-3.5 ${isActive ? tab.activeColor : 'text-neutral-400'}`} />
+                      <TabIcon className={`w-3.5 h-3.5 ${isActive ? tab.activeColor : 'text-slate-400'}`} />
                       <span>{tab.label}</span>
                     </button>
                   );
@@ -233,13 +233,13 @@ export const Navbar: React.FC<NavbarProps> = React.memo(({
                 type="button"
                 onClick={onOpenSearch}
                 aria-label="Open Spotlight Search"
-                className="w-full h-9 px-3 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 flex items-center justify-between gap-2 text-xs text-neutral-400 transition"
+                className="w-full h-9 px-3.5 rounded-2xl bg-slate-900/65 hover:bg-slate-800/75 border border-slate-700/50 hover:border-cyan-400/35 flex items-center justify-between gap-2 text-xs text-slate-400 transition"
               >
                 <span className="inline-flex items-center gap-2 truncate">
-                  <Search className="w-3.5 h-3.5 shrink-0" />
+                  <Search className="w-3.5 h-3.5 text-cyan-400/80 shrink-0" />
                   <span className="truncate">Search library &amp; movies...</span>
                 </span>
-                <kbd className="px-1.5 py-0.5 rounded bg-white/5 border border-white/10 text-[10px] font-mono text-neutral-400 shrink-0">
+                <kbd className="px-1.5 py-0.5 rounded-md bg-slate-800/90 border border-slate-700/70 text-[10px] font-mono text-cyan-200/80 shrink-0">
                   ⌘K
                 </kbd>
               </button>
@@ -511,7 +511,7 @@ export const Navbar: React.FC<NavbarProps> = React.memo(({
             if (e.target === e.currentTarget) setMobileAddOpen(false);
           }}
         >
-          <div className="dc-modal-panel dc-surface w-full rounded-t-3xl bg-[#111114] border-t border-white/15 p-4 pb-[calc(1.25rem+env(safe-area-inset-bottom))] space-y-2">
+          <div className="dc-modal-panel dc-surface w-full rounded-t-3xl bg-[#0b1124] border-t border-cyan-400/20 p-4 pb-[calc(1.25rem+env(safe-area-inset-bottom))] space-y-2">
             <div className="flex items-center justify-between pb-2 border-b border-white/10">
               <span className="text-sm font-bold text-white">Add to Lumio</span>
               <button
@@ -595,26 +595,26 @@ export const Navbar: React.FC<NavbarProps> = React.memo(({
       {/* Mobile Bottom Tab Bar */}
       <nav
         aria-label="Mobile navigation"
-        className="sm:hidden fixed bottom-0 inset-x-0 z-40 dc-surface bg-[#07090f]/95 backdrop-blur-xl border-t border-white/10 px-2 pt-1 pb-[calc(0.35rem+env(safe-area-inset-bottom))] flex items-center justify-around text-[11px] font-medium text-neutral-400"
+        className="sm:hidden fixed bottom-0 inset-x-0 z-40 dc-surface bg-[#050918]/92 backdrop-blur-2xl border-t border-cyan-400/15 px-2 pt-1 pb-[calc(0.35rem+env(safe-area-inset-bottom))] flex items-center justify-around text-[11px] font-medium text-slate-400"
       >
         <button
           type="button"
           onClick={() => onSelectTab('home')}
           className={`flex-1 flex flex-col items-center justify-center gap-0.5 min-h-[48px] rounded-xl transition ${
-            activeTab === 'home' ? 'text-white font-semibold' : ''
+            activeTab === 'home' ? 'text-cyan-200 font-semibold' : ''
           }`}
         >
-          <Home className={`w-5 h-5 ${activeTab === 'home' ? 'text-violet-400' : ''}`} />
+          <Home className={`w-5 h-5 ${activeTab === 'home' ? 'text-cyan-400' : ''}`} />
           <span>Home</span>
         </button>
         <button
           type="button"
           onClick={() => onSelectTab('library')}
           className={`flex-1 flex flex-col items-center justify-center gap-0.5 min-h-[48px] rounded-xl transition ${
-            activeTab === 'library' ? 'text-white font-semibold' : ''
+            activeTab === 'library' ? 'text-indigo-200 font-semibold' : ''
           }`}
         >
-          <Film className={`w-5 h-5 ${activeTab === 'library' ? 'text-sky-400' : ''}`} />
+          <Film className={`w-5 h-5 ${activeTab === 'library' ? 'text-indigo-400' : ''}`} />
           <span>Library</span>
         </button>
         {canDiscover && (
@@ -622,10 +622,10 @@ export const Navbar: React.FC<NavbarProps> = React.memo(({
             type="button"
             onClick={() => onSelectTab('discover')}
             className={`flex-1 flex flex-col items-center justify-center gap-0.5 min-h-[48px] rounded-xl transition ${
-              activeTab === 'discover' ? 'text-white font-semibold' : ''
+              activeTab === 'discover' ? 'text-sky-200 font-semibold' : ''
             }`}
           >
-            <Compass className={`w-5 h-5 ${activeTab === 'discover' ? 'text-amber-400' : ''}`} />
+            <Compass className={`w-5 h-5 ${activeTab === 'discover' ? 'text-sky-400' : ''}`} />
             <span>Discover</span>
           </button>
         )}
@@ -633,9 +633,9 @@ export const Navbar: React.FC<NavbarProps> = React.memo(({
           <button
             type="button"
             onClick={() => setMobileAddOpen(true)}
-            className="flex-1 flex flex-col items-center justify-center gap-0.5 min-h-[48px] rounded-xl text-neutral-300"
+            className="flex-1 flex flex-col items-center justify-center gap-0.5 min-h-[48px] rounded-xl text-slate-200"
           >
-            <span className="w-7 h-5 rounded-full bg-gradient-to-r from-indigo-500 to-violet-500 flex items-center justify-center text-white">
+            <span className="w-8 h-5 rounded-full bg-gradient-to-r from-cyan-400 to-indigo-500 flex items-center justify-center text-white shadow-md shadow-cyan-500/30">
               <Plus className="w-4 h-4" />
             </span>
             <span>Add</span>

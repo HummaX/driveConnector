@@ -188,7 +188,7 @@ export const UpdatePromptModal: React.FC<UpdatePromptModalProps> = ({
           <View style={styles.header}>
             <View style={styles.titleRow}>
               <View style={styles.iconCircle}>
-                <Sparkles size={17} color="#34d399" />
+                <Sparkles size={17} color="#38bdf8" />
               </View>
               <View style={{ flex: 1 }}>
                 <Text style={styles.title}>Update Available</Text>
@@ -218,8 +218,8 @@ export const UpdatePromptModal: React.FC<UpdatePromptModalProps> = ({
             </View>
             <Text style={styles.verArrow}>→</Text>
             <View style={styles.verCol}>
-              <Text style={[styles.verEyebrow, { color: '#34d399' }]}>LATEST</Text>
-              <Text style={[styles.verValue, { color: '#ecfdf5' }]} numberOfLines={1}>
+              <Text style={[styles.verEyebrow, { color: '#38bdf8' }]}>LATEST</Text>
+              <Text style={[styles.verValue, { color: '#e0f2fe' }]} numberOfLines={1}>
                 {updateInfo.latestLabel}
               </Text>
             </View>
@@ -270,12 +270,12 @@ export const UpdatePromptModal: React.FC<UpdatePromptModalProps> = ({
           >
             {phase === 'downloading' ? (
               <>
-                <ActivityIndicator size="small" color="#09090b" />
+                <ActivityIndicator size="small" color="#040b18" />
                 <Text style={styles.primaryBtnText}>Downloading ({pct}%)</Text>
               </>
             ) : (
               <>
-                <ArrowDownToLine size={16} color="#09090b" />
+                <ArrowDownToLine size={16} color="#040b18" />
                 <Text style={styles.primaryBtnText}>
                   {downloadedUri
                     ? 'Install Now'
@@ -314,15 +314,15 @@ export const UpdatePromptModal: React.FC<UpdatePromptModalProps> = ({
 const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.82)',
+    backgroundColor: 'rgba(3,6,18,0.84)',
     justifyContent: 'center',
     padding: 20,
   },
   card: {
-    backgroundColor: '#111116',
-    borderRadius: 22,
+    backgroundColor: '#0b1124',
+    borderRadius: 24,
     borderWidth: 1,
-    borderColor: 'rgba(52,211,153,0.28)',
+    borderColor: 'rgba(56,189,248,0.32)',
     padding: 18,
     gap: 14,
   },
@@ -342,23 +342,23 @@ const styles = StyleSheet.create({
     width: 38,
     height: 38,
     borderRadius: 12,
-    backgroundColor: 'rgba(52,211,153,0.14)',
+    backgroundColor: 'rgba(56,189,248,0.14)',
     borderWidth: 1,
-    borderColor: 'rgba(52,211,153,0.35)',
+    borderColor: 'rgba(56,189,248,0.36)',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  title: { color: '#fafafa', fontSize: 17, fontWeight: '800' },
-  subTitle: { color: '#a1a1aa', fontSize: 12, marginTop: 1 },
+  title: { color: '#f8fafc', fontSize: 17, fontWeight: '800' },
+  subTitle: { color: '#94a3b8', fontSize: 12, marginTop: 1 },
   closeBtn: { padding: 4 },
   versionBox: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    backgroundColor: 'rgba(255,255,255,0.04)',
+    backgroundColor: 'rgba(15,23,48,0.72)',
     borderRadius: 14,
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.1)',
+    borderColor: 'rgba(148,163,184,0.16)',
     padding: 12,
   },
   verCol: { flex: 1, gap: 2 },
@@ -381,14 +381,14 @@ const styles = StyleSheet.create({
   },
   progressHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   progressLabel: { color: '#e4e4e7', fontSize: 12, fontWeight: '600' },
-  progressPct: { color: '#34d399', fontSize: 12, fontWeight: '800' },
+  progressPct: { color: '#38bdf8', fontSize: 12, fontWeight: '800' },
   progressTrack: {
     height: 6,
     borderRadius: 3,
-    backgroundColor: 'rgba(255,255,255,0.12)',
+    backgroundColor: 'rgba(148,163,184,0.18)',
     overflow: 'hidden',
   },
-  progressFill: { height: '100%', backgroundColor: '#34d399' },
+  progressFill: { height: '100%', backgroundColor: '#38bdf8' },
   progressMeta: { color: '#a1a1aa', fontSize: 11 },
   noticeBox: {
     flexDirection: 'row',
@@ -408,14 +408,14 @@ const styles = StyleSheet.create({
   errorText: { flex: 1, color: '#fca5a5', fontSize: 11, lineHeight: 16 },
   primaryBtn: {
     height: 44,
-    borderRadius: 12,
-    backgroundColor: '#fafafa',
+    borderRadius: 13,
+    backgroundColor: '#38bdf8',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 7,
   },
-  primaryBtnText: { color: '#09090b', fontSize: 13, fontWeight: '800' },
+  primaryBtnText: { color: '#040b18', fontSize: 13, fontWeight: '800' },
   secondaryRow: { flexDirection: 'row', gap: 10 },
   secondaryBtn: {
     flex: 1,

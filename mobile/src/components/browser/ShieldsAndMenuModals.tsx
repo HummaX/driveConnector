@@ -84,7 +84,7 @@ export const ShieldsAndMenuModals: React.FC<ShieldsAndMenuModalsProps> = ({
             <Switch
               value={Boolean(activeTab?.adblockEnabled)}
               onValueChange={onToggleAdblock}
-              trackColor={{ false: '#3f3f46', true: '#7c3aed' }}
+              trackColor={{ false: '#1e293b', true: '#0284c7' }}
               thumbColor="#ffffff"
             />
           </View>
@@ -118,7 +118,7 @@ export const ShieldsAndMenuModals: React.FC<ShieldsAndMenuModalsProps> = ({
             <Switch
               value={browserPrefs.useAppPlayer !== false}
               onValueChange={(v) => onUpdatePrefs({ useAppPlayer: v })}
-              trackColor={{ false: '#3f3f46', true: '#7c3aed' }}
+              trackColor={{ false: '#1e293b', true: '#0284c7' }}
               thumbColor="#ffffff"
             />
           </View>
@@ -139,7 +139,7 @@ export const ShieldsAndMenuModals: React.FC<ShieldsAndMenuModalsProps> = ({
                     appPlayerExcludedHosts: toggleAppPlayerHostException(browserPrefs, activeTab.url, v),
                   })
                 }
-                trackColor={{ false: '#3f3f46', true: '#7c3aed' }}
+                trackColor={{ false: '#1e293b', true: '#0284c7' }}
                 thumbColor="#ffffff"
               />
             </View>
@@ -154,7 +154,7 @@ export const ShieldsAndMenuModals: React.FC<ShieldsAndMenuModalsProps> = ({
             <Switch
               value={browserPrefs.strictPopupLock}
               onValueChange={(v) => onUpdatePrefs({ strictPopupLock: v })}
-              trackColor={{ false: '#3f3f46', true: '#7c3aed' }}
+              trackColor={{ false: '#1e293b', true: '#0284c7' }}
               thumbColor="#ffffff"
             />
           </View>
@@ -168,7 +168,7 @@ export const ShieldsAndMenuModals: React.FC<ShieldsAndMenuModalsProps> = ({
             <Switch
               value={browserPrefs.autoMute}
               onValueChange={(v) => onUpdatePrefs({ autoMute: v })}
-              trackColor={{ false: '#3f3f46', true: '#7c3aed' }}
+              trackColor={{ false: '#1e293b', true: '#0284c7' }}
               thumbColor="#ffffff"
             />
           </View>
@@ -182,7 +182,7 @@ export const ShieldsAndMenuModals: React.FC<ShieldsAndMenuModalsProps> = ({
             <Switch
               value={browserPrefs.autoSkipGates}
               onValueChange={(v) => onUpdatePrefs({ autoSkipGates: v })}
-              trackColor={{ false: '#3f3f46', true: '#7c3aed' }}
+              trackColor={{ false: '#1e293b', true: '#0284c7' }}
               thumbColor="#ffffff"
             />
           </View>

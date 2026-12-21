@@ -114,9 +114,9 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="dc-modal-panel w-full sm:max-w-2xl rounded-t-3xl sm:rounded-3xl bg-[#111114] border border-white/15 shadow-2xl overflow-hidden max-h-[90dvh] flex flex-col">
+      <div className="dc-modal-panel w-full sm:max-w-2xl rounded-t-3xl sm:rounded-3xl bg-[#0b1124]/95 backdrop-blur-2xl border border-cyan-400/25 shadow-2xl overflow-hidden max-h-[90dvh] flex flex-col">
         {/* Atmospheric Banner */}
-        <div className="relative p-5 sm:p-6 bg-neutral-900/90 border-b border-white/10 flex items-end gap-4 sm:gap-5 overflow-hidden">
+        <div className="relative p-5 sm:p-6 bg-[#080e20] border-b border-cyan-400/15 flex items-end gap-4 sm:gap-5 overflow-hidden">
           {video.poster_url && (
             <div
               className="absolute inset-0 bg-cover bg-center opacity-25 blur-xl scale-110 pointer-events-none"
@@ -201,7 +201,7 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({
                     onClose();
                     onPlay(video, canResume ? pos : 0);
                   }}
-                  className="btn-accent flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 min-h-[42px] px-5 py-2 rounded-xl text-xs font-bold shadow-lg"
+                  className="btn-cinema flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 min-h-[42px] px-5 py-2 rounded-xl text-xs font-bold shadow-lg"
                 >
                   <Play className="w-4 h-4 fill-current" />
                   <span>{canResume ? `Resume ${formatDuration(pos)}` : 'Play Now'}</span>

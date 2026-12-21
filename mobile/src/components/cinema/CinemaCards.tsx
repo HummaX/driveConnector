@@ -9,9 +9,9 @@ import { LinearFade } from '../ui/LinearFade';
 import { cinemaStyles as styles } from './cinemaStyles';
 import { cinemaModalStyles as mStyles } from './cinemaModalStyles';
 
-const SERIES_FADE_COLORS = ['rgba(0,0,0,0)', 'rgba(0,0,0,0.58)'] as const;
-const VIDEO_FADE_COLORS = ['rgba(0,0,0,0)', 'rgba(0,0,0,0.62)'] as const;
-const HERO_FADE_COLORS = ['rgba(124,58,237,0.22)', 'rgba(11,11,19,0.78)', 'rgba(9,9,15,0.96)'] as const;
+const SERIES_FADE_COLORS = ['rgba(5,8,20,0)', 'rgba(5,8,20,0.68)'] as const;
+const VIDEO_FADE_COLORS = ['rgba(5,8,20,0)', 'rgba(5,8,20,0.72)'] as const;
+const HERO_FADE_COLORS = ['rgba(34,211,238,0.22)', 'rgba(9,16,38,0.82)', 'rgba(5,8,20,0.96)'] as const;
 const CARD_FADE_STYLE = { top: '56%' } as const;
 
 export const ShelfSpacer = React.memo(() => <View style={{ width: 12 }} />);

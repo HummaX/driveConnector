@@ -70,7 +70,7 @@ export const MoreOptionsOverlay: React.FC<MoreOptionsOverlayProps> = ({
                   active && styles.qualityRowActive,
                 ]}
               >
-                <Maximize2 size={13} color={active ? '#c4b5fd' : '#a1a1aa'} />
+                <Maximize2 size={13} color={active ? '#38bdf8' : '#94a3b8'} />
                 <Text style={[styles.qualityLabel, active && styles.qualityLabelActive]}>
                   {opt.label}
                 </Text>
@@ -168,7 +168,7 @@ export const AudioSubtitlesOverlay: React.FC<AudioSubtitlesOverlayProps> = ({
     <Pressable style={[styles.overlayCard, { maxHeight: '82%' }]} onPress={(e) => e.stopPropagation()}>
       <View style={styles.overlayHeader}>
         <View style={styles.overlayTitleRow}>
-          <Captions size={17} color="#a78bfa" />
+          <Captions size={17} color="#38bdf8" />
           <Text style={styles.overlayTitle}>Audio &amp; Subtitles</Text>
         </View>
         <TouchableOpacity onPress={onClose} style={styles.overlayClose}>
@@ -189,7 +189,7 @@ export const AudioSubtitlesOverlay: React.FC<AudioSubtitlesOverlayProps> = ({
               </Text>
               <Text style={styles.qualityDesc}>Primary stream audio</Text>
             </View>
-            {selectedAudioTrack === -1 ? <Check size={16} color="#a78bfa" /> : null}
+            {selectedAudioTrack === -1 ? <Check size={16} color="#38bdf8" /> : null}
           </TouchableOpacity>
           {audioTracks.map((trk, i) => {
             const active = selectedAudioTrack === trk.index;
@@ -211,7 +211,7 @@ export const AudioSubtitlesOverlay: React.FC<AudioSubtitlesOverlayProps> = ({
                   <Text style={[styles.qualityLabel, active && styles.qualityLabelActive]}>{title}</Text>
                   {desc ? <Text style={styles.qualityDesc}>{desc}</Text> : null}
                 </View>
-                {active ? <Check size={16} color="#a78bfa" /> : null}
+                {active ? <Check size={16} color="#38bdf8" /> : null}
               </TouchableOpacity>
             );
           })}
@@ -228,7 +228,7 @@ export const AudioSubtitlesOverlay: React.FC<AudioSubtitlesOverlayProps> = ({
                 Off
               </Text>
             </View>
-            {selectedSubtitleTrack === null ? <Check size={16} color="#a78bfa" /> : null}
+            {selectedSubtitleTrack === null ? <Check size={16} color="#38bdf8" /> : null}
           </TouchableOpacity>
           {subtitleTracks.length === 0 ? (
             <Text style={styles.qualityDesc}>No embedded subtitle tracks detected for this video.</Text>
@@ -246,7 +246,7 @@ export const AudioSubtitlesOverlay: React.FC<AudioSubtitlesOverlayProps> = ({
                     <Text style={[styles.qualityLabel, active && styles.qualityLabelActive]}>{title}</Text>
                     {sub.language ? <Text style={styles.qualityDesc}>{sub.language.toUpperCase()}</Text> : null}
                   </View>
-                  {active ? <Check size={16} color="#a78bfa" /> : null}
+                  {active ? <Check size={16} color="#38bdf8" /> : null}
                 </TouchableOpacity>
               );
             })
@@ -284,7 +284,7 @@ export const NextEpisodeOverlay: React.FC<NextEpisodeOverlayProps> = ({
     </View>
     <View style={{ flexDirection: 'row', gap: 8 }}>
       <TouchableOpacity onPress={onPlayNow} style={styles.nextPlayBtn}>
-        <Play size={13} color="#09090b" />
+        <Play size={13} color="#040b18" />
         <Text style={styles.nextPlayText}>Play Now</Text>
       </TouchableOpacity>
       <TouchableOpacity onPress={onDismiss} style={styles.nextCancelBtn}>
@@ -304,7 +304,7 @@ const styles = StyleSheet.create({
   },
   overlayBackdrop: {
     ...StyleSheet.absoluteFillObject,
-    backgroundColor: 'rgba(0,0,0,0.78)',
+    backgroundColor: 'rgba(3,6,18,0.8)',
     alignItems: 'center',
     justifyContent: 'center',
     padding: 20,
@@ -312,10 +312,10 @@ const styles = StyleSheet.create({
   overlayCard: {
     width: '100%',
     maxWidth: 400,
-    backgroundColor: '#111114',
-    borderRadius: 20,
+    backgroundColor: '#0b1124',
+    borderRadius: 22,
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.16)',
+    borderColor: 'rgba(56,189,248,0.24)',
     padding: 16,
     gap: 12,
   },
@@ -347,13 +347,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 10,
     borderRadius: 12,
-    backgroundColor: 'rgba(255,255,255,0.04)',
+    backgroundColor: 'rgba(15,23,48,0.68)',
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.08)',
+    borderColor: 'rgba(148,163,184,0.14)',
   },
   qualityRowActive: {
-    backgroundColor: 'rgba(255,255,255,0.14)',
-    borderColor: 'rgba(255,255,255,0.35)',
+    backgroundColor: 'rgba(56,189,248,0.16)',
+    borderColor: 'rgba(56,189,248,0.45)',
   },
   qualityLabel: {
     color: '#e4e4e7',
@@ -381,21 +381,22 @@ const styles = StyleSheet.create({
     right: 16,
     bottom: 84,
     width: 265,
-    backgroundColor: 'rgba(17,17,20,0.95)',
-    borderRadius: 16,
+    backgroundColor: 'rgba(11,17,36,0.95)',
+    borderRadius: 18,
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.2)',
+    borderColor: 'rgba(56,189,248,0.32)',
     padding: 12,
     gap: 10,
   },
   nextEyebrow: {
-    color: '#a1a1aa',
+    color: '#38bdf8',
     fontSize: 10,
-    fontWeight: '700',
+    fontWeight: '800',
     textTransform: 'uppercase',
+    letterSpacing: 0.6,
   },
   nextTitle: {
-    color: '#fafafa',
+    color: '#f8fafc',
     fontSize: 13,
     fontWeight: '800',
     marginTop: 2,
@@ -404,14 +405,14 @@ const styles = StyleSheet.create({
     flex: 1,
     height: 34,
     borderRadius: 10,
-    backgroundColor: '#fafafa',
+    backgroundColor: '#38bdf8',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 5,
   },
   nextPlayText: {
-    color: '#09090b',
+    color: '#040b18',
     fontSize: 12,
     fontWeight: '800',
   },

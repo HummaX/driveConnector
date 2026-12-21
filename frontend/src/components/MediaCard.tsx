@@ -86,8 +86,8 @@ export const MediaCard: React.FC<MediaCardProps> = React.memo(({
     return (
       <div
         style={{ animationDelay: `${delayMs}ms` }}
-        className={`dc-card-enter flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3 rounded-xl bg-white/[0.03] hover:bg-white/[0.06] border ${
-          selected ? 'border-white' : 'border-white/10'
+        className={`dc-card-enter flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3 rounded-2xl bg-[#0b1124]/80 hover:bg-[#101834] border ${
+          selected ? 'border-cyan-400' : 'border-slate-700/45 hover:border-cyan-400/35'
         } transition`}
       >
         <div className="flex items-center gap-3 min-w-0 flex-1">
@@ -318,9 +318,9 @@ export const MediaCard: React.FC<MediaCardProps> = React.memo(({
       className="cinema-card dc-card-enter group flex flex-col cursor-pointer select-none"
     >
       <div
-        className={`relative aspect-[2/3] w-full rounded-2xl bg-neutral-900 overflow-hidden border ${
-          selected ? 'border-violet-400 ring-2 ring-violet-400/40' : 'border-white/10 group-hover:border-violet-400/45'
-        } shadow-lg flex items-center justify-center`}
+        className={`relative aspect-[2/3] w-full rounded-2xl bg-[#0b1124] overflow-hidden border ${
+          selected ? 'border-cyan-400 ring-2 ring-cyan-400/40' : 'border-slate-700/50 group-hover:border-cyan-400/55'
+        } shadow-lg flex items-center justify-center transition`}
       >
         {video.poster_url ? (
           <img
@@ -351,7 +351,7 @@ export const MediaCard: React.FC<MediaCardProps> = React.memo(({
                 e.stopPropagation();
                 onPlay(video);
               }}
-              className="card-play-btn btn-accent w-12 h-12 rounded-full flex items-center justify-center shadow-2xl"
+              className="card-play-btn btn-cinema w-12 h-12 rounded-full flex items-center justify-center shadow-2xl"
             >
               <Play className="w-5 h-5 ml-0.5 fill-current" />
             </button>
@@ -363,8 +363,8 @@ export const MediaCard: React.FC<MediaCardProps> = React.memo(({
           <span
             className={`dc-poster-overlay-pill px-2 py-0.5 rounded-full border text-[10px] font-bold uppercase tracking-wide backdrop-blur-md ${
               isSeriesItem
-                ? 'bg-sky-500/85 text-white border-sky-300/40'
-                : 'bg-violet-500/85 text-white border-violet-300/40'
+                ? 'bg-indigo-500/85 text-white border-indigo-300/40'
+                : 'bg-cyan-500/85 text-slate-950 border-cyan-200/50'
             }`}
           >
             {isSeriesItem ? 'Series' : 'Movie'}

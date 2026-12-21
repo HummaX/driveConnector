@@ -26,7 +26,7 @@ export const MobileAppBanner: React.FC = () => {
   if (dismissed || !isAndroidBrowser()) return null;
 
   return (
-    <div className="bg-[#111114] border-b border-white/10 px-3 sm:px-6 py-2.5">
+    <div className="bg-[#0b1124]/90 border-b border-cyan-400/15 px-3 sm:px-6 py-2.5">
       <div className="max-w-7xl mx-auto flex items-center justify-between gap-3">
         <div className="flex items-center gap-2.5 min-w-0">
           <div className="w-8 h-8 rounded-xl bg-white/10 border border-white/15 flex items-center justify-center shrink-0">

@@ -298,7 +298,7 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
                       onUpdatePrivacyPrefs({ lockEnabled: v });
                     }
                   }}
-                  trackColor={{ false: '#2e2e3e', true: '#7c3aed' }}
+                  trackColor={{ false: '#1e293b', true: '#0284c7' }}
                   thumbColor="#ffffff"
                 />
               </View>
@@ -316,7 +316,7 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
                         <Switch
                           value={privacyPrefs.biometricEnabled}
                           onValueChange={(v) => onUpdatePrivacyPrefs({ biometricEnabled: v })}
-                          trackColor={{ false: '#2e2e3e', true: '#7c3aed' }}
+                          trackColor={{ false: '#1e293b', true: '#0284c7' }}
                           thumbColor="#ffffff"
                         />
                       </View>
@@ -351,7 +351,7 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
                 <Switch
                   value={privacyPrefs.recentsBlackout}
                   onValueChange={(v) => onUpdatePrivacyPrefs({ recentsBlackout: v })}
-                  trackColor={{ false: '#2e2e3e', true: '#7c3aed' }}
+                  trackColor={{ false: '#1e293b', true: '#0284c7' }}
                   thumbColor="#ffffff"
                 />
               </View>
@@ -368,7 +368,7 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
                 <Switch
                   value={privacyPrefs.panicEnabled}
                   onValueChange={(v) => onUpdatePrivacyPrefs({ panicEnabled: v })}
-                  trackColor={{ false: '#2e2e3e', true: '#7c3aed' }}
+                  trackColor={{ false: '#1e293b', true: '#0284c7' }}
                   thumbColor="#ffffff"
                 />
               </View>
@@ -719,25 +719,25 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
 const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.72)',
+    backgroundColor: 'rgba(2,6,23,0.78)',
     justifyContent: 'flex-end',
   },
   sheet: {
     width: '100%',
     maxHeight: '88%',
     overflow: 'hidden',
-    backgroundColor: '#101016',
-    borderTopLeftRadius: 26,
-    borderTopRightRadius: 26,
+    backgroundColor: '#0b1124',
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
     borderTopWidth: 1,
-    borderColor: 'rgba(255,255,255,0.12)',
+    borderColor: 'rgba(56,189,248,0.26)',
     paddingTop: 10,
   },
   grabHandle: {
     width: 38,
     height: 4,
     borderRadius: 2,
-    backgroundColor: 'rgba(255,255,255,0.22)',
+    backgroundColor: 'rgba(148,163,184,0.32)',
     alignSelf: 'center',
     marginBottom: 10,
   },
@@ -749,7 +749,7 @@ const styles = StyleSheet.create({
     paddingBottom: 12,
   },
   headerTitle: {
-    color: '#fafafa',
+    color: '#f8fafc',
     fontSize: 20,
     fontWeight: '800',
     letterSpacing: -0.3,
@@ -758,7 +758,7 @@ const styles = StyleSheet.create({
     width: 32,
     height: 32,
     borderRadius: 16,
-    backgroundColor: 'rgba(255,255,255,0.08)',
+    backgroundColor: 'rgba(148,163,184,0.14)',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -775,24 +775,24 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
-    backgroundColor: '#171722',
+    backgroundColor: '#101834',
     borderRadius: 18,
     borderWidth: 1,
-    borderColor: 'rgba(139,92,246,0.28)',
+    borderColor: 'rgba(56,189,248,0.32)',
     padding: 14,
   },
   avatarCircle: {
     width: 46,
     height: 46,
     borderRadius: 23,
-    backgroundColor: 'rgba(139,92,246,0.28)',
+    backgroundColor: 'rgba(56,189,248,0.2)',
     borderWidth: 1,
-    borderColor: 'rgba(196,181,253,0.45)',
+    borderColor: 'rgba(56,189,248,0.48)',
     alignItems: 'center',
     justifyContent: 'center',
   },
   avatarInitials: {
-    color: '#f5f3ff',
+    color: '#e0f2fe',
     fontSize: 16,
     fontWeight: '800',
   },
@@ -802,7 +802,7 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   heroName: {
-    color: '#fafafa',
+    color: '#f8fafc',
     fontSize: 16,
     fontWeight: '800',
     flexShrink: 1,
@@ -811,12 +811,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 2,
     borderRadius: 999,
-    backgroundColor: 'rgba(139,92,246,0.22)',
+    backgroundColor: 'rgba(56,189,248,0.18)',
     borderWidth: 1,
-    borderColor: 'rgba(167,139,250,0.4)',
+    borderColor: 'rgba(56,189,248,0.4)',
   },
   roleBadgeText: {
-    color: '#ddd6fe',
+    color: '#bae6fd',
     fontSize: 10,
     fontWeight: '800',
   },
@@ -844,10 +844,10 @@ const styles = StyleSheet.create({
     marginLeft: 4,
   },
   groupCard: {
-    backgroundColor: '#161620',
-    borderRadius: 16,
+    backgroundColor: '#101834',
+    borderRadius: 17,
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.08)',
+    borderColor: 'rgba(148,163,184,0.16)',
     overflow: 'hidden',
   },
   rowItem: {
@@ -880,11 +880,11 @@ const styles = StyleSheet.create({
     marginTop: 1,
   },
   expandPanel: {
-    backgroundColor: '#0e0e14',
+    backgroundColor: '#070c1c',
     padding: 14,
     gap: 10,
     borderTopWidth: 1,
-    borderTopColor: 'rgba(255,255,255,0.06)',
+    borderTopColor: 'rgba(56,189,248,0.12)',
   },
   vaultUrlRow: {
     flexDirection: 'row',
@@ -1010,9 +1010,9 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   whiteBtn: {
-    height: 38,
-    borderRadius: 11,
-    backgroundColor: '#fafafa',
+    height: 39,
+    borderRadius: 12,
+    backgroundColor: '#38bdf8',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -1020,7 +1020,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
   },
   whiteBtnText: {
-    color: '#09090b',
+    color: '#040814',
     fontSize: 12.5,
     fontWeight: '800',
     flexShrink: 1,

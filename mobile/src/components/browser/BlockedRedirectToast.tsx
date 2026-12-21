@@ -39,7 +39,7 @@ export const BlockedRedirectToast: React.FC<BlockedRedirectToastProps> = ({
     >
       <View style={styles.card}>
         <View style={styles.iconCircle}>
-          <ShieldCheck size={16} color="#c4b5fd" />
+          <ShieldCheck size={16} color="#38bdf8" />
         </View>
         <View style={styles.textCol}>
           <Text style={styles.eyebrow}>POPUP BLOCKED</Text>
@@ -52,7 +52,7 @@ export const BlockedRedirectToast: React.FC<BlockedRedirectToastProps> = ({
           <Text style={styles.blockText}>Block</Text>
         </TouchableOpacity>
         <TouchableOpacity onPress={onAllow} style={styles.allowBtn} activeOpacity={0.8} accessibilityLabel={`Allow ${host}`}>
-          <ExternalLink size={11} color="#ede9fe" />
+          <ExternalLink size={11} color="#e0f2fe" />
           <Text style={styles.allowText}>Allow</Text>
         </TouchableOpacity>
         <TouchableOpacity onPress={onDismiss} style={styles.closeBtn} hitSlop={8} accessibilityLabel="Dismiss">
@@ -82,9 +82,9 @@ const styles = StyleSheet.create({
     paddingLeft: 10,
     paddingRight: 9,
     borderRadius: 16,
-    backgroundColor: 'rgba(18, 16, 28, 0.94)',
+    backgroundColor: 'rgba(11, 17, 36, 0.96)',
     borderWidth: 1,
-    borderColor: 'rgba(167, 139, 250, 0.36)',
+    borderColor: 'rgba(56, 189, 248, 0.38)',
     shadowColor: '#000',
     shadowOpacity: 0.48,
     shadowRadius: 14,
@@ -95,9 +95,9 @@ const styles = StyleSheet.create({
     width: 32,
     height: 32,
     borderRadius: 16,
-    backgroundColor: 'rgba(139, 92, 246, 0.18)',
+    backgroundColor: 'rgba(56, 189, 248, 0.16)',
     borderWidth: 1,
-    borderColor: 'rgba(167, 139, 250, 0.35)',
+    borderColor: 'rgba(56, 189, 248, 0.36)',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -107,7 +107,7 @@ const styles = StyleSheet.create({
     gap: 1,
   },
   eyebrow: {
-    color: '#a78bfa',
+    color: '#38bdf8',
     fontSize: 9.5,
     fontWeight: '800',
     letterSpacing: 0.7,
@@ -140,12 +140,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: 10,
-    backgroundColor: 'rgba(139, 92, 246, 0.24)',
+    backgroundColor: 'rgba(56, 189, 248, 0.2)',
     borderWidth: 1,
-    borderColor: 'rgba(167, 139, 250, 0.4)',
+    borderColor: 'rgba(56, 189, 248, 0.42)',
   },
   allowText: {
-    color: '#ede9fe',
+    color: '#e0f2fe',
     fontSize: 11,
     fontWeight: '800',
   },
