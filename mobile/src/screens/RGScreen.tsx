@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -8,7 +8,7 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
-import { RefreshCw } from 'lucide-react-native';
+import { Flame, Heart, RefreshCw, Users, WifiOff } from 'lucide-react-native';
 import { PlayerLaunchRequest } from '../types';
 import { api } from '../services/api';
 import { formatDuration } from '../utils/format';
@@ -17,10 +17,12 @@ import { RgFeedModal } from '../components/RgFeedModal';
 import { PosterSkeletonGrid } from '../components/ui/PosterSkeletonGrid';
 import { rgPreloadCache } from '../services/rgPreloadCache';
 import { computePreloadTargets } from '../utils/rgPreloadQueue';
+import { RgBrowseStrip } from '../components/rg/RgBrowseStrip';
+import { RgCategoriesSheet } from '../components/rg/RgCategoriesSheet';
 import { RgGridCard } from '../components/rg/RgGridCard';
 import { RgHeaderAndFilters } from '../components/rg/RgHeaderAndFilters';
 import { useRgFeedState } from '../components/rg/useRgFeedState';
-import { rgScreenStyles as styles } from '../components/rg/rgScreenStyles';
+import { RG_ACCENT, rgScreenStyles as styles } from '../components/rg/rgScreenStyles';
 
 interface RGScreenProps {
   isActive?: boolean;
@@ -40,9 +42,13 @@ export const RGScreen: React.FC<RGScreenProps> = React.memo(({
   onNotify,
 }) => {
   const { width: winWidth } = useWindowDimensions();
-  const cardWidth = Math.max(120, Math.floor((winWidth - 28 - 12) / 2));
-  const posterHeight = Math.round(cardWidth * (4 / 3));
-  const gridRowStep = posterHeight + 41 + 12;
+  const [columns, setColumns] = useState<2 | 3>(2);
+  const [categoriesOpen, setCategoriesOpen] = useState(false);
+
+  const horizontalPad = columns === 3 ? 24 : 28;
+  const colGap = columns === 3 ? 8 : 12;
+  const cardWidth = Math.max(96, Math.floor((winWidth - horizontalPad - colGap * (columns - 1)) / columns));
+  const posterHeight = Math.round(cardWidth * (columns === 3 ? 1.45 : 1.42));
 
   const [feedOpen, setFeedOpen] = useState(false);
   const [loungeStart, setLoungeStart] = useState(false);
@@ -57,7 +63,10 @@ export const RGScreen: React.FC<RGScreenProps> = React.memo(({
   const st = useRgFeedState(scrollGridToTop);
 
   useEffect(() => {
-    if (panicNonce > 0 || !isActive) setFeedOpen(false);
+    if (panicNonce > 0 || !isActive) {
+      setFeedOpen(false);
+      setCategoriesOpen(false);
+    }
   }, [panicNonce, isActive]);
 
   const handleOpenFeedIndex = useCallback(
@@ -116,21 +125,88 @@ export const RGScreen: React.FC<RGScreenProps> = React.memo(({
     [onLaunchPlayer]
   );
 
+  const isCreatorFollowed = useMemo(
+    () => Boolean(st.activeCreator && st.followedMap[st.activeCreator.toLowerCase()]),
+    [st.activeCreator, st.followedMap]
+  );
+
+  const listHeader = useMemo(
+    () => (
+      <RgBrowseStrip
+        mode={st.mode}
+        activePresetId={st.activePresetId}
+        activeCreator={st.activeCreator}
+        activeNiche={st.activeNiche}
+        activeTags={st.activeTags}
+        activeSearch={st.activeSearch}
+        isCreatorFollowed={isCreatorFollowed}
+        trendingTags={st.trendingTags}
+        followedHandles={st.followedHandles}
+        columns={columns}
+        onToggleColumns={() => setColumns((c) => (c === 2 ? 3 : 2))}
+        onOpenCategories={() => setCategoriesOpen(true)}
+        onSelectPreset={st.handleSelectPreset}
+        onSelectTagFilter={st.handleSelectTagFilter}
+        onSelectFollowedCreator={handleCardCreator}
+        onUnfollowCreator={(handle) => {
+          st.toggleFollowCreator(handle);
+          onNotify(`Unfollowed @${handle}`);
+        }}
+        onToggleFollowCreator={(handle) => {
+          const already = Boolean(st.followedMap[handle.toLowerCase()]);
+          st.toggleFollowCreator(handle);
+          onNotify(already ? `Unfollowed @${handle}` : `Following @${handle}`);
+        }}
+        onClearCreator={() => {
+          st.setActiveCreator(null);
+          scrollGridToTop();
+        }}
+        onClearNiche={() => {
+          st.setActiveNiche(null);
+          st.setSearchInput('');
+          st.setActivePresetId(st.transFocus ? 'all-trans' : 'all-rg');
+          scrollGridToTop();
+        }}
+        onClearSearch={st.clearSearch}
+      />
+    ),
+    [
+      st.mode,
+      st.activePresetId,
+      st.activeCreator,
+      st.activeNiche,
+      st.activeTags,
+      st.activeSearch,
+      isCreatorFollowed,
+      st.trendingTags,
+      st.followedHandles,
+      columns,
+      st.handleSelectPreset,
+      st.handleSelectTagFilter,
+      handleCardCreator,
+      st.toggleFollowCreator,
+      st.followedMap,
+      st.setActiveCreator,
+      st.setActiveNiche,
+      st.setSearchInput,
+      st.setActivePresetId,
+      st.transFocus,
+      st.clearSearch,
+      onNotify,
+      scrollGridToTop,
+    ]
+  );
+
   return (
     <View style={styles.root}>
       <RgHeaderAndFilters
         mode={st.mode}
         transFocus={st.transFocus}
-        activePresetId={st.activePresetId}
         searchInput={st.searchInput}
-        activeCreator={st.activeCreator}
-        activeNiche={st.activeNiche}
-        activeTags={st.activeTags}
-        trendingTags={st.trendingTags}
         suggestions={st.suggestions}
         showSuggestions={st.showSuggestions}
         favoritesCount={st.favorites.length}
-        followedHandles={st.followedHandles}
+        followedCount={st.followedHandles.length}
         hasItems={st.displayedItems.length > 0}
         onToggleTransFocus={st.handleToggleTransFocus}
         onStartLounge={() => {
@@ -158,88 +234,105 @@ export const RGScreen: React.FC<RGScreenProps> = React.memo(({
           st.setMode(m);
           scrollGridToTop();
         }}
-        onSelectPreset={st.handleSelectPreset}
         onSelectTagFilter={st.handleSelectTagFilter}
         onSelectNicheFilter={st.handleSelectNicheFilter}
-        onSelectFollowedCreator={handleCardCreator}
-        onUnfollowCreator={(handle) => {
-          st.toggleFollowCreator(handle);
-          onNotify(`Unfollowed @${handle}`);
-        }}
-        onClearCreator={() => {
-          st.setActiveCreator(null);
-          scrollGridToTop();
-        }}
-        onClearNiche={() => {
-          st.setActiveNiche(null);
-          st.setSearchInput('');
-          st.setActivePresetId(st.transFocus ? 'all-trans' : 'all-rg');
-          scrollGridToTop();
-        }}
       />
 
       {st.loading && st.displayedItems.length === 0 ? (
-        <PosterSkeletonGrid columns={2} count={6} aspectRatio={9 / 14} />
+        <View style={{ flex: 1 }}>
+          <View style={{ paddingHorizontal: 14 }}>{listHeader}</View>
+          <PosterSkeletonGrid columns={columns} count={columns === 3 ? 9 : 6} aspectRatio={9 / 13} />
+        </View>
       ) : st.errorMsg && st.displayedItems.length === 0 ? (
-        <View style={styles.emptyCard}>
-          <Text style={styles.emptyTitle}>Couldn&apos;t load feed</Text>
-          <Text style={styles.emptySub}>{st.errorMsg}</Text>
-          <TouchableOpacity onPress={() => st.loadFeed(1)} style={styles.retryBtn}>
-            <RefreshCw size={14} color="#09090b" />
-            <Text style={styles.retryText}>Retry</Text>
-          </TouchableOpacity>
+        <View style={{ flex: 1 }}>
+          <View style={{ paddingHorizontal: 14 }}>{listHeader}</View>
+          <View style={styles.emptyCard}>
+            <View style={styles.emptyIconWrap}>
+              <WifiOff size={22} color={RG_ACCENT.primary} />
+            </View>
+            <Text style={styles.emptyTitle}>Couldn&apos;t load feed</Text>
+            <Text style={styles.emptySub}>{st.errorMsg}</Text>
+            <TouchableOpacity onPress={() => st.loadFeed(1)} style={styles.retryBtn} activeOpacity={0.85}>
+              <RefreshCw size={14} color={RG_ACCENT.ctaText} />
+              <Text style={styles.retryText}>Retry Feed</Text>
+            </TouchableOpacity>
+          </View>
         </View>
       ) : (
         <FlatList
           ref={gridListRef}
+          key={`rg-grid-${columns}`}
           data={st.displayedItems}
           keyExtractor={(item) => item.id}
-          numColumns={2}
-          columnWrapperStyle={styles.gridRow}
-          contentContainerStyle={styles.gridContent}
-          initialNumToRender={10}
-          maxToRenderPerBatch={8}
+          numColumns={columns}
+          ListHeaderComponent={listHeader}
+          columnWrapperStyle={columns === 3 ? styles.gridRowCompact : styles.gridRow}
+          contentContainerStyle={columns === 3 ? styles.gridContentCompact : styles.gridContent}
+          initialNumToRender={columns === 3 ? 15 : 10}
+          maxToRenderPerBatch={columns === 3 ? 12 : 8}
           updateCellsBatchingPeriod={30}
           windowSize={7}
           removeClippedSubviews
-          getItemLayout={(_data, rowIndex) => ({
-            length: gridRowStep,
-            offset: gridRowStep * rowIndex,
-            index: rowIndex,
-          })}
           onEndReached={handleLoadMore}
           onEndReachedThreshold={0.45}
           refreshControl={
             <RefreshControl
               refreshing={st.refreshing}
               onRefresh={() => st.loadFeed(1, { refresh: true })}
-              tintColor="#fb7185"
-              colors={['#fb7185']}
+              tintColor={RG_ACCENT.primary}
+              colors={[RG_ACCENT.primary]}
               progressBackgroundColor="#0b1124"
             />
           }
           ListEmptyComponent={
             <View style={styles.emptyCard}>
+              <View style={styles.emptyIconWrap}>
+                {st.mode === 'saved' ? (
+                  <Heart size={22} color={RG_ACCENT.primary} />
+                ) : st.mode === 'following' ? (
+                  <Users size={22} color={RG_ACCENT.primary} />
+                ) : (
+                  <Flame size={22} color={RG_ACCENT.primary} />
+                )}
+              </View>
               <Text style={styles.emptyTitle}>
                 {st.mode === 'saved'
-                  ? 'No saved GIFs yet'
+                  ? 'No saved clips yet'
                   : st.mode === 'following'
                   ? 'No followed creators yet'
-                  : 'No matching GIFs found'}
+                  : 'No matching clips found'}
               </Text>
               <Text style={styles.emptySub}>
                 {st.mode === 'saved'
-                  ? 'Tap the heart on any clip to save it here for quick replay.'
+                  ? 'Tap the heart on any clip or double-tap in the swipe feed to keep it here.'
                   : st.mode === 'following'
-                  ? 'Open any clip and tap Follow beside @creator to build your feed.'
-                  : 'Try another tag or clear your current search filter.'}
+                  ? 'Follow any @creator from the grid banner or swipe feed to curate your personal stream.'
+                  : 'Try another category, switch focus mode, or clear your current search filter.'}
               </Text>
+              {(st.mode === 'saved' || st.mode === 'following') ? (
+                <TouchableOpacity
+                  onPress={() => {
+                    st.setMode('trending');
+                    scrollGridToTop();
+                  }}
+                  style={styles.retryBtn}
+                  activeOpacity={0.85}
+                >
+                  <Flame size={14} color={RG_ACCENT.ctaText} />
+                  <Text style={styles.retryText}>Explore Trending</Text>
+                </TouchableOpacity>
+              ) : (
+                <TouchableOpacity onPress={st.clearSearch} style={styles.retryBtn} activeOpacity={0.85}>
+                  <RefreshCw size={14} color={RG_ACCENT.ctaText} />
+                  <Text style={styles.retryText}>Reset Filters</Text>
+                </TouchableOpacity>
+              )}
             </View>
           }
           ListFooterComponent={
             st.loadingMore ? (
-              <View style={{ paddingVertical: 16 }}>
-                <ActivityIndicator size="small" color="#fb7185" />
+              <View style={styles.footerLoader}>
+                <ActivityIndicator size="small" color={RG_ACCENT.primary} />
               </View>
             ) : null
           }
@@ -250,6 +343,7 @@ export const RGScreen: React.FC<RGScreenProps> = React.memo(({
               isFavorited={Boolean(st.favoriteIds[item.id])}
               cardWidth={cardWidth}
               posterHeight={posterHeight}
+              compact={columns === 3}
               onOpen={handleOpenFeedIndex}
               onToggleFavorite={st.toggleFavorite}
               onSelectCreator={handleCardCreator}
@@ -257,6 +351,21 @@ export const RGScreen: React.FC<RGScreenProps> = React.memo(({
           )}
         />
       )}
+
+      <RgCategoriesSheet
+        visible={categoriesOpen}
+        transFocus={st.transFocus}
+        activePresetId={st.activePresetId}
+        activeTags={st.activeTags}
+        trendingTags={st.trendingTags}
+        followedHandles={st.followedHandles}
+        onClose={() => setCategoriesOpen(false)}
+        onToggleTransFocus={st.handleToggleTransFocus}
+        onSelectPreset={st.handleSelectPreset}
+        onSelectTagFilter={st.handleSelectTagFilter}
+        onSelectCreator={handleCardCreator}
+        onResetFilters={st.clearSearch}
+      />
 
       <RgFeedModal
         visible={feedOpen}

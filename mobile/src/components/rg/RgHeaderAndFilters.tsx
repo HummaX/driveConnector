@@ -1,31 +1,31 @@
-import React from 'react';
+import React, { useRef, useState } from 'react';
 import { ScrollView, Text, TextInput, TouchableOpacity, View } from 'react-native';
-import { Flame, Play, Search, Shuffle, X } from 'lucide-react-native';
-import { RgSortOrder } from '../../services/redgifs';
+import * as Haptics from 'expo-haptics';
 import {
-  formatCompactCount,
-  RG_TRANS_PRESETS,
-  RgNicheItem,
-  RgPresetCategory,
-  RgTagItem,
-} from '../../utils/redgifsParser';
-import { rgScreenStyles as styles } from './rgScreenStyles';
+  Clock,
+  Flame,
+  Heart,
+  Play,
+  Search,
+  Shuffle,
+  Trophy,
+  Users,
+  X,
+} from 'lucide-react-native';
+import { RgSortOrder } from '../../services/redgifs';
+import { formatCompactCount, RgNicheItem } from '../../utils/redgifsParser';
+import { RG_ACCENT, rgScreenStyles as styles } from './rgScreenStyles';
 
 export type RgMode = RgSortOrder | 'following' | 'saved';
 
 interface RgHeaderAndFiltersProps {
   mode: RgMode;
   transFocus: boolean;
-  activePresetId: string | null;
   searchInput: string;
-  activeCreator: string | null;
-  activeNiche: { id: string; name: string } | null;
-  activeTags: string[] | null;
-  trendingTags: RgTagItem[];
   suggestions: { tags: string[]; niches: RgNicheItem[] };
   showSuggestions: boolean;
   favoritesCount: number;
-  followedHandles: Array<{ handle: string; source: string }>;
+  followedCount: number;
   hasItems: boolean;
   onToggleTransFocus: () => void;
   onStartLounge: () => void;
@@ -35,28 +35,18 @@ interface RgHeaderAndFiltersProps {
   onSubmitSearch: () => void;
   onClearSearch: () => void;
   onSelectMode: (mode: RgMode) => void;
-  onSelectPreset: (preset: RgPresetCategory) => void;
   onSelectTagFilter: (tag: string, toggleOffIfActive?: boolean) => void;
   onSelectNicheFilter: (niche: RgNicheItem) => void;
-  onSelectFollowedCreator: (handle: string) => void;
-  onUnfollowCreator: (handle: string) => void;
-  onClearCreator: () => void;
-  onClearNiche: () => void;
 }
 
 export const RgHeaderAndFilters: React.FC<RgHeaderAndFiltersProps> = ({
   mode,
   transFocus,
-  activePresetId,
   searchInput,
-  activeCreator,
-  activeNiche,
-  activeTags,
-  trendingTags,
   suggestions,
   showSuggestions,
   favoritesCount,
-  followedHandles,
+  followedCount,
   hasItems,
   onToggleTransFocus,
   onStartLounge,
@@ -66,225 +56,234 @@ export const RgHeaderAndFilters: React.FC<RgHeaderAndFiltersProps> = ({
   onSubmitSearch,
   onClearSearch,
   onSelectMode,
-  onSelectPreset,
   onSelectTagFilter,
   onSelectNicheFilter,
-  onSelectFollowedCreator,
-  onUnfollowCreator,
-  onClearCreator,
-  onClearNiche,
 }) => {
+  const [searchExpanded, setSearchExpanded] = useState(false);
+  const searchInputRef = useRef<TextInput | null>(null);
+  const showSearchBar = searchExpanded || searchInput.length > 0;
+
   const modes = [
-    { id: 'trending', label: 'Trending' },
-    { id: 'top28', label: 'Top' },
-    { id: 'latest', label: 'Latest' },
-    {
-      id: 'following',
-      label: followedHandles.length > 0 ? `Following (${followedHandles.length})` : 'Following',
-    },
-    {
-      id: 'saved',
-      label: favoritesCount > 0 ? `Saved (${favoritesCount})` : 'Saved',
-    },
-  ] as const;
+    { id: 'trending' as const, label: 'Trending', Icon: Flame, count: 0 },
+    { id: 'top28' as const, label: 'Top', Icon: Trophy, count: 0 },
+    { id: 'latest' as const, label: 'Latest', Icon: Clock, count: 0 },
+    { id: 'following' as const, label: 'Following', Icon: Users, count: followedCount },
+    { id: 'saved' as const, label: 'Saved', Icon: Heart, count: favoritesCount },
+  ];
+
+  const handleToggleSearch = () => {
+    Haptics.selectionAsync().catch(() => {});
+    if (showSearchBar && !searchInput) {
+      setSearchExpanded(false);
+    } else if (showSearchBar && searchInput) {
+      onClearSearch();
+      setSearchExpanded(false);
+    } else {
+      setSearchExpanded(true);
+      setTimeout(() => searchInputRef.current?.focus(), 60);
+    }
+  };
 
   return (
-    <>
+    <View style={styles.topChrome}>
+      {/* Row 1: Editorial Brand Header + Compact Action Cluster */}
       <View style={styles.header}>
         <View style={styles.brandRow}>
           <View style={styles.logoPill}>
-            <Flame size={17} color="#fb7185" />
+            <Flame size={18} color={RG_ACCENT.primary} />
           </View>
-          <Text style={styles.title}>RG</Text>
+          <View style={{ flexShrink: 1 }}>
+            <Text numberOfLines={1} style={styles.brandEyebrow}>
+              {transFocus ? 'REELS · TRANS' : 'REELS · ALL'}
+            </Text>
+            <Text numberOfLines={1} style={styles.title}>
+              RG
+            </Text>
+          </View>
         </View>
+
         <View style={styles.headerActions}>
           <TouchableOpacity
-            onPress={onToggleTransFocus}
+            onPress={() => {
+              Haptics.selectionAsync().catch(() => {});
+              onToggleTransFocus();
+            }}
             style={[styles.focusToggleBtn, transFocus && styles.focusToggleBtnActive]}
+            activeOpacity={0.82}
+            accessibilityLabel={transFocus ? 'Trans Focus enabled' : 'All RG mode'}
           >
+            <View style={[styles.focusDot, transFocus && styles.focusDotActive]} />
             <Text style={[styles.focusToggleText, transFocus && styles.focusToggleTextActive]}>
-              {transFocus ? 'Trans Focus' : 'All RG'}
+              {transFocus ? 'Trans' : 'All'}
             </Text>
           </TouchableOpacity>
+
+          <TouchableOpacity
+            onPress={handleToggleSearch}
+            style={[styles.iconCircleBtn, showSearchBar && styles.iconCircleBtnActive]}
+            activeOpacity={0.82}
+            accessibilityLabel="Toggle search"
+          >
+            {showSearchBar ? (
+              <X size={16} color={RG_ACCENT.soft} />
+            ) : (
+              <Search size={16} color="#cbd5e1" />
+            )}
+          </TouchableOpacity>
+
           {hasItems && (
             <>
               <TouchableOpacity
-                onPress={onStartLounge}
-                style={styles.focusToggleBtn}
+                onPress={() => {
+                  Haptics.selectionAsync().catch(() => {});
+                  onStartLounge();
+                }}
+                style={styles.loungeCircleBtn}
+                activeOpacity={0.82}
                 accessibilityLabel="Auto-Shuffle Lounge"
               >
-                <Shuffle size={12} color="#c4b5fd" />
+                <Shuffle size={15} color="#38bdf8" />
               </TouchableOpacity>
-              <TouchableOpacity onPress={onStartSwipeFeed} style={styles.swipeFeedBtn}>
-                <Play size={12} color="#09090b" fill="#09090b" />
-                <Text style={styles.swipeFeedText}>Swipe Feed</Text>
+
+              <TouchableOpacity
+                onPress={() => {
+                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+                  onStartSwipeFeed();
+                }}
+                style={styles.swipeFeedBtn}
+                activeOpacity={0.85}
+                accessibilityLabel="Open full-screen swipe feed"
+              >
+                <Play size={12} color={RG_ACCENT.ctaText} fill={RG_ACCENT.ctaText} />
+                <Text style={styles.swipeFeedText}>Swipe</Text>
               </TouchableOpacity>
             </>
           )}
         </View>
       </View>
 
-      <View style={styles.searchRow}>
-        <View style={styles.searchBox}>
-          <Search size={15} color="#71717a" />
-          <TextInput
-            value={searchInput}
-            onChangeText={onChangeSearch}
-            onFocus={onFocusSearch}
-            onSubmitEditing={onSubmitSearch}
-            returnKeyType="search"
-            placeholder={
-              transFocus
-                ? 'Search trans, trans on female, @creator...'
-                : 'Search tags, niches, @creator...'
-            }
-            placeholderTextColor="#71717a"
-            style={styles.searchInput}
-          />
-          {searchInput.length > 0 && (
-            <TouchableOpacity onPress={onClearSearch} hitSlop={6}>
-              <X size={15} color="#a1a1aa" />
-            </TouchableOpacity>
-          )}
-        </View>
-        <TouchableOpacity onPress={onSubmitSearch} style={styles.goBtn}>
-          <Text style={styles.goBtnText}>Go</Text>
-        </TouchableOpacity>
-      </View>
-
-      {showSuggestions && (suggestions.tags.length > 0 || suggestions.niches.length > 0) && (
-        <View style={styles.suggestionsCard}>
-          {suggestions.tags.length > 0 && (
-            <View style={styles.suggestionsGroup}>
-              <Text style={styles.suggestionsHeading}>Tags</Text>
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.suggestionTagsRow}
+      {/* Collapsible Pill Search Bar + Live Suggestions */}
+      {showSearchBar && (
+        <>
+          <View style={styles.searchBox}>
+            <Search size={15} color={RG_ACCENT.primary} />
+            <TextInput
+              ref={searchInputRef}
+              value={searchInput}
+              onChangeText={onChangeSearch}
+              onFocus={onFocusSearch}
+              onSubmitEditing={onSubmitSearch}
+              returnKeyType="search"
+              placeholder={
+                transFocus
+                  ? 'Search trans, trans on female, @creator...'
+                  : 'Search tags, niches, @creator...'
+              }
+              placeholderTextColor="#64748b"
+              style={styles.searchInput}
+            />
+            {searchInput.length > 0 && (
+              <TouchableOpacity
+                onPress={() => {
+                  onClearSearch();
+                  setSearchExpanded(false);
+                }}
+                hitSlop={8}
+                accessibilityLabel="Clear search"
               >
-                {suggestions.tags.map((tag) => (
-                  <TouchableOpacity
-                    key={tag}
-                    onPress={() => onSelectTagFilter(tag)}
-                    style={styles.suggestionTagPill}
+                <X size={15} color="#94a3b8" />
+              </TouchableOpacity>
+            )}
+            <TouchableOpacity onPress={onSubmitSearch} style={styles.searchGoBtn} activeOpacity={0.85}>
+              <Text style={styles.searchGoText}>Go</Text>
+            </TouchableOpacity>
+          </View>
+
+          {showSuggestions && (suggestions.tags.length > 0 || suggestions.niches.length > 0) && (
+            <View style={styles.suggestionsCard}>
+              {suggestions.tags.length > 0 && (
+                <View style={styles.suggestionsGroup}>
+                  <Text style={styles.suggestionsHeading}>Tags</Text>
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={styles.suggestionTagsRow}
                   >
-                    <Text style={styles.suggestionTagText}>#{tag}</Text>
-                  </TouchableOpacity>
-                ))}
-              </ScrollView>
+                    {suggestions.tags.map((tag) => (
+                      <TouchableOpacity
+                        key={tag}
+                        onPress={() => onSelectTagFilter(tag)}
+                        style={styles.suggestionTagPill}
+                      >
+                        <Text style={styles.suggestionTagText}>#{tag}</Text>
+                      </TouchableOpacity>
+                    ))}
+                  </ScrollView>
+                </View>
+              )}
+              {suggestions.niches.length > 0 && (
+                <View style={styles.suggestionsGroup}>
+                  <Text style={styles.suggestionsHeading}>Niches</Text>
+                  {suggestions.niches.slice(0, 4).map((niche) => (
+                    <TouchableOpacity
+                      key={niche.id}
+                      onPress={() => onSelectNicheFilter(niche)}
+                      style={styles.suggestionNicheRow}
+                    >
+                      <Text numberOfLines={1} style={styles.suggestionNicheName}>
+                        {niche.name}
+                      </Text>
+                      <Text style={styles.suggestionNicheCount}>
+                        {formatCompactCount(niche.gifs)} clips
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              )}
             </View>
           )}
-          {suggestions.niches.length > 0 && (
-            <View style={styles.suggestionsGroup}>
-              <Text style={styles.suggestionsHeading}>Niches</Text>
-              {suggestions.niches.slice(0, 4).map((niche) => (
-                <TouchableOpacity
-                  key={niche.id}
-                  onPress={() => onSelectNicheFilter(niche)}
-                  style={styles.suggestionNicheRow}
-                >
-                  <Text numberOfLines={1} style={styles.suggestionNicheName}>
-                    {niche.name}
-                  </Text>
-                  <Text style={styles.suggestionNicheCount}>
-                    {formatCompactCount(niche.gifs)} clips
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-          )}
-        </View>
+        </>
       )}
 
-      <View style={styles.chipSection}>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
-          {modes.map(({ id, label }) => {
+      {/* Row 2: Sleek Recessed Mode Strip */}
+      <View style={styles.modeTrackWrap}>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.modeScrollRow}
+        >
+          {modes.map(({ id, label, Icon, count }) => {
             const active = mode === id;
             return (
               <TouchableOpacity
                 key={id}
-                onPress={() => onSelectMode(id)}
+                onPress={() => {
+                  Haptics.selectionAsync().catch(() => {});
+                  onSelectMode(id);
+                }}
                 style={[styles.modeChip, active && styles.modeChipActive]}
+                activeOpacity={0.82}
               >
-                <Text style={[styles.modeChipText, active && styles.modeChipTextActive]}>{label}</Text>
+                <Icon
+                  size={12.5}
+                  color={active ? RG_ACCENT.ctaText : '#94a3b8'}
+                  fill={id === 'saved' && active ? RG_ACCENT.ctaText : 'none'}
+                />
+                <Text style={[styles.modeChipText, active && styles.modeChipTextActive]}>
+                  {label}
+                </Text>
+                {count > 0 && (
+                  <View style={[styles.modeCountBadge, active && styles.modeCountBadgeActive]}>
+                    <Text style={[styles.modeCountText, active && styles.modeCountTextActive]}>
+                      {count}
+                    </Text>
+                  </View>
+                )}
               </TouchableOpacity>
             );
           })}
         </ScrollView>
-
-        {mode === 'following' ? (
-          followedHandles.length > 0 ? (
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
-              {followedHandles.map((c) => (
-                <TouchableOpacity
-                  key={c.handle}
-                  onPress={() => onSelectFollowedCreator(c.handle)}
-                  onLongPress={() => onUnfollowCreator(c.handle)}
-                  style={styles.presetPill}
-                >
-                  <Text style={styles.presetPillText}>@{c.handle}</Text>
-                </TouchableOpacity>
-              ))}
-            </ScrollView>
-          ) : null
-        ) : (
-          <>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
-              {RG_TRANS_PRESETS.map((preset) => {
-                const active = activePresetId === preset.id && !activeCreator && !activeNiche;
-                return (
-                  <TouchableOpacity
-                    key={preset.id}
-                    onPress={() => onSelectPreset(preset)}
-                    style={[styles.presetPill, active && styles.presetPillActive]}
-                  >
-                    <Text style={[styles.presetPillText, active && styles.presetPillTextActive]}>
-                      {preset.label}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </ScrollView>
-
-            {trendingTags.length > 0 && (
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
-                {trendingTags.slice(0, 24).map((t) => {
-                  const isSelected =
-                    activeTags?.[activeTags.length - 1]?.toLowerCase() === t.name.toLowerCase();
-                  return (
-                    <TouchableOpacity
-                      key={t.name}
-                      onPress={() => onSelectTagFilter(t.name, true)}
-                      style={[styles.tagPill, isSelected && styles.tagPillActive]}
-                    >
-                      <Text style={[styles.tagPillText, isSelected && styles.tagPillTextActive]}>
-                        #{t.name}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </ScrollView>
-            )}
-          </>
-        )}
-
-        {activeCreator && (
-          <View style={styles.creatorFilterBanner}>
-            <Text style={styles.creatorFilterText}>Creator: @{activeCreator}</Text>
-            <TouchableOpacity onPress={onClearCreator} hitSlop={8}>
-              <Text style={styles.creatorClearText}>Clear</Text>
-            </TouchableOpacity>
-          </View>
-        )}
-        {!activeCreator && activeNiche && (
-          <View style={styles.creatorFilterBanner}>
-            <Text style={styles.creatorFilterText}>Niche: {activeNiche.name}</Text>
-            <TouchableOpacity onPress={onClearNiche} hitSlop={8}>
-              <Text style={styles.creatorClearText}>Clear</Text>
-            </TouchableOpacity>
-          </View>
-        )}
       </View>
-    </>
+    </View>
   );
 };

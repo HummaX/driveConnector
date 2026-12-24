@@ -9,8 +9,9 @@ import {
   View,
 } from 'react-native';
 import { Image } from 'expo-image';
+import * as Haptics from 'expo-haptics';
 import { VideoView } from 'expo-video';
-import { Heart, Play, RotateCw } from 'lucide-react-native';
+import { Heart, Play, RotateCw, Shuffle } from 'lucide-react-native';
 import { formatDuration } from '../../utils/format';
 import { PlayerSeekBar } from '../PlayerSeekBar';
 import { rgFeedStyles as styles } from './rgFeedStyles';
@@ -24,6 +25,8 @@ interface RgActiveVideoProps {
   posterUrl: string;
   isActive: boolean;
   muted: boolean;
+  loungeMode?: boolean;
+  cleanMode?: boolean;
   fallbackDuration: number;
   bottomSafe: number;
   onDoubleTapLike: () => void;
@@ -36,6 +39,8 @@ export const RgActiveVideo: React.FC<RgActiveVideoProps> = ({
   posterUrl,
   isActive,
   muted,
+  loungeMode = false,
+  cleanMode = false,
   fallbackDuration,
   bottomSafe,
   onDoubleTapLike,
@@ -72,12 +77,13 @@ export const RgActiveVideo: React.FC<RgActiveVideoProps> = ({
   }, []);
 
   const triggerHeartPop = useCallback(() => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
     setShowHeartPop(true);
-    heartScale.setValue(0.4);
+    heartScale.setValue(0.35);
     heartOpacity.setValue(1);
     Animated.sequence([
       Animated.spring(heartScale, {
-        toValue: 1.15,
+        toValue: 1.18,
         friction: 4,
         tension: 120,
         useNativeDriver: true,
@@ -145,7 +151,7 @@ export const RgActiveVideo: React.FC<RgActiveVideoProps> = ({
                 { opacity: heartOpacity, transform: [{ scale: heartScale }] },
               ]}
             >
-              <Heart size={88} color="#fb7185" fill="#fb7185" />
+              <Heart size={92} color="#fb7185" fill="#fb7185" />
             </Animated.View>
           ) : null}
 
@@ -158,33 +164,41 @@ export const RgActiveVideo: React.FC<RgActiveVideoProps> = ({
           {userPaused && !playbackError ? (
             <Pressable onPress={() => setUserPaused(false)} style={styles.centerSpinner}>
               <View style={styles.pausedCircle}>
-                <Play size={28} color="#ffffff" fill="#ffffff" />
+                <Play size={28} color="#f8fafc" fill="#f8fafc" />
               </View>
             </Pressable>
           ) : null}
 
           {playbackError ? (
             <View style={styles.centerSpinner}>
-              <TouchableOpacity onPress={handleRetry} style={styles.retryPill}>
-                <RotateCw size={15} color="#fafafa" />
+              <TouchableOpacity onPress={handleRetry} style={styles.retryPill} activeOpacity={0.85}>
+                <RotateCw size={15} color="#fecdd3" />
                 <Text style={styles.retryPillText}>Tap to Retry</Text>
               </TouchableOpacity>
             </View>
           ) : null}
 
-          <View style={[sheetStyles.progressDock, { bottom: bottomSafe }]}>
-            <PlayerSeekBar
-              currentTime={currentTime}
-              bufferedTime={bufferedTime}
-              duration={effectiveDuration}
-              onScrubEnd={seekTo}
-            />
-            <View style={sheetStyles.progressMetaRow}>
-              <Text style={sheetStyles.progressTimeText}>
-                {formatDuration(currentTime) || '0:00'} / {formatDuration(effectiveDuration) || '0:00'}
-              </Text>
+          {!cleanMode && (
+            <View style={[sheetStyles.progressDock, { bottom: bottomSafe }]}>
+              <PlayerSeekBar
+                currentTime={currentTime}
+                bufferedTime={bufferedTime}
+                duration={effectiveDuration}
+                onScrubEnd={seekTo}
+              />
+              <View style={sheetStyles.progressMetaRow}>
+                <Text style={sheetStyles.progressTimeText}>
+                  {formatDuration(currentTime) || '0:00'} / {formatDuration(effectiveDuration) || '0:00'}
+                </Text>
+                {loungeMode && (
+                  <View style={sheetStyles.loungeMetaPill}>
+                    <Shuffle size={10} color="#bae6fd" />
+                    <Text style={sheetStyles.loungeMetaText}>LOUNGE · 12S</Text>
+                  </View>
+                )}
+              </View>
             </View>
-          </View>
+          )}
         </>
       ) : null}
     </View>

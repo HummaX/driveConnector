@@ -292,7 +292,7 @@ export function useRgFeedState(scrollGridToTop: () => void) {
   );
 
   return {
-    mode, setMode, transFocus, activePresetId, setActivePresetId, searchInput, setSearchInput,
+    mode, setMode, transFocus, activePresetId, setActivePresetId, searchInput, setSearchInput, activeSearch,
     activeCreator, setActiveCreator, activeNiche, setActiveNiche, activeTags,
     loading, refreshing, loadingMore, errorMsg, trendingTags, suggestions, showSuggestions, setShowSuggestions,
     favorites, favoriteIds, followedHandles, followedMap, displayedItems, page, totalPages,

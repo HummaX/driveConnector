@@ -77,6 +77,7 @@ export const RgFeedModal: React.FC<RgFeedModalProps> = ({
   const [openSessionId, setOpenSessionId] = useState(0);
   const [activeIndex, setActiveIndex] = useState(safeInitialIndex);
   const [loungeMode, setLoungeMode] = useState(initialLoungeMode);
+  const [cleanMode, setCleanMode] = useState(false);
   const [inlineNotice, setInlineNotice] = useState<string | null>(null);
 
   const flatListRef = useRef<FlatList<RgGifItem>>(null);
@@ -123,6 +124,7 @@ export const RgFeedModal: React.FC<RgFeedModalProps> = ({
       act.setMuted(true);
       setActiveIndex(safeInitialIndex);
       setLoungeMode(Boolean(initialLoungeMode));
+      setCleanMode(false);
       setInlineNotice(null);
     }
     return () => {
@@ -185,6 +187,14 @@ export const RgFeedModal: React.FC<RgFeedModalProps> = ({
     setLoungeMode((prev) => {
       const next = !prev;
       flashNotice(next ? 'Auto-Shuffle Lounge ON (12s)' : 'Lounge OFF');
+      return next;
+    });
+  }, [flashNotice]);
+
+  const handleToggleCleanMode = useCallback(() => {
+    setCleanMode((prev) => {
+      const next = !prev;
+      flashNotice(next ? 'Clean View ON' : 'HUD Restored');
       return next;
     });
   }, [flashNotice]);
@@ -272,17 +282,36 @@ export const RgFeedModal: React.FC<RgFeedModalProps> = ({
             onMomentumScrollEnd={handleMomentumScrollEnd}
             renderItem={({ item, index }) => (
               <RgSlide
-                item={item} index={index} totalCount={items.length} slideHeight={containerHeight}
-                topInset={topInset} bottomSafe={bottomSafe} isActive={index === activeIndex}
-                shouldMountVideo={index === activeIndex || index === activeIndex + 1} muted={act.muted} quality={act.quality}
+                item={item}
+                index={index}
+                totalCount={items.length}
+                slideHeight={containerHeight}
+                topInset={topInset}
+                bottomSafe={bottomSafe}
+                isActive={index === activeIndex}
+                shouldMountVideo={index === activeIndex || index === activeIndex + 1}
+                muted={act.muted}
+                quality={act.quality}
                 isFavorited={Boolean(favoriteIds[item.id])}
                 isFollowed={Boolean(followedCreators[(item.userName || '').toLowerCase()])}
-                loungeMode={loungeMode} savingCloud={act.savingId === item.id} savedCloud={Boolean(act.savedIds[item.id])}
-                onToggleMute={act.handleToggleMute} onToggleQuality={act.handleToggleQuality} onToggleLounge={handleToggleLounge}
-                onClose={onClose} onToggleFavoriteItem={onToggleFavorite} onDoubleTapLikeItem={act.handleDoubleTapLikeItem}
-                onToggleFollowCreatorName={act.handleToggleFollowName} onOpenFindFullItem={handleOpenFindFullItem}
-                onSelectCreatorName={act.handleSelectCreatorName} onSelectTag={act.handleSelectTagAndClose}
-                onDownloadItem={act.handleDownloadItem} onSaveCloudItem={act.handleSaveCloudItem} onOpenFullItem={act.handleOpenFullItem}
+                loungeMode={loungeMode}
+                cleanMode={cleanMode}
+                savingCloud={act.savingId === item.id}
+                savedCloud={Boolean(act.savedIds[item.id])}
+                onToggleMute={act.handleToggleMute}
+                onToggleQuality={act.handleToggleQuality}
+                onToggleLounge={handleToggleLounge}
+                onToggleCleanMode={handleToggleCleanMode}
+                onClose={onClose}
+                onToggleFavoriteItem={onToggleFavorite}
+                onDoubleTapLikeItem={act.handleDoubleTapLikeItem}
+                onToggleFollowCreatorName={act.handleToggleFollowName}
+                onOpenFindFullItem={handleOpenFindFullItem}
+                onSelectCreatorName={act.handleSelectCreatorName}
+                onSelectTag={act.handleSelectTagAndClose}
+                onDownloadItem={act.handleDownloadItem}
+                onSaveCloudItem={act.handleSaveCloudItem}
+                onOpenFullItem={act.handleOpenFullItem}
               />
             )}
           />
