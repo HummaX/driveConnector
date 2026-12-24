@@ -37,7 +37,7 @@ export const cinemaStyles = StyleSheet.create({
     paddingVertical: 7,
     borderRadius: 999,
     borderWidth: 1,
-    maxWidth: 136,
+    maxWidth: 108,
   },
   vpnQuickPillOk: { backgroundColor: 'rgba(16,185,129,0.13)', borderColor: 'rgba(52,211,153,0.38)' },
   vpnQuickPillOff: { backgroundColor: 'rgba(244,63,94,0.13)', borderColor: 'rgba(251,113,133,0.38)' },

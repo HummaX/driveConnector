@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Text, TextInput, TouchableOpacity, View } from 'react-native';
-import { CircleUserRound, Cloud, HardDrive, Heart, LayoutGrid, Search, X } from 'lucide-react-native';
+import { CircleUserRound, Cloud, HardDrive, Heart, LayoutGrid, Lock, Search, X } from 'lucide-react-native';
 import { HealthInfo, StorageBreakdownInfo, VpnStatusInfo } from '../../types';
 import { formatBytes } from '../../utils/format';
 import { BrandLogo } from '../BrandLogo';
@@ -10,6 +10,7 @@ export type CinemaFilterType = 'all' | 'REMOTE_ONLY' | 'LOCAL_READY' | 'favorite
 
 interface CinemaHeaderProps {
   hasAppUpdate: boolean;
+  canVault?: boolean;
   vpnStatus: VpnStatusInfo | null;
   serverHealth: HealthInfo | null;
   storageBreakdown: StorageBreakdownInfo | null;
@@ -19,11 +20,13 @@ interface CinemaHeaderProps {
   setFilter: (f: CinemaFilterType) => void;
   searchInputRef: React.MutableRefObject<TextInput | null>;
   onOpenStatus: () => void;
+  onOpenVault?: () => void;
   onOpenAccount: () => void;
 }
 
 export const CinemaHeader: React.FC<CinemaHeaderProps> = ({
   hasAppUpdate,
+  canVault = false,
   vpnStatus,
   serverHealth,
   storageBreakdown,
@@ -33,6 +36,7 @@ export const CinemaHeader: React.FC<CinemaHeaderProps> = ({
   setFilter,
   searchInputRef,
   onOpenStatus,
+  onOpenVault,
   onOpenAccount,
 }) => {
   const [searchExpanded, setSearchExpanded] = useState(false);
@@ -68,6 +72,16 @@ export const CinemaHeader: React.FC<CinemaHeaderProps> = ({
           >
             <Search size={17} color={showSearchBar ? '#38bdf8' : '#cbd5e1'} />
           </TouchableOpacity>
+
+          {canVault && onOpenVault ? (
+            <TouchableOpacity
+              onPress={onOpenVault}
+              style={[styles.userBtn, { borderColor: 'rgba(192,132,252,0.42)', backgroundColor: 'rgba(139,92,246,0.16)' }]}
+              accessibilityLabel="Open Private Vault videos"
+            >
+              <Lock size={16} color="#e9d5ff" />
+            </TouchableOpacity>
+          ) : null}
 
           <TouchableOpacity
             onPress={onOpenStatus}

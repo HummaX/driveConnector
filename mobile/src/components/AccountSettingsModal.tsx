@@ -44,10 +44,12 @@ import { formatBytes } from '../utils/format';
 interface AccountSettingsModalProps {
   visible: boolean;
   user: UserSession | null;
+  canVault?: boolean;
   initialUpdateInfo?: AppUpdateStatus | null;
   privacyPrefs: PrivacyLockPrefs;
   onUpdatePrivacyPrefs: (patch: Partial<PrivacyLockPrefs>) => void;
   onOpenPinSetup: () => void;
+  onOpenVault?: () => void;
   onUpdateFound?: (status: AppUpdateStatus) => void;
   onTriggerUpdate?: () => void;
   onClose: () => void;
@@ -67,10 +69,12 @@ function getUserInitials(name?: string | null): string {
 export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
   visible,
   user,
+  canVault = false,
   initialUpdateInfo = null,
   privacyPrefs,
   onUpdatePrivacyPrefs,
   onOpenPinSetup,
+  onOpenVault,
   onUpdateFound,
   onTriggerUpdate,
   onClose,
@@ -372,6 +376,30 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
                   thumbColor="#ffffff"
                 />
               </View>
+
+              {canVault && onOpenVault ? (
+                <>
+                  <View style={styles.rowDivider} />
+                  <TouchableOpacity
+                    onPress={() => {
+                      onClose();
+                      onOpenVault();
+                    }}
+                    style={styles.rowItem}
+                  >
+                    <View style={[styles.iconBox, { backgroundColor: 'rgba(139,92,246,0.2)' }]}>
+                      <Lock size={15} color="#c4b5fd" />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.rowTitle}>Open Private Vault</Text>
+                      <Text style={styles.rowSub}>Load &amp; watch your Vault videos on phone</Text>
+                    </View>
+                    <View style={[styles.inlinePillBtn, { borderColor: 'rgba(192,132,252,0.45)', backgroundColor: 'rgba(139,92,246,0.2)' }]}>
+                      <Text style={[styles.inlinePillText, { color: '#e9d5ff' }]}>Open</Text>
+                    </View>
+                  </TouchableOpacity>
+                </>
+              ) : null}
 
               {vaultPath ? (
                 <>

@@ -123,7 +123,14 @@ export const api = {
   async generateWebCode(): Promise<WebLoginCodeInfo> {
     return request<WebLoginCodeInfo>('/api/auth/web-code/generate', { method: 'POST' });
   },
-  async listMedia(params: { page?: number; limit?: number; status?: string; search?: string } = {}): Promise<{
+  async listMedia(params: {
+    page?: number;
+    limit?: number;
+    status?: string;
+    search?: string;
+    includeHidden?: boolean;
+    onlyHidden?: boolean;
+  } = {}): Promise<{
     items: VideoItem[];
     page: number;
     total: number;
@@ -134,7 +141,11 @@ export const api = {
     if (params.limit) qs.set('limit', String(Math.min(100, Math.max(1, Math.floor(params.limit)))));
     if (params.status) qs.set('status', params.status);
     if (params.search?.trim()) qs.set('search', params.search.trim());
-    qs.set('include_hidden', '1');
+    if (params.onlyHidden) {
+      qs.set('only_hidden', '1');
+    } else if (params.includeHidden) {
+      qs.set('include_hidden', '1');
+    }
     const q = qs.toString();
     return request(`/api/media${q ? `?${q}` : ''}`);
   },

@@ -21,7 +21,9 @@ import { useCinemaLibrary } from '../components/cinema/useCinemaLibrary';
 interface CinemaScreenProps {
   isActive?: boolean;
   hasAppUpdate?: boolean;
+  canVault?: boolean;
   onOpenAccount: () => void;
+  onOpenVault?: () => void;
   onOpenDiscover?: () => void;
   onLaunchPlayer: (req: PlayerLaunchRequest) => void;
   onStartDownload: (url: string, title: string) => void;
@@ -31,7 +33,9 @@ interface CinemaScreenProps {
 const CinemaScreenInner: React.FC<CinemaScreenProps> = ({
   isActive = true,
   hasAppUpdate = false,
+  canVault = false,
   onOpenAccount,
+  onOpenVault,
   onLaunchPlayer,
   onStartDownload,
   onNotify,
@@ -72,6 +76,7 @@ const CinemaScreenInner: React.FC<CinemaScreenProps> = ({
     <View style={styles.root}>
       <CinemaHeader
         hasAppUpdate={hasAppUpdate}
+        canVault={canVault}
         vpnStatus={lib.vpnStatus}
         serverHealth={lib.serverHealth}
         storageBreakdown={lib.storageBreakdown}
@@ -84,6 +89,7 @@ const CinemaScreenInner: React.FC<CinemaScreenProps> = ({
           setStatusModalOpen(true);
           lib.refreshServerTelemetry(false);
         }}
+        onOpenVault={onOpenVault}
         onOpenAccount={onOpenAccount}
       />
 

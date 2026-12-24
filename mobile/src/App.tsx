@@ -33,6 +33,7 @@ import { AppSplashIntro } from './components/AppSplashIntro';
 import { AccountSettingsModal } from './components/AccountSettingsModal';
 import { CinemaVideoPlayer } from './components/CinemaVideoPlayer';
 import { UpdatePromptModal } from './components/UpdatePromptModal';
+import { VaultVideosModal } from './components/VaultVideosModal';
 import { CinemaScreen } from './screens/CinemaScreen';
 import { DiscoverScreen } from './screens/DiscoverScreen';
 import { RGScreen } from './screens/RGScreen';
@@ -103,6 +104,7 @@ export default function App() {
   const canRg = canAccessFeature(user, 'rg');
   const canBrowser = canAccessFeature(user, 'browser');
   const canDownloads = canAccessFeature(user, 'downloads');
+  const canVault = canAccessFeature(user, 'vault');
 
   const [visitedTabs, setVisitedTabs] = useState<Record<AppTab, boolean>>({
     cinema: true,
@@ -124,6 +126,7 @@ export default function App() {
     nonce: number;
   } | null>(null);
   const [accountOpen, setAccountOpen] = useState(false);
+  const [vaultOpen, setVaultOpen] = useState(false);
   const [playerRequest, setPlayerRequest] = useState<PlayerLaunchRequest | null>(null);
   const [minimizedPlayer, setMinimizedPlayer] = useState<PlayerLaunchRequest | null>(null);
   const [externalBrowserNav, setExternalBrowserNav] = useState<{ url: string; nonce: number } | null>(null);
@@ -175,6 +178,7 @@ export default function App() {
   const resetSessionState = useCallback(() => {
     setUser(null);
     setAccountOpen(false);
+    setVaultOpen(false);
     setPlayerRequest(null);
     setMinimizedPlayer(null);
     setReadyBanner(null);
@@ -548,6 +552,7 @@ export default function App() {
   );
 
   const handleOpenAccount = useCallback(() => setAccountOpen(true), []);
+  const handleOpenVault = useCallback(() => setVaultOpen(true), []);
   const handleOpenDiscoverTab = useCallback(() => switchTab('discover'), [switchTab]);
   const handleDiscoverPlay = useCallback((v: VideoItem) => launchVideoById(v.video_id, v.title), [launchVideoById]);
   const handleDiscoverQueued = useCallback(
@@ -571,6 +576,7 @@ export default function App() {
     setPlayerRequest(null);
     setMinimizedPlayer(null);
     setAccountOpen(false);
+    setVaultOpen(false);
     switchTab(allowedTabs[0] || 'cinema');
     nativeBrowserBridge.setKeepScreenOn(false);
   }, [switchTab, allowedTabs]);
@@ -650,9 +656,11 @@ export default function App() {
               {(canCinema || allowedTabs[0] === 'cinema') && visitedTabs.cinema && (
                 <View style={activeTab === 'cinema' ? { flex: 1 } : { display: 'none' }}>
                   <CinemaScreen
-                    isActive={activeTab === 'cinema' && !isLocked && !playerRequest}
+                    isActive={activeTab === 'cinema' && !isLocked && !playerRequest && !vaultOpen}
                     hasAppUpdate={Boolean(appUpdate?.updateAvailable)}
+                    canVault={canVault}
                     onOpenAccount={handleOpenAccount}
+                    onOpenVault={handleOpenVault}
                     onOpenDiscover={handleOpenDiscoverTab}
                     onLaunchPlayer={launchPlayerClean}
                     onStartDownload={handleStartPhoneDownload}
@@ -696,8 +704,10 @@ export default function App() {
               {canDownloads && visitedTabs.downloads && (
                 <View style={activeTab === 'downloads' ? { flex: 1 } : { display: 'none' }}>
                   <DownloadsScreen
-                    isActive={activeTab === 'downloads' && !isLocked && !playerRequest}
+                    isActive={activeTab === 'downloads' && !isLocked && !playerRequest && !vaultOpen}
+                    canVault={canVault}
                     initialSubTab={downloadsNavRequest}
+                    onOpenVault={handleOpenVault}
                     onLaunchPlayer={launchPlayerClean}
                     onNotify={notify}
                   />
@@ -905,10 +915,12 @@ export default function App() {
         <AccountSettingsModal
           visible={accountOpen}
           user={user}
+          canVault={canVault}
           initialUpdateInfo={appUpdate}
           privacyPrefs={privacyPrefs}
           onUpdatePrivacyPrefs={updatePrivacyPrefs}
           onOpenPinSetup={() => setPinSetupOpen(true)}
+          onOpenVault={handleOpenVault}
           onUpdateFound={setAppUpdate}
           onTriggerUpdate={() => {
             setAccountOpen(false);
@@ -916,6 +928,16 @@ export default function App() {
           }}
           onClose={() => setAccountOpen(false)}
           onLogout={handleLogout}
+        />
+
+        {/* Native In-App Private Vault Videos Modal */}
+        <VaultVideosModal
+          visible={vaultOpen && !isLocked}
+          panicNonce={panicNonce}
+          onClose={() => setVaultOpen(false)}
+          onLaunchPlayer={launchPlayerClean}
+          onStartDownload={handleStartPhoneDownload}
+          onNotify={notify}
         />
 
         {/* In-App APK Update Prompt */}
