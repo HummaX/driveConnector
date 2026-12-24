@@ -87,11 +87,7 @@ async def list_media_folders(
     repo = getattr(request.app.state, "repository", None) or get_repository()
     is_admin = _is_admin_user(current_user, app_settings)
     if include_hidden and not is_admin:
-        try:
-            from backend.permissions import has_feature as _has_feat
-        except ImportError:
-            from permissions import has_feature as _has_feat
-        if not _has_feat(current_user, "vault"):
+        if not user_has_permission(current_user, "vault"):
             raise HTTPException(status_code=403, detail="Your account does not have Vault access.")
     items, _ = await repo.list_videos(
         skip=0,

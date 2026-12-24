@@ -87,6 +87,9 @@ def user_has_permission(user: Optional[Dict[str, Any]], feature: str) -> bool:
     return bool(resolve_user_permissions(user).get(feature, False))
 
 
+has_feature = user_has_permission
+
+
 def require_feature(feature: str) -> Callable[..., Any]:
     """FastAPI dependency that enforces a feature permission for the current user."""
     try:

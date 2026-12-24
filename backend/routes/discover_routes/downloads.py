@@ -59,9 +59,9 @@ async def download_discover_stream(
 ) -> Dict[str, Any]:
     """Download a selected release through VPN into local storage."""
     try:
-        from backend.permissions import has_feature as _has_feat
+        from backend.permissions import user_has_permission as _has_feat
     except ImportError:
-        from permissions import has_feature as _has_feat
+        from permissions import user_has_permission as _has_feat
     if not _has_feat(_user, "downloads"):
         raise HTTPException(status_code=403, detail="Your account does not have Download access.")
     await _require_vpn_connected(request)

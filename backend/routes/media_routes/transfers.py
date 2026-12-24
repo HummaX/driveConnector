@@ -51,9 +51,9 @@ async def ingest_external_url(
     if not getattr(app_settings, "ENABLE_EXTERNAL_URLS", True):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="External URL ingestion is disabled.")
     try:
-        from backend.permissions import has_feature as _has_feat
+        from backend.permissions import user_has_permission as _has_feat
     except ImportError:
-        from permissions import has_feature as _has_feat
+        from permissions import user_has_permission as _has_feat
     if not _has_feat(current_user, "downloads"):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Your account does not have Download access.")
     if payload.is_hidden and not _has_feat(current_user, "vault"):
