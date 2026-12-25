@@ -17,11 +17,14 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
 
 JOB_CONFIG_PATH = Path("/content/lumio_job.json")
+os.environ.setdefault("HF_HUB_DISABLE_PROGRESS_BARS", "1")
+os.environ.setdefault("TQDM_DISABLE", "1")
 
 # Known Whisper hallucination phantom phrases on silent/ambient spans
 PHANTOM_PATTERNS = [
@@ -37,6 +40,36 @@ def emit(stage: str, percentage: float, **extra: Any) -> None:
     payload = {"stage": stage, "percentage": round(float(percentage), 1)}
     payload.update(extra)
     print("LUMIO_EVENT:" + json.dumps(payload, ensure_ascii=False), flush=True)
+
+
+class StageHeartbeat:
+    """Emits periodic LUMIO_EVENT heartbeats during long installs/downloads/inference so colab exec never goes idle."""
+
+    def __init__(self, stage: str, percentage: float, interval_sec: float = 12.0, **extra: Any) -> None:
+        self._stage = stage
+        self._percentage = float(percentage)
+        self._interval = max(5.0, float(interval_sec))
+        self._extra = extra
+        self._stop = threading.Event()
+        self._thread: Optional[threading.Thread] = None
+        self._t0 = 0.0
+
+    def __enter__(self) -> "StageHeartbeat":
+        self._t0 = time.monotonic()
+        emit(self._stage, self._percentage, **self._extra)
+        self._thread = threading.Thread(target=self._loop, daemon=True)
+        self._thread.start()
+        return self
+
+    def _loop(self) -> None:
+        while not self._stop.wait(self._interval):
+            elapsed = int(round(time.monotonic() - self._t0))
+            emit(f"{self._stage} ({elapsed}s)", self._percentage, **self._extra)
+
+    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(timeout=1.0)
 
 
 def run_pip(packages: List[str]) -> None:
@@ -297,44 +330,53 @@ def run_parakeet_v3(audio_path: Path, gpu: Dict[str, Any]) -> Tuple[List[Dict[st
     _evict_other_engines(cache_key)
 
     if cache_key not in cache:
-        emit("Installing NVIDIA NeMo ASR runtime...", 18, gpu=gpu["gpu_tier"], engine="Parakeet v3")
         try:
             import nemo.collections.asr as nemo_asr  # type: ignore
         except ImportError:
-            run_pip(["nemo_toolkit[asr]", "soundfile"])
+            with StageHeartbeat("Installing NVIDIA NeMo ASR runtime...", 18, gpu=gpu["gpu_tier"], engine="Parakeet v3"):
+                run_pip(["nemo_toolkit[asr]", "soundfile"])
             import nemo.collections.asr as nemo_asr  # type: ignore
 
-        emit("Loading NVIDIA Parakeet TDT 0.6B v3...", 32, gpu=gpu["gpu_tier"], engine="Parakeet v3")
-        model = nemo_asr.models.ASRModel.from_pretrained(model_name="nvidia/parakeet-tdt-0.6b-v3")
-        model.eval()
-        if torch.cuda.is_available():
-            target_dtype = torch.bfloat16 if gpu["torch_dtype"] == "bfloat16" else torch.float16
-            model = model.to("cuda", dtype=target_dtype)
-        # Mandatory long-audio attention & subsampling safety for 40-60+ min files
-        try:
-            model.change_attention_model("rel_pos_local_attn", [256, 256])
-        except Exception:
-            pass
-        try:
-            model.change_subsampling_conv_chunking_factor(1)
-        except Exception:
-            pass
+        with StageHeartbeat("Loading NVIDIA Parakeet TDT 0.6B v3...", 32, gpu=gpu["gpu_tier"], engine="Parakeet v3"):
+            model = nemo_asr.models.ASRModel.from_pretrained(model_name="nvidia/parakeet-tdt-0.6b-v3")
+            model.eval()
+            if torch.cuda.is_available():
+                model = model.to("cuda")
+            # Mandatory long-audio attention & subsampling safety for 40-60+ min files
+            try:
+                model.change_attention_model("rel_pos_local_attn", [256, 256])
+            except Exception:
+                pass
+            try:
+                model.change_subsampling_conv_chunking_factor(1)
+            except Exception:
+                pass
         cache[cache_key] = model
 
     asr_model = cache[cache_key]
     chunks = split_audio_on_silence(audio_path, target_chunk_sec=780.0)
     all_words: List[Dict[str, Any]] = []
+    amp_dtype = torch.bfloat16 if gpu["torch_dtype"] == "bfloat16" else torch.float16
 
     for idx, (chunk_path, offset_sec) in enumerate(chunks):
         pct = 40.0 + (idx / max(1, len(chunks))) * 50.0
-        emit(
+        with StageHeartbeat(
             f"Transcribing on {gpu['gpu_tier']} via Parakeet v3 ({idx + 1}/{len(chunks)})",
             pct,
             gpu=gpu["gpu_tier"],
             engine="Parakeet v3",
-        )
-        # Do NOT pass preserve_alignments=True
-        outputs = asr_model.transcribe([str(chunk_path)], timestamps=True)
+        ):
+            # Do NOT pass preserve_alignments=True; use AMP autocast so NeMo STFT stays fp32-safe
+            if torch.cuda.is_available():
+                try:
+                    with torch.inference_mode(), torch.amp.autocast("cuda", dtype=amp_dtype):
+                        outputs = asr_model.transcribe([str(chunk_path)], timestamps=True)
+                except Exception:
+                    with torch.inference_mode():
+                        outputs = asr_model.transcribe([str(chunk_path)], timestamps=True)
+            else:
+                with torch.inference_mode():
+                    outputs = asr_model.transcribe([str(chunk_path)], timestamps=True)
         if not outputs:
             continue
         first = outputs[0]
@@ -372,77 +414,77 @@ def run_whisperx(
     _evict_other_engines(cache_key)
 
     if cache_key not in cache:
-        emit("Installing WhisperX large-v3 GPU runtime...", 18, gpu=gpu["gpu_tier"], engine="WhisperX large-v3")
         try:
             import whisperx  # type: ignore
         except ImportError:
-            run_pip(["whisperx[fast]", "nvidia-cublas-cu12", "nvidia-cudnn-cu12==9.*", "soundfile"])
+            with StageHeartbeat("Installing WhisperX large-v3 GPU runtime...", 18, gpu=gpu["gpu_tier"], engine="WhisperX large-v3"):
+                run_pip(["whisperx[fast]", "nvidia-cublas-cu12", "nvidia-cudnn-cu12==9.*", "soundfile"])
             import whisperx  # type: ignore
 
         preload_nvidia_cuda_libs()
-        emit(
+        with StageHeartbeat(
             f"Loading WhisperX large-v3 ({gpu['compute_type']}, batch {gpu['batch_size']})...",
             34,
             gpu=gpu["gpu_tier"],
             engine="WhisperX large-v3",
-        )
-        device = "cuda" if torch.cuda.is_available() else "cpu"
-        asr_options = {
-            "condition_on_previous_text": False,
-            "beam_size": 5,
-            "temperatures": [0.0, 0.2, 0.4],
-        }
-        try:
-            model = whisperx.load_model(
-                "large-v3",
-                device,
-                compute_type=gpu["compute_type"],
-                vad_method="silero",
-                asr_options=asr_options,
-            )
-        except Exception:
-            model = whisperx.load_model(
-                "large-v3",
-                device,
-                compute_type=gpu["compute_type"],
-                asr_options=asr_options,
-            )
+        ):
+            device = "cuda" if torch.cuda.is_available() else "cpu"
+            asr_options = {
+                "condition_on_previous_text": False,
+                "beam_size": 5,
+                "temperatures": [0.0, 0.2, 0.4],
+            }
+            try:
+                model = whisperx.load_model(
+                    "large-v3",
+                    device,
+                    compute_type=gpu["compute_type"],
+                    vad_method="silero",
+                    asr_options=asr_options,
+                )
+            except Exception:
+                model = whisperx.load_model(
+                    "large-v3",
+                    device,
+                    compute_type=gpu["compute_type"],
+                    asr_options=asr_options,
+                )
         cache[cache_key] = model
 
     import whisperx  # type: ignore
 
     model = cache[cache_key]
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    emit(
+    with StageHeartbeat(
         f"{'Translating' if task == 'translate' else 'Transcribing'} on {gpu['gpu_tier']} via WhisperX large-v3",
         52,
         gpu=gpu["gpu_tier"],
         engine="WhisperX large-v3",
-    )
-    audio = whisperx.load_audio(str(audio_path))
-    lang_arg = None if (not language or language == "auto") else language
-    result = model.transcribe(
-        audio,
-        batch_size=int(gpu["batch_size"]),
-        language=lang_arg,
-        task="translate" if task == "translate" else "transcribe",
-    )
+    ):
+        audio = whisperx.load_audio(str(audio_path))
+        lang_arg = None if (not language or language == "auto") else language
+        result = model.transcribe(
+            audio,
+            batch_size=int(gpu["batch_size"]),
+            language=lang_arg,
+            task="translate" if task == "translate" else "transcribe",
+        )
     detected_lang = str(result.get("language") or lang_arg or "en")
 
     # Forced alignment via wav2vec2 when transcribing and language is supported
     if task != "translate" and result.get("segments"):
-        emit("Running wav2vec2 word-level alignment...", 78, gpu=gpu["gpu_tier"], engine="WhisperX large-v3")
-        try:
-            align_model, align_meta = whisperx.load_align_model(language_code=detected_lang, device=device)
-            result = whisperx.align(
-                result["segments"], align_model, align_meta, audio, device, return_char_alignments=False
-            )
-            del align_model
-            gc.collect()
-            if torch.cuda.is_available():
-                torch.cuda.empty_cache()
-        except Exception:
-            pass
+        with StageHeartbeat("Running wav2vec2 word-level alignment...", 78, gpu=gpu["gpu_tier"], engine="WhisperX large-v3"):
+            try:
+                align_model, align_meta = whisperx.load_align_model(language_code=detected_lang, device=device)
+                result = whisperx.align(
+                    result["segments"], align_model, align_meta, audio, device, return_char_alignments=False
+                )
+                del align_model
+                gc.collect()
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()
+            except Exception:
+                pass
 
     raw_cues: List[Dict[str, Any]] = []
     for seg in result.get("segments") or []:

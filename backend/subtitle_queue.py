@@ -45,6 +45,8 @@ logger = logging.getLogger("driveconnector.subtitle_queue")
 _TRACKS_SETTING_KEY = "lumio_subtitle_tracks_v1"
 _JOBS_SETTING_KEY = "lumio_subtitle_jobs_v1"
 _COLAB_SCRIPT_PATH = Path(__file__).resolve().parent / "colab_scripts" / "lumio_transcribe.py"
+_COLAB_EXEC_IDLE_TIMEOUT = str(os.environ.get("COLAB_EXEC_IDLE_TIMEOUT", "1800") or "1800")
+_COLAB_EXEC_MAX_WALL_SECONDS = float(os.environ.get("COLAB_EXEC_MAX_WALL_SECONDS", "2700") or 2700)
 _MEMORY_TRACKS: List[Dict[str, Any]] = []
 _CIRCUIT_COOLDOWN_SECONDS = float(os.environ.get("COLAB_CIRCUIT_COOLDOWN_SECONDS", "600") or 600)
 # Process-wide single-session lock: strictly 1 active Colab session at a time (never concurrent `colab new`)
@@ -159,6 +161,23 @@ async def delete_subtitle_track(repo: Any, track_id: str) -> bool:
     remaining = [t for t in tracks if t.get("track_id") != track_id]
     await save_subtitle_tracks(repo, remaining)
     return True
+
+
+def _clean_cli_error_tail(lines: List[str]) -> str:
+    """Strip Rich/ANSI box-drawing noise from CLI error output for clean UI messages."""
+    cleaned_parts: List[str] = []
+    for raw in lines[-12:]:
+        # Remove ANSI escape sequences and Rich box-drawing characters
+        s = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", raw or "")
+        s = re.sub(r"[╭╮╰╯│─━┃┏┓┗┛┣┫┳┻╋]+", " ", s)
+        s = re.sub(r"\s+", " ", s).strip()
+        if not s or s.isdigit():
+            continue
+        if s.startswith("LUMIO_EVENT:"):
+            continue
+        cleaned_parts.append(s)
+    joined = " | ".join(cleaned_parts[-4:])
+    return joined[:260] if joined else "Colab execution returned a non-zero exit code."
 
 
 def _is_entitlement_error(text: str) -> bool:
@@ -544,11 +563,15 @@ class SubtitleQueueManager:
             "exec",
             "-s",
             session_name,
+            "--timeout",
+            _COLAB_EXEC_IDLE_TIMEOUT,
             "-f",
             str(_COLAB_SCRIPT_PATH),
         ]
         exec_env = dict(env)
         exec_env["COLAB_CLI_ASSIGN_RETRIES"] = "0"
+        exec_env["NO_COLOR"] = "1"
+        exec_env["TERM"] = "dumb"
         proc = await asyncio.create_subprocess_exec(
             *cmd,
             stdout=asyncio.subprocess.PIPE,
@@ -556,6 +579,7 @@ class SubtitleQueueManager:
             env=exec_env,
         )
         tail_lines: List[str] = []
+        started_mono = time.monotonic()
 
         try:
             assert proc.stdout is not None
@@ -566,6 +590,12 @@ class SubtitleQueueManager:
                     except Exception:
                         pass
                     raise asyncio.CancelledError("Subtitle job cancelled by user.")
+                if (time.monotonic() - started_mono) > _COLAB_EXEC_MAX_WALL_SECONDS:
+                    try:
+                        proc.kill()
+                    except Exception:
+                        pass
+                    raise RuntimeError("Colab transcription exceeded maximum runtime limit (45m).")
                 try:
                     raw_line = await asyncio.wait_for(proc.stdout.readline(), timeout=1.0)
                 except asyncio.TimeoutError:
@@ -578,7 +608,7 @@ class SubtitleQueueManager:
                 if not line:
                     continue
                 tail_lines.append(line)
-                if len(tail_lines) > 30:
+                if len(tail_lines) > 40:
                     tail_lines.pop(0)
                 if line.startswith("LUMIO_EVENT:"):
                     try:
@@ -598,7 +628,7 @@ class SubtitleQueueManager:
 
             rc = await proc.wait()
             if rc != 0:
-                raise RuntimeError("Colab transcription failed: " + " | ".join(tail_lines[-5:])[:280])
+                raise RuntimeError("Colab transcription failed: " + _clean_cli_error_tail(tail_lines))
         finally:
             if proc.returncode is None:
                 try:
