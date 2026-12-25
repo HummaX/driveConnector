@@ -31,7 +31,7 @@ export function useRgFeedActions({
   onSaveToCloud,
   onOpenFullPlayer,
 }: UseRgFeedActionsArgs) {
-  const [muted, setMuted] = useState(true);
+  const [muted, setMuted] = useState(false);
   const [quality, setQuality] = useState<'hd' | 'sd'>('sd');
   const [savingId, setSavingId] = useState<string | null>(null);
   const [savedIds, setSavedIds] = useState<Record<string, boolean>>({});

@@ -9,6 +9,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Captions, CheckCircle2, Cpu, RefreshCw, Sparkles, Trash2, X } from 'lucide-react-native';
 import { SubtitleTrackInfo } from '../types';
 import { api } from '../services/api';
@@ -25,20 +26,6 @@ interface GenerateSubtitlesSheetProps {
   onNotify?: (msg: string) => void;
 }
 
-const LANGUAGES = [
-  { code: 'en', label: 'English (Fast)' },
-  { code: 'auto', label: 'Auto-Detect' },
-  { code: 'es', label: 'Spanish' },
-  { code: 'fr', label: 'French' },
-  { code: 'de', label: 'German' },
-  { code: 'ja', label: 'Japanese' },
-  { code: 'ko', label: 'Korean' },
-  { code: 'ar', label: 'Arabic' },
-  { code: 'ur', label: 'Urdu' },
-  { code: 'hi', label: 'Hindi' },
-  { code: 'zh', label: 'Chinese' },
-];
-
 export const GenerateSubtitlesSheet: React.FC<GenerateSubtitlesSheetProps> = ({
   visible,
   sourceType,
@@ -49,9 +36,7 @@ export const GenerateSubtitlesSheet: React.FC<GenerateSubtitlesSheetProps> = ({
   onTracksUpdated,
   onNotify,
 }) => {
-  const [language, setLanguage] = useState('en');
-  const [task, setTask] = useState<'transcribe' | 'translate'>('transcribe');
-  const [engine, setEngine] = useState<'auto' | 'whisperx'>('auto');
+  const insets = useSafeAreaInsets();
   const [submitting, setSubmitting] = useState(false);
   const [tracks, setTracks] = useState<SubtitleTrackInfo[]>([]);
   const [activeJob, setActiveJob] = useState<any | null>(null);
@@ -87,7 +72,12 @@ export const GenerateSubtitlesSheet: React.FC<GenerateSubtitlesSheetProps> = ({
 
   useEffect(() => {
     if (!visible || !activeJob) return;
-    if (liveJob?.status === 'LOCAL_READY' || liveJob?.status === 'READY' || liveJob?.status === 'FAILED' || liveJob?.status === 'CANCELLED') {
+    if (
+      liveJob?.status === 'LOCAL_READY' ||
+      liveJob?.status === 'READY' ||
+      liveJob?.status === 'FAILED' ||
+      liveJob?.status === 'CANCELLED'
+    ) {
       loadExisting();
       return;
     }
@@ -95,17 +85,9 @@ export const GenerateSubtitlesSheet: React.FC<GenerateSubtitlesSheetProps> = ({
     return () => clearInterval(id);
   }, [visible, activeJob, liveJob?.status, loadExisting]);
 
-  const matchingTrack = useMemo(
-    () =>
-      tracks.find(
-        (t) =>
-          (t.task || 'transcribe') === task &&
-          (t.language === language || language === 'auto' || (task === 'translate' && t.language === 'en'))
-      ) || null,
-    [tracks, language, task]
-  );
-
   if (!visible) return null;
+
+  const existingTrack = tracks[0] || null;
 
   const handleGenerate = async (force = false) => {
     setSubmitting(true);
@@ -115,9 +97,9 @@ export const GenerateSubtitlesSheet: React.FC<GenerateSubtitlesSheetProps> = ({
         source_id: sourceId,
         account_id: accountId || undefined,
         title,
-        language,
-        task,
-        engine,
+        language: 'en',
+        task: 'transcribe',
+        engine: 'auto',
         force,
       });
       if (res.already_exists) {
@@ -138,13 +120,13 @@ export const GenerateSubtitlesSheet: React.FC<GenerateSubtitlesSheetProps> = ({
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <View style={s.backdrop}>
         <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
-        <View style={s.sheet}>
+        <View style={[s.sheet, { paddingBottom: Math.max(insets.bottom + 16, 26) }]}>
           <View style={s.handle} />
           <View style={s.headRow}>
             <View style={{ flex: 1 }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
                 <Sparkles size={12} color="#a78bfa" />
-                <Text style={s.eyebrow}>PRIVATE COLAB GPU SUBTITLES</Text>
+                <Text style={s.eyebrow}>ENGLISH SUBTITLES</Text>
               </View>
               <Text numberOfLines={1} style={s.title}>{title}</Text>
             </View>
@@ -153,7 +135,7 @@ export const GenerateSubtitlesSheet: React.FC<GenerateSubtitlesSheetProps> = ({
             </TouchableOpacity>
           </View>
 
-          <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: 12, paddingBottom: 16 }}>
+          <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: 12, paddingBottom: 8 }}>
             {liveJob && (
               <View style={s.progressBox}>
                 <View style={s.rowBetween}>
@@ -169,10 +151,7 @@ export const GenerateSubtitlesSheet: React.FC<GenerateSubtitlesSheetProps> = ({
                   <View style={[s.fill, { width: `${Math.min(100, Math.max(5, Number(liveJob.percentage || 0)))}%` }]} />
                 </View>
                 <View style={s.rowBetween}>
-                  <Text style={s.metaText}>
-                    {liveJob.gpu_tier ? `GPU: ${liveJob.gpu_tier}` : 'Auto GPU ladder'}
-                    {liveJob.engine ? ` · ${liveJob.engine}` : ''}
-                  </Text>
+                  <Text style={s.metaText}>{liveJob.gpu_tier ? `GPU: ${liveJob.gpu_tier}` : 'Colab GPU'}</Text>
                   <TouchableOpacity onPress={() => api.cancelSubtitleJob(liveJob.job_id).then(loadExisting).catch(() => {})}>
                     <Text style={{ color: '#fca5a5', fontSize: 11, fontWeight: '700' }}>Cancel</Text>
                   </TouchableOpacity>
@@ -180,67 +159,13 @@ export const GenerateSubtitlesSheet: React.FC<GenerateSubtitlesSheetProps> = ({
               </View>
             )}
 
-            <View style={{ gap: 6 }}>
-              <Text style={s.label}>LANGUAGE</Text>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
-                {LANGUAGES.map((l) => {
-                  const active = language === l.code;
-                  return (
-                    <TouchableOpacity
-                      key={l.code}
-                      onPress={() => setLanguage(l.code)}
-                      style={[s.chip, active && s.chipActive]}
-                    >
-                      <Text style={[s.chipText, active && s.chipTextActive]}>{l.label}</Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </ScrollView>
-            </View>
-
-            <View style={{ gap: 6 }}>
-              <Text style={s.label}>ACTION</Text>
-              <View style={s.btnRow}>
-                <TouchableOpacity
-                  onPress={() => setTask('transcribe')}
-                  style={[s.segBtn, task === 'transcribe' && s.segBtnActive]}
-                >
-                  <Text style={[s.segText, task === 'transcribe' && s.segTextActive]}>Transcribe</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  onPress={() => setTask('translate')}
-                  style={[s.segBtn, task === 'translate' && s.segBtnActive]}
-                >
-                  <Text style={[s.segText, task === 'translate' && s.segTextActive]}>Translate to English</Text>
-                </TouchableOpacity>
-              </View>
-            </View>
-
-            <View style={{ gap: 6 }}>
-              <Text style={s.label}>QUALITY MODE</Text>
-              <View style={s.btnRow}>
-                <TouchableOpacity
-                  onPress={() => setEngine('auto')}
-                  style={[s.segBtn, engine === 'auto' && s.segBtnActive]}
-                >
-                  <Text style={[s.segText, engine === 'auto' && s.segTextActive]}>Auto (Fast)</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  onPress={() => setEngine('whisperx')}
-                  style={[s.segBtn, engine === 'whisperx' && s.segBtnActive]}
-                >
-                  <Text style={[s.segText, engine === 'whisperx' && s.segTextActive]}>Multilingual</Text>
-                </TouchableOpacity>
-              </View>
-            </View>
-
-            {matchingTrack && !activeJob ? (
+            {existingTrack && !activeJob ? (
               <View style={[s.savedRow, { borderColor: 'rgba(52,211,153,0.35)', backgroundColor: 'rgba(16,185,129,0.1)' }]}>
                 <CheckCircle2 size={16} color="#34d399" />
                 <View style={{ flex: 1 }}>
-                  <Text style={[s.savedTitle, { color: '#a7f3d0' }]}>Subtitles Already Generated</Text>
+                  <Text style={[s.savedTitle, { color: '#a7f3d0' }]}>Subtitles Ready</Text>
                   <Text style={s.metaText}>
-                    {matchingTrack.label} · {matchingTrack.cue_count} cues ready
+                    {existingTrack.label || 'English'} · {existingTrack.cue_count} cues
                   </Text>
                 </View>
                 <TouchableOpacity
@@ -258,24 +183,22 @@ export const GenerateSubtitlesSheet: React.FC<GenerateSubtitlesSheetProps> = ({
                 onPress={() => handleGenerate(false)}
                 style={[s.primaryBtn, (submitting || Boolean(activeJob)) && { opacity: 0.5 }]}
               >
-                {submitting ? <ActivityIndicator size="small" color="#090a0b" /> : <Captions size={16} color="#090a0b" />}
-                <Text style={s.primaryText}>
-                  {submitting ? 'Queueing...' : 'Generate Subtitles on GPU'}
-                </Text>
+                {submitting ? <ActivityIndicator size="small" color="#090a0c" /> : <Captions size={16} color="#090a0c" />}
+                <Text style={s.primaryText}>{submitting ? 'Starting...' : 'Generate Subtitles'}</Text>
               </TouchableOpacity>
             )}
 
             {tracks.length > 0 && (
               <View style={{ gap: 8, paddingTop: 6, borderTopWidth: 1, borderTopColor: 'rgba(255,255,255,0.1)' }}>
-                <Text style={s.label}>SAVED TRACKS ({tracks.length})</Text>
+                <Text style={s.label}>SAVED SUBTITLES ({tracks.length})</Text>
                 {tracks.map((tr) => (
                   <View key={tr.track_id} style={s.savedRow}>
                     <View style={{ flex: 1 }}>
-                      <Text numberOfLines={1} style={s.savedTitle}>{tr.label}</Text>
+                      <Text numberOfLines={1} style={s.savedTitle}>{tr.label || 'English'}</Text>
                       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 2 }}>
                         <Cpu size={11} color="#a78bfa" />
                         <Text style={s.metaText}>
-                          {tr.gpu_tier} · {tr.engine} · {tr.cue_count} cues
+                          {tr.gpu_tier} · {tr.cue_count} cues
                         </Text>
                       </View>
                     </View>
@@ -302,42 +225,77 @@ export const GenerateSubtitlesSheet: React.FC<GenerateSubtitlesSheetProps> = ({
 };
 
 const s = StyleSheet.create({
-  backdrop: { flex: 1, backgroundColor: 'rgba(6,7,9,0.8)', justifyContent: 'flex-end' },
+  backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.72)', justifyContent: 'flex-end' },
   sheet: {
-    maxHeight: '85%',
-    backgroundColor: '#121416',
+    backgroundColor: '#131519',
     borderTopLeftRadius: 26,
     borderTopRightRadius: 26,
     borderTopWidth: 1,
     borderColor: 'rgba(167,139,250,0.28)',
-    padding: 18,
-    gap: 12,
+    paddingHorizontal: 18,
+    paddingTop: 10,
+    maxHeight: '80%',
   },
-  handle: { width: 38, height: 4, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.32)', alignSelf: 'center' },
-  headRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  eyebrow: { color: '#a78bfa', fontSize: 10, fontWeight: '800', letterSpacing: 1 },
+  handle: {
+    alignSelf: 'center',
+    width: 38,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: 'rgba(255,255,255,0.22)',
+    marginBottom: 12,
+  },
+  headRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 14 },
+  eyebrow: { color: '#a78bfa', fontSize: 10, fontWeight: '800', letterSpacing: 1.2 },
   title: { color: '#f8fafc', fontSize: 15, fontWeight: '800', marginTop: 2 },
-  closeBtn: { width: 34, height: 34, borderRadius: 17, backgroundColor: 'rgba(255,255,255,0.08)', alignItems: 'center', justifyContent: 'center' },
-  label: { color: '#94a3b8', fontSize: 10, fontWeight: '800', letterSpacing: 0.9 },
-  chip: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 999, backgroundColor: '#1a1d20', borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)' },
-  chipActive: { backgroundColor: 'rgba(167,139,250,0.18)', borderColor: '#a78bfa' },
-  chipText: { color: '#cbd5e1', fontSize: 12, fontWeight: '600' },
-  chipTextActive: { color: '#f5f3ff', fontWeight: '800' },
-  btnRow: { flexDirection: 'row', gap: 8 },
-  segBtn: { flex: 1, alignItems: 'center', paddingVertical: 10, borderRadius: 12, backgroundColor: '#090a0b', borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)' },
-  segBtnActive: { backgroundColor: 'rgba(167,139,250,0.16)', borderColor: '#a78bfa' },
-  segText: { color: '#94a3b8', fontSize: 12, fontWeight: '700' },
-  segTextActive: { color: '#f5f3ff', fontWeight: '800' },
-  primaryBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: '#a78bfa', paddingVertical: 12, borderRadius: 14 },
-  primaryText: { color: '#090a0b', fontSize: 13, fontWeight: '800' },
-  progressBox: { padding: 12, borderRadius: 14, backgroundColor: 'rgba(167,139,250,0.09)', borderWidth: 1, borderColor: 'rgba(167,139,250,0.32)', gap: 7 },
+  closeBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: 'rgba(255,255,255,0.08)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  label: { color: '#94a3b8', fontSize: 10, fontWeight: '800', letterSpacing: 1 },
+  primaryBtn: {
+    height: 46,
+    borderRadius: 14,
+    backgroundColor: '#e5e7eb',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  primaryText: { color: '#090a0c', fontSize: 13.5, fontWeight: '800' },
+  progressBox: {
+    padding: 12,
+    borderRadius: 14,
+    backgroundColor: 'rgba(167,139,250,0.09)',
+    borderWidth: 1,
+    borderColor: 'rgba(167,139,250,0.32)',
+    gap: 7,
+  },
   rowBetween: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
-  progressStage: { color: '#f5f3ff', fontSize: 12, fontWeight: '700', flex: 1 },
+  progressStage: { color: '#ede9fe', fontSize: 12, fontWeight: '700', flex: 1 },
   progressPct: { color: '#ffffff', fontSize: 12, fontWeight: '800' },
   track: { height: 5, borderRadius: 3, backgroundColor: 'rgba(255,255,255,0.12)', overflow: 'hidden' },
-  fill: { height: '100%', backgroundColor: '#a78bfa' },
+  fill: { height: '100%', backgroundColor: '#a78bfa', borderRadius: 3 },
   metaText: { color: '#94a3b8', fontSize: 11 },
-  savedRow: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 10, borderRadius: 12, backgroundColor: '#090a0b', borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)' },
+  savedRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    padding: 11,
+    borderRadius: 12,
+    backgroundColor: '#090a0c',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.09)',
+  },
   savedTitle: { color: '#f8fafc', fontSize: 12.5, fontWeight: '700' },
-  delBtn: { padding: 8, borderRadius: 9, backgroundColor: 'rgba(244,63,94,0.12)' },
+  delBtn: {
+    padding: 8,
+    borderRadius: 10,
+    backgroundColor: 'rgba(239,68,68,0.12)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
 });

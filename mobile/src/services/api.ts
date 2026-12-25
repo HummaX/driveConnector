@@ -164,7 +164,10 @@ export const api = {
     });
   },
 
-  async setMediaFlags(videoId: string, flags: { is_favorite?: boolean }): Promise<VideoItem> {
+  async setMediaFlags(
+    videoId: string,
+    flags: { is_favorite?: boolean; watch_later?: boolean; is_hidden?: boolean }
+  ): Promise<VideoItem> {
     return request(`/api/media/${encodeURIComponent(videoId)}/flags`, {
       method: 'POST',
       body: JSON.stringify(flags),

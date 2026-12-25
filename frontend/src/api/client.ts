@@ -992,6 +992,31 @@ export const api = {
     return await request('/api/admin/ai-accounts');
   },
 
+  async getAdminAiUsage(): Promise<{
+    total_jobs: number;
+    total_runtime_seconds: number;
+    total_cu_estimated: number;
+    by_gpu: Array<{ gpu_tier: string; jobs: number; runtime_seconds: number; cu_estimated: number }>;
+    by_account: Array<{ account: string; jobs: number; runtime_seconds: number; cu_estimated: number }>;
+    recent_runs: Array<{
+      job_id: string;
+      timestamp: string;
+      video_title: string;
+      source_type: string;
+      owner_username: string;
+      account_email: string;
+      gpu_tier: string;
+      engine: string;
+      video_duration_seconds: number;
+      runtime_seconds: number;
+      cu_estimated: number;
+      cue_count: number;
+      status: string;
+    }>;
+  }> {
+    return await request('/api/admin/ai-accounts/usage');
+  },
+
   async startAdminAiOauth(): Promise<{ session_id: string; auth_url: string; expires_in: number }> {
     return await request('/api/admin/ai-accounts/oauth/start', { method: 'POST' });
   },

@@ -5,6 +5,7 @@ import {
   ArrowRight,
   ArrowUpDown,
   Captions,
+  CheckSquare,
   Clapperboard,
   Clock,
   CloudUpload,
@@ -226,6 +227,18 @@ const AppContent: React.FC<AppContentProps> = ({
   const [vaultViewMode, setVaultViewMode] = useState<VaultViewMode>('grid');
   const [dedupingVault, setDedupingVault] = useState(false);
   const [vaultSubtitleVideo, setVaultSubtitleVideo] = useState<VideoItem | null>(null);
+  const [vaultSelectMode, setVaultSelectMode] = useState(false);
+  const [vaultSelectedIds, setVaultSelectedIds] = useState<Set<string>>(new Set());
+  const [vaultBulkBusy, setVaultBulkBusy] = useState<string | null>(null);
+
+  const toggleVaultSelectId = useCallback((videoId: string) => {
+    setVaultSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(videoId)) next.delete(videoId);
+      else next.add(videoId);
+      return next;
+    });
+  }, []);
   const prewarmedRef = useRef<string | null>(null);
   const playSeqRef = useRef(0);
   const userRef = useRef<UserSession | null>(null);
@@ -1234,6 +1247,27 @@ const AppContent: React.FC<AppContentProps> = ({
 
               <button
                 type="button"
+                onClick={() => {
+                  if (vaultSelectMode) {
+                    setVaultSelectMode(false);
+                    setVaultSelectedIds(new Set());
+                  } else {
+                    if (vaultViewMode !== 'grid') setVaultViewMode('grid');
+                    setVaultSelectMode(true);
+                  }
+                }}
+                className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold transition ${
+                  vaultSelectMode
+                    ? 'bg-violet-500/25 border-violet-400/45 text-violet-100'
+                    : 'bg-white/5 hover:bg-white/10 border-white/10 text-neutral-200'
+                }`}
+              >
+                <CheckSquare className="w-3.5 h-3.5 text-violet-400" />
+                <span>{vaultSelectMode ? 'Done' : 'Select'}</span>
+              </button>
+
+              <button
+                type="button"
                 disabled={dedupingVault}
                 onClick={async () => {
                   setDedupingVault(true);
@@ -1259,6 +1293,172 @@ const AppContent: React.FC<AppContentProps> = ({
               </button>
             </div>
           </div>
+
+          {vaultSelectMode && filteredVideos.length > 0 && (
+            <div className="dc-bento-card rounded-2xl p-3 border border-violet-400/30 flex flex-wrap items-center justify-between gap-2.5 text-xs">
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (vaultSelectedIds.size === filteredVideos.length) {
+                      setVaultSelectedIds(new Set());
+                    } else {
+                      setVaultSelectedIds(new Set(filteredVideos.map((v) => v.video_id)));
+                    }
+                  }}
+                  className="px-3 py-1.5 rounded-xl bg-violet-500/20 hover:bg-violet-500/30 border border-violet-400/40 text-violet-100 font-semibold transition"
+                >
+                  {vaultSelectedIds.size === filteredVideos.length
+                    ? 'Deselect All'
+                    : `Select All (${filteredVideos.length})`}
+                </button>
+                <span className="font-mono text-zinc-300">
+                  {vaultSelectedIds.size} selected
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={vaultSelectedIds.size === 0 || Boolean(vaultBulkBusy)}
+                  onClick={async () => {
+                    const targets = filteredVideos.filter((v) => vaultSelectedIds.has(v.video_id));
+                    if (targets.length === 0) return;
+                    setVaultBulkBusy('subtitles');
+                    let queued = 0;
+                    let skipped = 0;
+                    let failed = 0;
+                    for (const item of targets) {
+                      try {
+                        const res = await api.generateSubtitles({
+                          source_type: 'vault',
+                          source_id: item.video_id,
+                          title: formatDisplayTitle(item.title),
+                          language: 'en',
+                          task: 'transcribe',
+                          engine: 'auto',
+                        });
+                        if (res.already_exists) skipped += 1;
+                        else queued += 1;
+                      } catch {
+                        failed += 1;
+                      }
+                    }
+                    setVaultBulkBusy(null);
+                    setVaultSelectedIds(new Set());
+                    setVaultSelectMode(false);
+                    if (queued > 0) {
+                      openTransfers();
+                      refreshTransfers();
+                    }
+                    const parts = [];
+                    if (queued > 0) parts.push(`Queued ${queued} for subtitles`);
+                    if (skipped > 0) parts.push(`${skipped} already done`);
+                    if (failed > 0) parts.push(`${failed} failed`);
+                    showToast(parts.join(' · ') || 'Nothing queued', queued > 0 ? 'success' : 'info');
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-violet-500/20 hover:bg-violet-500/30 border border-violet-400/40 text-violet-100 font-semibold transition disabled:opacity-45"
+                >
+                  <Captions className="w-3.5 h-3.5 text-violet-300" />
+                  <span>{vaultBulkBusy === 'subtitles' ? 'Queueing...' : 'Generate Subtitles'}</span>
+                </button>
+
+                {canDrive && (
+                  <button
+                    type="button"
+                    disabled={vaultSelectedIds.size === 0 || Boolean(vaultBulkBusy)}
+                    onClick={async () => {
+                      const targets = filteredVideos.filter(
+                        (v) => vaultSelectedIds.has(v.video_id) && v.source !== 'GDRIVE'
+                      );
+                      if (targets.length === 0) {
+                        showToast('Selected videos are already on Drive', 'info');
+                        return;
+                      }
+                      setVaultBulkBusy('drive');
+                      let started = 0;
+                      for (const item of targets) {
+                        try {
+                          await api.uploadToDrive(item.video_id);
+                          started += 1;
+                        } catch {}
+                      }
+                      setVaultBulkBusy(null);
+                      setVaultSelectedIds(new Set());
+                      setVaultSelectMode(false);
+                      if (started > 0) {
+                        openTransfers();
+                        refreshTransfers();
+                        showToast(`Started uploading ${started} video(s) to Google Drive`, 'success');
+                      } else {
+                        showToast('Could not start Google Drive upload', 'error');
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-sky-500/18 hover:bg-sky-500/28 border border-sky-400/35 text-sky-100 font-semibold transition disabled:opacity-45"
+                  >
+                    <CloudUpload className="w-3.5 h-3.5 text-sky-300" />
+                    <span>{vaultBulkBusy === 'drive' ? 'Uploading...' : 'Move to Drive'}</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  disabled={vaultSelectedIds.size === 0 || Boolean(vaultBulkBusy)}
+                  onClick={async () => {
+                    const ids = Array.from(vaultSelectedIds);
+                    if (ids.length === 0) return;
+                    setVaultBulkBusy('mainweb');
+                    let moved = 0;
+                    for (const id of ids) {
+                      try {
+                        await api.setMediaFlags(id, { is_hidden: false });
+                        moved += 1;
+                      } catch {}
+                    }
+                    setVaultBulkBusy(null);
+                    setVaultSelectedIds(new Set());
+                    setVaultSelectMode(false);
+                    await loadLibrary();
+                    showToast(`Allowed ${moved} video(s) on Main Web`, 'success');
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/35 text-emerald-200 font-semibold transition disabled:opacity-45"
+                >
+                  <span>Main Web</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={vaultSelectedIds.size === 0 || Boolean(vaultBulkBusy)}
+                  onClick={async () => {
+                    const ids = Array.from(vaultSelectedIds);
+                    if (ids.length === 0) return;
+                    const ok = await requestConfirm({
+                      title: 'Delete Selected Vault Videos',
+                      message: `Permanently delete ${ids.length} selected video(s) from Private Vault?`,
+                      confirmLabel: 'Delete All',
+                    });
+                    if (!ok) return;
+                    setVaultBulkBusy('delete');
+                    try {
+                      await api.bulkAction('delete', ids);
+                      showToast(`Deleted ${ids.length} vault video(s)`, 'success');
+                      setVaultSelectedIds(new Set());
+                      setVaultSelectMode(false);
+                      await loadLibrary();
+                    } catch (err) {
+                      showToast(err instanceof Error ? err.message : 'Bulk delete failed', 'error');
+                    } finally {
+                      setVaultBulkBusy(null);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/35 text-rose-200 font-semibold transition disabled:opacity-45"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Delete</span>
+                </button>
+              </div>
+            </div>
+          )}
 
           {loadingLibrary && filteredVideos.length === 0 ? (
             <div className="py-16 text-center text-sm text-neutral-400">Loading private vault...</div>
@@ -1323,11 +1523,17 @@ const AppContent: React.FC<AppContentProps> = ({
                     video={v}
                     isAdmin={isAdmin}
                     viewMode="grid"
-                    bulkMode={false}
-                    selected={false}
+                    bulkMode={vaultSelectMode}
+                    selected={vaultSelectedIds.has(v.video_id)}
                     index={idx}
-                    onToggleSelect={() => {}}
-                    onPlay={(item) => handlePlay(item)}
+                    onToggleSelect={toggleVaultSelectId}
+                    onPlay={(item) => {
+                      if (vaultSelectMode) {
+                        toggleVaultSelectId(item.video_id);
+                      } else {
+                        handlePlay(item);
+                      }
+                    }}
                     onInspect={(item) => setInspectedVideo(item)}
                     onToggleFlag={handleToggleFlag}
                     onDownloadDevice={handleDownloadToDevice}

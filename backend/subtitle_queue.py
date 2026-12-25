@@ -44,12 +44,21 @@ logger = logging.getLogger("driveconnector.subtitle_queue")
 
 _TRACKS_SETTING_KEY = "lumio_subtitle_tracks_v1"
 _JOBS_SETTING_KEY = "lumio_subtitle_jobs_v1"
+_CU_USAGE_SETTING_KEY = "lumio_colab_cu_usage_v1"
 _COLAB_SCRIPT_PATH = Path(__file__).resolve().parent / "colab_scripts" / "lumio_transcribe.py"
 _COLAB_EXEC_IDLE_TIMEOUT = str(os.environ.get("COLAB_EXEC_IDLE_TIMEOUT", "1800") or "1800")
 _COLAB_EXEC_MAX_WALL_SECONDS = float(os.environ.get("COLAB_EXEC_MAX_WALL_SECONDS", "2700") or 2700)
 _WARM_IDLE_SECONDS = float(os.environ.get("COLAB_WARM_IDLE_SECONDS", "120") or 120)
 _WARM_ELIGIBLE_GPUS = {"T4", "L4"}
+_GPU_CU_PER_HOUR: Dict[str, float] = {
+    "T4": 1.96,
+    "L4": 4.82,
+    "A100": 11.77,
+    "G4": 11.77,
+    "H100": 16.50,
+}
 _MEMORY_TRACKS: List[Dict[str, Any]] = []
+_MEMORY_CU_USAGE: List[Dict[str, Any]] = []
 _CIRCUIT_COOLDOWN_SECONDS = float(os.environ.get("COLAB_CIRCUIT_COOLDOWN_SECONDS", "600") or 600)
 # Process-wide single-session lock: strictly 1 active Colab session at a time (never concurrent `colab new`)
 _GLOBAL_COLAB_SESSION_LOCK = asyncio.Lock()
@@ -97,6 +106,74 @@ def parse_subtitles_to_cues(raw_text: str) -> List[Dict[str, Any]]:
         if txt:
             cues.append({"start_ms": start_ms, "end_ms": max(start_ms + 200, end_ms), "text": txt})
     return cues
+
+
+async def record_cu_usage(repo: Any, entry: Dict[str, Any]) -> None:
+    """Persist per-job Colab GPU runtime & estimated Compute Unit usage to MongoDB."""
+    rows: List[Dict[str, Any]] = []
+    if repo is not None:
+        try:
+            doc = await repo.get_setting(_CU_USAGE_SETTING_KEY)
+            if isinstance(doc, dict) and isinstance(doc.get("runs"), list):
+                rows = [dict(r) for r in doc["runs"] if isinstance(r, dict)]
+        except Exception:
+            rows = [dict(r) for r in _MEMORY_CU_USAGE]
+    else:
+        rows = [dict(r) for r in _MEMORY_CU_USAGE]
+
+    rows.insert(0, dict(entry))
+    rows = rows[:100]
+    _MEMORY_CU_USAGE.clear()
+    _MEMORY_CU_USAGE.extend(rows)
+    if repo is not None:
+        try:
+            await repo.save_setting(_CU_USAGE_SETTING_KEY, {"runs": rows})
+        except Exception as exc:
+            logger.debug("Could not persist CU usage log: %s", exc)
+
+
+async def get_cu_usage_summary(repo: Any) -> Dict[str, Any]:
+    """Aggregate Colab Compute Unit usage by GPU, account, and recent transcription jobs."""
+    rows: List[Dict[str, Any]] = []
+    if repo is not None:
+        try:
+            doc = await repo.get_setting(_CU_USAGE_SETTING_KEY)
+            if isinstance(doc, dict) and isinstance(doc.get("runs"), list):
+                rows = [dict(r) for r in doc["runs"] if isinstance(r, dict)]
+        except Exception:
+            rows = [dict(r) for r in _MEMORY_CU_USAGE]
+    else:
+        rows = [dict(r) for r in _MEMORY_CU_USAGE]
+
+    total_runtime = 0.0
+    total_cu = 0.0
+    by_gpu: Dict[str, Dict[str, Any]] = {}
+    by_account: Dict[str, Dict[str, Any]] = {}
+    for r in rows:
+        rt = float(r.get("runtime_seconds") or 0.0)
+        cu = float(r.get("cu_estimated") or 0.0)
+        gpu = str(r.get("gpu_tier") or "T4").upper()
+        acct = str(r.get("account_email") or r.get("account_id") or "default")
+        total_runtime += rt
+        total_cu += cu
+        g = by_gpu.setdefault(gpu, {"gpu_tier": gpu, "jobs": 0, "runtime_seconds": 0.0, "cu_estimated": 0.0})
+        g["jobs"] += 1
+        g["runtime_seconds"] = round(g["runtime_seconds"] + rt, 1)
+        g["cu_estimated"] = round(g["cu_estimated"] + cu, 4)
+        a = by_account.setdefault(acct, {"account": acct, "jobs": 0, "runtime_seconds": 0.0, "cu_estimated": 0.0})
+        a["jobs"] += 1
+        a["runtime_seconds"] = round(a["runtime_seconds"] + rt, 1)
+        a["cu_estimated"] = round(a["cu_estimated"] + cu, 4)
+
+    return {
+        "total_jobs": len(rows),
+        "total_runtime_seconds": round(total_runtime, 1),
+        "total_cu_estimated": round(total_cu, 3),
+        "gpu_rates_per_hour": dict(_GPU_CU_PER_HOUR),
+        "by_gpu": sorted(by_gpu.values(), key=lambda x: x["cu_estimated"], reverse=True),
+        "by_account": sorted(by_account.values(), key=lambda x: x["cu_estimated"], reverse=True),
+        "recent_runs": rows[:30],
+    }
 
 
 async def load_subtitle_tracks(repo: Any) -> List[Dict[str, Any]]:
@@ -737,6 +814,11 @@ class SubtitleQueueManager:
                     dl_tmp_dir: Optional[Path] = None
                     remote_audio = f"/content/lumio_audio_{job['job_id']}.flac"
                     remote_stem = f"/content/lumio_out_{job['job_id']}"
+                    job_gpu_started_mono = time.monotonic()
+                    job_duration_sec = 0.0
+                    job_cue_count = 0
+                    job_final_engine = ""
+                    job_final_status = "FAILED"
 
                     try:
                         job["status"] = "DOWNLOADING"
@@ -750,6 +832,7 @@ class SubtitleQueueManager:
                             flac_path, duration_sec = await pre_extract_task
                         else:
                             flac_path, duration_sec = await self._extract_audio_for_job(job, cancel_ev)
+                        job_duration_sec = float(duration_sec or 0.0)
 
                         job["stage"] = f"Uploading lossless FLAC to Colab {assigned_gpu}..."
                         job["percentage"] = 18.0
@@ -904,21 +987,49 @@ class SubtitleQueueManager:
                         job["track_id"] = track_id
                         job["percentage"] = 100.0
                         job["stage"] = f"Transcribed on {actual_gpu} via {actual_engine} ({cue_count} cues)"
+                        job_cue_count = cue_count
+                        job_final_engine = actual_engine
+                        job_final_status = "COMPLETED"
                         self._publish_sse(app, job)
                         await self._persist_jobs(repo)
 
                     except asyncio.CancelledError:
                         job["status"] = "CANCELLED"
                         job["stage"] = "Cancelled"
+                        job_final_status = "CANCELLED"
                         self._publish_sse(app, job)
                     except Exception as exc:
                         logger.warning("Subtitle job %s failed: %s", job["job_id"], exc)
                         job["status"] = "FAILED"
                         job["error"] = str(exc)
                         job["stage"] = f"Failed: {str(exc)[:180]}"
+                        job_final_status = "FAILED"
                         self._publish_sse(app, job)
                         await self._persist_jobs(repo)
                     finally:
+                        elapsed_gpu_sec = max(1.0, round(time.monotonic() - job_gpu_started_mono, 1))
+                        gpu_used = str(job.get("gpu_tier") or assigned_gpu or "T4").upper()
+                        cu_rate = float(_GPU_CU_PER_HOUR.get(gpu_used, 2.0))
+                        cu_est = round((elapsed_gpu_sec / 3600.0) * cu_rate, 4)
+                        await record_cu_usage(
+                            repo,
+                            {
+                                "job_id": job["job_id"],
+                                "timestamp": datetime.now(timezone.utc).isoformat(),
+                                "video_title": job.get("title") or job.get("source_id") or "Video",
+                                "source_type": job.get("source_type") or "local",
+                                "owner_username": job.get("owner_username") or "",
+                                "account_id": active_cand.get("account_id", "") if active_cand else "",
+                                "account_email": active_cand.get("email", "") if active_cand else "",
+                                "gpu_tier": gpu_used,
+                                "engine": job_final_engine or job.get("engine") or "Parakeet v3",
+                                "video_duration_seconds": round(job_duration_sec, 1),
+                                "runtime_seconds": elapsed_gpu_sec,
+                                "cu_estimated": cu_est,
+                                "cue_count": job_cue_count,
+                                "status": job_final_status,
+                            },
+                        )
                         if flac_path is not None:
                             flac_path.unlink(missing_ok=True)
                         if job_json_local is not None:

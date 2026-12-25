@@ -121,7 +121,7 @@ export const RgFeedModal: React.FC<RgFeedModalProps> = ({
       expectedInitialIdxRef.current = safeInitialIndex;
       alignGuardUntilRef.current = Date.now() + 550;
       setOpenSessionId((n) => n + 1);
-      act.setMuted(true);
+      act.setMuted(false);
       setActiveIndex(safeInitialIndex);
       setLoungeMode(Boolean(initialLoungeMode));
       setCleanMode(false);

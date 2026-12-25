@@ -12,9 +12,14 @@
       "resizeMode": "contain",
       "backgroundColor": "#090a0c"
     },
+    "androidNavigationBar": {
+      "barStyle": "light-content",
+      "backgroundColor": "#090a0c"
+    },
     "android": {
       "package": "com.cloudcinema.app",
       "versionCode": 2,
+      "edgeToEdgeEnabled": false,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "monochromeImage": "./assets/adaptive-icon.png",

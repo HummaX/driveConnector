@@ -356,7 +356,7 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
             canOpenTrackMenu={canOpenTrackMenu} loadingSubtitle={loadingSubtitle} selectedSubtitleTrack={selectedSubtitleTrack}
             hasActiveSubtitle={Boolean(selectedAiSubtitleId && aiCaptionsEnabled)}
             selectedAudioTrack={selectedAudioTrack} speed={SPEED_OPTIONS[speedIdx]} bookmarkCount={bookmarks.items.length}
-            transcriptOpen={transcriptOpen} canOpenTranscript={Boolean(resolvedSubtitleSource)}
+            transcriptOpen={transcriptOpen} canOpenTranscript={aiSubtitleTracks.length > 0}
             activeSubtitleText={tracksSprites.activeSubtitleText}
             onClose={onClose} onMinimize={onMinimize ? () => onMinimize(Math.floor(displayTimeRef.current || 0)) : undefined}
             onOpenBookmarks={() => {

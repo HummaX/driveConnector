@@ -19,9 +19,11 @@ import {
   ArrowUpDown,
   Captions,
   Check,
+  CheckSquare,
   CloudUpload,
   Download,
   Film,
+  Globe,
   Heart,
   Lock,
   MoreVertical,
@@ -89,7 +91,20 @@ export const VaultVideosModal: React.FC<VaultVideosModalProps> = ({
   const [actionItem, setActionItem] = useState<VideoItem | null>(null);
   const [subtitleItem, setSubtitleItem] = useState<VideoItem | null>(null);
   const [uploadingDriveId, setUploadingDriveId] = useState<string | null>(null);
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [bulkBusy, setBulkBusy] = useState<string | null>(null);
   const searchInputRef = useRef<TextInput | null>(null);
+
+  const toggleSelectId = useCallback((videoId: string) => {
+    Haptics.selectionAsync().catch(() => {});
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(videoId)) next.delete(videoId);
+      else next.add(videoId);
+      return next;
+    });
+  }, []);
   const seqRef = useRef(0);
 
   const serverBase = getServerUrl();
@@ -100,6 +115,8 @@ export const VaultVideosModal: React.FC<VaultVideosModalProps> = ({
     if (panicNonce > 0) {
       setActionItem(null);
       setSubtitleItem(null);
+      setSelectMode(false);
+      setSelectedIds(new Set());
       onClose();
     }
   }, [panicNonce, onClose]);
@@ -325,6 +342,22 @@ export const VaultVideosModal: React.FC<VaultVideosModalProps> = ({
 
             <View style={styles.headerActions}>
               <TouchableOpacity
+                onPress={() => {
+                  Haptics.selectionAsync().catch(() => {});
+                  if (selectMode) {
+                    setSelectMode(false);
+                    setSelectedIds(new Set());
+                  } else {
+                    setSelectMode(true);
+                  }
+                }}
+                style={[styles.iconCircle, selectMode && styles.iconCircleActive]}
+                accessibilityLabel="Select multiple Vault videos"
+              >
+                <CheckSquare size={15} color={selectMode ? '#e9d5ff' : '#cbd5e1'} />
+              </TouchableOpacity>
+
+              <TouchableOpacity
                 onPress={() => setSortSheetOpen(true)}
                 style={[styles.iconCircle, sortBy !== 'newest' && styles.iconCircleActive]}
                 accessibilityLabel="Sort Vault videos"
@@ -407,6 +440,39 @@ export const VaultVideosModal: React.FC<VaultVideosModalProps> = ({
               );
             })}
           </View>
+
+          {selectMode && (
+            <View style={styles.selectStrip}>
+              <TouchableOpacity
+                onPress={() => {
+                  Haptics.selectionAsync().catch(() => {});
+                  if (selectedIds.size === displayedVideos.length && displayedVideos.length > 0) {
+                    setSelectedIds(new Set());
+                  } else {
+                    setSelectedIds(new Set(displayedVideos.map((v) => v.video_id)));
+                  }
+                }}
+                style={styles.selectAllBtn}
+              >
+                <CheckSquare size={13} color="#e9d5ff" />
+                <Text style={styles.selectAllText}>
+                  {selectedIds.size === displayedVideos.length && displayedVideos.length > 0
+                    ? 'Deselect All'
+                    : `Select All (${displayedVideos.length})`}
+                </Text>
+              </TouchableOpacity>
+              <Text style={styles.selectCountText}>{selectedIds.size} selected</Text>
+              <TouchableOpacity
+                onPress={() => {
+                  setSelectMode(false);
+                  setSelectedIds(new Set());
+                }}
+                style={styles.selectDoneBtn}
+              >
+                <Text style={styles.selectDoneText}>Done</Text>
+              </TouchableOpacity>
+            </View>
+          )}
         </View>
 
         {/* Body */}
@@ -474,15 +540,20 @@ export const VaultVideosModal: React.FC<VaultVideosModalProps> = ({
               const isOffline = offlineVideoIds.has(item.video_id);
               const isDownloading = item.status === 'DOWNLOADING' || item.status === 'PROCESSING';
               const durText = formatDuration(Number(item.duration_seconds || 0));
+              const isSelected = selectedIds.has(item.video_id);
               return (
                 <TouchableOpacity
                   activeOpacity={0.88}
-                  onPress={() => playVaultVideo(item)}
+                  onPress={() => {
+                    if (selectMode) toggleSelectId(item.video_id);
+                    else playVaultVideo(item);
+                  }}
                   onLongPress={() => {
                     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-                    setActionItem(item);
+                    if (selectMode) toggleSelectId(item.video_id);
+                    else setActionItem(item);
                   }}
-                  style={styles.card}
+                  style={[styles.card, isSelected && styles.cardSelected]}
                 >
                   {posterSource ? (
                     <Image
@@ -520,24 +591,32 @@ export const VaultVideosModal: React.FC<VaultVideosModalProps> = ({
                     </View>
 
                     <View style={styles.cardTopRight}>
-                      <TouchableOpacity
-                        onPress={() => handleToggleFavorite(item)}
-                        hitSlop={6}
-                        style={[styles.cardIconBtn, item.is_favorite && styles.cardIconBtnFav]}
-                      >
-                        <Heart
-                          size={12.5}
-                          color={item.is_favorite ? '#fb7185' : '#f8fafc'}
-                          fill={item.is_favorite ? '#fb7185' : 'none'}
-                        />
-                      </TouchableOpacity>
-                      <TouchableOpacity
-                        onPress={() => setActionItem(item)}
-                        hitSlop={6}
-                        style={styles.cardIconBtn}
-                      >
-                        <MoreVertical size={13} color="#f8fafc" />
-                      </TouchableOpacity>
+                      {selectMode ? (
+                        <View style={[styles.selectCircle, isSelected && styles.selectCircleActive]}>
+                          {isSelected && <Check size={12} color="#090a0c" strokeWidth={3} />}
+                        </View>
+                      ) : (
+                        <>
+                          <TouchableOpacity
+                            onPress={() => handleToggleFavorite(item)}
+                            hitSlop={6}
+                            style={[styles.cardIconBtn, item.is_favorite && styles.cardIconBtnFav]}
+                          >
+                            <Heart
+                              size={12.5}
+                              color={item.is_favorite ? '#fb7185' : '#f8fafc'}
+                              fill={item.is_favorite ? '#fb7185' : 'none'}
+                            />
+                          </TouchableOpacity>
+                          <TouchableOpacity
+                            onPress={() => setActionItem(item)}
+                            hitSlop={6}
+                            style={styles.cardIconBtn}
+                          >
+                            <MoreVertical size={13} color="#f8fafc" />
+                          </TouchableOpacity>
+                        </>
+                      )}
                     </View>
                   </View>
 
@@ -561,6 +640,142 @@ export const VaultVideosModal: React.FC<VaultVideosModalProps> = ({
               );
             }}
           />
+        )}
+
+        {/* Bulk Action Bottom Bar when in Select Mode */}
+        {selectMode && selectedIds.size > 0 && (
+          <View style={styles.bulkBar}>
+            <TouchableOpacity
+              disabled={Boolean(bulkBusy)}
+              onPress={async () => {
+                const targets = displayedVideos.filter((v) => selectedIds.has(v.video_id));
+                if (targets.length === 0) return;
+                setBulkBusy('subtitles');
+                let queued = 0;
+                let skipped = 0;
+                for (const item of targets) {
+                  try {
+                    const res = await api.generateSubtitles({
+                      source_type: 'vault',
+                      source_id: item.video_id,
+                      title: formatDisplayTitle(item.title),
+                      language: 'en',
+                      task: 'transcribe',
+                      engine: 'auto',
+                    });
+                    if (res.already_exists) skipped += 1;
+                    else queued += 1;
+                  } catch {}
+                }
+                setBulkBusy(null);
+                setSelectedIds(new Set());
+                setSelectMode(false);
+                onNotify(
+                  queued > 0
+                    ? `Queued ${queued} for subtitles${skipped ? ` (${skipped} already done)` : ''}`
+                    : skipped > 0
+                    ? `${skipped} already have subtitles`
+                    : 'Could not queue subtitles'
+                );
+              }}
+              style={[styles.bulkBtn, { borderColor: 'rgba(167,139,250,0.45)', backgroundColor: 'rgba(139,92,246,0.18)' }]}
+            >
+              <Captions size={15} color="#c4b5fd" />
+              <Text style={[styles.bulkBtnText, { color: '#ede9fe' }]}>
+                {bulkBusy === 'subtitles' ? '...' : 'Subtitles'}
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              disabled={Boolean(bulkBusy)}
+              onPress={async () => {
+                const targets = displayedVideos.filter((v) => selectedIds.has(v.video_id) && v.source !== 'GDRIVE');
+                if (targets.length === 0) {
+                  onNotify('Selected clips are already on Drive');
+                  return;
+                }
+                setBulkBusy('drive');
+                let started = 0;
+                for (const item of targets) {
+                  try {
+                    await api.uploadToDrive(item.video_id);
+                    started += 1;
+                  } catch {}
+                }
+                setBulkBusy(null);
+                setSelectedIds(new Set());
+                setSelectMode(false);
+                onNotify(started > 0 ? `Uploading ${started} clip(s) to Google Drive` : 'Drive upload failed');
+              }}
+              style={[styles.bulkBtn, { borderColor: 'rgba(56,189,248,0.4)', backgroundColor: 'rgba(56,189,248,0.15)' }]}
+            >
+              <CloudUpload size={15} color="#7dd3fc" />
+              <Text style={[styles.bulkBtnText, { color: '#e0f2fe' }]}>
+                {bulkBusy === 'drive' ? '...' : 'To Drive'}
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              disabled={Boolean(bulkBusy)}
+              onPress={async () => {
+                const ids = Array.from(selectedIds);
+                setBulkBusy('main');
+                let moved = 0;
+                for (const id of ids) {
+                  try {
+                    await api.setMediaFlags(id, { is_hidden: false });
+                    moved += 1;
+                  } catch {}
+                }
+                setBulkBusy(null);
+                setSelectedIds(new Set());
+                setSelectMode(false);
+                setVideos((prev) => prev.filter((x) => !ids.includes(x.video_id)));
+                onNotify(`Allowed ${moved} clip(s) on Main App`);
+              }}
+              style={[styles.bulkBtn, { borderColor: 'rgba(52,211,153,0.4)', backgroundColor: 'rgba(16,185,129,0.14)' }]}
+            >
+              <Globe size={15} color="#6ee7b7" />
+              <Text style={[styles.bulkBtnText, { color: '#d1fae5' }]}>Main</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              disabled={Boolean(bulkBusy)}
+              onPress={() => {
+                const ids = Array.from(selectedIds);
+                Alert.alert(
+                  `Delete ${ids.length} Vault clips?`,
+                  'This permanently removes the selected clips from your Private Vault server storage.',
+                  [
+                    { text: 'Cancel', style: 'cancel' },
+                    {
+                      text: 'Delete All',
+                      style: 'destructive',
+                      onPress: async () => {
+                        setBulkBusy('delete');
+                        let removed = 0;
+                        for (const id of ids) {
+                          try {
+                            await api.deleteMedia(id);
+                            removed += 1;
+                          } catch {}
+                        }
+                        setBulkBusy(null);
+                        setSelectedIds(new Set());
+                        setSelectMode(false);
+                        setVideos((prev) => prev.filter((x) => !ids.includes(x.video_id)));
+                        onNotify(`Deleted ${removed} clip(s) from Vault`);
+                      },
+                    },
+                  ]
+                );
+              }}
+              style={[styles.bulkBtn, { borderColor: 'rgba(251,113,133,0.42)', backgroundColor: 'rgba(244,63,94,0.15)' }]}
+            >
+              <Trash2 size={15} color="#fda4af" />
+              <Text style={[styles.bulkBtnText, { color: '#fecdd3' }]}>Delete</Text>
+            </TouchableOpacity>
+          </View>
         )}
 
         {/* Vault Item Action Sheet */}
@@ -797,6 +1012,75 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(139, 92, 246, 0.2)',
     borderColor: 'rgba(192, 132, 252, 0.5)',
   },
+  selectStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    paddingTop: 2,
+  },
+  selectAllBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: 'rgba(139, 92, 246, 0.2)',
+    borderWidth: 1,
+    borderColor: 'rgba(192, 132, 252, 0.45)',
+  },
+  selectAllText: { color: '#ede9fe', fontSize: 11.5, fontFamily: FONTS.bold },
+  selectCountText: { color: '#cbd5e1', fontSize: 11.5, fontFamily: FONTS.semibold, flex: 1, textAlign: 'center' },
+  selectDoneBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255,255,255,0.08)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.15)',
+  },
+  selectDoneText: { color: '#f8fafc', fontSize: 11.5, fontFamily: FONTS.bold },
+  cardSelected: {
+    borderColor: '#a78bfa',
+    borderWidth: 2,
+  },
+  selectCircle: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    borderWidth: 1.8,
+    borderColor: 'rgba(255,255,255,0.75)',
+    backgroundColor: 'rgba(9,10,12,0.65)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  selectCircleActive: {
+    backgroundColor: '#a78bfa',
+    borderColor: '#ddd6fe',
+  },
+  bulkBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    backgroundColor: '#131519',
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(167,139,250,0.32)',
+  },
+  bulkBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    paddingVertical: 10,
+    paddingHorizontal: 6,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  bulkBtnText: { fontSize: 11, fontFamily: FONTS.bold },
   searchBox: {
     flexDirection: 'row',
     alignItems: 'center',

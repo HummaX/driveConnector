@@ -10,6 +10,7 @@ import {
   View,
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   ArrowDown,
   ArrowUp,
@@ -86,6 +87,7 @@ export const PlayerTranscriptPanel: React.FC<PlayerTranscriptPanelProps> = ({
   onClose,
   onFlashBanner,
 }) => {
+  const insets = useSafeAreaInsets();
   const [tracks, setTracks] = useState<SubtitleTrackInfo[]>([]);
   const [selectedTrackId, setSelectedTrackId] = useState<string>('');
   const [cues, setCues] = useState<TranscriptCue[]>([]);
@@ -359,7 +361,7 @@ export const PlayerTranscriptPanel: React.FC<PlayerTranscriptPanelProps> = ({
   const activeTrack = tracks.find((t) => t.track_id === selectedTrackId) || tracks[0];
 
   return (
-    <View style={isLandscape ? s.landscapeDrawer : s.portraitPanel}>
+    <View style={[isLandscape ? s.landscapeDrawer : s.portraitPanel, { paddingBottom: Math.max(insets.bottom, 6) }]}>
       {/* Header Bar */}
       <View style={s.header}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, flex: 1 }}>
@@ -550,7 +552,7 @@ export const PlayerTranscriptPanel: React.FC<PlayerTranscriptPanelProps> = ({
             onScrollToIndexFailed={({ index }) => {
               listRef.current?.scrollToOffset({ offset: Math.max(0, index * 54), animated: true });
             }}
-            contentContainerStyle={{ padding: 10, paddingBottom: 56, gap: 4 }}
+            contentContainerStyle={{ padding: 10, paddingBottom: Math.max(insets.bottom + 76, 88), gap: 4 }}
             renderItem={({ item, index }) => {
               const isActive = index === activeCueIndex;
               const isSearchTarget =
@@ -587,7 +589,11 @@ export const PlayerTranscriptPanel: React.FC<PlayerTranscriptPanelProps> = ({
 
           {/* Floating "Sync to video" pill when user manually scrolled away */}
           {autoScrollPaused && activeCueIndex >= 0 && (
-            <TouchableOpacity onPress={snapBackToVideo} activeOpacity={0.9} style={s.syncPill}>
+            <TouchableOpacity
+              onPress={snapBackToVideo}
+              activeOpacity={0.9}
+              style={[s.syncPill, { bottom: Math.max(insets.bottom + 18, 28) }]}
+            >
               <Text style={s.syncPillText}>Sync to video</Text>
             </TouchableOpacity>
           )}

@@ -89,8 +89,8 @@ export const PlayerHudOverlay: React.FC<PlayerHudOverlayProps> = ({
 }) => {
   const insets = useSafeAreaInsets();
   const { width: winW, height: winH } = useWindowDimensions();
-  const topPad = isLandscape ? undefined : Math.max(insets.top + 8, 20);
-  const bottomPad = isLandscape ? undefined : Math.max(insets.bottom + 10, 18);
+  const topPad = isLandscape ? Math.max(insets.top + 4, 14) : Math.max(insets.top + 8, 20);
+  const bottomPad = isLandscape ? Math.max(insets.bottom + 10, 18) : Math.max(insets.bottom + 14, 22);
   const horizPad = isLandscape ? Math.max(insets.left, insets.right, 16) : 16;
 
   // Screen-scaled cinema subtitle typography (compact & crisp across small phones, tablets, portrait & landscape)

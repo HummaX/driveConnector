@@ -1,8 +1,10 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  Activity,
   AlertTriangle,
   Check,
   CheckCircle2,
+  Clock,
   Cpu,
   ExternalLink,
   KeyRound,
@@ -16,6 +18,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { api } from '../../api/client';
+import { formatDisplayTitle, formatDuration } from '../../utils/format';
 
 interface AiAccountItem {
   account_id: string;
@@ -53,6 +56,26 @@ export const AdminAiSection: React.FC<AdminAiSectionProps> = ({ onNotify, onRequ
     circuit_breaker?: { open: boolean; remaining_seconds: number; reason: string };
   } | null>(null);
   const [accounts, setAccounts] = useState<AiAccountItem[]>([]);
+  const [usage, setUsage] = useState<{
+    total_jobs: number;
+    total_runtime_seconds: number;
+    total_cu_estimated: number;
+    by_gpu: Array<{ gpu_tier: string; jobs: number; runtime_seconds: number; cu_estimated: number }>;
+    recent_runs: Array<{
+      job_id: string;
+      timestamp: string;
+      video_title: string;
+      source_type: string;
+      account_email: string;
+      gpu_tier: string;
+      engine: string;
+      video_duration_seconds: number;
+      runtime_seconds: number;
+      cu_estimated: number;
+      cue_count: number;
+      status: string;
+    }>;
+  } | null>(null);
   const [gpuPref, setGpuPref] = useState<string>('auto_best');
   const [autoFallback, setAutoFallback] = useState<boolean>(true);
   const [loading, setLoading] = useState(true);
@@ -72,12 +95,14 @@ export const AdminAiSection: React.FC<AdminAiSectionProps> = ({ onNotify, onRequ
   const loadAll = useCallback(async () => {
     setLoading(true);
     try {
-      const [st, data] = await Promise.all([
+      const [st, data, usageRes] = await Promise.all([
         api.getAdminAiStatus().catch(() => null),
         api.getAdminAiAccounts(),
+        api.getAdminAiUsage().catch(() => null),
       ]);
       setCliStatus(st);
       setAccounts(data.accounts || []);
+      setUsage(usageRes);
       setGpuPref(data.gpu_preference || 'auto_best');
       setAutoFallback(Boolean(data.auto_fallback));
     } catch (err) {
@@ -420,6 +445,109 @@ export const AdminAiSection: React.FC<AdminAiSectionProps> = ({ onNotify, onRequ
                 </div>
               );
             })}
+          </div>
+        )}
+      </div>
+
+      {/* Compute Unit Usage Breakdown */}
+      <div className="dc-bento-card rounded-2xl p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-white/10">
+          <div className="flex items-center gap-2.5">
+            <span className="w-8 h-8 rounded-xl bg-gradient-to-br from-violet-500/25 via-sky-500/20 to-cyan-500/20 border border-violet-400/35 flex items-center justify-center shrink-0">
+              <Activity className="w-4 h-4 text-violet-300" />
+            </span>
+            <div>
+              <h3 className="text-sm font-bold text-white">Compute Unit Usage Breakdown</h3>
+              <p className="text-[11px] text-zinc-400">
+                Tracks where your Colab GPU time &amp; estimated compute units went across subtitle jobs.
+              </p>
+            </div>
+          </div>
+          <span className="px-2.5 py-1 rounded-full bg-violet-500/15 border border-violet-400/35 text-[11px] font-mono font-bold text-violet-200">
+            {usage ? `${usage.total_cu_estimated.toFixed(3)} CU est.` : '0.000 CU'}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+          <div className="p-3.5 rounded-xl bg-[#0d0f12] border border-white/10">
+            <p className="text-[10px] font-mono uppercase tracking-wider text-zinc-400">Total Jobs</p>
+            <p className="font-display text-xl font-bold text-white mt-1">{usage?.total_jobs ?? 0}</p>
+          </div>
+          <div className="p-3.5 rounded-xl bg-[#0d0f12] border border-white/10">
+            <p className="text-[10px] font-mono uppercase tracking-wider text-zinc-400">Active GPU Time</p>
+            <p className="font-display text-xl font-bold text-sky-300 mt-1">
+              {formatDuration(usage?.total_runtime_seconds || 0) || '0:00'}
+            </p>
+          </div>
+          <div className="p-3.5 rounded-xl bg-[#0d0f12] border border-white/10">
+            <p className="text-[10px] font-mono uppercase tracking-wider text-zinc-400">Est. Compute Units</p>
+            <p className="font-display text-xl font-bold text-violet-300 mt-1">
+              {(usage?.total_cu_estimated ?? 0).toFixed(3)} CU
+            </p>
+          </div>
+        </div>
+
+        {usage && usage.by_gpu.length > 0 && (
+          <div className="flex flex-wrap gap-2">
+            {usage.by_gpu.map((g) => (
+              <span
+                key={g.gpu_tier}
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/[0.06] border border-white/15 text-[11px] font-mono text-zinc-200"
+              >
+                <Zap className="w-3 h-3 text-amber-400" />
+                <span className="font-bold text-white">{g.gpu_tier}</span>
+                <span>· {g.jobs} {g.jobs === 1 ? 'job' : 'jobs'}</span>
+                <span>· {formatDuration(g.runtime_seconds) || '0:00'}</span>
+                <span className="text-violet-300 font-bold">· {g.cu_estimated.toFixed(3)} CU</span>
+              </span>
+            ))}
+          </div>
+        )}
+
+        {!usage || usage.recent_runs.length === 0 ? (
+          <p className="text-xs font-mono text-zinc-400 py-2">
+            No GPU subtitle runs logged yet. New runs will automatically record GPU tier, duration, and CU cost here.
+          </p>
+        ) : (
+          <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
+            {usage.recent_runs.map((r) => (
+              <div
+                key={`${r.job_id}-${r.timestamp}`}
+                className="p-3 rounded-xl bg-[#0d0f12]/90 border border-white/10 flex flex-wrap items-center justify-between gap-2 text-xs"
+              >
+                <div className="min-w-0 flex-1">
+                  <p className="font-semibold text-white truncate">{formatDisplayTitle(r.video_title)}</p>
+                  <div className="flex flex-wrap items-center gap-1.5 mt-1 text-[10px] font-mono">
+                    <span className="px-1.5 py-0.5 rounded bg-violet-500/15 border border-violet-400/35 text-violet-200 font-bold">
+                      {r.gpu_tier}
+                    </span>
+                    <span className="px-1.5 py-0.5 rounded bg-sky-500/12 border border-sky-400/30 text-sky-200 uppercase">
+                      {r.source_type}
+                    </span>
+                    <span className="inline-flex items-center gap-1 text-zinc-400">
+                      <Clock className="w-2.5 h-2.5 text-cyan-400" />
+                      {Math.round(r.runtime_seconds)}s GPU
+                    </span>
+                    {r.cue_count > 0 && <span className="text-zinc-400">· {r.cue_count} cues</span>}
+                    {r.account_email && <span className="text-zinc-500 truncate">· {r.account_email}</span>}
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0 font-mono text-[11px]">
+                  <span className="font-bold text-violet-300">{Number(r.cu_estimated || 0).toFixed(3)} CU</span>
+                  <span
+                    className={`px-2 py-0.5 rounded-md border text-[10px] font-bold ${
+                      r.status === 'COMPLETED'
+                        ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-300'
+                        : r.status === 'CANCELLED'
+                        ? 'bg-amber-500/15 border-amber-400/35 text-amber-200'
+                        : 'bg-rose-500/15 border-rose-400/35 text-rose-300'
+                    }`}
+                  >
+                    {r.status}
+                  </span>
+                </div>
+              </div>
+            ))}
           </div>
         )}
       </div>

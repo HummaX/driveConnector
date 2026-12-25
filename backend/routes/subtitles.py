@@ -24,6 +24,7 @@ try:
     from backend.routes.media import _resolve_local_media_path
     from backend.subtitle_queue import (
         delete_subtitle_track,
+        get_cu_usage_summary,
         get_subtitle_track_by_id,
         list_tracks_for_source,
         parse_subtitles_to_cues,
@@ -46,6 +47,7 @@ except ImportError:  # pragma: no cover
     from routes.media import _resolve_local_media_path  # type: ignore
     from subtitle_queue import (  # type: ignore
         delete_subtitle_track,
+        get_cu_usage_summary,
         get_subtitle_track_by_id,
         list_tracks_for_source,
         parse_subtitles_to_cues,
@@ -148,6 +150,16 @@ async def get_admin_ai_accounts(
     _require_admin(current_user, request)
     repo = getattr(request.app.state, "repository", None) or get_repository()
     return await list_ai_accounts_and_settings(repo)
+
+
+@admin_ai_router.get("/usage")
+async def get_admin_ai_usage(
+    request: Request,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+) -> Dict[str, Any]:
+    _require_admin(current_user, request)
+    repo = getattr(request.app.state, "repository", None) or get_repository()
+    return await get_cu_usage_summary(repo)
 
 
 @admin_ai_router.post("/oauth/start")
