@@ -1,5 +1,6 @@
 import React from 'react';
 import { ActivityIndicator, Text, TouchableOpacity, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ArrowLeft, Cloud, FastForward, Languages, Rewind, Sun, Unlock, Volume2, VolumeX, Zap } from 'lucide-react-native';
 import { PlayerLaunchRequest } from '../../types';
 import { formatBytes, formatCleanTitle, formatEta, formatSpeed } from '../../utils/format';
@@ -47,7 +48,9 @@ export const PlayerServerFetchOverlay: React.FC<PlayerServerFetchOverlayProps> =
   onRetryFetch,
   onStreamDirectly,
   onUnlock,
-}) => (
+}) => {
+  const insets = useSafeAreaInsets();
+  return (
   <>
     {!serverFetch.active && !hudBanner && (isBuffering || switchingAudio) && (
       <View style={styles.centerOverlay} pointerEvents="none">
@@ -169,7 +172,13 @@ export const PlayerServerFetchOverlay: React.FC<PlayerServerFetchOverlayProps> =
     )}
 
     {showCornerTelemetry && (
-      <View pointerEvents="none" style={[styles.cornerTelemetryWrap, hudVisible ? styles.cornerTelemetryWithHud : styles.cornerTelemetryNoHud]}>
+      <View
+        pointerEvents="none"
+        style={[
+          styles.cornerTelemetryWrap,
+          { top: hudVisible ? Math.max(insets.top, 14) + 58 : Math.max(insets.top, 14) + 6 },
+        ]}
+      >
         <View style={styles.cornerTelemetryPill}>
           <View style={styles.cornerTelemetryDot} />
           <Text style={styles.cornerTelemetryText}>
@@ -206,6 +215,7 @@ export const PlayerServerFetchOverlay: React.FC<PlayerServerFetchOverlayProps> =
       </TouchableOpacity>
     )}
   </>
-);
+  );
+};
 
 export { EMPTY_SERVER_FETCH };

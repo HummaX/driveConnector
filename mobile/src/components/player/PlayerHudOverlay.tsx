@@ -18,6 +18,7 @@ interface PlayerHudOverlayProps {
   locked: boolean;
   hudVisible: boolean;
   isLandscape?: boolean;
+  compact?: boolean;
   isPlaying: boolean;
   displayTime: number;
   displayDuration: number;
@@ -56,6 +57,7 @@ export const PlayerHudOverlay: React.FC<PlayerHudOverlayProps> = ({
   locked,
   hudVisible,
   isLandscape = true,
+  compact = false,
   isPlaying,
   displayTime,
   displayDuration,
@@ -89,66 +91,93 @@ export const PlayerHudOverlay: React.FC<PlayerHudOverlayProps> = ({
 }) => {
   const insets = useSafeAreaInsets();
   const { width: winW, height: winH } = useWindowDimensions();
-  const topPad = isLandscape ? Math.max(insets.top + 4, 14) : Math.max(insets.top + 8, 20);
-  const bottomPad = isLandscape ? Math.max(insets.bottom + 10, 18) : Math.max(insets.bottom + 14, 22);
-  const horizPad = isLandscape ? Math.max(insets.left, insets.right, 16) : 16;
+  const isNarrow = compact || !isLandscape || winW < 460;
+  const topPad = compact ? 8 : isLandscape ? Math.max(insets.top + 4, 14) : Math.max(insets.top + 8, 16);
+  const bottomPad = compact ? 8 : isLandscape ? Math.max(insets.bottom + 10, 16) : Math.max(12, 14);
+  const horizPad = compact ? 10 : isLandscape ? Math.max(insets.left, insets.right, 16) : 12;
+  const pillStyle = isNarrow ? styles.iconPillCompact : styles.iconPill;
+  const iconSz = isNarrow ? 16 : 19;
 
   // Screen-scaled cinema subtitle typography (compact & crisp across small phones, tablets, portrait & landscape)
-  const captionFontSize = isLandscape
-    ? Math.min(14.5, Math.max(12, Math.round(winH * 0.034)))
-    : Math.min(13, Math.max(11.5, Math.round(winW * 0.031)));
+  const captionFontSize = compact
+    ? 11.5
+    : isLandscape
+      ? Math.min(14.5, Math.max(12, Math.round(winH * 0.034)))
+      : Math.min(13, Math.max(11.5, Math.round(winW * 0.031)));
   const captionLineHeight = Math.round(captionFontSize * 1.35);
-  const captionBottom = hudVisible && !locked ? (isLandscape ? 92 : 98) : isLandscape ? 18 : 22;
+  const captionBottom = compact
+    ? hudVisible && !locked
+      ? 72
+      : 10
+    : hudVisible && !locked
+      ? isLandscape
+        ? 92
+        : 94
+      : isLandscape
+        ? 18
+        : 20;
 
   return (
   <>
     <Animated.View pointerEvents={!locked && hudVisible ? 'box-none' : 'none'} style={[StyleSheet.absoluteFill, { opacity: hudOpacity }]}>
-      <View style={[styles.topBar, { paddingHorizontal: horizPad }, topPad !== undefined && { paddingTop: topPad }]}>
+      <View
+        style={[
+          styles.topBar,
+          compact && styles.topBarCompact,
+          { paddingHorizontal: horizPad, paddingTop: topPad },
+        ]}
+      >
         <LinearFade colors={TOP_HUD_FADE_COLORS} />
-        <TouchableOpacity onPress={onClose} style={styles.iconPill} accessibilityLabel="Close player">
-          <ArrowLeft size={20} color="#fafafa" />
+        <TouchableOpacity onPress={onClose} style={pillStyle} accessibilityLabel="Close player">
+          <ArrowLeft size={iconSz} color="#fafafa" />
         </TouchableOpacity>
         {onMinimize ? (
-          <TouchableOpacity onPress={() => onMinimize(Math.floor(displayTime || 0))} style={styles.iconPill} accessibilityLabel="Minimize player">
-            <ChevronDown size={20} color="#fafafa" />
+          <TouchableOpacity onPress={() => onMinimize(Math.floor(displayTime || 0))} style={pillStyle} accessibilityLabel="Minimize player">
+            <ChevronDown size={iconSz} color="#fafafa" />
           </TouchableOpacity>
         ) : null}
 
         <View style={styles.titleWrap}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-            <Text numberOfLines={1} style={[styles.title, { flexShrink: 1 }]}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            <Text numberOfLines={1} style={[styles.title, compact && styles.titleCompact, { flexShrink: 1 }]}>
               {formatCleanTitle(request.title)}
             </Text>
-            {request.isCloudStream && (
+            {request.isCloudStream && !compact && (
               <View style={styles.driveHudPill}>
                 <Cloud size={11} color="#e5e7eb" />
                 <Text style={styles.driveHudPillText}>{drivePillText}</Text>
               </View>
             )}
           </View>
-          {request.subtitle ? (
+          {request.subtitle && !compact ? (
             <Text numberOfLines={1} style={styles.subtitle}>
               {request.subtitle}
             </Text>
           ) : null}
         </View>
 
-        <View style={styles.topActions}>
+        <View style={[styles.topActions, isNarrow && { gap: 6 }]}>
           {onOpenBookmarks ? (
-            <TouchableOpacity onPress={onOpenBookmarks} style={styles.iconPill} accessibilityLabel="Video bookmarks">
-              <Bookmark size={17} color={bookmarkCount > 0 ? '#e5e7eb' : '#f8fafc'} fill={bookmarkCount > 0 ? 'rgba(229,231,235,0.35)' : 'none'} />
+            <TouchableOpacity onPress={onOpenBookmarks} style={pillStyle} accessibilityLabel="Video bookmarks">
+              <Bookmark size={isNarrow ? 14 : 17} color={bookmarkCount > 0 ? '#e5e7eb' : '#f8fafc'} fill={bookmarkCount > 0 ? 'rgba(229,231,235,0.35)' : 'none'} />
             </TouchableOpacity>
           ) : null}
-          <TouchableOpacity onPress={onLock} style={styles.iconPill} accessibilityLabel="Lock screen">
-            <Lock size={17} color="#fafafa" />
+          <TouchableOpacity onPress={onLock} style={pillStyle} accessibilityLabel="Lock screen">
+            <Lock size={isNarrow ? 14 : 17} color="#fafafa" />
           </TouchableOpacity>
-          <TouchableOpacity onPress={onOpenMore} style={styles.iconPill} accessibilityLabel="More player options">
-            <EllipsisVertical size={18} color="#fafafa" />
+          <TouchableOpacity onPress={onOpenMore} style={pillStyle} accessibilityLabel="More player options">
+            <EllipsisVertical size={isNarrow ? 15 : 18} color="#fafafa" />
           </TouchableOpacity>
         </View>
       </View>
 
-      <View style={[styles.bottomBar, { paddingHorizontal: horizPad }, bottomPad !== undefined && { paddingBottom: bottomPad }]}>
+      <View
+        style={[
+          styles.bottomBar,
+          compact && styles.bottomBarCompact,
+          { paddingHorizontal: horizPad, paddingBottom: bottomPad },
+        ]}
+      >
         <LinearFade colors={BOTTOM_HUD_FADE_COLORS} />
         <PlayerSeekBar
           currentTime={displayTime}
@@ -162,45 +191,61 @@ export const PlayerHudOverlay: React.FC<PlayerHudOverlayProps> = ({
           onScrubCancel={onScrubCancel}
         />
 
-        <View style={styles.bottomControls}>
+        <View style={[styles.bottomControls, isNarrow && { gap: 6 }]}>
           <View style={styles.bottomLeft}>
-            <TouchableOpacity onPress={onTogglePlayPause} style={styles.iconPill} accessibilityLabel={isPlaying ? 'Pause' : 'Play'}>
-              {isPlaying ? <Pause size={18} color="#fafafa" /> : <Play size={18} color="#fafafa" />}
+            <TouchableOpacity onPress={onTogglePlayPause} style={pillStyle} accessibilityLabel={isPlaying ? 'Pause' : 'Play'}>
+              {isPlaying ? <Pause size={isNarrow ? 15 : 18} color="#fafafa" /> : <Play size={isNarrow ? 15 : 18} color="#fafafa" />}
             </TouchableOpacity>
 
-            <Text style={styles.timeText}>
+            <Text numberOfLines={1} style={[styles.timeText, isNarrow && styles.timeTextCompact]}>
               {formatDuration(displayTime) || '0:00'} / {formatDuration(displayDuration) || '0:00'}
-              {displayDuration > 0 ? ` · ${loadedPct}%` : ''}
+              {!isNarrow && displayDuration > 0 ? ` · ${loadedPct}%` : ''}
             </Text>
           </View>
 
-          <View style={styles.bottomRight}>
+          <View style={[styles.bottomRight, isNarrow && { gap: 5 }]}>
             {canOpenTranscript && onToggleTranscript ? (
               <TouchableOpacity
                 onPress={onToggleTranscript}
-                style={[styles.chipBtn, transcriptOpen && styles.chipBtnAccent]}
+                style={[
+                  styles.chipBtn,
+                  isNarrow && styles.chipBtnCompact,
+                  transcriptOpen && styles.chipBtnAccent,
+                ]}
                 accessibilityLabel="Toggle interactive transcript"
               >
-                <FileText size={13.5} color={transcriptOpen ? '#e5e7eb' : '#fafafa'} />
-                <Text style={styles.chipText}>Transcript</Text>
+                <FileText size={13.5} color={transcriptOpen ? '#a78bfa' : '#fafafa'} />
+                {!isNarrow && <Text style={styles.chipText}>Transcript</Text>}
               </TouchableOpacity>
             ) : null}
 
             {canOpenTrackMenu && (
               <TouchableOpacity
                 onPress={onOpenAudioMenu}
-                style={[styles.chipBtn, (selectedSubtitleTrack !== null || hasActiveSubtitle || selectedAudioTrack >= 0) && styles.chipBtnAccent]}
+                style={[
+                  styles.chipBtn,
+                  isNarrow && styles.chipBtnCompact,
+                  (selectedSubtitleTrack !== null || hasActiveSubtitle || selectedAudioTrack >= 0) && styles.chipBtnAccent,
+                ]}
                 accessibilityLabel="Audio and subtitles"
               >
                 <Captions size={14} color={selectedSubtitleTrack !== null || hasActiveSubtitle ? '#a78bfa' : '#fafafa'} />
-                <Text style={styles.chipText}>
-                  {loadingSubtitle ? 'Loading...' : selectedSubtitleTrack !== null || hasActiveSubtitle ? 'CC On' : 'Audio & CC'}
+                <Text style={[styles.chipText, isNarrow && styles.chipTextCompact]}>
+                  {loadingSubtitle
+                    ? '...'
+                    : isNarrow
+                      ? selectedSubtitleTrack !== null || hasActiveSubtitle
+                        ? 'CC'
+                        : 'CC'
+                      : selectedSubtitleTrack !== null || hasActiveSubtitle
+                        ? 'CC On'
+                        : 'Audio & CC'}
                 </Text>
               </TouchableOpacity>
             )}
 
-            <TouchableOpacity onPress={onCycleSpeed} style={styles.chipBtn}>
-              <Text style={styles.chipText}>{speed}x</Text>
+            <TouchableOpacity onPress={onCycleSpeed} style={[styles.chipBtn, isNarrow && styles.chipBtnCompact]}>
+              <Text style={[styles.chipText, isNarrow && styles.chipTextCompact]}>{speed}x</Text>
             </TouchableOpacity>
           </View>
         </View>

@@ -131,10 +131,14 @@ export const hudStyles = StyleSheet.create({
     right: 0,
     paddingTop: 18,
     paddingHorizontal: 16,
-    paddingBottom: 26,
+    paddingBottom: 22,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
+    gap: 10,
+  },
+  topBarCompact: {
+    paddingBottom: 10,
+    gap: 6,
   },
   cornerTelemetryWrap: {
     position: 'absolute',
@@ -172,12 +176,16 @@ export const hudStyles = StyleSheet.create({
   },
   titleWrap: {
     flex: 1,
+    minWidth: 0,
   },
   title: {
     color: '#fafafa',
     fontSize: 15.5,
     fontFamily: FONTS.bold,
     letterSpacing: -0.2,
+  },
+  titleCompact: {
+    fontSize: 13.5,
   },
   subtitle: {
     color: '#a1a1aa',
@@ -200,6 +208,16 @@ export const hudStyles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  iconPillCompact: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: 'rgba(11,17,36,0.72)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.22)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   chipBtn: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -211,14 +229,23 @@ export const hudStyles = StyleSheet.create({
     borderWidth: 1,
     borderColor: 'rgba(255,255,255,0.24)',
   },
+  chipBtnCompact: {
+    height: 30,
+    paddingHorizontal: 9,
+    borderRadius: 15,
+    gap: 4,
+  },
   chipBtnAccent: {
-    backgroundColor: 'rgba(229,231,235,0.28)',
-    borderColor: 'rgba(229,231,235,0.62)',
+    backgroundColor: 'rgba(167,139,250,0.24)',
+    borderColor: 'rgba(167,139,250,0.65)',
   },
   chipText: {
     color: '#fafafa',
     fontSize: 12,
     fontWeight: '700',
+  },
+  chipTextCompact: {
+    fontSize: 11,
   },
   captionWrap: {
     position: 'absolute',
@@ -253,9 +280,14 @@ export const hudStyles = StyleSheet.create({
     left: 0,
     right: 0,
     paddingHorizontal: 16,
-    paddingTop: 24,
-    paddingBottom: 18,
+    paddingTop: 22,
+    paddingBottom: 16,
     gap: 6,
+  },
+  bottomBarCompact: {
+    paddingTop: 8,
+    paddingBottom: 8,
+    gap: 2,
   },
   bottomControls: {
     flexDirection: 'row',
@@ -264,12 +296,14 @@ export const hudStyles = StyleSheet.create({
     gap: 8,
   },
   bottomLeft: {
+    flex: 1,
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    flexShrink: 1,
+    gap: 6,
   },
   bottomRight: {
+    flexShrink: 0,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
@@ -280,6 +314,10 @@ export const hudStyles = StyleSheet.create({
     fontFamily: FONTS.semibold,
     ...TABULAR_NUMS,
     marginLeft: 2,
+    flexShrink: 1,
+  },
+  timeTextCompact: {
+    fontSize: 11,
   },
   unlockFab: {
     position: 'absolute',

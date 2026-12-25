@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Animated, Modal, StatusBar, StyleSheet, View } from 'react-native';
+import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { VideoPlayer, VideoView } from 'expo-video';
 import { PlayerLaunchRequest, SubtitleTrackInfo } from '../types';
 import { api } from '../services/api';
@@ -33,6 +34,27 @@ import { PlayerBookmarksOverlay, useVideoBookmarks } from './player/PlayerBookma
 import { PlayerTranscriptPanel } from './player/PlayerTranscriptPanel';
 
 export type { CinemaVideoPlayerProps };
+
+const PlayerSafeFrame: React.FC<{
+  isLandscape: boolean;
+  portraitSplit: boolean;
+  children: React.ReactNode;
+}> = ({ isLandscape, portraitSplit, children }) => {
+  const insets = useSafeAreaInsets();
+  return (
+    <View
+      style={[
+        styles.root,
+        !isLandscape && {
+          paddingTop: portraitSplit ? insets.top : 0,
+          paddingBottom: insets.bottom,
+        },
+      ]}
+    >
+      {children}
+    </View>
+  );
+};
 
 export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, onClose, onMinimize, onStartDownload }) => {
   const [resolvedUri, setResolvedUri] = useState<string>('');
@@ -329,28 +351,35 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
   const drivePillText = fetchStats.fetching && driveSpeedStr ? `Drive · ${driveSpeedStr}` : bufferedAheadSec >= 1 ? `Drive · ${Math.round(bufferedAheadSec)}s` : 'Google Drive';
 
   return (
-    <Modal visible animationType="fade" presentationStyle="fullScreen" statusBarTranslucent onRequestClose={gestures.handleRequestClose}>
-      <StatusBar hidden />
-      <View style={styles.root}>
-        <View style={portraitSplit ? { width: '100%', aspectRatio: 16 / 9, backgroundColor: '#000', overflow: 'hidden' } : StyleSheet.absoluteFill}>
-          <VideoView player={player} style={StyleSheet.absoluteFill} contentFit={aspect.key} nativeControls={false} allowsPictureInPicture={false} />
-          {dimOverlayOpacity > 0 && <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: '#000000', opacity: dimOverlayOpacity }]} />}
-          <View style={StyleSheet.absoluteFill} {...gestures.panResponder.panHandlers} />
+    <Modal visible animationType="fade" presentationStyle="fullScreen" statusBarTranslucent={false} onRequestClose={gestures.handleRequestClose}>
+      <StatusBar hidden={isLandscape} barStyle="light-content" backgroundColor="#000000" />
+      <SafeAreaProvider style={styles.root}>
+        <PlayerSafeFrame isLandscape={isLandscape} portraitSplit={portraitSplit}>
+          <View
+            style={
+              portraitSplit
+                ? { width: '100%', aspectRatio: 16 / 9, minHeight: 215, backgroundColor: '#000', overflow: 'hidden' }
+                : StyleSheet.absoluteFill
+            }
+          >
+            <VideoView player={player} style={StyleSheet.absoluteFill} contentFit={aspect.key} nativeControls={false} allowsPictureInPicture={false} />
+            {dimOverlayOpacity > 0 && <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: '#000000', opacity: dimOverlayOpacity }]} />}
+            <View style={StyleSheet.absoluteFill} {...gestures.panResponder.panHandlers} />
 
-          <PlayerServerFetchOverlay
-            request={request} serverFetch={serverFetch} hudBanner={hudBanner} isBuffering={isBuffering}
-            switchingAudio={switchingAudio}
-            driveTelemetryText={formatDriveFetchTelemetry({ speedBps: effectiveSpeedBps, bufferedAheadSec, cachedBytes: fetchStats.cachedBytes, activeWorkers: fetchStats.activeWorkers })}
-            bufferedAheadSec={bufferedAheadSec} boost2x={boost2x} skipRipple={skipRipple}
-            showCornerTelemetry={!serverFetch.active && !locked && (hudVisible || isBuffering) && (Boolean(driveSpeedStr) || loadedPct > 0)}
-            hudVisible={hudVisible} locked={locked} driveSpeedStr={driveSpeedStr} loadedPct={loadedPct}
-            onClose={onClose} onRetryFetch={() => setFetchAttempt((n) => n + 1)}
-            onStreamDirectly={(uri) => { setDirectFallback(true); setServerFetch(EMPTY_SERVER_FETCH); setIsBuffering(true); setResolvedUri(uri); }}
-            onUnlock={() => { setLocked(false); gestures.wakeHud(); }}
-          />
+            <PlayerServerFetchOverlay
+              request={request} serverFetch={serverFetch} hudBanner={hudBanner} isBuffering={isBuffering}
+              switchingAudio={switchingAudio}
+              driveTelemetryText={formatDriveFetchTelemetry({ speedBps: effectiveSpeedBps, bufferedAheadSec, cachedBytes: fetchStats.cachedBytes, activeWorkers: fetchStats.activeWorkers })}
+              bufferedAheadSec={bufferedAheadSec} boost2x={boost2x} skipRipple={skipRipple}
+              showCornerTelemetry={!portraitSplit && !serverFetch.active && !locked && (hudVisible || isBuffering) && (Boolean(driveSpeedStr) || loadedPct > 0)}
+              hudVisible={hudVisible} locked={locked} driveSpeedStr={driveSpeedStr} loadedPct={loadedPct}
+              onClose={onClose} onRetryFetch={() => setFetchAttempt((n) => n + 1)}
+              onStreamDirectly={(uri) => { setDirectFallback(true); setServerFetch(EMPTY_SERVER_FETCH); setIsBuffering(true); setResolvedUri(uri); }}
+              onUnlock={() => { setLocked(false); gestures.wakeHud(); }}
+            />
 
-          <PlayerHudOverlay
-            request={request} hudOpacity={hudOpacity} locked={locked} hudVisible={hudVisible} isLandscape={isLandscape} isPlaying={isPlaying}
+            <PlayerHudOverlay
+              request={request} hudOpacity={hudOpacity} locked={locked} hudVisible={hudVisible} isLandscape={isLandscape} compact={portraitSplit} isPlaying={isPlaying}
             displayTime={displayTime} displayDuration={displayDuration} effectiveBufferedSec={effectiveBufferedSec}
             loadedPct={loadedPct} drivePillText={drivePillText} spriteCues={spriteCues} spriteHeaders={spriteHeaders}
             canOpenTrackMenu={canOpenTrackMenu} loadingSubtitle={loadingSubtitle} selectedSubtitleTrack={selectedSubtitleTrack}
@@ -472,7 +501,8 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
         {tracksSprites.showNextEpisodeCard && request.nextEpisode && (
           <NextEpisodeOverlay nextEpisode={request.nextEpisode} countdown={nextCountdown} onPlayNow={() => request.onPlayNext?.(request.nextEpisode!)} onDismiss={() => setNextDismissed(true)} />
         )}
-      </View>
+        </PlayerSafeFrame>
+      </SafeAreaProvider>
     </Modal>
   );
 };
