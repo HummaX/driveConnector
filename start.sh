@@ -286,7 +286,8 @@ if [ -n "${DOMAIN}" ] && [ "${DOMAIN}" != ":80" ]; then
   $SUDO mkdir -p "${STORAGE_DIR}/caddy/data" "${STORAGE_DIR}/caddy/config"
   $SUDO docker compose stop nginx >/dev/null 2>&1 || true
   $SUDO docker compose rm -f nginx >/dev/null 2>&1 || true
-  $SUDO_ENV DOMAIN="${DOMAIN}" docker compose --profile caddy up -d --build mongodb redis backend redis-worker go-streamer caddy
+  export DOMAIN="${DOMAIN}"
+  $SUDO_ENV docker compose --profile caddy up -d --build mongodb redis backend redis-worker go-streamer caddy
 else
   $SUDO_ENV docker compose up -d --build mongodb redis backend redis-worker go-streamer nginx
 fi
