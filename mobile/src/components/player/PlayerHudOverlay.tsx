@@ -29,6 +29,7 @@ interface PlayerHudOverlayProps {
   canOpenTrackMenu: boolean;
   loadingSubtitle: boolean;
   selectedSubtitleTrack: number | null;
+  hasActiveSubtitle?: boolean;
   selectedAudioTrack: number;
   speed: number;
   bookmarkCount?: number;
@@ -66,6 +67,7 @@ export const PlayerHudOverlay: React.FC<PlayerHudOverlayProps> = ({
   canOpenTrackMenu,
   loadingSubtitle,
   selectedSubtitleTrack,
+  hasActiveSubtitle = false,
   selectedAudioTrack,
   speed,
   bookmarkCount = 0,
@@ -179,12 +181,12 @@ export const PlayerHudOverlay: React.FC<PlayerHudOverlayProps> = ({
             {canOpenTrackMenu && (
               <TouchableOpacity
                 onPress={onOpenAudioMenu}
-                style={[styles.chipBtn, (selectedSubtitleTrack !== null || selectedAudioTrack >= 0) && styles.chipBtnAccent]}
+                style={[styles.chipBtn, (selectedSubtitleTrack !== null || hasActiveSubtitle || selectedAudioTrack >= 0) && styles.chipBtnAccent]}
                 accessibilityLabel="Audio and subtitles"
               >
-                <Captions size={14} color="#fafafa" />
+                <Captions size={14} color={selectedSubtitleTrack !== null || hasActiveSubtitle ? '#a78bfa' : '#fafafa'} />
                 <Text style={styles.chipText}>
-                  {loadingSubtitle ? 'Loading...' : selectedSubtitleTrack !== null ? 'CC On' : 'Audio & CC'}
+                  {loadingSubtitle ? 'Loading...' : selectedSubtitleTrack !== null || hasActiveSubtitle ? 'CC On' : 'Audio & CC'}
                 </Text>
               </TouchableOpacity>
             )}

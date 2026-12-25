@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Animated, Modal, StatusBar, StyleSheet, View } from 'react-native';
 import { VideoPlayer, VideoView } from 'expo-video';
-import { PlayerLaunchRequest } from '../types';
+import { PlayerLaunchRequest, SubtitleTrackInfo } from '../types';
+import { api } from '../services/api';
 import { SpriteCue } from '../utils/spriteParser';
 import { VttCaptionCue } from '../utils/vtt';
 import { formatDriveFetchTelemetry, formatDuration, formatSpeed } from '../utils/format';
@@ -82,6 +83,8 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [transcriptOpen, setTranscriptOpen] = useState(false);
   const [aiCaptionsEnabled, setAiCaptionsEnabled] = useState(true);
+  const [aiSubtitleTracks, setAiSubtitleTracks] = useState<SubtitleTrackInfo[]>([]);
+  const [selectedAiSubtitleId, setSelectedAiSubtitleId] = useState<string | null>(null);
   const bookmarks = useVideoBookmarks(request);
   const [bookmarkSnapTime, setBookmarkSnapTime] = useState(0);
   const resumeAfterBookmarksRef = useRef(false);
@@ -161,9 +164,10 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
       return;
     }
     const resumeAt = request.resumeSeconds && request.resumeSeconds > 5 ? Math.floor(request.resumeSeconds) : 0;
+    const initialKnownDur = Number(request.durationSeconds || 0) > 0 ? Number(request.durationSeconds) : 0;
     const shouldDownloadFirst = Boolean(request.isCloudStream && request.videoId);
     setDirectFallback(false); setFetchAttempt(0); setServerSyncedTracks(null); setSpriteCues([]);
-    setCurrentTime(0); setBufferedTime(0); setDuration(0); setStreamOffsetSec(0); setKnownDurationSec(0);
+    setCurrentTime(0); setBufferedTime(0); setDuration(0); setStreamOffsetSec(0); setKnownDurationSec(initialKnownDur);
     setFetchStats({ speedBps: 0, cachedBytes: 0, activeWorkers: 0, fetching: Boolean(request.isCloudStream) });
     setClientSpeedBps(0);
     lastBufSampleRef.current = { t: Date.now(), pos: 0 };
@@ -183,6 +187,7 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
     setAudioMenuOpen(false); setSelectedAudioTrack(-1); setSelectedSubtitleTrack(null);
     setSubtitleCues([]); setLoadingSubtitle(false); setHelpOpen(false); setMoreMenuOpen(false);
     setTranscriptOpen(false); setAiCaptionsEnabled(true);
+    setAiSubtitleTracks([]); setSelectedAiSubtitleId(null);
     setNextDismissed(false); setNextCountdown(5);
     playStartRef.current = Date.now(); startupReportedRef.current = false;
   }, [request]);
@@ -235,22 +240,59 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
     wakeHud: gestures.wakeHud, flashBanner, clearBannerSoon,
   });
 
-  if (!request) return null;
-
-  const effectiveAudioTracks = serverSyncedTracks?.audio?.length ? serverSyncedTracks.audio : request.audioTracks || [];
-  const effectiveSubtitleTracks = serverSyncedTracks?.subs?.length ? serverSyncedTracks.subs : request.subtitleTracks || [];
-  const aspect = ASPECT_OPTIONS[aspectIdx];
   const resolvedSubtitleSource =
-    request.subtitleSource ||
-    (request.videoId ? { sourceType: 'local' as const, sourceId: request.videoId } : null);
-  const canOpenTrackMenu = !request.isLocalFile && Boolean(request.videoId || effectiveAudioTracks.length > 0 || effectiveSubtitleTracks.length > 0);
-  const portraitSplit = !isLandscape && transcriptOpen;
-  const effectiveBufferedSec = hlsSessionId ? streamOffsetSec + bufferedTime : bufferedTime;
-  const bufferedAheadSec = Math.max(0, bufferedTime - currentTime);
-  const loadedPct = displayDuration > 0 ? Math.min(100, Math.max(0, Math.round((effectiveBufferedSec / displayDuration) * 100))) : 0;
-  const effectiveSpeedBps = fetchStats.speedBps > 0 ? fetchStats.speedBps : clientSpeedBps;
-  const driveSpeedStr = formatSpeed(effectiveSpeedBps);
-  const drivePillText = fetchStats.fetching && driveSpeedStr ? `Drive · ${driveSpeedStr}` : bufferedAheadSec >= 1 ? `Drive · ${Math.round(bufferedAheadSec)}s` : 'Google Drive';
+    request?.subtitleSource ||
+    (request?.videoId ? { sourceType: 'local' as const, sourceId: request.videoId } : null);
+
+  const loadAiTrackCues = useCallback(async (track: SubtitleTrackInfo | null) => {
+    if (!track) {
+      setSelectedAiSubtitleId(null);
+      setAiCaptionsEnabled(false);
+      setSubtitleCues([]);
+      return;
+    }
+    setLoadingSubtitle(true);
+    setSelectedSubtitleTrack(null);
+    setSelectedAiSubtitleId(track.track_id);
+    setAiCaptionsEnabled(true);
+    try {
+      const res = await api.getSubtitleCuesJson(track.track_id);
+      if (!mountedRef.current) return;
+      const mapped = (res.cues || []).map((c) => ({
+        start: c.start_ms / 1000,
+        end: c.end_ms / 1000,
+        text: c.text,
+      }));
+      setSubtitleCues(mapped);
+    } catch {
+      if (mountedRef.current) {
+        flashBanner('audio', 'Could not load subtitle track');
+        clearBannerSoon(1300);
+      }
+    } finally {
+      if (mountedRef.current) setLoadingSubtitle(false);
+    }
+  }, [flashBanner, clearBannerSoon]);
+
+  // Auto-discover and load saved AI-generated subtitles on video open so Audio & CC works immediately
+  useEffect(() => {
+    if (!resolvedSubtitleSource) return;
+    let cancelled = false;
+    api
+      .listSubtitles(resolvedSubtitleSource.sourceType, resolvedSubtitleSource.sourceId)
+      .then((res) => {
+        if (cancelled || !mountedRef.current) return;
+        const found = res.tracks || [];
+        setAiSubtitleTracks(found);
+        if (found.length > 0) {
+          loadAiTrackCues(found[0]);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [resolvedSubtitleSource?.sourceType, resolvedSubtitleSource?.sourceId, loadAiTrackCues]);
 
   const handleSyncAiCues = useCallback(
     (rawCues: Array<{ start_ms: number; end_ms: number; text: string }>, enabled: boolean) => {
@@ -268,6 +310,23 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
     },
     [selectedSubtitleTrack]
   );
+
+  if (!request) return null;
+
+  const effectiveAudioTracks = serverSyncedTracks?.audio?.length ? serverSyncedTracks.audio : request.audioTracks || [];
+  const effectiveSubtitleTracks = serverSyncedTracks?.subs?.length ? serverSyncedTracks.subs : request.subtitleTracks || [];
+  const aspect = ASPECT_OPTIONS[aspectIdx];
+  const canOpenTrackMenu = Boolean(
+    aiSubtitleTracks.length > 0 ||
+      (!request.isLocalFile && Boolean(request.videoId || effectiveAudioTracks.length > 0 || effectiveSubtitleTracks.length > 0))
+  );
+  const portraitSplit = !isLandscape && transcriptOpen;
+  const effectiveBufferedSec = hlsSessionId ? streamOffsetSec + bufferedTime : bufferedTime;
+  const bufferedAheadSec = Math.max(0, bufferedTime - currentTime);
+  const loadedPct = displayDuration > 0 ? Math.min(100, Math.max(0, Math.round((effectiveBufferedSec / displayDuration) * 100))) : 0;
+  const effectiveSpeedBps = fetchStats.speedBps > 0 ? fetchStats.speedBps : clientSpeedBps;
+  const driveSpeedStr = formatSpeed(effectiveSpeedBps);
+  const drivePillText = fetchStats.fetching && driveSpeedStr ? `Drive · ${driveSpeedStr}` : bufferedAheadSec >= 1 ? `Drive · ${Math.round(bufferedAheadSec)}s` : 'Google Drive';
 
   return (
     <Modal visible animationType="fade" presentationStyle="fullScreen" statusBarTranslucent onRequestClose={gestures.handleRequestClose}>
@@ -295,6 +354,7 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
             displayTime={displayTime} displayDuration={displayDuration} effectiveBufferedSec={effectiveBufferedSec}
             loadedPct={loadedPct} drivePillText={drivePillText} spriteCues={spriteCues} spriteHeaders={spriteHeaders}
             canOpenTrackMenu={canOpenTrackMenu} loadingSubtitle={loadingSubtitle} selectedSubtitleTrack={selectedSubtitleTrack}
+            hasActiveSubtitle={Boolean(selectedAiSubtitleId && aiCaptionsEnabled)}
             selectedAudioTrack={selectedAudioTrack} speed={SPEED_OPTIONS[speedIdx]} bookmarkCount={bookmarks.items.length}
             transcriptOpen={transcriptOpen} canOpenTranscript={Boolean(resolvedSubtitleSource)}
             activeSubtitleText={tracksSprites.activeSubtitleText}
@@ -388,8 +448,17 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
         {audioMenuOpen && (
           <AudioSubtitlesOverlay
             audioTracks={effectiveAudioTracks} subtitleTracks={effectiveSubtitleTracks}
+            aiSubtitleTracks={aiSubtitleTracks}
             selectedAudioTrack={selectedAudioTrack} selectedSubtitleTrack={selectedSubtitleTrack}
+            selectedAiSubtitleId={selectedAiSubtitleId}
             onSelectAudioTrack={tracksSprites.handleSelectAudioTrack} onSelectSubtitleTrack={tracksSprites.handleSelectSubtitleTrack}
+            onSelectAiSubtitleTrack={(tr) => {
+              loadAiTrackCues(tr);
+              setAudioMenuOpen(false);
+              gestures.wakeHud();
+              flashBanner('audio', tr ? `Subtitles: ${tr.label || tr.language.toUpperCase()}` : 'Subtitles Off');
+              clearBannerSoon(1200);
+            }}
             onClose={() => { setAudioMenuOpen(false); gestures.wakeHud(); }}
           />
         )}

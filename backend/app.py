@@ -179,6 +179,12 @@ def create_app(
             except Exception as e:
                 logger.info(f"Colab AI startup restore notice: {e}")
 
+            try:
+                from backend.routes.media_routes.recovery import repair_existing_non_faststart_mp4s
+                asyncio.create_task(repair_existing_non_faststart_mp4s(app_settings))
+            except Exception as e:
+                logger.debug(f"Faststart startup task notice: {e}")
+
             # 1) Re-attach active qBittorrent transfers FIRST so recovery/reconcile do not delete them
             try:
                 recovered_torrents = await recover_torrent_transfers_on_startup(app)

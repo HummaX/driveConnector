@@ -266,6 +266,7 @@ export interface PlayerLaunchRequest {
   driveProgressKey?: string;
   subtitleSource?: SubtitleSourceRef;
   resumeSeconds?: number;
+  durationSeconds?: number;
   posterUrl?: string | null;
   width?: number | null;
   height?: number | null;

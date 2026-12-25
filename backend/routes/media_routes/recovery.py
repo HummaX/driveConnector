@@ -3,8 +3,12 @@
 import asyncio
 from datetime import datetime
 import logging
+import os
 from pathlib import Path
+import shutil
+import struct
 import sys
+import uuid
 from typing import Any, Dict, Optional
 
 from fastapi import HTTPException
@@ -44,6 +48,128 @@ from .helpers import _dep
 logger = logging.getLogger("driveconnector.media")
 
 
+def mp4_needs_faststart(file_path: Path) -> bool:
+    """Fast (<1 ms) top-level ISO BMFF box scan: True if moov sits after mdat or file is fragmented (moof)."""
+    if not file_path.is_file() or file_path.suffix.lower() not in (".mp4", ".m4v", ".mov"):
+        return False
+    try:
+        file_size = file_path.stat().st_size
+        if file_size < 64:
+            return False
+        saw_moov = False
+        saw_mdat = False
+        with open(file_path, "rb") as fh:
+            pos = 0
+            for _ in range(128):
+                if pos + 8 > file_size:
+                    break
+                fh.seek(pos)
+                hdr = fh.read(8)
+                if len(hdr) < 8:
+                    break
+                box_size, box_type = struct.unpack(">I4s", hdr)
+                if box_size == 1:
+                    ext = fh.read(8)
+                    if len(ext) < 8:
+                        break
+                    box_size = struct.unpack(">Q", ext)[0]
+                elif box_size == 0:
+                    box_size = file_size - pos
+                if box_size < 8:
+                    break
+                if box_type == b"moof":
+                    # Fragmented MP4 causes dozens of tiny Range round-trips & 0:00 duration on ExoPlayer
+                    return True
+                if box_type == b"moov":
+                    saw_moov = True
+                    if saw_mdat:
+                        return True
+                elif box_type == b"mdat":
+                    saw_mdat = True
+                    if not saw_moov:
+                        return True
+                pos += box_size
+        return saw_mdat and not saw_moov
+    except OSError:
+        return False
+
+
+async def ensure_mp4_faststart(file_path: Path) -> bool:
+    """Zero-reencode stream-copy remux moving moov atom to byte 0 and de-fragmenting MP4 for instant playback."""
+    if not shutil.which("ffmpeg"):
+        return False
+    needs = await asyncio.to_thread(mp4_needs_faststart, file_path)
+    if not needs:
+        return False
+    orig_size = file_path.stat().st_size
+    tmp_path = file_path.with_name(f"{file_path.stem}.faststart.{uuid.uuid4().hex[:8]}{file_path.suffix}")
+    cmd = [
+        "ffmpeg",
+        "-y",
+        "-nostdin",
+        "-v",
+        "error",
+        "-i",
+        str(file_path),
+        "-map",
+        "0:v?",
+        "-map",
+        "0:a?",
+        "-c",
+        "copy",
+        "-movflags",
+        "+faststart",
+        str(tmp_path),
+    ]
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *cmd,
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        _, stderr_b = await asyncio.wait_for(proc.communicate(), timeout=300.0)
+        if proc.returncode != 0 or not tmp_path.is_file():
+            err_txt = (stderr_b or b"").decode("utf-8", errors="ignore").strip()[:160]
+            logger.warning("MP4 faststart remux skipped for %s: %s", file_path.name, err_txt)
+            tmp_path.unlink(missing_ok=True)
+            return False
+        new_size = tmp_path.stat().st_size
+        if new_size < int(orig_size * 0.75):
+            logger.warning("MP4 faststart output unexpectedly small (%d vs %d) for %s; keeping original", new_size, orig_size, file_path.name)
+            tmp_path.unlink(missing_ok=True)
+            return False
+        await asyncio.to_thread(os.replace, str(tmp_path), str(file_path))
+        logger.info("Optimized MP4 faststart for %s (%d -> %d bytes)", file_path.name, orig_size, new_size)
+        return True
+    except Exception as exc:
+        logger.warning("MP4 faststart remux error for %s: %s", file_path.name, exc)
+        tmp_path.unlink(missing_ok=True)
+        return False
+
+
+async def repair_existing_non_faststart_mp4s(app_settings: Any) -> int:
+    """Background startup pass: optimize any existing non-faststart/fragmented MP4s in videos_dir."""
+    videos_dir = getattr(app_settings, "videos_dir", None)
+    if not videos_dir or not Path(videos_dir).is_dir():
+        return 0
+    repaired = 0
+    try:
+        candidates = sorted(Path(videos_dir).glob("*.mp4"))
+        for fp in candidates:
+            if ".part" in fp.name or ".faststart." in fp.name:
+                continue
+            try:
+                if await ensure_mp4_faststart(fp):
+                    repaired += 1
+            except Exception:
+                continue
+    except Exception as exc:
+        logger.debug("Faststart background scan notice: %s", exc)
+    if repaired:
+        logger.info("Startup faststart optimizer fixed %d MP4 file(s) for instant playback", repaired)
+    return repaired
+
+
 async def _extract_and_save_metadata(
     repo: Any,
     app_settings: Any,
@@ -67,6 +193,13 @@ async def _extract_and_save_metadata(
 
     updates: Dict[str, Any] = {}
     try:
+        if file_path.suffix.lower() in (".mp4", ".m4v", ".mov"):
+            _set_stage("Optimizing MP4 for instant playback...", 10.0)
+            if await ensure_mp4_faststart(file_path):
+                try:
+                    updates["file_size_bytes"] = file_path.stat().st_size
+                except OSError:
+                    pass
         _set_stage("Preparing playback & audio tracks...", 15.0)
         info = await _dep("probe_video", probe_video)(file_path)
         embedded_title = str(info.get("embedded_title") or "").strip()

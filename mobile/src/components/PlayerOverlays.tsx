@@ -12,7 +12,7 @@ import {
   RotateCw,
   X,
 } from 'lucide-react-native';
-import { AudioTrack, SubtitleTrack, VideoItem } from '../types';
+import { AudioTrack, SubtitleTrack, SubtitleTrackInfo, VideoItem } from '../types';
 
 export const ASPECT_OPTIONS: Array<{ key: VideoContentFit; label: string }> = [
   { key: 'contain', label: 'Fit' },
@@ -150,22 +150,30 @@ export const ControlsHelpOverlay: React.FC<{ onClose: () => void }> = ({ onClose
 interface AudioSubtitlesOverlayProps {
   audioTracks: AudioTrack[];
   subtitleTracks: SubtitleTrack[];
+  aiSubtitleTracks?: SubtitleTrackInfo[];
   selectedAudioTrack: number;
   selectedSubtitleTrack: number | null;
+  selectedAiSubtitleId?: string | null;
   onSelectAudioTrack: (idx: number) => void;
   onSelectSubtitleTrack: (idx: number | null) => void;
+  onSelectAiSubtitleTrack?: (track: SubtitleTrackInfo | null) => void;
   onClose: () => void;
 }
 
 export const AudioSubtitlesOverlay: React.FC<AudioSubtitlesOverlayProps> = ({
   audioTracks,
   subtitleTracks,
+  aiSubtitleTracks = [],
   selectedAudioTrack,
   selectedSubtitleTrack,
+  selectedAiSubtitleId = null,
   onSelectAudioTrack,
   onSelectSubtitleTrack,
+  onSelectAiSubtitleTrack,
   onClose,
-}) => (
+}) => {
+  const subsOff = selectedSubtitleTrack === null && !selectedAiSubtitleId;
+  return (
   <View style={styles.overlayBackdrop}>
     <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
     <View style={[styles.overlayCard, { maxHeight: '82%' }]}>
@@ -223,26 +231,52 @@ export const AudioSubtitlesOverlay: React.FC<AudioSubtitlesOverlayProps> = ({
         <View style={styles.qualityList}>
           <Text style={styles.sectionHeading}>SUBTITLES (CC)</Text>
           <TouchableOpacity
-            onPress={() => onSelectSubtitleTrack(null)}
-            style={[styles.qualityRow, selectedSubtitleTrack === null && styles.qualityRowActive]}
+            onPress={() => {
+              onSelectAiSubtitleTrack?.(null);
+              onSelectSubtitleTrack(null);
+            }}
+            style={[styles.qualityRow, subsOff && styles.qualityRowActive]}
           >
             <View style={{ flex: 1 }}>
-              <Text style={[styles.qualityLabel, selectedSubtitleTrack === null && styles.qualityLabelActive]}>
+              <Text style={[styles.qualityLabel, subsOff && styles.qualityLabelActive]}>
                 Off
               </Text>
             </View>
-            {selectedSubtitleTrack === null ? <Check size={16} color="#e5e7eb" /> : null}
+            {subsOff ? <Check size={16} color="#e5e7eb" /> : null}
           </TouchableOpacity>
-          {subtitleTracks.length === 0 ? (
-            <Text style={styles.qualityDesc}>No embedded subtitle tracks detected for this video.</Text>
+          {aiSubtitleTracks.map((tr) => {
+            const active = selectedAiSubtitleId === tr.track_id;
+            return (
+              <TouchableOpacity
+                key={`ai-sub-${tr.track_id}`}
+                onPress={() => onSelectAiSubtitleTrack?.(tr)}
+                style={[styles.qualityRow, active && styles.qualityRowActive]}
+              >
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.qualityLabel, active && styles.qualityLabelActive]}>
+                    {tr.label || tr.language?.toUpperCase() || 'Subtitles'}
+                  </Text>
+                  <Text style={styles.qualityDesc}>
+                    {tr.cue_count ? `${tr.cue_count} lines` : 'Generated subtitles'}
+                  </Text>
+                </View>
+                {active ? <Check size={16} color="#a78bfa" /> : null}
+              </TouchableOpacity>
+            );
+          })}
+          {subtitleTracks.length === 0 && aiSubtitleTracks.length === 0 ? (
+            <Text style={styles.qualityDesc}>No subtitle tracks available yet. Tap Transcript to generate.</Text>
           ) : (
             subtitleTracks.map((sub, i) => {
-              const active = selectedSubtitleTrack === sub.index;
+              const active = selectedSubtitleTrack === sub.index && !selectedAiSubtitleId;
               const title = sub.title || sub.language?.toUpperCase() || `Subtitle ${i + 1}`;
               return (
                 <TouchableOpacity
                   key={`sub-${sub.index}`}
-                  onPress={() => onSelectSubtitleTrack(sub.index)}
+                  onPress={() => {
+                    onSelectAiSubtitleTrack?.(null);
+                    onSelectSubtitleTrack(sub.index);
+                  }}
                   style={[styles.qualityRow, active && styles.qualityRowActive]}
                 >
                   <View style={{ flex: 1 }}>
@@ -258,7 +292,8 @@ export const AudioSubtitlesOverlay: React.FC<AudioSubtitlesOverlayProps> = ({
       </ScrollView>
     </View>
   </View>
-);
+  );
+};
 
 interface NextEpisodeOverlayProps {
   nextEpisode: VideoItem;
