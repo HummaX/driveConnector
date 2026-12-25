@@ -106,6 +106,7 @@ class AbstractMediaRepository(ABC):
         include_unowned: bool = False,
         include_hidden: bool = False,
         only_hidden: bool = False,
+        exclude_source: Optional[str] = None,
     ) -> Tuple[List[Dict[str, Any]], int]:
         """List videos with pagination and search filter, returning (items, total_count)."""
         ...
@@ -248,6 +249,7 @@ class InMemoryMediaRepository(AbstractMediaRepository):
         include_unowned: bool = False,
         include_hidden: bool = False,
         only_hidden: bool = False,
+        exclude_source: Optional[str] = None,
     ) -> Tuple[List[Dict[str, Any]], int]:
         async with self._lock:
             items = list(self._videos.values())
@@ -264,6 +266,10 @@ class InMemoryMediaRepository(AbstractMediaRepository):
                 items = [v for v in items if bool(v.get("is_hidden"))]
             elif not include_hidden:
                 items = [v for v in items if not bool(v.get("is_hidden"))]
+
+            if exclude_source:
+                ex_src = exclude_source.strip().upper()
+                items = [v for v in items if str(v.get("source") or "").upper() != ex_src]
 
             # Filter by status
             if status:
@@ -490,6 +496,7 @@ class MongoMediaRepository(AbstractMediaRepository):
         include_unowned: bool = False,
         include_hidden: bool = False,
         only_hidden: bool = False,
+        exclude_source: Optional[str] = None,
     ) -> Tuple[List[Dict[str, Any]], int]:
         clauses: List[Dict[str, Any]] = []
         if owner_username is not None:
@@ -509,6 +516,8 @@ class MongoMediaRepository(AbstractMediaRepository):
             clauses.append({"is_hidden": True})
         elif not include_hidden:
             clauses.append({"is_hidden": {"$ne": True}})
+        if exclude_source:
+            clauses.append({"source": {"$ne": exclude_source.strip().upper()}})
         if status:
             clauses.append({"status": status})
         if search:

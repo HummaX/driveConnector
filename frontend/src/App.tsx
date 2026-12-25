@@ -3,8 +3,10 @@ import { InfiniteData, useInfiniteQuery, useMutation, useQuery, useQueryClient }
 import {
   ArrowLeft,
   ArrowRight,
+  ArrowUpDown,
   Clapperboard,
   Clock,
+  CloudUpload,
   Film,
   Grid2x2,
   Heart,
@@ -15,6 +17,7 @@ import {
   Search,
   SlidersHorizontal,
   Sparkles,
+  Trash2,
   Tv,
   UploadCloud,
   X,
@@ -62,6 +65,9 @@ import { inferNetworkFromTitle, PlatformBadge } from './components/PlatformBadge
 
 const VideoPlayerModal = lazy(() =>
   import('./components/VideoPlayerModal').then((m) => ({ default: m.VideoPlayerModal }))
+);
+const DriveWorkspace = lazy(() =>
+  import('./components/drive/DriveWorkspace').then((m) => ({ default: m.DriveWorkspace }))
 );
 const AdminConsole = lazy(() =>
   import('./components/AdminConsole').then((m) => ({ default: m.AdminConsole }))
@@ -136,6 +142,7 @@ interface AppContentProps {
   navigateTo: (nextPath: string) => void;
   isAdminRoute: boolean;
   isVaultRoute: boolean;
+  isDriveRoute: boolean;
   toasts: ToastMessage[];
   showToast: (message: string, type?: 'info' | 'success' | 'error') => void;
   dismissToast: (id: string) => void;
@@ -152,6 +159,7 @@ const AppContent: React.FC<AppContentProps> = ({
   navigateTo,
   isAdminRoute,
   isVaultRoute,
+  isDriveRoute,
   toasts,
   showToast,
   dismissToast,
@@ -254,7 +262,7 @@ const AppContent: React.FC<AppContentProps> = ({
     fetchNextPage,
   } = useInfiniteQuery<MediaPage>({
     queryKey: mediaQueryKey,
-    enabled: Boolean(user) && !isAdminRoute,
+    enabled: Boolean(user) && !isAdminRoute && !isDriveRoute,
     initialPageParam: 1,
     queryFn: ({ pageParam, signal }) =>
       api.listMedia(
@@ -264,6 +272,7 @@ const AppContent: React.FC<AppContentProps> = ({
           status: isVaultRoute ? undefined : serverStatusParam,
           search: activeQuerySearch || undefined,
           only_hidden: isVaultRoute || undefined,
+          exclude_source: isVaultRoute ? undefined : 'GDRIVE',
         },
         signal
       ),
@@ -273,13 +282,14 @@ const AppContent: React.FC<AppContentProps> = ({
 
   const { data: baseMediaInfinite } = useInfiniteQuery<MediaPage>({
     queryKey: baseMediaQueryKey,
-    enabled: Boolean(user) && !isAdminRoute && !isVaultRoute && !isSameAsBase,
+    enabled: Boolean(user) && !isAdminRoute && !isVaultRoute && !isDriveRoute && !isSameAsBase,
     initialPageParam: 1,
     queryFn: ({ pageParam, signal }) =>
       api.listMedia(
         {
           page: Number(pageParam || 1),
           limit: 200,
+          exclude_source: 'GDRIVE',
         },
         signal
       ),
@@ -781,8 +791,16 @@ const AppContent: React.FC<AppContentProps> = ({
 
     if (sortBy === 'title') {
       list.sort((a, b) => (a.title || '').localeCompare(b.title || ''));
+    } else if (sortBy === 'title_desc') {
+      list.sort((a, b) => (b.title || '').localeCompare(a.title || ''));
     } else if (sortBy === 'largest') {
       list.sort((a, b) => Number(b.file_size_bytes || 0) - Number(a.file_size_bytes || 0));
+    } else if (sortBy === 'smallest') {
+      list.sort((a, b) => Number(a.file_size_bytes || 0) - Number(b.file_size_bytes || 0));
+    } else if (sortBy === 'oldest') {
+      list.sort((a, b) => String(a.created_at || '').localeCompare(String(b.created_at || '')));
+    } else {
+      list.sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')));
     }
     return list;
   }, [allVideos, isVaultRoute, statusFilter, activePlaylistId, playlists, currentFolder, sortBy]);
@@ -1211,27 +1229,22 @@ const AppContent: React.FC<AppContentProps> = ({
                 </button>
               </div>
 
-              <button
-                type="button"
-                onClick={async () => {
-                  try {
-                    const res = await api.moveDriveToVault();
-                    showToast(
-                      res.moved_count > 0
-                        ? `Moved ${res.moved_count} Google Drive video(s) into Vault`
-                        : 'All Google Drive videos are already in Vault',
-                      res.moved_count > 0 ? 'success' : 'info'
-                    );
-                    if (res.moved_count > 0) loadLibrary();
-                  } catch (err: unknown) {
-                    showToast(err instanceof Error ? err.message : 'Failed to move Drive videos', 'error');
-                  }
-                }}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-violet-500/15 hover:bg-violet-500/25 border border-violet-400/30 text-xs font-semibold text-violet-200 transition"
-              >
-                <Lock className="w-3.5 h-3.5 text-violet-300" />
-                <span>Hide Drive in Vault</span>
-              </button>
+              <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-white/5 border border-white/10 text-xs text-neutral-300">
+                <ArrowUpDown className="w-3.5 h-3.5 text-violet-300 shrink-0" />
+                <select
+                  aria-label="Sort vault videos"
+                  value={sortBy}
+                  onChange={(e) => setSortBy(e.target.value as SortType)}
+                  className="bg-transparent text-xs font-semibold text-white focus:outline-none cursor-pointer"
+                >
+                  <option value="newest" className="bg-[#0b1124] text-white">Newest</option>
+                  <option value="oldest" className="bg-[#0b1124] text-white">Oldest</option>
+                  <option value="title" className="bg-[#0b1124] text-white">Name A–Z</option>
+                  <option value="title_desc" className="bg-[#0b1124] text-white">Name Z–A</option>
+                  <option value="largest" className="bg-[#0b1124] text-white">Largest</option>
+                  <option value="smallest" className="bg-[#0b1124] text-white">Smallest</option>
+                </select>
+              </label>
 
               <button
                 type="button"
@@ -1335,13 +1348,35 @@ const AppContent: React.FC<AppContentProps> = ({
                     onUploadToDrive={handleUploadToDrive}
                     onDelete={handleDeleteVideo}
                   />
-                  <button
-                    type="button"
-                    onClick={() => handleToggleVaultVisibility(v.video_id, false)}
-                    className="w-full py-1.5 px-2.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/30 text-[11px] font-semibold text-emerald-300 transition"
-                  >
-                    Allow on Main Web
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    {canDrive && v.source !== 'GDRIVE' && (
+                      <button
+                        type="button"
+                        onClick={() => handleUploadToDrive(v.video_id, formatDisplayTitle(v.title))}
+                        title="Upload to Google Drive"
+                        className="flex-1 inline-flex items-center justify-center gap-1 py-1.5 px-2 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/30 text-[11px] font-semibold text-sky-200 transition"
+                      >
+                        <CloudUpload className="w-3.5 h-3.5 shrink-0" />
+                        <span className="truncate">Drive</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => handleToggleVaultVisibility(v.video_id, false)}
+                      title="Allow on Main Web"
+                      className="flex-1 py-1.5 px-2 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/30 text-[11px] font-semibold text-emerald-300 transition truncate"
+                    >
+                      Main Web
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteVideo(v.video_id, formatDisplayTitle(v.title))}
+                      title="Delete from Vault"
+                      className="p-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/30 text-rose-300 transition shrink-0"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>
@@ -1431,6 +1466,63 @@ const AppContent: React.FC<AppContentProps> = ({
     );
   }
 
+  if (isDriveRoute) {
+    if (!canDrive) {
+      return (
+        <div className="min-h-screen flex items-center justify-center p-6">
+          <div className="max-w-md w-full rounded-2xl border border-white/10 bg-[#0b1124] p-6 text-center space-y-3">
+            <h2 className="text-base font-bold text-white">Google Drive access restricted</h2>
+            <p className="text-xs text-slate-400">Your account does not have permission to open Google Drive.</p>
+            <button
+              type="button"
+              onClick={() => navigateTo('/')}
+              className="btn-accent px-4 py-2 rounded-xl text-xs font-semibold"
+            >
+              Back to Library
+            </button>
+          </div>
+        </div>
+      );
+    }
+
+    return (
+      <>
+        <Suspense fallback={<div className="min-h-screen" />}>
+          <DriveWorkspace
+            onBackToHome={() => navigateTo('/')}
+            onOpenDriveSettings={() => setIsDriveOpen(true)}
+            onNotify={showToast}
+            onRequestConfirm={requestConfirm}
+          />
+        </Suspense>
+
+        <Suspense fallback={null}>
+          <DriveModal
+            isOpen={isDriveOpen}
+            onClose={() => setIsDriveOpen(false)}
+            onSyncComplete={() => {
+              queryClient.invalidateQueries({ queryKey: ['drive-accounts'] });
+            }}
+            onRequestConfirm={requestConfirm}
+          />
+        </Suspense>
+
+        <ConnectedTransfersDrawer compactBottom />
+
+        <ConfirmModal
+          isOpen={confirmState.isOpen}
+          title={confirmState.title}
+          message={confirmState.message}
+          confirmLabel={confirmState.confirmLabel}
+          onConfirm={() => resolveConfirm(true)}
+          onCancel={() => resolveConfirm(false)}
+        />
+
+        <ToastContainer toasts={toasts} onDismiss={dismissToast} />
+      </>
+    );
+  }
+
   return (
     <div className="min-h-screen flex flex-col pb-28 md:pb-12 md:pl-[78px] xl:pl-[248px]">
       {draggingFiles && (
@@ -1454,7 +1546,7 @@ const AppContent: React.FC<AppContentProps> = ({
         }}
         onOpenSearch={() => setIsCmdOpen(true)}
         onToggleTheme={toggleTheme}
-        onOpenDrive={() => setIsDriveOpen(true)}
+        onOpenDrive={() => navigateTo('/drive')}
         onOpenUpload={() => {
           setSourcesTab('upload');
           setIsSourcesOpen(true);
@@ -1503,13 +1595,16 @@ const AppContent: React.FC<AppContentProps> = ({
             </button>
           )}
           {canDrive && (
-            <button
-              type="button"
-              onClick={() => setIsDriveOpen(true)}
+            <a
+              href="/drive"
+              onClick={(e) => {
+                e.preventDefault();
+                navigateTo('/drive');
+              }}
               className="h-9 px-3.5 rounded-full bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-xs font-semibold text-slate-200 inline-flex items-center gap-1.5 transition"
             >
-              <span>Cloud Sync</span>
-            </button>
+              <span>Google Drive</span>
+            </a>
           )}
         </div>
       </div>
@@ -2128,6 +2223,7 @@ export const App: React.FC = () => {
 
   const isAdminRoute = routePath.startsWith('/admin');
   const isVaultRoute = routePath.startsWith('/v/');
+  const isDriveRoute = routePath === '/drive' || routePath.startsWith('/drive/');
 
   const handleTransferReady = useCallback(
     (title: string) => {
@@ -2155,6 +2251,7 @@ export const App: React.FC = () => {
         navigateTo={navigateTo}
         isAdminRoute={isAdminRoute}
         isVaultRoute={isVaultRoute}
+        isDriveRoute={isDriveRoute}
         toasts={toasts}
         showToast={showToast}
         dismissToast={dismissToast}

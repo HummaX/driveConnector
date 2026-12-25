@@ -4,7 +4,7 @@ import * as Haptics from 'expo-haptics';
 import { AppState, AppStateStatus, Image, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { ArrowDownToLine, Compass, Flame, Globe, House, Play, X } from 'lucide-react-native';
+import { ArrowDownToLine, Cloud, Compass, Flame, Globe, House, Play, X } from 'lucide-react-native';
 import { AppTab, PlayerLaunchRequest, UserSession, VideoItem } from './types';
 import { api, setApiUnauthorizedHandler } from './services/api';
 import { loadAuthSession } from './services/authStorage';
@@ -36,6 +36,7 @@ import { UpdatePromptModal } from './components/UpdatePromptModal';
 import { VaultVideosModal } from './components/VaultVideosModal';
 import { CinemaScreen } from './screens/CinemaScreen';
 import { DiscoverScreen } from './screens/DiscoverScreen';
+import { DriveScreen } from './screens/DriveScreen';
 import { RGScreen } from './screens/RGScreen';
 import { BrowserScreen } from './screens/BrowserScreen';
 import { DownloadsScreen } from './screens/DownloadsScreen';
@@ -101,6 +102,7 @@ export default function App() {
   const allowedTabs = useMemo(() => getAllowedTabs(user), [user]);
   const canCinema = canAccessFeature(user, 'library');
   const canDiscover = canAccessFeature(user, 'discover');
+  const canDrive = canAccessFeature(user, 'drive');
   const canRg = canAccessFeature(user, 'rg');
   const canBrowser = canAccessFeature(user, 'browser');
   const canDownloads = canAccessFeature(user, 'downloads');
@@ -109,6 +111,7 @@ export default function App() {
   const [visitedTabs, setVisitedTabs] = useState<Record<AppTab, boolean>>({
     cinema: true,
     discover: false,
+    drive: false,
     rg: false,
     browser: false,
     downloads: false,
@@ -195,6 +198,7 @@ export default function App() {
     setVisitedTabs({
       cinema: true,
       discover: false,
+      drive: false,
       rg: false,
       browser: false,
       downloads: false,
@@ -677,6 +681,17 @@ export default function App() {
                   />
                 </View>
               )}
+              {canDrive && visitedTabs.drive && (
+                <View style={activeTab === 'drive' ? { flex: 1 } : { display: 'none' }}>
+                  <DriveScreen
+                    isActive={activeTab === 'drive' && !isLocked && !pinSetupOpen && !playerRequest && !vaultOpen}
+                    onLaunchPlayer={launchPlayerClean}
+                    onStartDownload={handleStartPhoneDownload}
+                    onOpenBrowserUrl={handleOpenBrowserUrl}
+                    onNotify={notify}
+                  />
+                </View>
+              )}
               {canRg && visitedTabs.rg && (
                 <View style={activeTab === 'rg' ? { flex: 1 } : { display: 'none' }}>
                   <RGScreen
@@ -815,6 +830,26 @@ export default function App() {
                   {activeTab === 'discover' && (
                     <Text numberOfLines={1} maxFontSizeMultiplier={1.1} style={[styles.tabLabel, styles.tabLabelDiscover]}>
                       Discover
+                    </Text>
+                  )}
+                </TouchableOpacity>
+                )}
+                {canDrive && (
+                <TouchableOpacity
+                  onPress={() => switchTab('drive')}
+                  style={[styles.tabPill, activeTab === 'drive' && styles.tabWrapDrive]}
+                  activeOpacity={0.8}
+                  accessibilityLabel="Google Drive"
+                >
+                  <Cloud
+                    size={19}
+                    color={activeTab === 'drive' ? '#38bdf8' : '#64748b'}
+                    fill={activeTab === 'drive' ? 'rgba(56,189,248,0.22)' : 'none'}
+                    strokeWidth={activeTab === 'drive' ? 2.25 : 1.8}
+                  />
+                  {activeTab === 'drive' && (
+                    <Text numberOfLines={1} maxFontSizeMultiplier={1.1} style={[styles.tabLabel, styles.tabLabelDrive]}>
+                      Drive
                     </Text>
                   )}
                 </TouchableOpacity>
@@ -1038,12 +1073,14 @@ const styles = StyleSheet.create({
   },
   tabWrapHome: { flex: 1.55, backgroundColor: 'rgba(56,189,248,0.16)', borderColor: 'rgba(56,189,248,0.4)' },
   tabWrapDiscover: { flex: 1.65, backgroundColor: 'rgba(99,102,241,0.18)', borderColor: 'rgba(129,140,248,0.42)' },
+  tabWrapDrive: { flex: 1.5, backgroundColor: 'rgba(56,189,248,0.16)', borderColor: 'rgba(56,189,248,0.42)' },
   tabWrapRg: { flex: 1.4, backgroundColor: 'rgba(244,63,94,0.16)', borderColor: 'rgba(251,113,133,0.4)' },
   tabWrapBrowser: { flex: 1.5, backgroundColor: 'rgba(34,211,238,0.16)', borderColor: 'rgba(34,211,238,0.42)' },
   tabWrapDownloads: { flex: 1.55, backgroundColor: 'rgba(52,211,153,0.16)', borderColor: 'rgba(52,211,153,0.4)' },
   tabLabel: { fontSize: 11.5, color: '#64748b', fontFamily: FONTS.bold, letterSpacing: 0.1 },
   tabLabelHome: { color: '#bae6fd', fontFamily: FONTS.extrabold },
   tabLabelDiscover: { color: '#c7d2fe', fontFamily: FONTS.extrabold },
+  tabLabelDrive: { color: '#7dd3fc', fontFamily: FONTS.extrabold },
   tabLabelRg: { color: '#fecdd3', fontFamily: FONTS.extrabold },
   tabLabelBrowser: { color: '#a5f3fc', fontFamily: FONTS.extrabold },
   tabLabelDownloads: { color: '#a7f3d0', fontFamily: FONTS.extrabold },

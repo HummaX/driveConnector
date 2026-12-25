@@ -60,6 +60,7 @@ from backend.routes.playlists import router as playlists_router
 from backend.routes.discover import recover_torrent_transfers_on_startup, router as discover_router
 from backend.routes.sync import (
     _purge_disconnected_drive_videos,
+    files_media_router as sync_files_media_router,
     oauth_callback_router as sync_oauth_callback_router,
     router as sync_router,
 )
@@ -468,7 +469,7 @@ def create_app(
         response = await call_next(request)
         elapsed = time.perf_counter() - start_ts
 
-        if request.url.path in ("/", "/admin") or request.url.path.startswith("/static/"):
+        if request.url.path in ("/", "/admin", "/drive") or request.url.path.startswith("/static/"):
             response.headers.setdefault("Cache-Control", "no-cache")
         response.headers.setdefault("X-Request-ID", req_id)
 
@@ -502,7 +503,10 @@ def create_app(
     app.include_router(playlists_router)
     app.include_router(sync_router)
     app.include_router(sync_oauth_callback_router)
+    app.include_router(sync_files_media_router)
     app.include_router(discover_router)
+
+    _poster_gen_locks: dict[str, asyncio.Lock] = {}
 
     # Serve protected metadata assets (posters, hover previews, VTT, sprites) with tenant scoping
     @app.api_route(
@@ -531,6 +535,30 @@ def create_app(
             return JSONResponse({"detail": "Metadata asset not found"}, status_code=404)
 
         target = resolve_metadata_asset(video_id, asset_path, storage_dir=app_settings.storage_dir)
+        # On-demand poster thumbnail extraction for local/Vault videos missing poster.jpg on disk
+        if not target.is_file() and asset_path == "poster.jpg" and video is not None:
+            from backend.metadata import generate_poster
+            from backend.routes.media import _resolve_local_media_path
+
+            local_src = _resolve_local_media_path(video, app_settings)
+            if local_src is not None and local_src.is_file():
+                lock = _poster_gen_locks.setdefault(video_id, asyncio.Lock())
+                async with lock:
+                    if not target.is_file():
+                        try:
+                            await asyncio.to_thread(target.parent.mkdir, parents=True, exist_ok=True)
+                            dur = float(video.get("duration_seconds") or 0.0)
+                            offset = max(1.0, min(15.0, dur * 0.15)) if dur > 3 else 1.0
+                            ok = await generate_poster(local_src, target, offset_seconds=offset)
+                            if ok and not video.get("poster_url"):
+                                await active_repo.update_video(
+                                    video_id, {"poster_url": f"/metadata/{video_id}/poster.jpg"}
+                                )
+                        except Exception:
+                            pass
+                if len(_poster_gen_locks) > 256:
+                    _poster_gen_locks.pop(next(iter(_poster_gen_locks)), None)
+
         if not target.is_file():
             return JSONResponse({"detail": "Metadata asset not found"}, status_code=404)
         cache_hdrs = {"Cache-Control": "private, max-age=86400", "Vary": "Accept"}
@@ -587,6 +615,23 @@ def create_app(
         if index_path.is_file():
             return FileResponse(index_path, media_type="text/html")
         return JSONResponse({"status": "driveConnector API online"})
+
+    @app.get("/drive", include_in_schema=False)
+    async def serve_drive_workspace():
+        if spa_dir is not None:
+            return FileResponse(
+                spa_dir / "index.html",
+                media_type="text/html",
+                headers={"Cache-Control": "no-cache"},
+            )
+        index_path = static_dir / "index.html"
+        if index_path.is_file():
+            return FileResponse(
+                index_path,
+                media_type="text/html",
+                headers={"Cache-Control": "no-cache"},
+            )
+        return JSONResponse({"status": "driveConnector Drive workspace"})
 
     @app.get("/admin", include_in_schema=False)
     async def serve_admin():

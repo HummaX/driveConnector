@@ -279,15 +279,18 @@ export const Navbar: React.FC<NavbarProps> = React.memo(({
                 </button>
               )}
               {canDrive && (
-                <button
-                  type="button"
-                  onClick={onOpenDrive}
-                  title="Google Drive Sync"
+                <a
+                  href="/drive"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    onOpenDrive();
+                  }}
+                  title="Open Google Drive Workspace (/drive)"
                   className="group w-full h-10 px-3 rounded-xl flex items-center justify-center xl:justify-start gap-3 text-[13px] font-medium text-slate-300 hover:text-white hover:bg-white/[0.06] transition"
                 >
-                  <Cloud className="w-4 h-4 shrink-0 text-slate-400 group-hover:text-cyan-300" />
+                  <Cloud className="w-4 h-4 shrink-0 text-sky-400 group-hover:text-cyan-300" />
                   <span className="hidden xl:inline truncate">Google Drive</span>
-                </button>
+                </a>
               )}
               {canDownloads && <SidebarTransfersRow />}
               {canUploads && onEnrichLibrary && (
@@ -590,8 +593,8 @@ export const Navbar: React.FC<NavbarProps> = React.memo(({
                 }}
                 className="w-full min-h-[46px] px-3.5 rounded-xl bg-white/5 text-left flex items-center gap-3 text-sm font-medium text-white"
               >
-                <Cloud className="w-4 h-4 text-indigo-300" />
-                <span>Google Drive Sync</span>
+                <Cloud className="w-4 h-4 text-sky-300" />
+                <span>Open Google Drive</span>
               </button>
             )}
             {isAdmin && (
@@ -636,6 +639,20 @@ export const Navbar: React.FC<NavbarProps> = React.memo(({
             </button>
           );
         })}
+        {canDrive && (
+          <a
+            href="/drive"
+            onClick={(e) => {
+              e.preventDefault();
+              onOpenDrive();
+            }}
+            aria-label="Open Google Drive"
+            className="flex-1 flex items-center justify-center gap-1.5 h-11 rounded-full hover:text-white transition"
+          >
+            <Cloud className="w-[18px] h-[18px] text-sky-300" />
+            <span>Drive</span>
+          </a>
+        )}
         {canAddAnything && (
           <button
             type="button"

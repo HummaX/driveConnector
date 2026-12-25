@@ -12,7 +12,7 @@ try:
     import backend.drive_accounts as drive_accounts
     import backend.drive_catalog as drive_catalog
 
-    from backend.routes.sync_routes import accounts, config, oauth, oauth_client, trigger
+    from backend.routes.sync_routes import accounts, config, files, oauth, oauth_client, trigger
     from backend.routes.sync_routes.helpers import (
         AddFolderRequest,
         SyncConfigRequest,
@@ -25,6 +25,7 @@ try:
         _purge_disconnected_drive_videos,
         _reset_user_cloud_provider,
     )
+    from backend.routes.sync_routes.files import media_router as files_media_router
     from backend.routes.sync_routes.oauth import oauth_callback_router
     from backend.routes.sync_routes.oauth_helpers import (
         OAuthClientConfigRequest,
@@ -40,7 +41,7 @@ except ImportError:
     import drive_accounts  # type: ignore
     import drive_catalog
 
-    from routes.sync_routes import accounts, config, oauth, oauth_client, trigger  # type: ignore
+    from routes.sync_routes import accounts, config, files, oauth, oauth_client, trigger  # type: ignore
     from routes.sync_routes.helpers import (  # type: ignore
         AddFolderRequest,
         SyncConfigRequest,
@@ -53,6 +54,7 @@ except ImportError:
         _purge_disconnected_drive_videos,
         _reset_user_cloud_provider,
     )
+    from routes.sync_routes.files import media_router as files_media_router  # type: ignore
     from routes.sync_routes.oauth import oauth_callback_router  # type: ignore
     from routes.sync_routes.oauth_helpers import (  # type: ignore
         OAuthClientConfigRequest,
@@ -80,10 +82,12 @@ router.include_router(trigger.router)
 router.include_router(oauth.router)
 router.include_router(oauth_client.router)
 router.include_router(accounts.router)
+router.include_router(files.router)
 
 __all__ = [
     "router",
     "oauth_callback_router",
+    "files_media_router",
     "httpx",
     "drive_accounts",
     "drive_catalog",

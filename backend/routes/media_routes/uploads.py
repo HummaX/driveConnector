@@ -202,7 +202,19 @@ async def upload_local_video_to_drive(
             detail="Active auth mode is API Key (read-only). Connect Google Sign-In in Google Drive first.",
         )
 
-    provider = await _get_cloud_provider(request, username=username)
+    req_acct = (payload.account_id or "").strip() if payload and payload.account_id else ""
+    if req_acct:
+        try:
+            from backend import drive_accounts as _da
+        except ImportError:
+            import drive_accounts as _da  # type: ignore
+        try:
+            acct = await _da.get_drive_account(repo, username, req_acct)
+            provider = _da.build_provider_for_account(acct)
+        except (KeyError, PermissionError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+    else:
+        provider = await _get_cloud_provider(request, username=username)
     if provider is None or not hasattr(provider, "upload_file"):
         raise HTTPException(
             status_code=400,
@@ -211,11 +223,13 @@ async def upload_local_video_to_drive(
 
     req_folder = payload.folder_id if payload else None
     delete_local = bool(payload.delete_local) if payload else False
-    target_folder = dc_mod.extract_drive_id(req_folder) or (cfg.get("folder_id") or "").strip() or None
-    if not target_folder:
-        folders = cfg.get("drive_folders") or []
-        if folders and isinstance(folders[0], dict):
-            target_folder = (folders[0].get("folder_id") or "").strip() or None
+    target_folder = dc_mod.extract_drive_id(req_folder) if req_folder and str(req_folder).strip().lower() != "root" else None
+    if not target_folder and not req_acct and not (req_folder and str(req_folder).strip().lower() == "root"):
+        target_folder = (cfg.get("folder_id") or "").strip() or None
+        if not target_folder:
+            folders = cfg.get("drive_folders") or []
+            if folders and isinstance(folders[0], dict):
+                target_folder = (folders[0].get("folder_id") or "").strip() or None
 
     file_size = local_path.stat().st_size
     ext = local_path.suffix or ".mp4"

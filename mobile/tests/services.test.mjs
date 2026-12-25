@@ -982,15 +982,15 @@ test('custom adblock rules sanitize selectors, block custom domains live, merge 
 });
 
 test('user role presets and custom feature permissions filter allowed mobile tabs accurately', () => {
-  assert.deepEqual(getAllowedTabs({ role: 'admin' }), ['cinema', 'discover', 'rg', 'browser', 'downloads']);
+  assert.deepEqual(getAllowedTabs({ role: 'admin' }), ['cinema', 'discover', 'drive', 'rg', 'browser', 'downloads']);
   assert.deepEqual(getAllowedTabs({ role: 'viewer' }), ['cinema']);
-  assert.deepEqual(getAllowedTabs({ role: 'member' }), ['cinema', 'discover', 'downloads']);
+  assert.deepEqual(getAllowedTabs({ role: 'member' }), ['cinema', 'discover', 'drive', 'downloads']);
 
   const customMember = {
     role: 'member',
     permissions: { ...defaultPermissionsForRole('member'), rg: true, browser: true, discover: false },
   };
-  assert.deepEqual(getAllowedTabs(customMember), ['cinema', 'rg', 'browser', 'downloads']);
+  assert.deepEqual(getAllowedTabs(customMember), ['cinema', 'drive', 'rg', 'browser', 'downloads']);
   assert.equal(canAccessFeature(customMember, 'rg'), true);
   assert.equal(canAccessFeature(customMember, 'vault'), false);
   assert.equal(resolveUserPermissions({ role: 'admin', permissions: { rg: false } }).rg, true);

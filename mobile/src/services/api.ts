@@ -3,6 +3,8 @@ import {
   CatalogItem,
   CatalogStream,
   DeviceSessionItem,
+  DriveAccountSummary,
+  DriveBrowserItem,
   HealthInfo,
   SeasonPackResult,
   StorageBreakdownInfo,
@@ -130,6 +132,7 @@ export const api = {
     search?: string;
     includeHidden?: boolean;
     onlyHidden?: boolean;
+    excludeSource?: string;
   } = {}): Promise<{
     items: VideoItem[];
     page: number;
@@ -146,6 +149,7 @@ export const api = {
     } else if (params.includeHidden) {
       qs.set('include_hidden', '1');
     }
+    if (params.excludeSource) qs.set('exclude_source', params.excludeSource);
     const q = qs.toString();
     return request(`/api/media${q ? `?${q}` : ''}`);
   },
@@ -169,6 +173,111 @@ export const api = {
 
   async deleteMedia(videoId: string): Promise<void> {
     await request(`/api/media/${encodeURIComponent(videoId)}`, { method: 'DELETE' });
+  },
+
+  async uploadToDrive(
+    videoId: string,
+    opts: { folderId?: string; accountId?: string; deleteLocal?: boolean } = {}
+  ): Promise<{ status: string; video_id: string; transfer_id?: string }> {
+    const payload: Record<string, unknown> = { delete_local: Boolean(opts.deleteLocal) };
+    if (opts.folderId) payload.folder_id = opts.folderId;
+    if (opts.accountId) payload.account_id = opts.accountId;
+    return request(`/api/media/${encodeURIComponent(videoId)}/upload-drive`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  // Google Drive File Manager APIs
+  async listDriveAccounts(): Promise<DriveAccountSummary[]> {
+    const res = await request<{ accounts?: DriveAccountSummary[] }>('/api/sync/accounts');
+    return Array.isArray(res?.accounts) ? res.accounts : [];
+  },
+
+  async browseDriveAccount(
+    accountId: string,
+    folderId = 'root',
+    search = ''
+  ): Promise<{ folder_id: string; items: DriveBrowserItem[]; total_count?: number }> {
+    const qs = new URLSearchParams();
+    qs.set('folder_id', folderId || 'root');
+    if (search.trim()) qs.set('search', search.trim());
+    qs.set('fetch_all', 'true');
+    return request(`/api/sync/accounts/${encodeURIComponent(accountId)}/browse?${qs.toString()}`);
+  },
+
+  async createDriveFolder(
+    accountId: string,
+    name: string,
+    parentId = 'root'
+  ): Promise<{ id: string; name: string }> {
+    return request(`/api/sync/accounts/${encodeURIComponent(accountId)}/folders`, {
+      method: 'POST',
+      body: JSON.stringify({ name, parent_id: parentId || 'root' }),
+    });
+  },
+
+  async renameDriveFile(
+    accountId: string,
+    fileId: string,
+    name: string
+  ): Promise<{ id: string; name: string }> {
+    return request(
+      `/api/sync/accounts/${encodeURIComponent(accountId)}/files/${encodeURIComponent(fileId)}/rename`,
+      { method: 'PATCH', body: JSON.stringify({ name }) }
+    );
+  },
+
+  async moveDriveFile(
+    accountId: string,
+    fileId: string,
+    targetFolderId: string,
+    sourceFolderId?: string
+  ): Promise<{ id: string; name: string }> {
+    return request(
+      `/api/sync/accounts/${encodeURIComponent(accountId)}/files/${encodeURIComponent(fileId)}/move`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          target_folder_id: targetFolderId || 'root',
+          source_folder_id: sourceFolderId || undefined,
+        }),
+      }
+    );
+  },
+
+  async deleteDriveFile(accountId: string, fileId: string, permanent = false): Promise<void> {
+    const qs = permanent ? '?permanent=true' : '';
+    await request(
+      `/api/sync/accounts/${encodeURIComponent(accountId)}/files/${encodeURIComponent(fileId)}${qs}`,
+      { method: 'DELETE' }
+    );
+  },
+
+  async getDriveFileSignedUrls(
+    accountId: string,
+    fileId: string
+  ): Promise<{ stream_url: string; download_url: string; thumbnail_url: string }> {
+    return request(
+      `/api/sync/accounts/${encodeURIComponent(accountId)}/files/${encodeURIComponent(fileId)}/signed-urls`
+    );
+  },
+
+  async importDriveFileToServer(
+    accountId: string,
+    fileId: string,
+    opts: { isHidden?: boolean; folderPath?: string } = {}
+  ): Promise<{ status: string; video?: VideoItem }> {
+    return request(
+      `/api/sync/accounts/${encodeURIComponent(accountId)}/files/${encodeURIComponent(fileId)}/import-to-server`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          is_hidden: Boolean(opts.isHidden),
+          folder_path: opts.folderPath || '',
+        }),
+      }
+    );
   },
 
   async saveProgress(

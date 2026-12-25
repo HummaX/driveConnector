@@ -1,17 +1,18 @@
 """Multi-account Drive management, browsing, folder creation, and Drive-to-Drive transfer routes."""
 
 from typing import Any, Dict, List, Optional
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel
 
 try:
-    from backend.auth import get_current_user
+    from backend.auth import create_signed_media_params, get_current_user
     from backend.database import get_repository
     import backend.drive_accounts as drive_accounts
     from backend.drive_transfer import DriveTransferManager, browse_drive_folder, create_drive_folder
 except ImportError:
-    from auth import get_current_user
+    from auth import create_signed_media_params, get_current_user
     from database import get_repository
     import drive_accounts  # type: ignore
     from drive_transfer import DriveTransferManager, browse_drive_folder, create_drive_folder  # type: ignore
@@ -150,13 +151,22 @@ async def browse_connected_drive_account(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
     try:
-        return await browse_drive_folder(
+        result = await browse_drive_folder(
             provider,
             folder_id=folder_id,
             search=search,
             page_token=page_token,
             fetch_all=fetch_all and not bool(page_token),
         )
+        aid = quote(account_id, safe="")
+        uname = current_user["username"]
+        for it in result.get("items") or []:
+            fid = it.get("id")
+            if fid and it.get("has_thumbnail"):
+                sig = create_signed_media_params(str(fid), uname, scope="media", ttl_seconds=3600)
+                qs = f"u={quote(sig['u'], safe='')}&exp={sig['exp']}&sig={sig['sig']}"
+                it["thumbnail_url"] = f"/api/sync/accounts/{aid}/files/{quote(str(fid), safe='')}/thumbnail?{qs}"
+        return result
     except Exception as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     finally:

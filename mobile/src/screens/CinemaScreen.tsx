@@ -59,7 +59,7 @@ const CinemaScreenInner: React.FC<CinemaScreenProps> = ({
   const offlineVideoIds = useCompletedDownloadVideoIds();
 
   const lib = useCinemaLibrary({ isActive, onLaunchPlayer, onNotify });
-  const showShelvesMode = lib.filter === 'all' && !lib.search.trim() && lib.videos.length > 0;
+  const showShelvesMode = lib.filter === 'all' && lib.sortBy === 'newest' && !lib.search.trim() && lib.videos.length > 0;
 
   const openQuickPreview = useCallback((video: VideoItem) => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
@@ -84,6 +84,8 @@ const CinemaScreenInner: React.FC<CinemaScreenProps> = ({
         setSearch={lib.setSearch}
         filter={lib.filter}
         setFilter={lib.setFilter}
+        sortBy={lib.sortBy}
+        setSortBy={lib.setSortBy}
         searchInputRef={searchInputRef}
         onOpenStatus={() => {
           setStatusModalOpen(true);

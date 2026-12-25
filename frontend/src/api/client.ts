@@ -266,6 +266,7 @@ export const api = {
       search?: string;
       include_hidden?: boolean;
       only_hidden?: boolean;
+      exclude_source?: string;
     } = {},
     signal?: AbortSignal
   ): Promise<{
@@ -282,6 +283,7 @@ export const api = {
     if (params.search && params.search.trim()) qs.set('search', params.search.trim());
     if (params.include_hidden) qs.set('include_hidden', '1');
     if (params.only_hidden) qs.set('only_hidden', '1');
+    if (params.exclude_source) qs.set('exclude_source', params.exclude_source);
     const query = qs.toString();
     return await request(`/api/media${query ? `?${query}` : ''}`, { signal });
   },
@@ -338,9 +340,13 @@ export const api = {
     return await request(`/api/media/${encodeURIComponent(videoId)}/download`, { method: 'POST' });
   },
 
-  async uploadToDrive(videoId: string, opts: { folderId?: string; deleteLocal?: boolean } = {}): Promise<{ status: string; transfer_id?: string }> {
+  async uploadToDrive(
+    videoId: string,
+    opts: { folderId?: string; accountId?: string; deleteLocal?: boolean } = {}
+  ): Promise<{ status: string; transfer_id?: string }> {
     const payload: Record<string, unknown> = { delete_local: Boolean(opts.deleteLocal) };
     if (opts.folderId) payload.folder_id = opts.folderId;
+    if (opts.accountId) payload.account_id = opts.accountId;
     return await request(`/api/media/${encodeURIComponent(videoId)}/upload-drive`, {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -577,6 +583,12 @@ export const api = {
       is_workspace_doc?: boolean;
       size: number;
       modified_time?: string | null;
+      parents?: string[];
+      has_thumbnail?: boolean;
+      thumbnail_url?: string | null;
+      width?: number | null;
+      height?: number | null;
+      duration_ms?: number | null;
     }>;
   }> {
     const params = new URLSearchParams();
@@ -596,6 +608,96 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ name, parent_id: parentId || 'root' }),
     });
+  },
+
+  async renameDriveFile(
+    accountId: string,
+    fileId: string,
+    name: string
+  ): Promise<{ id: string; name: string; modified_time?: string | null }> {
+    return await request(
+      `/api/sync/accounts/${encodeURIComponent(accountId)}/files/${encodeURIComponent(fileId)}/rename`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ name }),
+      }
+    );
+  },
+
+  async moveDriveFile(
+    accountId: string,
+    fileId: string,
+    targetFolderId: string,
+    sourceFolderId?: string
+  ): Promise<{ id: string; name: string; parents?: string[] }> {
+    return await request(
+      `/api/sync/accounts/${encodeURIComponent(accountId)}/files/${encodeURIComponent(fileId)}/move`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          target_folder_id: targetFolderId || 'root',
+          source_folder_id: sourceFolderId || undefined,
+        }),
+      }
+    );
+  },
+
+  async deleteDriveFile(
+    accountId: string,
+    fileId: string,
+    permanent: boolean = false
+  ): Promise<{ deleted: boolean; trashed: boolean; id: string }> {
+    const qs = permanent ? '?permanent=true' : '';
+    return await request(
+      `/api/sync/accounts/${encodeURIComponent(accountId)}/files/${encodeURIComponent(fileId)}${qs}`,
+      { method: 'DELETE' }
+    );
+  },
+
+  async uploadFileToDriveFolder(
+    accountId: string,
+    file: File,
+    parentId: string = 'root'
+  ): Promise<{ uploaded: boolean; id: string; name: string; size: number }> {
+    const fd = new FormData();
+    fd.append('file', file);
+    fd.append('parent_id', parentId || 'root');
+    return await request(`/api/sync/accounts/${encodeURIComponent(accountId)}/upload`, {
+      method: 'POST',
+      body: fd,
+    });
+  },
+
+  async getDriveFileSignedUrls(
+    accountId: string,
+    fileId: string
+  ): Promise<{
+    file_id: string;
+    account_id: string;
+    stream_url: string;
+    download_url: string;
+    thumbnail_url: string;
+  }> {
+    return await request(
+      `/api/sync/accounts/${encodeURIComponent(accountId)}/files/${encodeURIComponent(fileId)}/signed-urls`
+    );
+  },
+
+  async importDriveFileToServer(
+    accountId: string,
+    fileId: string,
+    opts: { isHidden?: boolean; folderPath?: string } = {}
+  ): Promise<{ status: string; video?: VideoItem }> {
+    return await request(
+      `/api/sync/accounts/${encodeURIComponent(accountId)}/files/${encodeURIComponent(fileId)}/import-to-server`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          is_hidden: Boolean(opts.isHidden),
+          folder_path: opts.folderPath || '',
+        }),
+      }
+    );
   },
 
   async startDriveTransfer(payload: {

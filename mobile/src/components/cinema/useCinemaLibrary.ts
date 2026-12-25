@@ -12,7 +12,7 @@ import { downloadManager } from '../../services/downloadManager';
 import { getServerUrl } from '../../services/serverConfig';
 import { formatBytes, formatDisplayTitle, resolveAbsoluteUrl } from '../../utils/format';
 import { buildSmartShelves, findNextEpisode, isPlayableVideo } from '../../utils/libraryGrouping';
-import { CinemaFilterType } from './CinemaHeader';
+import { CinemaFilterType, CinemaSortType } from './CinemaHeader';
 
 interface UseCinemaLibraryParams {
   isActive: boolean;
@@ -28,6 +28,7 @@ export function useCinemaLibrary({ isActive, onLaunchPlayer, onNotify }: UseCine
   const [loadError, setLoadError] = useState(false);
   const [loadErrorMsg, setLoadErrorMsg] = useState<string | null>(null);
   const [filter, setFilter] = useState<CinemaFilterType>('all');
+  const [sortBy, setSortBy] = useState<CinemaSortType>('newest');
   const [search, setSearch] = useState('');
   const [discoverHits, setDiscoverHits] = useState<CatalogItem[]>([]);
   const [queuingId, setQueuingId] = useState<string | null>(null);
@@ -76,11 +77,12 @@ export function useCinemaLibrary({ isActive, onLaunchPlayer, onNotify }: UseCine
       const res = await api.listMedia({
         page: 1,
         limit: 100,
-        status: filter === 'REMOTE_ONLY' || filter === 'LOCAL_READY' ? filter : undefined,
+        status: filter === 'LOCAL_READY' ? filter : undefined,
         search: search.trim() || undefined,
+        excludeSource: 'GDRIVE',
       });
       if (seq !== loadSeqRef.current) return;
-      let items = res.items || [];
+      let items = (res.items || []).filter((v) => String(v.source || '').toUpperCase() !== 'GDRIVE');
       if (filter === 'favorites') items = items.filter((v) => v.is_favorite);
       setVideos(items);
       setLoadError(false);
@@ -148,7 +150,25 @@ export function useCinemaLibrary({ isActive, onLaunchPlayer, onNotify }: UseCine
     api.prewarmVideo(topCw.video_id).catch(() => {});
   }, [videos]);
 
-  const smartShelves = useMemo(() => buildSmartShelves(videos), [videos]);
+  const sortedVideos = useMemo(() => {
+    const list = [...videos];
+    if (sortBy === 'title') {
+      list.sort((a, b) => formatDisplayTitle(a.title).localeCompare(formatDisplayTitle(b.title)));
+    } else if (sortBy === 'title_desc') {
+      list.sort((a, b) => formatDisplayTitle(b.title).localeCompare(formatDisplayTitle(a.title)));
+    } else if (sortBy === 'largest') {
+      list.sort((a, b) => Number(b.file_size_bytes || 0) - Number(a.file_size_bytes || 0));
+    } else if (sortBy === 'smallest') {
+      list.sort((a, b) => Number(a.file_size_bytes || 0) - Number(b.file_size_bytes || 0));
+    } else if (sortBy === 'oldest') {
+      list.sort((a, b) => String(a.created_at || '').localeCompare(String(b.created_at || '')));
+    } else {
+      list.sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')));
+    }
+    return list;
+  }, [videos, sortBy]);
+
+  const smartShelves = useMemo(() => buildSmartShelves(sortedVideos), [sortedVideos]);
   const featuredSpotlight = useMemo(() => {
     if (videos.length === 0) return null;
     return (
@@ -265,8 +285,8 @@ export function useCinemaLibrary({ isActive, onLaunchPlayer, onNotify }: UseCine
   );
 
   return {
-    videos, loading, refreshing, setRefreshing, loadError, loadErrorMsg, filter, setFilter,
-    search, setSearch, discoverHits, queuingId, vpnStatus, serverHealth, storageBreakdown,
+    videos: sortedVideos, loading, refreshing, setRefreshing, loadError, loadErrorMsg, filter, setFilter,
+    sortBy, setSortBy, search, setSearch, discoverHits, queuingId, vpnStatus, serverHealth, storageBreakdown,
     statusRefreshing, serverBase, smartShelves, featuredSpotlight,
     refreshServerTelemetry, loadVideos, openVideoInPlayer, handleQuickGetBest,
   };

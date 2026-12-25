@@ -1,12 +1,23 @@
 import React, { useState } from 'react';
 import { Text, TextInput, TouchableOpacity, View } from 'react-native';
-import { CircleUserRound, Cloud, HardDrive, Heart, LayoutGrid, Lock, Search, X } from 'lucide-react-native';
+import { ArrowUpDown, CircleUserRound, HardDrive, Heart, LayoutGrid, Lock, Search, X } from 'lucide-react-native';
 import { HealthInfo, StorageBreakdownInfo, VpnStatusInfo } from '../../types';
 import { formatBytes } from '../../utils/format';
 import { BrandLogo } from '../BrandLogo';
 import { cinemaStyles as styles } from './cinemaStyles';
 
-export type CinemaFilterType = 'all' | 'REMOTE_ONLY' | 'LOCAL_READY' | 'favorites';
+export type CinemaFilterType = 'all' | 'LOCAL_READY' | 'favorites';
+export type CinemaSortType = 'newest' | 'oldest' | 'title' | 'title_desc' | 'largest' | 'smallest';
+
+const SORT_CYCLE: CinemaSortType[] = ['newest', 'oldest', 'title', 'title_desc', 'largest', 'smallest'];
+const SORT_LABELS: Record<CinemaSortType, string> = {
+  newest: 'Newest',
+  oldest: 'Oldest',
+  title: 'A–Z',
+  title_desc: 'Z–A',
+  largest: 'Largest',
+  smallest: 'Smallest',
+};
 
 interface CinemaHeaderProps {
   hasAppUpdate: boolean;
@@ -18,6 +29,8 @@ interface CinemaHeaderProps {
   setSearch: (q: string) => void;
   filter: CinemaFilterType;
   setFilter: (f: CinemaFilterType) => void;
+  sortBy: CinemaSortType;
+  setSortBy: (s: CinemaSortType) => void;
   searchInputRef: React.MutableRefObject<TextInput | null>;
   onOpenStatus: () => void;
   onOpenVault?: () => void;
@@ -34,6 +47,8 @@ export const CinemaHeader: React.FC<CinemaHeaderProps> = ({
   setSearch,
   filter,
   setFilter,
+  sortBy,
+  setSortBy,
   searchInputRef,
   onOpenStatus,
   onOpenVault,
@@ -127,13 +142,12 @@ export const CinemaHeader: React.FC<CinemaHeaderProps> = ({
         </View>
       )}
 
-      {/* Row 2: Full-Width Recessed Segmented Filter Capsule */}
+      {/* Row 2: Full-Width Recessed Segmented Filter Capsule + Sort */}
       <View style={styles.segmentTrack}>
         {(
           [
             { id: 'all', label: 'All', Icon: LayoutGrid },
-            { id: 'REMOTE_ONLY', label: 'Cloud', Icon: Cloud },
-            { id: 'LOCAL_READY', label: 'Local', Icon: HardDrive },
+            { id: 'LOCAL_READY', label: 'Ready', Icon: HardDrive },
             { id: 'favorites', label: 'Favs', Icon: Heart },
           ] as const
         ).map(({ id, label, Icon }) => {
@@ -152,6 +166,20 @@ export const CinemaHeader: React.FC<CinemaHeaderProps> = ({
             </TouchableOpacity>
           );
         })}
+        <TouchableOpacity
+          onPress={() => {
+            const nextIdx = (SORT_CYCLE.indexOf(sortBy) + 1) % SORT_CYCLE.length;
+            setSortBy(SORT_CYCLE[nextIdx]);
+          }}
+          style={[styles.segmentBtn, sortBy !== 'newest' && { backgroundColor: 'rgba(56,189,248,0.18)' }]}
+          activeOpacity={0.8}
+          accessibilityLabel="Change sort order"
+        >
+          <ArrowUpDown size={11.5} color={sortBy !== 'newest' ? '#38bdf8' : '#94a3b8'} />
+          <Text numberOfLines={1} style={[styles.chipText, sortBy !== 'newest' && { color: '#7dd3fc' }]}>
+            {SORT_LABELS[sortBy]}
+          </Text>
+        </TouchableOpacity>
       </View>
     </View>
   );

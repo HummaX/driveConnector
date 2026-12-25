@@ -3,18 +3,19 @@
 import math
 import re
 from typing import Any, Dict, List, Optional, Set
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 try:
-    from backend.auth import get_current_user
+    from backend.auth import create_signed_media_params, get_current_user
     from backend.database import get_repository
     from backend.metadata import validate_storage_path, validate_video_id
     from backend.permissions import user_has_permission
     from backend.routes.client_sessions import remove_videos_from_all_continue_watching
     from backend.routes.health import invalidate_storage_cache
 except ImportError:
-    from auth import get_current_user
+    from auth import create_signed_media_params, get_current_user
     from database import get_repository
     from metadata import validate_storage_path, validate_video_id
     from permissions import user_has_permission
@@ -28,6 +29,26 @@ from .schemas import BulkActionRequest
 router = APIRouter()
 
 
+def sign_item_poster_url(item: Dict[str, Any], username: str) -> Dict[str, Any]:
+    """Ensure local /metadata/{id}/poster.jpg URLs carry a signed query so Web/Mobile <img> tags never 401."""
+    vid = str(item.get("video_id") or "").strip()
+    if not vid or not username:
+        return item
+    raw_poster = str(item.get("poster_url") or "").strip()
+    st = str(item.get("status") or "").upper()
+    # Auto-assign on-demand poster endpoint for ready local videos that don't yet have poster_url stored
+    if not raw_poster and (item.get("local_path") or st in ("LOCAL_READY", "READY")):
+        raw_poster = f"/metadata/{vid}/poster.jpg"
+    if raw_poster.startswith("/metadata/") and "sig=" not in raw_poster:
+        sig = create_signed_media_params(vid, username, scope="media", ttl_seconds=3600)
+        qs = f"u={quote(sig['u'], safe='')}&exp={sig['exp']}&sig={sig['sig']}"
+        sep = "&" if "?" in raw_poster else "?"
+        out = dict(item)
+        out["poster_url"] = f"{raw_poster}{sep}{qs}"
+        return out
+    return item
+
+
 async def list_media(
     request: Request,
     page: int = Query(1, ge=1),
@@ -37,6 +58,7 @@ async def list_media(
     owner: Optional[str] = Query(None),
     include_hidden: bool = Query(False),
     only_hidden: bool = Query(False),
+    exclude_source: Optional[str] = Query(None),
     current_user: Dict[str, Any] = Depends(get_current_user),
 ) -> Dict[str, Any]:
     """List cataloged media items for the current user (or all users for admins)."""
@@ -55,16 +77,36 @@ async def list_media(
     effective_only_hidden = bool(only_hidden and can_vault)
     if only_hidden and not can_vault:
         return {"items": [], "page": page, "limit": limit, "total": 0, "total_pages": 1}
-    items, total = await repo.list_videos(
-        skip=skip,
-        limit=limit,
-        status=status,
-        search=search,
-        owner_username=filter_owner,
-        include_unowned=include_unowned,
-        include_hidden=effective_include_hidden,
-        only_hidden=effective_only_hidden,
-    )
+    try:
+        items, total = await repo.list_videos(
+            skip=skip,
+            limit=limit,
+            status=status,
+            search=search,
+            owner_username=filter_owner,
+            include_unowned=include_unowned,
+            include_hidden=effective_include_hidden,
+            only_hidden=effective_only_hidden,
+            exclude_source=exclude_source,
+        )
+    except TypeError:
+        items, total = await repo.list_videos(
+            skip=skip,
+            limit=limit,
+            status=status,
+            search=search,
+            owner_username=filter_owner,
+            include_unowned=include_unowned,
+            include_hidden=effective_include_hidden,
+            only_hidden=effective_only_hidden,
+        )
+        if exclude_source:
+            ex_src = exclude_source.strip().upper()
+            items = [v for v in items if str(v.get("source") or "").upper() != ex_src]
+            total = len(items)
+
+    uname = str(current_user.get("username") or "")
+    items = [sign_item_poster_url(it, uname) for it in items]
     total_pages = math.ceil(total / limit) if total > 0 else 1
 
     return {

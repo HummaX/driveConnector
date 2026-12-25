@@ -25,7 +25,7 @@ import { inferNetworkFromTitle, PlatformBadge } from './PlatformBadge';
 import { MediaCard } from './MediaCard';
 
 export type FilterType = 'all' | 'REMOTE_ONLY' | 'LOCAL_READY' | 'favorites';
-export type SortType = 'newest' | 'title' | 'largest';
+export type SortType = 'newest' | 'oldest' | 'title' | 'title_desc' | 'largest' | 'smallest';
 export type ViewMode = 'grid' | 'list' | 'folders';
 
 interface MediaLibraryProps {
@@ -80,8 +80,7 @@ interface MediaLibraryProps {
 
 const FILTER_PILLS: Array<{ value: FilterType; label: string }> = [
   { value: 'all', label: 'All' },
-  { value: 'REMOTE_ONLY', label: 'Cloud' },
-  { value: 'LOCAL_READY', label: 'Local' },
+  { value: 'LOCAL_READY', label: 'Ready' },
   { value: 'favorites', label: 'Favorites' },
 ];
 
@@ -240,12 +239,8 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
     videos,
   ]);
 
-  const showTopLevelDriveCard =
-    isDriveHierarchyActive &&
-    effectiveDriveView === null &&
-    !searchQuery.trim() &&
-    statusFilter === 'all' &&
-    (cloudVideos.length > 0 || driveAccounts.length > 0);
+  // Google Drive now lives in its own dedicated /drive workspace; never embed a Drive card in Home/Library.
+  const showTopLevelDriveCard = false;
 
   const activeEmailGroup = useMemo(() => {
     if (!effectiveDriveView || effectiveDriveView === 'root') return null;
@@ -508,9 +503,12 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
             onChange={(e) => onSortChange(e.target.value as SortType)}
             className="py-2 sm:py-1.5 px-3 sm:px-2.5 leading-normal rounded-xl bg-white/5 border border-white/10 text-xs text-neutral-200 focus:outline-none"
           >
-            <option value="newest">Newest</option>
-            <option value="title">Title A–Z</option>
-            <option value="largest">Largest</option>
+            <option value="newest" className="bg-[#0b1124] text-white">Newest</option>
+            <option value="oldest" className="bg-[#0b1124] text-white">Oldest</option>
+            <option value="title" className="bg-[#0b1124] text-white">Name A–Z</option>
+            <option value="title_desc" className="bg-[#0b1124] text-white">Name Z–A</option>
+            <option value="largest" className="bg-[#0b1124] text-white">Largest</option>
+            <option value="smallest" className="bg-[#0b1124] text-white">Smallest</option>
           </select>
 
           <button

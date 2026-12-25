@@ -62,13 +62,14 @@ export function canAccessFeature(
 const TAB_TO_FEATURE: Record<AppTab, FeatureKey> = {
   cinema: 'library',
   discover: 'discover',
+  drive: 'drive',
   rg: 'rg',
   browser: 'browser',
   downloads: 'downloads',
 };
 
 export function getAllowedTabs(user: Pick<UserSession, 'role' | 'permissions'> | null | undefined): AppTab[] {
-  const order: AppTab[] = ['cinema', 'discover', 'rg', 'browser', 'downloads'];
+  const order: AppTab[] = ['cinema', 'discover', 'drive', 'rg', 'browser', 'downloads'];
   const allowed = order.filter((tab) => canAccessFeature(user, TAB_TO_FEATURE[tab]));
   return allowed.length > 0 ? allowed : ['cinema'];
 }

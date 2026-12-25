@@ -1,7 +1,7 @@
 import React from 'react';
 import { Alert, Linking, Modal, Pressable, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Image } from 'expo-image';
-import { Download, ExternalLink, Film, Heart, Play, Trash2, X } from 'lucide-react-native';
+import { CloudUpload, Download, ExternalLink, Film, Heart, Play, Trash2, X } from 'lucide-react-native';
 import { VideoItem } from '../../types';
 import { api } from '../../services/api';
 import { formatBytes, formatDisplayTitle, hasCatalogTrailer, resolveAbsoluteUrl } from '../../utils/format';
@@ -176,6 +176,23 @@ export const CinemaDetailModal: React.FC<CinemaDetailModalProps> = ({
                   >
                     <ExternalLink size={13} color="#fafafa" />
                     <Text style={mStyles.smallBtnText}>Watch Trailer</Text>
+                  </TouchableOpacity>
+                )}
+
+                {video.source !== 'GDRIVE' && (video.status === 'LOCAL_READY' || video.status === 'READY') && (
+                  <TouchableOpacity
+                    onPress={async () => {
+                      try {
+                        await api.uploadToDrive(video.video_id);
+                        onNotify?.(`Uploading "${formatDisplayTitle(video.title)}" to Google Drive`);
+                      } catch (err: unknown) {
+                        onNotify?.(err instanceof Error ? err.message : 'Drive upload failed');
+                      }
+                    }}
+                    style={mStyles.smallBtn}
+                  >
+                    <CloudUpload size={13} color="#38bdf8" />
+                    <Text style={[mStyles.smallBtnText, { color: '#7dd3fc' }]}>To Drive</Text>
                   </TouchableOpacity>
                 )}
 

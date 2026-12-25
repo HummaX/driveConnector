@@ -283,7 +283,30 @@ export interface SeasonPackResult {
   failed_count: number;
 }
 
-export type AppTab = 'cinema' | 'discover' | 'rg' | 'browser' | 'downloads';
+export type AppTab = 'cinema' | 'discover' | 'drive' | 'rg' | 'browser' | 'downloads';
+
+export interface DriveAccountSummary {
+  account_id: string;
+  email: string;
+  display_name: string;
+  is_primary?: boolean;
+}
+
+export interface DriveBrowserItem {
+  id: string;
+  name: string;
+  mime_type: string;
+  is_folder: boolean;
+  is_workspace_doc?: boolean;
+  size: number;
+  modified_time?: string | null;
+  parents?: string[];
+  has_thumbnail?: boolean;
+  thumbnail_url?: string | null;
+  width?: number | null;
+  height?: number | null;
+  duration_ms?: number | null;
+}
 
 export interface UserPermissions {
   library: boolean;

@@ -47,7 +47,8 @@ async def get_media_detail(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Media item with ID '{clean_id}' was not found.",
         )
-    enriched = dict(item)
+    from .library import sign_item_poster_url
+    enriched = sign_item_poster_url(dict(item), str(current_user.get("username") or ""))
     enriched["direct_play_compatible"] = is_direct_play_compatible(enriched)
     return enriched
 

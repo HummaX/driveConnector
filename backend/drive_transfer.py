@@ -62,7 +62,7 @@ async def _drive_api_request(
 
         if resp.status_code == 401 and not refreshed:
             refreshed = True
-            provider._access_token = None
+            await provider._ensure_access_token(force_refresh=True, failed_token=token)
             continue
         if _is_retryable_drive_error(resp.status_code, resp.text or "") and attempt < max_retries:
             await asyncio.sleep(
@@ -106,7 +106,7 @@ async def browse_drive_folder(
         params: Dict[str, Any] = {
             "q": q,
             "pageSize": eff_size,
-            "fields": "nextPageToken, files(id, name, mimeType, size, modifiedTime)",
+            "fields": "nextPageToken, files(id, name, mimeType, size, modifiedTime, parents, thumbnailLink, videoMediaMetadata)",
             "orderBy": "folder,name",
             "supportsAllDrives": "true",
             "includeItemsFromAllDrives": "true",
@@ -123,6 +123,7 @@ async def browse_drive_folder(
             seen_ids.add(fid)
             mime = str(f.get("mimeType") or "application/octet-stream")
             is_folder = mime == DRIVE_FOLDER_MIME
+            vmeta = f.get("videoMediaMetadata") if isinstance(f.get("videoMediaMetadata"), dict) else {}
             items.append(
                 {
                     "id": fid,
@@ -132,6 +133,11 @@ async def browse_drive_folder(
                     "is_workspace_doc": mime.startswith("application/vnd.google-apps.") and not is_folder,
                     "size": 0 if is_folder else int(f.get("size") or 0),
                     "modified_time": f.get("modifiedTime"),
+                    "parents": [str(p) for p in (f.get("parents") or []) if p],
+                    "has_thumbnail": bool(f.get("thumbnailLink")) and not is_folder,
+                    "width": vmeta.get("width"),
+                    "height": vmeta.get("height"),
+                    "duration_ms": int(vmeta.get("durationMillis") or 0) if vmeta.get("durationMillis") else None,
                 }
             )
 

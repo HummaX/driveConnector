@@ -1279,7 +1279,7 @@ async def get_current_user_flexible(
     current_settings = getattr(app_settings, "settings", settings) if app_settings else settings
 
     # 1. Check short-lived HMAC signed media URL first (never leaks session JWT in URLs)
-    video_id_param = request.path_params.get("video_id")
+    video_id_param = request.path_params.get("video_id") or request.path_params.get("file_id")
     if sig and exp and u and video_id_param:
         if verify_signed_media_params(str(video_id_param), u, exp, sig, scope="media"):
             user = await _lookup_user_for_request(request, u)

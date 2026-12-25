@@ -16,6 +16,9 @@ import * as Haptics from 'expo-haptics';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   ArrowLeft,
+  ArrowUpDown,
+  Check,
+  CloudUpload,
   Download,
   Film,
   Heart,
@@ -29,6 +32,7 @@ import {
 } from 'lucide-react-native';
 import { PlayerLaunchRequest, VideoItem } from '../types';
 import { api } from '../services/api';
+import { getAuthToken } from '../services/authStorage';
 import { downloadManager, useCompletedDownloadVideoIds } from '../services/downloadManager';
 import { getServerUrl } from '../services/serverConfig';
 import { formatBytes, formatDisplayTitle, formatDuration, resolveAbsoluteUrl } from '../utils/format';
@@ -43,6 +47,16 @@ const CARD_BOTTOM_SCRIM = ['rgba(5, 8, 20, 0)', 'rgba(5, 8, 20, 0.65)', 'rgba(5,
 const CARD_BOTTOM_SCRIM_STYLE = { top: '42%' } as const;
 
 type VaultFilter = 'all' | 'ready' | 'offline' | 'favorites';
+type VaultSort = 'newest' | 'oldest' | 'title' | 'title_desc' | 'largest' | 'smallest';
+
+const VAULT_SORT_OPTIONS: Array<{ id: VaultSort; label: string }> = [
+  { id: 'newest', label: 'Newest' },
+  { id: 'oldest', label: 'Oldest' },
+  { id: 'title', label: 'Name A–Z' },
+  { id: 'title_desc', label: 'Name Z–A' },
+  { id: 'largest', label: 'Largest' },
+  { id: 'smallest', label: 'Smallest' },
+];
 
 interface VaultVideosModalProps {
   visible: boolean;
@@ -66,13 +80,17 @@ export const VaultVideosModal: React.FC<VaultVideosModalProps> = ({
   const [refreshing, setRefreshing] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [filter, setFilter] = useState<VaultFilter>('all');
+  const [sortBy, setSortBy] = useState<VaultSort>('newest');
+  const [sortSheetOpen, setSortSheetOpen] = useState(false);
   const [search, setSearch] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
   const [actionItem, setActionItem] = useState<VideoItem | null>(null);
+  const [uploadingDriveId, setUploadingDriveId] = useState<string | null>(null);
   const searchInputRef = useRef<TextInput | null>(null);
   const seqRef = useRef(0);
 
   const serverBase = getServerUrl();
+  const authToken = getAuthToken();
   const offlineVideoIds = useCompletedDownloadVideoIds();
 
   useEffect(() => {
@@ -117,17 +135,30 @@ export const VaultVideosModal: React.FC<VaultVideosModalProps> = ({
   }, [visible, search, loadVaultVideos]);
 
   const displayedVideos = useMemo(() => {
+    let list = videos;
     if (filter === 'ready') {
-      return videos.filter((v) => v.status === 'LOCAL_READY' || v.status === 'READY' || v.status === 'REMOTE_ONLY');
+      list = videos.filter((v) => v.status === 'LOCAL_READY' || v.status === 'READY' || v.status === 'REMOTE_ONLY');
+    } else if (filter === 'offline') {
+      list = videos.filter((v) => offlineVideoIds.has(v.video_id));
+    } else if (filter === 'favorites') {
+      list = videos.filter((v) => Boolean(v.is_favorite));
     }
-    if (filter === 'offline') {
-      return videos.filter((v) => offlineVideoIds.has(v.video_id));
+    const sorted = [...list];
+    if (sortBy === 'title') {
+      sorted.sort((a, b) => formatDisplayTitle(a.title).localeCompare(formatDisplayTitle(b.title)));
+    } else if (sortBy === 'title_desc') {
+      sorted.sort((a, b) => formatDisplayTitle(b.title).localeCompare(formatDisplayTitle(a.title)));
+    } else if (sortBy === 'largest') {
+      sorted.sort((a, b) => Number(b.file_size_bytes || 0) - Number(a.file_size_bytes || 0));
+    } else if (sortBy === 'smallest') {
+      sorted.sort((a, b) => Number(a.file_size_bytes || 0) - Number(b.file_size_bytes || 0));
+    } else if (sortBy === 'oldest') {
+      sorted.sort((a, b) => String(a.created_at || '').localeCompare(String(b.created_at || '')));
+    } else {
+      sorted.sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')));
     }
-    if (filter === 'favorites') {
-      return videos.filter((v) => Boolean(v.is_favorite));
-    }
-    return videos;
-  }, [videos, filter, offlineVideoIds]);
+    return sorted;
+  }, [videos, filter, sortBy, offlineVideoIds]);
 
   const playVaultVideo = useCallback(
     async (v: VideoItem) => {
@@ -231,6 +262,22 @@ export const VaultVideosModal: React.FC<VaultVideosModalProps> = ({
     [onStartDownload]
   );
 
+  const handleUploadToDrive = useCallback(
+    async (v: VideoItem) => {
+      setActionItem(null);
+      setUploadingDriveId(v.video_id);
+      try {
+        await api.uploadToDrive(v.video_id);
+        onNotify(`Uploading "${formatDisplayTitle(v.title)}" to Google Drive`);
+      } catch (err: unknown) {
+        onNotify(err instanceof Error ? err.message : 'Google Drive upload failed');
+      } finally {
+        setUploadingDriveId(null);
+      }
+    },
+    [onNotify]
+  );
+
   if (!visible) return null;
 
   const showSearchBar = searchOpen || search.length > 0;
@@ -269,6 +316,14 @@ export const VaultVideosModal: React.FC<VaultVideosModalProps> = ({
             </View>
 
             <View style={styles.headerActions}>
+              <TouchableOpacity
+                onPress={() => setSortSheetOpen(true)}
+                style={[styles.iconCircle, sortBy !== 'newest' && styles.iconCircleActive]}
+                accessibilityLabel="Sort Vault videos"
+              >
+                <ArrowUpDown size={15} color={sortBy !== 'newest' ? '#e9d5ff' : '#cbd5e1'} />
+              </TouchableOpacity>
+
               <TouchableOpacity
                 onPress={() => {
                   if (showSearchBar && !search) {
@@ -397,7 +452,17 @@ export const VaultVideosModal: React.FC<VaultVideosModalProps> = ({
               </View>
             }
             renderItem={({ item }) => {
-              const posterUri = resolveAbsoluteUrl(serverBase, item.poster_url);
+              const rawPoster = item.poster_url || `/metadata/${item.video_id}/poster.jpg`;
+              const posterUri = resolveAbsoluteUrl(serverBase, rawPoster);
+              const posterSource = posterUri
+                ? {
+                    uri: posterUri,
+                    headers:
+                      authToken && posterUri.startsWith(serverBase)
+                        ? { Authorization: `Bearer ${authToken}` }
+                        : undefined,
+                  }
+                : null;
               const isOffline = offlineVideoIds.has(item.video_id);
               const isDownloading = item.status === 'DOWNLOADING' || item.status === 'PROCESSING';
               const durText = formatDuration(Number(item.duration_seconds || 0));
@@ -411,9 +476,9 @@ export const VaultVideosModal: React.FC<VaultVideosModalProps> = ({
                   }}
                   style={styles.card}
                 >
-                  {posterUri ? (
+                  {posterSource ? (
                     <Image
-                      source={{ uri: posterUri }}
+                      source={posterSource}
                       style={styles.posterImg}
                       contentFit="cover"
                       cachePolicy="memory-disk"
@@ -536,6 +601,22 @@ export const VaultVideosModal: React.FC<VaultVideosModalProps> = ({
                   <Text style={styles.sheetBtnText}>Save Offline to Phone</Text>
                 </TouchableOpacity>
 
+                {actionItem.source !== 'GDRIVE' && (
+                  <TouchableOpacity
+                    disabled={uploadingDriveId === actionItem.video_id}
+                    onPress={() => handleUploadToDrive(actionItem)}
+                    style={styles.sheetBtn}
+                    activeOpacity={0.84}
+                  >
+                    <CloudUpload size={16} color="#7dd3fc" />
+                    <Text style={styles.sheetBtnText}>
+                      {uploadingDriveId === actionItem.video_id
+                        ? 'Starting Google Drive Upload...'
+                        : 'Upload to Google Drive'}
+                    </Text>
+                  </TouchableOpacity>
+                )}
+
                 <TouchableOpacity
                   onPress={() => handleToggleFavorite(actionItem)}
                   style={styles.sheetBtn}
@@ -559,6 +640,43 @@ export const VaultVideosModal: React.FC<VaultVideosModalProps> = ({
                   <Trash2 size={16} color="#fb7185" />
                   <Text style={[styles.sheetBtnText, { color: '#fecdd3' }]}>Delete from Vault</Text>
                 </TouchableOpacity>
+              </View>
+            </View>
+          </View>
+        )}
+
+        {/* Sort Picker Sheet */}
+        {sortSheetOpen && (
+          <View style={styles.sheetBackdrop}>
+            <Pressable style={StyleSheet.absoluteFill} onPress={() => setSortSheetOpen(false)} />
+            <View style={styles.sheetCard}>
+              <View style={styles.sheetHandle} />
+              <Text style={styles.sheetTitle}>Sort Vault Videos</Text>
+              <View style={styles.sheetActions}>
+                {VAULT_SORT_OPTIONS.map((opt) => {
+                  const active = sortBy === opt.id;
+                  return (
+                    <TouchableOpacity
+                      key={opt.id}
+                      onPress={() => {
+                        setSortBy(opt.id);
+                        setSortSheetOpen(false);
+                      }}
+                      style={[
+                        styles.sheetBtn,
+                        active && {
+                          borderColor: 'rgba(192,132,252,0.55)',
+                          backgroundColor: 'rgba(139,92,246,0.16)',
+                        },
+                      ]}
+                    >
+                      <Text style={[styles.sheetBtnText, { flex: 1 }, active && { color: '#e9d5ff' }]}>
+                        {opt.label}
+                      </Text>
+                      {active && <Check size={16} color="#c084fc" />}
+                    </TouchableOpacity>
+                  );
+                })}
               </View>
             </View>
           </View>
