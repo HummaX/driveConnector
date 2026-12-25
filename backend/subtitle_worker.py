@@ -103,10 +103,14 @@ async def extract_lossless_speech_flac(
     if progress_cb:
         progress_cb("Extracting 16 kHz lossless FLAC audio...")
 
+    ffmpeg_env = dict(os.environ)
+    ffmpeg_env["NO_PROXY"] = "127.0.0.1,localhost"
+    ffmpeg_env["no_proxy"] = "127.0.0.1,localhost"
     proc = await asyncio.create_subprocess_exec(
         *cmd,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
+        env=ffmpeg_env,
     )
 
     try:

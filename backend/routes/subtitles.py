@@ -111,7 +111,19 @@ async def get_colab_cli_readiness(
     current_user: Dict[str, Any] = Depends(get_current_user),
 ) -> Dict[str, Any]:
     _require_admin(current_user, request)
-    return await check_colab_cli_status()
+    st = await check_colab_cli_status()
+    st["circuit_breaker"] = subtitle_queue_manager.get_circuit_breaker_status()
+    return st
+
+
+@admin_ai_router.post("/circuit-reset")
+async def reset_colab_circuit_breaker(
+    request: Request,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+) -> Dict[str, Any]:
+    _require_admin(current_user, request)
+    subtitle_queue_manager.reset_circuit_breaker()
+    return {"reset": True, "circuit_breaker": subtitle_queue_manager.get_circuit_breaker_status()}
 
 
 @admin_ai_router.get("")

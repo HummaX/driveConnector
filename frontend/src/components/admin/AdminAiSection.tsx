@@ -35,12 +35,12 @@ interface AdminAiSectionProps {
 }
 
 const GPU_CHOICES: Array<{ id: string; label: string; desc: string }> = [
-  { id: 'auto_best', label: 'Auto: Best Available (Recommended)', desc: 'Ladder: H100 → G4 → A100 → L4 → T4' },
-  { id: 'H100', label: 'H100', desc: '80 GB HBM3 · bf16 · batch 32' },
-  { id: 'G4', label: 'G4', desc: 'RTX PRO 6000 Blackwell · bf16 · batch 32' },
-  { id: 'A100', label: 'A100', desc: '40 GB HBM2 · bf16 · batch 32' },
-  { id: 'L4', label: 'L4', desc: '24 GB · bf16 · batch 24' },
-  { id: 'T4', label: 'T4', desc: '16 GB · fp16 · batch 16' },
+  { id: 'auto_best', label: 'Auto: Best Available (Recommended)', desc: 'A100 / L4 · max 1-step fallback to T4' },
+  { id: 'H100', label: 'H100', desc: '80 GB HBM3 · bf16 · fallback once to T4' },
+  { id: 'G4', label: 'G4', desc: 'RTX PRO 6000 · bf16 · fallback once to T4' },
+  { id: 'A100', label: 'A100', desc: '40 GB HBM2 · bf16 · fallback once to T4' },
+  { id: 'L4', label: 'L4', desc: '24 GB · bf16 · fallback once to T4' },
+  { id: 'T4', label: 'T4', desc: '16 GB · fp16 · no fallback' },
 ];
 
 export const AdminAiSection: React.FC<AdminAiSectionProps> = ({ onNotify, onRequestConfirm }) => {
@@ -50,6 +50,7 @@ export const AdminAiSection: React.FC<AdminAiSectionProps> = ({ onNotify, onRequ
     ffmpeg_installed: boolean;
     keyring_alt_installed: boolean;
     ready: boolean;
+    circuit_breaker?: { open: boolean; remaining_seconds: number; reason: string };
   } | null>(null);
   const [accounts, setAccounts] = useState<AiAccountItem[]>([]);
   const [gpuPref, setGpuPref] = useState<string>('auto_best');
@@ -217,6 +218,30 @@ export const AdminAiSection: React.FC<AdminAiSectionProps> = ({ onNotify, onRequ
         </button>
       </div>
 
+      {/* Anti-Ban Circuit Breaker Cooldown Notice */}
+      {cliStatus?.circuit_breaker?.open && (
+        <div className="rounded-2xl bg-amber-500/10 border border-amber-400/35 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="text-xs text-amber-100">
+            <span className="font-bold">Anti-Ban Cooldown Active:</span> Provisioning paused for{' '}
+            <span className="font-mono font-bold">
+              {Math.ceil(cliStatus.circuit_breaker.remaining_seconds / 60)}m
+            </span>{' '}
+            after a Colab 503/403 response ({cliStatus.circuit_breaker.reason}).
+          </div>
+          <button
+            type="button"
+            onClick={async () => {
+              await api.resetAdminAiCircuitBreaker().catch(() => {});
+              loadAll();
+              onNotify('Circuit breaker reset', 'info');
+            }}
+            className="px-3 py-1.5 rounded-xl bg-amber-400/20 hover:bg-amber-400/30 border border-amber-300/40 text-xs font-bold text-amber-100 shrink-0"
+          >
+            Reset Cooldown
+          </button>
+        </div>
+      )}
+
       {/* GPU Selector & Auto-Fallback Control Card */}
       <div className="dc-bento-card rounded-2xl p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -226,7 +251,7 @@ export const AdminAiSection: React.FC<AdminAiSectionProps> = ({ onNotify, onRequ
               <span>Colab GPU Tier &amp; Fallback Ladder</span>
             </h3>
             <p className="text-xs text-zinc-400 mt-0.5">
-              Automatically steps down on HTTP 503 capacity timeouts or plan-ineligible tiers. Ephemeral VMs terminate immediately on queue drain.
+              Anti-ban guarded: strictly 1 active session at a time, zero silent CLI retries, max 1-step fallback to T4, and 10-min cooldown on 503/403 blocks.
             </p>
           </div>
           <label className="inline-flex items-center gap-2.5 px-3 py-2 rounded-xl bg-[#090a0b] border border-white/10 cursor-pointer select-none">

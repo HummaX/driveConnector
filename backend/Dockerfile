@@ -25,9 +25,15 @@ RUN groupadd -g 10001 appuser && \
 
 WORKDIR /app
 
-# Install dependencies
+# Install Lumio main Python dependencies
 COPY backend/requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
+
+# Install google-colab-cli + keyrings.alt inside an isolated venv (never mixed into main requirements)
+RUN python3 -m venv /opt/colab-cli-venv && \
+    /opt/colab-cli-venv/bin/pip install --no-cache-dir --upgrade pip google-colab-cli keyrings.alt && \
+    ln -sf /opt/colab-cli-venv/bin/colab /usr/local/bin/colab && \
+    colab version
 
 # Copy source as backend package so `backend.*` imports resolve cleanly
 COPY backend/ ./backend/
@@ -35,11 +41,15 @@ COPY backend/ ./backend/
 # Compiled SPA served by FastAPI at /
 COPY --from=frontend-builder /frontend/dist ./frontend_dist/
 
-# Permissions
-RUN mkdir -p /app/storage/videos /app/storage/metadata /app/storage/config /app/storage/temp && \
-    chown -R appuser:appuser /app
+# Permissions (persistent storage, isolated subtitle folders, and strict 0700 Colab profiles dir)
+RUN mkdir -p /app/storage/videos /app/storage/metadata /app/storage/config /app/storage/temp \
+    /app/storage/subtitles/drive /app/storage/subtitles/vault /app/storage/subtitles/local \
+    /data/colab_profiles && \
+    chown -R appuser:appuser /app /data/colab_profiles && \
+    chmod 700 /data/colab_profiles
 
 ENV PYTHONPATH=/app
+ENV COLAB_PROFILES_DIR=/data/colab_profiles
 USER appuser
 
 EXPOSE 8000

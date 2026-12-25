@@ -962,8 +962,13 @@ export const api = {
     keyring_alt_installed: boolean;
     ready: boolean;
     gpu_ladder: string[];
+    circuit_breaker?: { open: boolean; remaining_seconds: number; reason: string };
   }> {
     return await request('/api/admin/ai-accounts/status');
+  },
+
+  async resetAdminAiCircuitBreaker(): Promise<{ reset: boolean }> {
+    return await request('/api/admin/ai-accounts/circuit-reset', { method: 'POST' });
   },
 
   async getAdminAiAccounts(): Promise<{

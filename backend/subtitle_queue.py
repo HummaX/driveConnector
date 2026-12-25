@@ -46,6 +46,9 @@ _TRACKS_SETTING_KEY = "lumio_subtitle_tracks_v1"
 _JOBS_SETTING_KEY = "lumio_subtitle_jobs_v1"
 _COLAB_SCRIPT_PATH = Path(__file__).resolve().parent / "colab_scripts" / "lumio_transcribe.py"
 _MEMORY_TRACKS: List[Dict[str, Any]] = []
+_CIRCUIT_COOLDOWN_SECONDS = float(os.environ.get("COLAB_CIRCUIT_COOLDOWN_SECONDS", "600") or 600)
+# Process-wide single-session lock: strictly 1 active Colab session at a time (never concurrent `colab new`)
+_GLOBAL_COLAB_SESSION_LOCK = asyncio.Lock()
 
 _TS_LINE_RE = re.compile(
     r"(\d{1,2}:)?(\d{2}):(\d{2})[.,](\d{3})\s*-->\s*(\d{1,2}:)?(\d{2}):(\d{2})[.,](\d{3})"
@@ -218,6 +221,26 @@ def _is_auth_or_cu_exhausted_error(text: str) -> bool:
     )
 
 
+def _is_circuit_breaker_error(text: str) -> bool:
+    """Detect HTTP 503 capacity or 403/block errors that must trip the 10-min anti-ban circuit breaker."""
+    low = (text or "").lower()
+    return _is_capacity_or_503_error(low) or any(
+        k in low
+        for k in (
+            "403",
+            "forbidden",
+            "blocked",
+            "abuse",
+            "captcha",
+            "rate limit",
+            "too many requests",
+            "429",
+            "suspended",
+            "denied",
+        )
+    )
+
+
 async def sweep_orphaned_colab_sessions(repo: Any) -> int:
     """Startup crash-recovery sweep: stop any leftover `lumio_sub_*` Colab VMs across all profiles."""
     if not shutil.which("colab"):
@@ -257,6 +280,37 @@ class SubtitleQueueManager:
         self._worker_task: Optional[asyncio.Task[None]] = None
         self._active_account_ids: Set[str] = set()
         self._lock = asyncio.Lock()
+        self._circuit_open_until: float = 0.0
+        self._circuit_reason: str = ""
+
+    def get_circuit_breaker_status(self) -> Dict[str, Any]:
+        remaining = max(0, int(round(self._circuit_open_until - time.monotonic())))
+        return {
+            "open": remaining > 0,
+            "remaining_seconds": remaining,
+            "reason": self._circuit_reason if remaining > 0 else "",
+        }
+
+    def _trip_circuit_breaker(self, reason: str) -> None:
+        self._circuit_open_until = time.monotonic() + _CIRCUIT_COOLDOWN_SECONDS
+        self._circuit_reason = str(reason or "Colab 503/403 block")[:200]
+        logger.warning(
+            "Colab anti-ban circuit breaker TRIPPED for %ds: %s",
+            int(_CIRCUIT_COOLDOWN_SECONDS),
+            self._circuit_reason,
+        )
+
+    def reset_circuit_breaker(self) -> None:
+        self._circuit_open_until = 0.0
+        self._circuit_reason = ""
+
+    def _assert_circuit_closed(self) -> None:
+        st = self.get_circuit_breaker_status()
+        if st["open"]:
+            mins, secs = divmod(st["remaining_seconds"], 60)
+            raise RuntimeError(
+                f"Colab GPU provisioning paused for {mins}m {secs}s (anti-ban cooldown after 503/403). Try again shortly."
+            )
 
     def active_account_ids(self) -> Set[str]:
         return set(self._active_account_ids)
@@ -334,6 +388,8 @@ class SubtitleQueueManager:
         task: str = "transcribe",
         engine: str = "auto",
     ) -> Dict[str, Any]:
+        # Enforce anti-ban circuit breaker before accepting new provisioning work
+        self._assert_circuit_closed()
         # Validate that at least one Google AI account is connected before queueing
         await get_active_colab_env(repo)
 
@@ -391,17 +447,20 @@ class SubtitleQueueManager:
         first_job: Dict[str, Any],
         session_name: str,
     ) -> Tuple[Dict[str, Any], str]:
-        """Provision ONE Colab GPU VM walking the GPU ladder and account fallback cleanly."""
+        """Provision ONE Colab GPU VM using strict max 1-step fallback and 503/403 circuit breaker."""
+        self._assert_circuit_closed()
         colab_ctx = await get_active_colab_env(repo)
         gpu_pref = colab_ctx["gpu_preference"]
         candidates = colab_ctx["candidates"]
         last_err = "Unable to provision any Google Colab GPU runtime."
+        saw_block_or_503 = False
 
         for cand in candidates:
             aid = cand["account_id"]
             env = cand["env"]
             cfg_path = cand["config_path"]
-            ladder = build_gpu_ladder(gpu_pref, cand.get("ineligible_gpus"))
+            # Anti-ban: strictly max 2 attempts (preferred GPU -> at most 1 fallback step to T4)
+            ladder = build_gpu_ladder(gpu_pref, cand.get("ineligible_gpus"))[:2]
 
             for tier in ladder:
                 if self._cancel_events.get(first_job["job_id"], asyncio.Event()).is_set():
@@ -412,7 +471,7 @@ class SubtitleQueueManager:
                 first_job["percentage"] = 5.0
                 self._publish_sse(app, first_job)
 
-                # NEVER pass --high-mem; exact CLI spelling required
+                # NEVER pass --high-mem; COLAB_CLI_ASSIGN_RETRIES=0 enforced inside run_colab_cmd
                 try:
                     rc, out, err = await run_colab_cmd(
                         ["new", "-s", session_name, "--gpu", tier],
@@ -433,21 +492,27 @@ class SubtitleQueueManager:
                     if "unauthorized" in combined.lower() or "invalid_grant" in combined.lower():
                         await mark_account_token_status(repo, aid, "reauth_required")
                     logger.warning("Account %s unavailable (%s); trying next fallback account", aid, last_err[:140])
-                    break  # step to next fallback account
+                    break
 
                 if _is_entitlement_error(combined):
                     await mark_gpu_ineligible(repo, aid, tier)
-                    logger.info("Account %s not entitled to %s; skipping down ladder", aid, tier)
+                    logger.info("Account %s not entitled to %s; using 1-step fallback", aid, tier)
                     continue
 
-                if _is_capacity_or_503_error(combined):
-                    logger.info("Colab %s capacity/503 (%s); stepping down GPU ladder", tier, last_err[:120])
+                if _is_circuit_breaker_error(combined):
+                    saw_block_or_503 = True
+                    logger.warning("Colab %s returned 503/403 (%s); trying final fallback step", tier, last_err[:120])
                     continue
 
-                # Any other tier error: step down to next GPU
-                logger.warning("Colab %s failed (%s); stepping down GPU ladder", tier, last_err[:140])
+                logger.warning("Colab %s failed (%s); trying final fallback step", tier, last_err[:140])
 
-        raise RuntimeError(f"Colab GPU provisioning failed across all tiers: {last_err[:240]}")
+        if saw_block_or_503:
+            self._trip_circuit_breaker(last_err)
+            raise RuntimeError(
+                f"Colab capacity/block error (503/403) after fallback; provisioning paused for {int(_CIRCUIT_COOLDOWN_SECONDS // 60)}m to protect account."
+            )
+
+        raise RuntimeError(f"Colab GPU provisioning failed: {last_err[:240]}")
 
     async def _run_remote_exec_streaming(
         self,
@@ -473,11 +538,13 @@ class SubtitleQueueManager:
             "-f",
             str(_COLAB_SCRIPT_PATH),
         ]
+        exec_env = dict(env)
+        exec_env["COLAB_CLI_ASSIGN_RETRIES"] = "0"
         proc = await asyncio.create_subprocess_exec(
             *cmd,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
-            env=env,
+            env=exec_env,
         )
         tail_lines: List[str] = []
 
@@ -540,6 +607,11 @@ class SubtitleQueueManager:
                     return
                 first_job = self._queue[0]
 
+            # Global single-session lock: strictly 1 active Colab VM across the entire backend
+            async with _GLOBAL_COLAB_SESSION_LOCK:
+                await self._run_locked_session_batch(app, repo, first_job)
+
+    async def _run_locked_session_batch(self, app: Any, repo: Any, first_job: Dict[str, Any]) -> None:
             batch_id = uuid.uuid4().hex[:10]
             session_name = f"lumio_sub_{batch_id}"
             active_cand: Optional[Dict[str, Any]] = None

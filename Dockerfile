@@ -26,13 +26,23 @@ WORKDIR /app
 COPY backend/requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 
+# Install google-colab-cli + keyrings.alt inside an isolated venv (never mixed into main requirements)
+RUN python3 -m venv /opt/colab-cli-venv && \
+    /opt/colab-cli-venv/bin/pip install --no-cache-dir --upgrade pip google-colab-cli keyrings.alt && \
+    ln -sf /opt/colab-cli-venv/bin/colab /usr/local/bin/colab && \
+    colab version
+
 COPY backend/ ./backend/
 COPY --from=frontend-builder /frontend/dist ./frontend_dist/
 
-RUN mkdir -p /app/storage/videos /app/storage/metadata /app/storage/config /app/storage/temp && \
-    chown -R appuser:appuser /app
+RUN mkdir -p /app/storage/videos /app/storage/metadata /app/storage/config /app/storage/temp \
+    /app/storage/subtitles/drive /app/storage/subtitles/vault /app/storage/subtitles/local \
+    /data/colab_profiles && \
+    chown -R appuser:appuser /app /data/colab_profiles && \
+    chmod 700 /data/colab_profiles
 
 ENV PYTHONPATH=/app
+ENV COLAB_PROFILES_DIR=/data/colab_profiles
 USER appuser
 
 EXPOSE 8000

@@ -93,6 +93,9 @@ services:
       - ALLOW_AUTO_CATALOG_RESET=${ALLOW_AUTO_CATALOG_RESET:-false}
       - PYTHONDONTWRITEBYTECODE=1
       - MEDIA_WORKER_CONCURRENCY=${MEDIA_WORKER_CONCURRENCY:-4}
+      - PORT=${PORT:-8000}
+      - COLAB_PROFILES_DIR=/data/colab_profiles
+      - COLAB_CLI_ASSIGN_RETRIES=0
       - STORAGE_DIR=${STORAGE_DIR:-/mnt/storage}
       - DISABLE_AUTH=${DISABLE_AUTH:-false}
       - REQUIRE_WEB_CODE=${REQUIRE_WEB_CODE:-true}
@@ -131,11 +134,12 @@ services:
       - HTTPS_PROXY=${VPN_HTTP_PROXY:-}
       - http_proxy=${VPN_HTTP_PROXY:-}
       - https_proxy=${VPN_HTTP_PROXY:-}
-      - NO_PROXY=${VPN_NO_PROXY:-localhost,127.0.0.1,mongodb,redis,gluetun,backend,go-streamer,nginx,caddy,googleapis.com,.googleapis.com,accounts.google.com,oauth2.googleapis.com,drive.google.com,.googleusercontent.com}
-      - no_proxy=${VPN_NO_PROXY:-localhost,127.0.0.1,mongodb,redis,gluetun,backend,go-streamer,nginx,caddy,googleapis.com,.googleapis.com,accounts.google.com,oauth2.googleapis.com,drive.google.com,.googleusercontent.com}
+      - NO_PROXY=${VPN_NO_PROXY:-localhost,127.0.0.1,mongodb,redis,gluetun,backend,go-streamer,nginx,caddy,googleapis.com,.googleapis.com,accounts.google.com,oauth2.googleapis.com,drive.google.com,.googleusercontent.com,colab.research.google.com,.colab.research.google.com,colab.google,.colab.google}
+      - no_proxy=${VPN_NO_PROXY:-localhost,127.0.0.1,mongodb,redis,gluetun,backend,go-streamer,nginx,caddy,googleapis.com,.googleapis.com,accounts.google.com,oauth2.googleapis.com,drive.google.com,.googleusercontent.com,colab.research.google.com,.colab.research.google.com,colab.google,.colab.google}
     volumes:
-      # Mount 1TB block storage for media, metadata, and database
+      # Mount 1TB block storage for media, metadata, subtitles, and database
       - ${STORAGE_DIR:-/mnt/storage}:${STORAGE_DIR:-/mnt/storage}
+      - ${STORAGE_DIR:-/mnt/storage}/colab_profiles:/data/colab_profiles
       - ${HLS_RAM_DIR:-/mnt/hls-ram}:${HLS_RAM_DIR:-/mnt/hls-ram}
       - ./gluetun:/gluetun:ro
       - ./gluetun/wireguard:/gluetun/wireguard
@@ -319,6 +323,9 @@ services:
       - BACKEND_URL=http://backend:8000
       - JWT_SECRET_KEY=${JWT_SECRET_KEY:?Configure the original JWT key}
       - DISABLE_AUTH=${DISABLE_AUTH:-false}
+      - PORT=${PORT:-8000}
+      - COLAB_PROFILES_DIR=/data/colab_profiles
+      - COLAB_CLI_ASSIGN_RETRIES=0
       - STORAGE_DIR=${STORAGE_DIR:-/mnt/storage}
       - HLS_RAM_DIR=${HLS_RAM_DIR:-/mnt/hls-ram}
     volumes:
@@ -378,6 +385,9 @@ services:
     entrypoint: ["/bin/sh", "-c", "while true; do /backup_mongo.sh; sleep 86400; done"]
     environment:
       - MONGODB_URL=${MONGODB_URL:-mongodb://${MONGO_INITDB_ROOT_USERNAME:?Configure the existing database username}:${MONGO_INITDB_ROOT_PASSWORD:?Configure the existing database password}@mongodb:27017/${MONGO_INITDB_DATABASE:-media_db}?authSource=admin}
+      - PORT=${PORT:-8000}
+      - COLAB_PROFILES_DIR=/data/colab_profiles
+      - COLAB_CLI_ASSIGN_RETRIES=0
       - STORAGE_DIR=${STORAGE_DIR:-/mnt/storage}
       - BACKUP_RETENTION_DAYS=${BACKUP_RETENTION_DAYS:-7}
     volumes:

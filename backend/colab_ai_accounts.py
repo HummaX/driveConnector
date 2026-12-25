@@ -164,6 +164,7 @@ def build_isolated_colab_env(profile_dir: Path) -> Tuple[Dict[str, str], Path]:
     env["XDG_CONFIG_HOME"] = str(cfg_dir)
     env["XDG_DATA_HOME"] = str(data_dir)
     env["PYTHON_KEYRING_BACKEND"] = "keyrings.alt.file.PlaintextKeyring"
+    env["COLAB_CLI_ASSIGN_RETRIES"] = "0"
     env["PYTHONUNBUFFERED"] = "1"
     env["NO_COLOR"] = "1"
     # Prevent google-colab-cli from attempting to launch a browser on a headless VPS
@@ -310,11 +311,13 @@ async def run_colab_cmd(
         cmd.extend(["--config", str(config_path)])
     cmd.extend(args)
 
+    safe_env = dict(env)
+    safe_env["COLAB_CLI_ASSIGN_RETRIES"] = "0"
     proc = await asyncio.create_subprocess_exec(
         *cmd,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
-        env=env,
+        env=safe_env,
     )
     try:
         out_b, err_b = await asyncio.wait_for(proc.communicate(), timeout=timeout)
@@ -338,21 +341,43 @@ async def check_colab_cli_status() -> Dict[str, Any]:
     colab_version = ""
     ffmpeg_version = ""
     keyring_alt_ok = False
-    try:
-        import keyrings.alt.file  # type: ignore  # noqa: F401
-
-        keyring_alt_ok = True
-    except Exception:
-        keyring_alt_ok = False
-
-    if colab_bin:
+    # Check isolated /opt/colab-cli-venv first (Docker bundle), then current Python
+    venv_py = Path("/opt/colab-cli-venv/bin/python")
+    if venv_py.is_file():
         try:
             proc = await asyncio.create_subprocess_exec(
-                colab_bin, "--version", stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+                str(venv_py),
+                "-c",
+                "import keyrings.alt.file; print('ok')",
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
             )
-            out_b, err_b = await asyncio.wait_for(proc.communicate(), timeout=10)
-            colab_version = ((out_b or err_b or b"").decode("utf-8", errors="replace").strip().splitlines() or [""])[0]
+            out_b, _ = await asyncio.wait_for(proc.communicate(), timeout=8)
+            keyring_alt_ok = proc.returncode == 0 and b"ok" in (out_b or b"")
         except Exception:
+            keyring_alt_ok = False
+    if not keyring_alt_ok:
+        try:
+            import keyrings.alt.file  # type: ignore  # noqa: F401
+
+            keyring_alt_ok = True
+        except Exception:
+            keyring_alt_ok = False
+
+    if colab_bin:
+        for ver_arg in ("version", "--version"):
+            try:
+                proc = await asyncio.create_subprocess_exec(
+                    colab_bin, ver_arg, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+                )
+                out_b, err_b = await asyncio.wait_for(proc.communicate(), timeout=10)
+                if proc.returncode == 0:
+                    colab_version = ((out_b or err_b or b"").decode("utf-8", errors="replace").strip().splitlines() or [""])[0]
+                    if colab_version:
+                        break
+            except Exception:
+                continue
+        if not colab_version:
             colab_version = "installed"
 
     if ffmpeg_bin:
@@ -803,16 +828,22 @@ async def delete_ai_account(
 
 
 def build_gpu_ladder(gpu_preference: str, ineligible_gpus: Optional[List[str]] = None) -> List[str]:
-    """Compute ordered GPU tiers to attempt based on preference and account entitlement."""
+    """Compute anti-ban GPU attempts: strictly 1 preferred tier + at most 1 fallback step to T4.
+
+    Never cascades across 4-5 GPUs in a single job.
+    """
     skip = set(ineligible_gpus or [])
     pref = str(gpu_preference or "auto_best").strip()
+
     if pref in GPU_FALLBACK_LADDER:
-        start_idx = GPU_FALLBACK_LADDER.index(pref)
-        ladder = GPU_FALLBACK_LADDER[start_idx:]
+        primary = pref if pref not in skip else next((g for g in ("A100", "L4", "T4") if g not in skip), "T4")
     else:
-        ladder = list(GPU_FALLBACK_LADDER)
-    filtered = [g for g in ladder if g not in skip]
-    return filtered or ["T4"]
+        # auto_best: pick highest reliable eligible compute tier (A100 -> L4 -> T4)
+        primary = next((g for g in ("A100", "L4", "T4") if g not in skip), "T4")
+
+    if primary == "T4":
+        return ["T4"]
+    return [primary, "T4"]
 
 
 async def get_active_colab_env(repo: Any) -> Dict[str, Any]:
