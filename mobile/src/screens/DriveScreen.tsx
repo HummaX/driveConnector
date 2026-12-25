@@ -135,8 +135,11 @@ export const DriveScreen: React.FC<DriveScreenProps> = ({
 
   const itemKey = (it: DriveBrowserItem) => `${getItemAccountId(it, accountId)}:${it.id}`;
 
-  const loadAccounts = useCallback(async (forceQuota = false) => {
-    setLoadingAccounts(true);
+  const accountsCountRef = useRef(0);
+  accountsCountRef.current = accounts.length;
+
+  const loadAccounts = useCallback(async (forceQuota = false, silent = false) => {
+    if (!silent) setLoadingAccounts(true);
     try {
       const res = await api.getDriveAccountQuotas(forceQuota).catch(async () => {
         const list = await api.listDriveAccounts();
@@ -155,14 +158,14 @@ export const DriveScreen: React.FC<DriveScreenProps> = ({
         setAccountId('');
       }
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Unable to load Drive accounts');
+      if (!silent) onNotify(err instanceof Error ? err.message : 'Unable to load Drive accounts');
     } finally {
-      setLoadingAccounts(false);
+      if (!silent) setLoadingAccounts(false);
     }
   }, [onNotify]);
 
   useEffect(() => {
-    if (isActive) loadAccounts(false);
+    if (isActive) loadAccounts(false, accountsCountRef.current > 0);
   }, [isActive, loadAccounts]);
 
   const loadFolder = useCallback(
@@ -245,6 +248,14 @@ export const DriveScreen: React.FC<DriveScreenProps> = ({
     }
     setSearch('');
     setSelectedKeys(new Set());
+    if (activeView === 'starred' || activeView === 'recent') {
+      setActiveView('my_drive');
+      setCrumbs([
+        { id: 'root', name: 'My Drive' },
+        { id: folder.id, name: folder.name },
+      ]);
+      return;
+    }
     setCrumbs((prev) => [...prev, { id: folder.id, name: folder.name }]);
   };
 
@@ -269,9 +280,9 @@ export const DriveScreen: React.FC<DriveScreenProps> = ({
         api.getDriveFileSignedUrls(aid, item.id),
         isDriveVideo(item) ? api.getContinueWatching().catch(() => []) : Promise.resolve([]),
       ]);
-      const streamUri = resolveAbsoluteUrl(urls.stream_url, serverBase) || urls.stream_url;
-      const downloadUri = resolveAbsoluteUrl(urls.download_url, serverBase) || urls.download_url;
-      const posterUri = item.thumbnail_url ? resolveAbsoluteUrl(item.thumbnail_url, serverBase) : null;
+      const streamUri = resolveAbsoluteUrl(serverBase, urls.stream_url) || urls.stream_url;
+      const downloadUri = resolveAbsoluteUrl(serverBase, urls.download_url) || urls.download_url;
+      const posterUri = item.thumbnail_url ? resolveAbsoluteUrl(serverBase, item.thumbnail_url) : null;
       const cwKey = `drive:${aid}:${item.id}`;
       const cwHit = (cwList || []).find((c: { item_id?: string; position_seconds?: number }) => c.item_id === cwKey);
       const resumeSec = cwHit && Number(cwHit.position_seconds || 0) > 8 ? Number(cwHit.position_seconds) : 0;
@@ -305,7 +316,7 @@ export const DriveScreen: React.FC<DriveScreenProps> = ({
     const aid = getItemAccountId(item, accountId);
     try {
       const urls = await api.getDriveFileSignedUrls(aid, item.id);
-      onStartDownload(resolveAbsoluteUrl(urls.download_url, serverBase) || urls.download_url, item.name);
+      onStartDownload(resolveAbsoluteUrl(serverBase, urls.download_url) || urls.download_url, item.name);
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Unable to start download');
     }
@@ -816,7 +827,7 @@ export const DriveScreen: React.FC<DriveScreenProps> = ({
           }
           renderItem={({ item }) => {
             const selected = selectedKeys.has(itemKey(item));
-            const thumbUri = item.thumbnail_url ? resolveAbsoluteUrl(item.thumbnail_url, serverBase) : null;
+            const thumbUri = item.thumbnail_url ? resolveAbsoluteUrl(serverBase, item.thumbnail_url) : null;
             const dur = item.duration_ms ? formatDuration(item.duration_ms / 1000) : '';
 
             const onItemPress = () => {

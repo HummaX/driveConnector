@@ -29,7 +29,7 @@ export const BrowserModals: React.FC<BrowserModalsProps> = (props) => {
     setIngestingUrl(item.url);
     try {
       const cleanTitle = (item.title || 'Web Video').trim();
-      const cookieStr = await nativeBrowserBridge.getCookiesForUrl(item.pageUrl || item.url);
+      const cookieStr = await nativeBrowserBridge.getCookiesForUrl(item.url);
       const mergedHeaders: Record<string, string> = { ...(item.headers || {}) };
       if (cookieStr) mergedHeaders.Cookie = cookieStr;
       await api.ingestUrl(item.url, cleanTitle, mergedHeaders, { isHidden: true });

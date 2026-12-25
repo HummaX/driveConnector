@@ -324,9 +324,13 @@ export const DriveTransferPanel: React.FC<{
     setFeedback(null);
     try {
       const res = await api.startGoogleOAuth(null, 'additional');
-      const popup = window.open(res.auth_url, 'cc_google_oauth_add', 'width=520,height=660');
+      const parsedAuth = new URL(res.auth_url);
+      if (parsedAuth.protocol !== 'https:' || parsedAuth.hostname !== 'accounts.google.com') {
+        throw new Error('Unexpected OAuth redirect origin.');
+      }
+      const popup = window.open(parsedAuth.toString(), 'cc_google_oauth_add', 'width=520,height=660');
       if (!popup) {
-        window.location.href = res.auth_url;
+        window.location.href = parsedAuth.toString();
         return;
       }
       addPopupWatchRef.current = window.setInterval(() => {

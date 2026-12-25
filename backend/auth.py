@@ -191,6 +191,12 @@ class RefreshTokenStore:
         self._redis: Any = None
         self._repo: Any = None
         self._active: Dict[str, float] = {}
+        self._lock: Optional[asyncio.Lock] = None
+
+    def _get_lock(self) -> asyncio.Lock:
+        if self._lock is None:
+            self._lock = asyncio.Lock()
+        return self._lock
 
     def attach_redis(self, redis_client: Any) -> None:
         self._redis = redis_client
@@ -231,60 +237,63 @@ class RefreshTokenStore:
             pass
 
     async def issue(self, jti: str, username: str, ttl_seconds: int) -> None:
-        exp_ts = time.time() + max(60, ttl_seconds)
-        self._active[jti] = exp_ts
-        if self._redis is not None:
-            try:
-                await self._redis.set(f"dc:refresh:{jti}", username, ex=max(60, ttl_seconds))
-            except Exception:
-                pass
-        if self._repo is not None:
-            tokens = await self._load_repo_tokens()
-            tokens[jti] = exp_ts
-            await self._save_repo_tokens(tokens)
+        async with self._get_lock():
+            exp_ts = time.time() + max(60, ttl_seconds)
+            self._active[jti] = exp_ts
+            if self._redis is not None:
+                try:
+                    await self._redis.set(f"dc:refresh:{jti}", username, ex=max(60, ttl_seconds))
+                except Exception:
+                    pass
+            if self._repo is not None:
+                tokens = await self._load_repo_tokens()
+                tokens[jti] = exp_ts
+                await self._save_repo_tokens(tokens)
 
     async def consume(self, jti: str) -> bool:
         """Atomically consume a refresh token JTI; returns False if missing, expired, or already rotated."""
         if not jti:
             return False
-        if self._redis is not None:
-            key = f"dc:refresh:{jti}"
-            try:
-                pipe = self._redis.pipeline()
-                pipe.get(key)
-                pipe.delete(key)
-                val, _ = await pipe.execute()
-                self._active.pop(jti, None)
-                if self._repo is not None:
-                    tokens = await self._load_repo_tokens()
-                    if jti in tokens:
-                        tokens.pop(jti, None)
-                        await self._save_repo_tokens(tokens)
-                return bool(val)
-            except Exception:
-                pass
-        exp_ts = self._active.pop(jti, None)
-        if self._repo is not None:
-            tokens = await self._load_repo_tokens()
-            repo_exp = tokens.pop(jti, None)
-            if repo_exp is not None:
-                await self._save_repo_tokens(tokens)
-                if exp_ts is None:
-                    exp_ts = repo_exp
-        return bool(exp_ts and float(exp_ts) >= time.time())
+        async with self._get_lock():
+            if self._redis is not None:
+                key = f"dc:refresh:{jti}"
+                try:
+                    pipe = self._redis.pipeline()
+                    pipe.get(key)
+                    pipe.delete(key)
+                    val, _ = await pipe.execute()
+                    self._active.pop(jti, None)
+                    if self._repo is not None:
+                        tokens = await self._load_repo_tokens()
+                        if jti in tokens:
+                            tokens.pop(jti, None)
+                            await self._save_repo_tokens(tokens)
+                    return bool(val)
+                except Exception:
+                    pass
+            exp_ts = self._active.pop(jti, None)
+            if self._repo is not None:
+                tokens = await self._load_repo_tokens()
+                repo_exp = tokens.pop(jti, None)
+                if repo_exp is not None:
+                    await self._save_repo_tokens(tokens)
+                    if exp_ts is None:
+                        exp_ts = repo_exp
+            return bool(exp_ts and float(exp_ts) >= time.time())
 
     async def revoke(self, jti: str) -> None:
-        self._active.pop(jti, None)
-        if self._redis is not None and jti:
-            try:
-                await self._redis.delete(f"dc:refresh:{jti}")
-            except Exception:
-                pass
-        if self._repo is not None and jti:
-            tokens = await self._load_repo_tokens()
-            if jti in tokens:
-                tokens.pop(jti, None)
-                await self._save_repo_tokens(tokens)
+        async with self._get_lock():
+            self._active.pop(jti, None)
+            if self._redis is not None and jti:
+                try:
+                    await self._redis.delete(f"dc:refresh:{jti}")
+                except Exception:
+                    pass
+            if self._repo is not None and jti:
+                tokens = await self._load_repo_tokens()
+                if jti in tokens:
+                    tokens.pop(jti, None)
+                    await self._save_repo_tokens(tokens)
 
 
 refresh_token_store = RefreshTokenStore()
@@ -457,6 +466,10 @@ class DeviceSessionStore:
         doc_plat = str(doc.get("platform") or "").strip().lower()
         doc_lbl = str(doc.get("device_label") or "").strip().lower()
         clean_did = str(device_id or "").strip()
+
+        # Admin sessions deliberately omit device/IP telemetry, so never supersede another admin session by generic label
+        if clean_plat == "admin" or doc_plat == "admin":
+            return False
 
         same_platform = not clean_plat or not doc_plat or doc_plat == clean_plat
         same_label = not clean_lbl or not doc_lbl or doc_lbl == clean_lbl
@@ -1279,7 +1292,11 @@ async def get_current_user_flexible(
     current_settings = getattr(app_settings, "settings", settings) if app_settings else settings
 
     # 1. Check short-lived HMAC signed media URL first (never leaks session JWT in URLs)
-    video_id_param = request.path_params.get("video_id") or request.path_params.get("file_id")
+    video_id_param = (
+        request.path_params.get("video_id")
+        or request.path_params.get("file_id")
+        or request.path_params.get("track_id")
+    )
     if sig and exp and u and video_id_param:
         if verify_signed_media_params(str(video_id_param), u, exp, sig, scope="media"):
             user = await _lookup_user_for_request(request, u)

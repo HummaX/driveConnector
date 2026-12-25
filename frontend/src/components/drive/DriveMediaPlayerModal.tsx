@@ -53,6 +53,7 @@ export const DriveMediaPlayerModal: React.FC<DriveMediaPlayerModalProps> = ({
   const [subModalOpen, setSubModalOpen] = useState(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const lastSavedRef = useRef<number>(0);
+  const bannerTimerRef = useRef<number | null>(null);
 
   const progressItemId = item ? `drive:${accountId}:${item.id}` : '';
   const isVid = item ? isDriveVideo(item) : false;
@@ -60,6 +61,10 @@ export const DriveMediaPlayerModal: React.FC<DriveMediaPlayerModalProps> = ({
   const isAud = item ? isDriveAudio(item) : false;
 
   useEffect(() => {
+    if (bannerTimerRef.current !== null) {
+      window.clearTimeout(bannerTimerRef.current);
+      bannerTimerRef.current = null;
+    }
     if (!item || !accountId) {
       setUrls(null);
       setError(null);
@@ -67,6 +72,9 @@ export const DriveMediaPlayerModal: React.FC<DriveMediaPlayerModalProps> = ({
       setResumePos(0);
       setResumedBanner(null);
       setSpeed(1);
+      setSubTracks([]);
+      setActiveSubId('');
+      setSubModalOpen(false);
       return;
     }
     let alive = true;
@@ -75,6 +83,9 @@ export const DriveMediaPlayerModal: React.FC<DriveMediaPlayerModalProps> = ({
     setTelemetry(null);
     setResumePos(0);
     setResumedBanner(null);
+    setSubTracks([]);
+    setActiveSubId('');
+    setSubModalOpen(false);
     lastSavedRef.current = 0;
 
     // Parallel: prewarm head+EOF blocks in RAM + fetch signed URLs + look up saved resume position
@@ -117,8 +128,21 @@ export const DriveMediaPlayerModal: React.FC<DriveMediaPlayerModalProps> = ({
 
     return () => {
       alive = false;
+      if (bannerTimerRef.current !== null) {
+        window.clearTimeout(bannerTimerRef.current);
+        bannerTimerRef.current = null;
+      }
     };
   }, [accountId, item]);
+
+  // Explicitly sync dynamic <track> visibility mode when activeSubId changes
+  useEffect(() => {
+    const v = videoRef.current;
+    if (!v || !v.textTracks) return;
+    for (let i = 0; i < v.textTracks.length; i += 1) {
+      v.textTracks[i].mode = activeSubId && i === v.textTracks.length - 1 ? 'showing' : 'hidden';
+    }
+  }, [activeSubId, subTracks, urls?.stream_url]);
 
   // Live buffer/speed/RAM-cache telemetry polling while streaming video
   useEffect(() => {
@@ -144,12 +168,19 @@ export const DriveMediaPlayerModal: React.FC<DriveMediaPlayerModalProps> = ({
   useEffect(() => {
     if (!item) return;
     const onKey = (e: KeyboardEvent) => {
+      if (subModalOpen) {
+        if (e.key === 'Escape') {
+          e.stopPropagation();
+          setSubModalOpen(false);
+        }
+        return;
+      }
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) {
         return;
       }
       if (e.key === 'Escape') {
-        onClose();
+        handleClose();
         return;
       }
       const v = videoRef.current;
@@ -173,9 +204,9 @@ export const DriveMediaPlayerModal: React.FC<DriveMediaPlayerModalProps> = ({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [item, onClose]);
+  }, [item, subModalOpen, onClose]);
 
-  const persistProgress = (force = false) => {
+  const persistProgress = (force = false, keepalive = false) => {
     const v = videoRef.current;
     if (!v || !item || !isVid || !progressItemId) return;
     const pos = Math.floor(v.currentTime || 0);
@@ -184,18 +215,22 @@ export const DriveMediaPlayerModal: React.FC<DriveMediaPlayerModalProps> = ({
     if (!force && Math.abs(pos - lastSavedRef.current) < 6) return;
     lastSavedRef.current = pos;
     api
-      .saveContinueWatching({
-        item_id: progressItemId,
-        title: item.name,
-        position_seconds: pos,
-        duration_seconds: dur,
-        poster_url: item.thumbnail_url || undefined,
-      })
+      .saveContinueWatching(
+        {
+          item_id: progressItemId,
+          title: item.name,
+          position_seconds: pos,
+          duration_seconds: dur,
+          poster_url: item.thumbnail_url || undefined,
+          source_type: 'drive',
+        },
+        { keepalive }
+      )
       .catch(() => {});
   };
 
   const handleClose = () => {
-    persistProgress(true);
+    persistProgress(true, true);
     onClose();
   };
 
@@ -212,7 +247,7 @@ export const DriveMediaPlayerModal: React.FC<DriveMediaPlayerModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label={item.name}
-      className="fixed inset-0 z-[85] bg-black/92 backdrop-blur-md flex flex-col"
+      className="dc-theater-player dc-on-dark fixed inset-0 z-[85] bg-black/92 backdrop-blur-md flex flex-col"
       onClick={(e) => {
         if (e.target === e.currentTarget) handleClose();
       }}
@@ -366,7 +401,11 @@ export const DriveMediaPlayerModal: React.FC<DriveMediaPlayerModalProps> = ({
               if (resumePos > 8 && (!v.duration || resumePos < v.duration - 15)) {
                 v.currentTime = resumePos;
                 setResumedBanner(`Resumed at ${formatDuration(resumePos)}`);
-                window.setTimeout(() => setResumedBanner(null), 5000);
+                if (bannerTimerRef.current !== null) window.clearTimeout(bannerTimerRef.current);
+                bannerTimerRef.current = window.setTimeout(() => {
+                  bannerTimerRef.current = null;
+                  setResumedBanner(null);
+                }, 5000);
               }
             }}
             onTimeUpdate={() => persistProgress(false)}

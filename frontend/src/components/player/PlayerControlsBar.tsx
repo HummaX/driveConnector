@@ -104,13 +104,13 @@ export const PlayerControlsBar: React.FC<PlayerControlsBarProps> = ({
           className="pointer-events-none absolute bottom-5 z-30 -translate-x-1/2 flex flex-col items-center gap-1"
           style={{ left: `${hoverPreview.leftPx}px` }}
         >
-          {matchedCue && spriteReady && (
+          {matchedCue && spriteReady && /^(?:https?:\/\/|\/)/i.test(matchedCue.url) && (
             <div
               className="rounded-lg border border-white/25 bg-black shadow-2xl overflow-hidden"
               style={{
                 width: `${matchedCue.w}px`,
                 height: `${matchedCue.h}px`,
-                backgroundImage: `url("${matchedCue.url.replace(/"/g, '\\"')}")`,
+                backgroundImage: `url("${matchedCue.url.replace(/[\\"\r\n()]/g, (ch) => encodeURIComponent(ch))}")`,
                 backgroundPosition: `-${matchedCue.x}px -${matchedCue.y}px`,
                 backgroundRepeat: 'no-repeat',
               }}

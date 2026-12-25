@@ -129,8 +129,8 @@ def _assert_drive_perm(user: Dict[str, Any]) -> None:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Google Drive access required.")
 
 
-def _drive_telemetry_key(account_id: str, file_id: str) -> str:
-    return f"drive:{account_id.strip() or 'primary'}:{file_id.strip()}"
+def _drive_telemetry_key(username: str, account_id: str, file_id: str) -> str:
+    return f"drive:{(username or '').strip()}:{account_id.strip() or 'primary'}:{file_id.strip()}"
 
 
 @router.get("/accounts/{account_id}/files/{file_id}/details")
@@ -426,16 +426,27 @@ async def upload_file_direct_to_drive(
     except PermissionError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    tmp_fd, tmp_name = tempfile.mkstemp(prefix="lumio_drive_up_", suffix=Path(raw_name).suffix)
+    app_settings = _get_settings(request)
+    temp_root = app_settings.storage_dir / "temp"
+    temp_root.mkdir(parents=True, exist_ok=True)
+    max_upload_bytes = 25 * 1024 * 1024 * 1024  # 25 GB safety ceiling
+    tmp_fd, tmp_name = tempfile.mkstemp(dir=str(temp_root), prefix="lumio_drive_up_", suffix=Path(raw_name).suffix)
     os.close(tmp_fd)
     tmp_path = Path(tmp_name)
     try:
+        written = 0
         fh = await asyncio.to_thread(open, tmp_path, "wb")
         try:
             while True:
                 chunk = await file.read(1024 * 1024)
                 if not chunk:
                     break
+                written += len(chunk)
+                if written > max_upload_bytes:
+                    raise HTTPException(status_code=413, detail="Upload exceeds maximum allowed size.")
+                if written % (64 * 1024 * 1024) < len(chunk):
+                    if not app_settings.has_sufficient_ssd_reserve():
+                        raise HTTPException(status_code=507, detail="Insufficient temporary disk space on server.")
                 await asyncio.to_thread(fh.write, chunk)
         finally:
             await asyncio.to_thread(fh.close)
@@ -452,6 +463,8 @@ async def upload_file_direct_to_drive(
             "name": str(uploaded.get("name") or raw_name),
             "size": int(uploaded.get("size") or tmp_path.stat().st_size),
         }
+    except HTTPException:
+        raise
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"Drive upload failed: {exc}") from exc
     finally:
@@ -497,7 +510,7 @@ async def prewarm_drive_file_stream(
         warmed = await drive_stream_accelerator.prewarm_cloud_file(
             provider,
             file_id,
-            video_id=_drive_telemetry_key(account_id, file_id),
+            video_id=_drive_telemetry_key(current_user["username"], account_id, file_id),
         )
         return {"warmed_bytes": warmed, "ready": warmed > 0}
     except Exception:
@@ -512,7 +525,7 @@ async def get_drive_file_stream_telemetry(
 ) -> Dict[str, Any]:
     """Return live RAM-cache & parallel fetch telemetry for an active Drive stream."""
     _assert_drive_perm(current_user)
-    return drive_stream_accelerator.get_stream_status(_drive_telemetry_key(account_id, file_id))
+    return drive_stream_accelerator.get_stream_status(_drive_telemetry_key(current_user["username"], account_id, file_id))
 
 
 @router.post("/accounts/{account_id}/files/{file_id}/import-to-server")
@@ -545,32 +558,53 @@ async def import_drive_file_to_server(
 
     raw_name = str(meta.get("name") or file_id)
     ext = Path(raw_name).suffix.lower() or ".mp4"
-    video_id = str(uuid.uuid4())
-    dest_path = app_settings.videos_dir / f"{video_id}{ext}"
-
-    doc = VideoModel(
-        video_id=video_id,
-        title=Path(raw_name).stem or raw_name,
-        source="LOCAL",
-        drive_file_id=file_id,
-        drive_account_id=account_id,
-        file_size_bytes=int(meta.get("size") or 0),
-        status="DOWNLOADING",
-        owner_username=username,
-        is_hidden=is_hidden,
-        folder_path=(payload.folder_path.strip() if payload and payload.folder_path else ""),
-    ).model_dump()
-    created = await repo.create_video(doc)
+    existing = await repo.get_by_drive_id(file_id, owner_username=username)
+    if existing is not None:
+        video_id = str(existing["video_id"])
+        dest_path = app_settings.videos_dir / f"{video_id}{ext}"
+        title_str = str(existing.get("title") or Path(raw_name).stem or raw_name)
+        updates: Dict[str, Any] = {
+            "status": "DOWNLOADING",
+            "drive_account_id": account_id,
+            "is_hidden": is_hidden,
+            "file_size_bytes": int(meta.get("size") or existing.get("file_size_bytes") or 0),
+        }
+        if payload and payload.folder_path:
+            updates["folder_path"] = payload.folder_path.strip()
+        created = await repo.update_video(video_id, updates) or {**existing, **updates}
+    else:
+        video_id = str(uuid.uuid4())
+        dest_path = app_settings.videos_dir / f"{video_id}{ext}"
+        title_str = Path(raw_name).stem or raw_name
+        doc = VideoModel(
+            video_id=video_id,
+            title=title_str,
+            source="LOCAL",
+            drive_file_id=file_id,
+            drive_account_id=account_id,
+            file_size_bytes=int(meta.get("size") or 0),
+            status="DOWNLOADING",
+            owner_username=username,
+            is_hidden=is_hidden,
+            folder_path=(payload.folder_path.strip() if payload and payload.folder_path else ""),
+        ).model_dump()
+        created = await repo.create_video(doc)
 
     broker = getattr(request.app.state, "transfer_broker", None)
     transfers = getattr(request.app.state, "transfers", None)
     if transfers is None:
         transfers = {}
         request.app.state.transfers = transfers
+    if broker is None:
+        from backend.redis_queue import TransferJobBroker
+
+        broker = TransferJobBroker(transfers, redis_url="")
+        request.app.state.transfer_broker = broker
+
     transfers[video_id] = {
         "video_id": video_id,
         "owner_username": username,
-        "title": doc["title"],
+        "title": title_str,
         "source": "GDRIVE",
         "is_hidden": is_hidden,
         "status": "DOWNLOADING",
@@ -586,22 +620,17 @@ async def import_drive_file_to_server(
         "drive_file_id": file_id,
         "drive_account_id": account_id,
         "dest_path": str(dest_path),
-        "title": doc["title"],
+        "title": title_str,
         "file_size_bytes": int(meta.get("size") or 0),
     }
-    if broker is not None:
-        await broker.set_transfer(video_id, transfers[video_id])
-        await broker.enqueue_job(
-            "download_drive",
-            job_payload,
-            local_runner=lambda: run_download_drive_job(
-                repo, app_settings, broker, job_payload, provider_override=provider
-            ),
-        )
-    else:
-        asyncio.create_task(
-            run_download_drive_job(repo, app_settings, None, job_payload, provider_override=provider)
-        )
+    await broker.set_transfer(video_id, transfers[video_id])
+    await broker.enqueue_job(
+        "download_drive",
+        job_payload,
+        local_runner=lambda: run_download_drive_job(
+            repo, app_settings, broker, job_payload, provider_override=provider
+        ),
+    )
     return {"status": "queued", "video": created}
 
 
@@ -636,7 +665,11 @@ async def stream_drive_file_direct(
     status_code = 200
     if range_header:
         try:
-            parsed = select_byte_range(range_header, file_size, max_range=24 * 1024 * 1024)
+            parsed = select_byte_range(
+                range_header,
+                file_size,
+                max_range=file_size if download else (24 * 1024 * 1024),
+            )
         except UnsatisfiableRange:
             return Response(status_code=416, headers={"Content-Range": f"bytes */{file_size}"})
         if parsed is not None:
@@ -659,7 +692,7 @@ async def stream_drive_file_direct(
     if request.method == "HEAD":
         return Response(status_code=status_code, headers=headers)
 
-    telemetry_key = _drive_telemetry_key(account_id, file_id)
+    telemetry_key = _drive_telemetry_key(current_user["username"], account_id, file_id)
 
     async def _iter_bytes():
         if download:

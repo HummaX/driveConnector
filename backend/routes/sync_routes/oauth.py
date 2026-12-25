@@ -211,6 +211,7 @@ async def finish_google_oauth_callback(
                 "drive_account": acct,
             },
         )
+        await _reset_user_cloud_provider(request, username)
         return _oauth_html_page(
             "Google Drive Account Added",
             "Your additional Google Drive account is ready for Drive-to-Drive transfers.",

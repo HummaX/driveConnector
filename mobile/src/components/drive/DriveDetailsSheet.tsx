@@ -11,6 +11,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Globe, HardDriveDownload, Link2, Lock, Share2, Shield, X } from 'lucide-react-native';
 import { DriveBrowserItem, DriveSharingInfo } from '../../types';
 import { api } from '../../services/api';
@@ -37,6 +38,7 @@ export const DriveDetailsSheet: React.FC<DriveDetailsSheetProps> = ({
   onImportToServer,
   onNotify,
 }) => {
+  const insets = useSafeAreaInsets();
   const [details, setDetails] = useState<DriveBrowserItem | null>(null);
   const [sharing, setSharing] = useState<DriveSharingInfo | null>(null);
   const [loading, setLoading] = useState(false);
@@ -88,10 +90,10 @@ export const DriveDetailsSheet: React.FC<DriveDetailsSheetProps> = ({
   };
 
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+    <Modal visible={visible} transparent animationType="slide" statusBarTranslucent={false} onRequestClose={onClose}>
       <View style={styles.sheetBackdrop}>
         <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
-        <View style={[styles.sheetCard, { maxHeight: '84%' }]}>
+        <View style={[styles.sheetCard, { maxHeight: '84%', paddingBottom: Math.max(insets.bottom + 14, 24) }]}>
           <View style={styles.sheetHandle} />
           <View style={styles.headerRow}>
             <View style={{ flex: 1 }}>

@@ -23,7 +23,7 @@ except ImportError:
     from routes.client_sessions import remove_videos_from_all_continue_watching  # type: ignore
     from routes.health import invalidate_storage_cache  # type: ignore
 
-from .file_helpers import MEDIA_EXTENSIONS
+from .file_helpers import MEDIA_EXTENSIONS, _cleanup_video_disk_artifacts
 from .helpers import _assert_can_write, _dep, _get_settings, _video_belongs_to_user
 from .recovery import _extract_and_save_metadata
 from .schemas import MediaFlagsRequest, WatchProgressRequest
@@ -81,13 +81,7 @@ async def delete_media_item(
         except Exception:
             pass
 
-    try:
-        meta_dir = app_settings.metadata_dir / clean_id
-        validate_storage_path(meta_dir, storage_dir=app_settings.storage_dir)
-        if meta_dir.exists():
-            shutil.rmtree(meta_dir, ignore_errors=True)
-    except Exception:
-        pass
+    _cleanup_video_disk_artifacts(app_settings, clean_id)
 
     try:
         await remove_videos_from_all_continue_watching(repo, {clean_id})

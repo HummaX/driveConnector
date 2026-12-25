@@ -49,6 +49,10 @@ async def start_hls_stream(
     """Start a RAM-backed 5-second fMP4 HLS playback session and enqueue WebP sprites."""
     app_settings = _get_settings(request)
     if payload.infohash:
+        from backend.auth import user_has_permission
+
+        if not user_has_permission(_user, "discover"):
+            raise HTTPException(status_code=403, detail="Discover access required.")
         await _require_vpn_connected(request)
     source_url, media_key, known_duration = await _resolve_media_source(
         request, payload.infohash, payload.file_idx, payload.video_id, current_user=_user
@@ -79,6 +83,7 @@ async def start_hls_stream(
             pass
         transfers[transfer_key] = {
             "video_id": transfer_key,
+            "owner_username": _user.get("username") or "",
             "title": (payload.title or f"Stream · {media_key}").strip(),
             "source": "DISCOVER_VPN",
             "infohash": clean_hash,

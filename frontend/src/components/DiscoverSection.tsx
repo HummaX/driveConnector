@@ -227,7 +227,13 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
   const loadingStreams =
     Boolean(selectedTitle && selectedTitle.type === 'series' && metaQuery.isLoading) ||
     streamsQuery.isFetching;
-  const serviceOffline = Boolean(streamsQuery.data?.vpn_required);
+  const streamsErr = streamsQuery.error as (Error & { status?: number }) | null;
+  const serviceOffline = Boolean(
+    streamsQuery.data?.vpn_required ||
+      (streamsQuery.isError &&
+        (streamsErr?.status === 403 ||
+          /vpn/i.test(streamsErr?.message || '')))
+  );
   const streams = useMemo(
     () => (streamsQuery.data?.streams || []).slice(0, 30),
     [streamsQuery.data]

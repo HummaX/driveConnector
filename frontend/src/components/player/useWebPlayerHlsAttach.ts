@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import type Hls from 'hls.js';
-import { api, getAuthToken } from '../../api/client';
+import { api } from '../../api/client';
 import { HlsSessionResponse, VideoItem } from '../../types';
 
 interface UseWebPlayerHlsAttachParams {
@@ -68,9 +68,15 @@ export function useWebPlayerHlsAttach({
             backBufferLength: 30,
             maxBufferLength: 30,
             maxMaxBufferLength: 60,
-            xhrSetup: (xhr) => {
-              const token = getAuthToken();
-              if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+            xhrSetup: (xhr, url) => {
+              try {
+                const parsed = new URL(url, window.location.origin);
+                if (parsed.origin === window.location.origin) {
+                  xhr.withCredentials = true;
+                }
+              } catch {
+                // ignore malformed URL
+              }
             },
           });
           hlsInstanceRef.current = hls;

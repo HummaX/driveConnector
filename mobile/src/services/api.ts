@@ -96,6 +96,7 @@ export const api = {
       username: string;
       role: string;
       display_name?: string;
+      permissions?: UserSession['permissions'];
     }>('/api/auth/token', {
       method: 'POST',
       body: JSON.stringify({ username: username.trim(), password }),
@@ -104,6 +105,7 @@ export const api = {
       username: res.username,
       role: res.role || 'user',
       display_name: res.display_name || res.username,
+      permissions: res.permissions,
     };
     await saveAuthSession(res.access_token, sessionUser);
     return sessionUser;
@@ -898,8 +900,10 @@ export const api = {
   },
 
   // Transfers
-  async getActiveTransfers(): Promise<TransferItem[]> {
-    const res = await request<{ transfers: TransferItem[] }>('/api/media/transfers/active?include_hidden=1');
+  async getActiveTransfers(includeHidden = false): Promise<TransferItem[]> {
+    const res = await request<{ transfers: TransferItem[] }>(
+      `/api/media/transfers/active${includeHidden ? '?include_hidden=1' : ''}`
+    );
     return res.transfers || [];
   },
 

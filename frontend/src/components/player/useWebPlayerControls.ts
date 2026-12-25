@@ -15,6 +15,7 @@ interface UseWebPlayerControlsParams {
   isMuted: boolean;
   isPlaying: boolean;
   settingsOpen: boolean;
+  modalBlocked?: boolean;
   activeAudioTrack: number;
   signedUrls: SignedMediaUrls | null;
   activeVideoRef: React.MutableRefObject<VideoItem>;
@@ -220,6 +221,7 @@ export function useWebPlayerControls(p: UseWebPlayerControlsParams) {
     settingsRef: p.settingsRef,
     isPlaying: p.isPlaying,
     settingsOpen: p.settingsOpen,
+    modalBlocked: p.modalBlocked,
     volume: p.volume,
     isMuted: p.isMuted,
     tapTimerRef: p.tapTimerRef,

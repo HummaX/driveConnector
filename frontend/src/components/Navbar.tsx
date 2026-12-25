@@ -365,7 +365,7 @@ export const Navbar: React.FC<NavbarProps> = React.memo(({
               </div>
             )}
 
-            {canDownloads && <TopbarActivityBtn />}
+            {(canDownloads || canUploads) && <TopbarActivityBtn />}
 
             <button
               type="button"
@@ -479,7 +479,7 @@ export const Navbar: React.FC<NavbarProps> = React.memo(({
             >
               <Search className="w-4 h-4" />
             </button>
-            {canDownloads && <MobileTransfersIconBtn />}
+            {(canDownloads || canUploads) && <MobileTransfersIconBtn />}
             <button
               type="button"
               onClick={() => setMobileAccountOpen(true)}
@@ -568,7 +568,8 @@ export const Navbar: React.FC<NavbarProps> = React.memo(({
             {isMobileBrowser() && (
               <a
                 href={ANDROID_APK_DOWNLOAD_URL}
-                download
+                target="_blank"
+                rel="noopener noreferrer"
                 onClick={() => setMobileAccountOpen(false)}
                 className="w-full min-h-[46px] px-3.5 rounded-xl bg-white/[0.07] border border-white/20 text-left flex items-center gap-3 text-sm font-medium text-zinc-100"
               >

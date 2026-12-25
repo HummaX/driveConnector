@@ -21,7 +21,10 @@ import { formatBytes, formatDisplayTitle, formatDuration, resolveAbsoluteUrl } f
 import { canAccessFeature, getAllowedTabs } from './utils/permissions';
 import { findNextEpisode } from './utils/libraryGrouping';
 import { compileTransferPacks } from './utils/transferGrouping';
+import { Image as ExpoImage } from 'expo-image';
+import * as FileSystem from 'expo-file-system';
 import { nativeBrowserBridge } from './services/nativeBrowserBridge';
+import { rgPreloadCache } from './services/rgPreloadCache';
 import {
   DEFAULT_PRIVACY_LOCK_PREFS,
   PrivacyLockPrefs,
@@ -74,8 +77,9 @@ const ReadyToWatchBanner: React.FC<{
   onWatch: (videoId: string, title: string) => void;
   onDismiss: () => void;
 }> = ({ banner, onWatch, onDismiss }) => {
+  const insets = useSafeAreaInsets();
   return (
-    <View style={[styles.readyBanner, { top: 10, zIndex: 60 }]}>
+    <View style={[styles.readyBanner, { top: Math.max(insets.top + 8, 12), zIndex: 60 }]}>
       <TouchableOpacity onPress={() => onWatch(banner.videoId, banner.title)} style={styles.readyBannerHit}>
         <View style={{ flex: 1 }}>
           <Text style={styles.readyBannerEyebrow}>READY TO WATCH</Text>
@@ -203,6 +207,15 @@ export default function App() {
     localPrivacyDirtyRef.current = false;
     hasUnlockedRef.current = false;
     setActiveTab('cinema');
+    // Purge sensitive session caches on logout so a subsequent user never sees previous caches
+    AsyncStorage.removeItem(PRIVACY_PREFS_KEY).catch(() => {});
+    rgPreloadCache.clearAll().catch(() => {});
+    ExpoImage.clearMemoryCache().catch(() => {});
+    ExpoImage.clearDiskCache().catch(() => {});
+    if (FileSystem.documentDirectory) {
+      FileSystem.deleteAsync(`${FileSystem.documentDirectory}transcripts`, { idempotent: true }).catch(() => {});
+    }
+    nativeBrowserBridge.setCustomBlockedDomains([]);
     setVisitedTabs({
       cinema: true,
       discover: false,
@@ -308,7 +321,17 @@ export default function App() {
       let fetchedRemotePriv = false;
       if (savedAuth.token && savedAuth.user) {
         setUser(savedAuth.user);
-        // Fetch privacy lock prefs from MongoDB with short timeout so lock engages before boot completes
+        // Fail closed immediately on boot using locally persisted privacy lock prefs before any network call
+        if (legacyPriv) {
+          setPrivacyPrefs(legacyPriv);
+          nativeBrowserBridge.setSecureWindow(Boolean(legacyPriv.recentsBlackout));
+          if (legacyPriv.lockEnabled && legacyPriv.pinHash) {
+            setIsLocked(true);
+            setIntroDone(true);
+            setPinSetupOpen(false);
+          }
+        }
+        // Sync latest privacy lock prefs from MongoDB with short timeout and persist locally for offline fail-closed boot
         const remotePriv = await Promise.race([
           api.getPrivacyPrefs().catch(() => null),
           new Promise<null>((resolve) => setTimeout(() => resolve(null), 2500)),
@@ -317,13 +340,6 @@ export default function App() {
           fetchedRemotePriv = true;
           const hasRemoteLock = Boolean(remotePriv.lock_enabled || remotePriv.pin_hash || remotePriv.recents_blackout);
           if (!hasRemoteLock && legacyPriv && (legacyPriv.lockEnabled || legacyPriv.pinHash || legacyPriv.recentsBlackout)) {
-            setPrivacyPrefs(legacyPriv);
-            nativeBrowserBridge.setSecureWindow(Boolean(legacyPriv.recentsBlackout));
-            if (legacyPriv.lockEnabled && legacyPriv.pinHash) {
-              setIsLocked(true);
-              setIntroDone(true);
-              setPinSetupOpen(false);
-            }
             await api.savePrivacyPrefs({
               lock_enabled: legacyPriv.lockEnabled,
               pin_hash: legacyPriv.pinHash,
@@ -340,6 +356,7 @@ export default function App() {
               panicEnabled: remotePriv.panic_enabled !== false,
             };
             setPrivacyPrefs(nextPriv);
+            AsyncStorage.setItem(PRIVACY_PREFS_KEY, JSON.stringify(nextPriv)).catch(() => {});
             nativeBrowserBridge.setSecureWindow(nextPriv.recentsBlackout);
             if (nextPriv.lockEnabled && nextPriv.pinHash) {
               setIsLocked(true);
@@ -347,15 +364,7 @@ export default function App() {
               setPinSetupOpen(false);
             }
           }
-          AsyncStorage.multiRemove([PRIVACY_PREFS_KEY, LEGACY_TRAVEL_PACK_KEY]).catch(() => {});
-        } else if (legacyPriv) {
-          setPrivacyPrefs(legacyPriv);
-          nativeBrowserBridge.setSecureWindow(Boolean(legacyPriv.recentsBlackout));
-          if (legacyPriv.lockEnabled && legacyPriv.pinHash) {
-            setIsLocked(true);
-            setIntroDone(true);
-            setPinSetupOpen(false);
-          }
+          AsyncStorage.removeItem(LEGACY_TRAVEL_PACK_KEY).catch(() => {});
         }
       }
       setBooted(true);
@@ -413,6 +422,9 @@ export default function App() {
         const status = (entry.status || '').toUpperCase();
         const repId = entry.videoIds[0] || entry.id;
         if (!entry.id || !repId) continue;
+
+        const hasHidden = entry.children.some((c) => Boolean((c as { is_hidden?: boolean }).is_hidden));
+        if (hasHidden) continue;
 
         const isRunning =
           status === 'DOWNLOADING' || status === 'PROCESSING' || status === 'UPLOADING' || status === 'QUEUED';
@@ -536,6 +548,9 @@ export default function App() {
           shouldRelockOnResume(backgroundedAtRef.current, Date.now(), 3000)
         ) {
           setPlayerRequest(null);
+          setMinimizedPlayer(null);
+          setReadyBanner(null);
+          setVaultOpen(false);
           nativeBrowserBridge.setKeepScreenOn(false);
           setIsLocked(true);
           setPinSetupOpen(false);
@@ -551,6 +566,7 @@ export default function App() {
       localPrivacyDirtyRef.current = true;
       const next: PrivacyLockPrefs = { ...privacyPrefsRef.current, ...patch };
       setPrivacyPrefs(next);
+      AsyncStorage.setItem(PRIVACY_PREFS_KEY, JSON.stringify(next)).catch(() => {});
       nativeBrowserBridge.setSecureWindow(Boolean(next.recentsBlackout));
       if (user) {
         api.savePrivacyPrefs({
@@ -589,8 +605,11 @@ export default function App() {
     setPanicNonce((n) => n + 1);
     setPlayerRequest(null);
     setMinimizedPlayer(null);
+    setReadyBanner(null);
     setAccountOpen(false);
     setVaultOpen(false);
+    rgPreloadCache.clearAll().catch(() => {});
+    ExpoImage.clearMemoryCache().catch(() => {});
     switchTab(allowedTabs[0] || 'cinema');
     nativeBrowserBridge.setKeepScreenOn(false);
   }, [switchTab, allowedTabs]);
@@ -632,7 +651,7 @@ export default function App() {
 
   return (
     <SafeAreaProvider>
-      <StatusBar style="light" />
+      <StatusBar style="light" hidden={false} />
       <SafeAreaView style={styles.root} edges={['top', 'bottom']}>
         {!booted ? (
           <View style={styles.content} />

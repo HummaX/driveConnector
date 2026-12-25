@@ -360,6 +360,12 @@ class DriveStreamAccelerator:
                 b0_data = await inflight_b0
                 for chunk in self._yield_slice_chunks(b0_data, b0_start, start, end):
                     yield chunk
+            elif is_tiny_probe and first_block == last_block:
+                # Tiny probe miss (e.g. Safari Range: bytes=0-1): serve exact byte range directly without pulling 4 MB
+                async for raw_piece in provider.read_range(file_id, start, end):
+                    if raw_piece:
+                        yield raw_piece
+                return
             else:
                 # Stream block 0 chunks immediately as they arrive while prefetching next blocks in parallel.
                 self._schedule_ahead(

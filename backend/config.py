@@ -185,7 +185,7 @@ class Settings(BaseSettings):
             )
         if len(self.JWT_SECRET_KEY) < 32:
             raise RuntimeError("Configure the original JWT signing key privately (at least 32 characters).")
-        env_name = (os.getenv("ENVIRONMENT") or "").strip().lower()
+        env_name = (getattr(self, "ENVIRONMENT", None) or os.getenv("ENVIRONMENT") or "").strip().lower()
         if (
             env_name == "production"
             and not self.DISABLE_AUTH

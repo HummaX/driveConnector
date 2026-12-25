@@ -55,16 +55,17 @@ def _dep(name: str, default: Any) -> Any:
 
 
 async def _reset_user_cloud_provider(request: Request, username: str) -> None:
-    by_user = getattr(request.app.state, "cloud_providers_by_user", None)
-    if isinstance(by_user, dict):
-        stale_keys = [k for k in list(by_user.keys()) if k == username or k.startswith(f"{username}:")]
-        for k in stale_keys:
-            old_user_prov = by_user.pop(k, None)
-            if old_user_prov is not None and hasattr(old_user_prov, "close"):
-                try:
-                    await old_user_prov.close()
-                except Exception:
-                    pass
+    for attr in ("cloud_providers_by_user", "drive_file_providers"):
+        cache = getattr(request.app.state, attr, None)
+        if isinstance(cache, dict):
+            stale_keys = [k for k in list(cache.keys()) if k == username or k.startswith(f"{username}:")]
+            for k in stale_keys:
+                old_user_prov = cache.pop(k, None)
+                if old_user_prov is not None and hasattr(old_user_prov, "close"):
+                    try:
+                        await old_user_prov.close()
+                    except Exception:
+                        pass
     old_provider = getattr(request.app.state, "cloud_provider", None)
     request.app.state.cloud_provider = None
     if old_provider is not None and hasattr(old_provider, "close"):

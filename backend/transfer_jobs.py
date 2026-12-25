@@ -6,6 +6,7 @@ browsers receive Server-Sent Events regardless of which process does the work.
 
 import asyncio
 from datetime import datetime
+import json
 import logging
 import os
 from pathlib import Path
@@ -318,6 +319,7 @@ async def run_upload_drive_job(
             "owner_username": username,
             "title": f"Drive Upload · {payload.get('title') or video_id}",
             "source": "GDRIVE_UPLOAD",
+            "is_hidden": bool(payload.get("is_hidden", False)),
             "status": "DOWNLOADING",
             "stage": "Starting Google Drive upload...",
             "total_bytes": file_size,
@@ -327,9 +329,15 @@ async def run_upload_drive_job(
     entry.update({"status": "DOWNLOADING", "error": None})
     provider = None
     created_provider = False
+    req_acct = str(payload.get("account_id") or "").strip()
     try:
         if provider_override is not None:
             provider = provider_override
+            created_provider = bool(payload.get("close_provider_override", False))
+        elif req_acct and req_acct != "primary":
+            acct = await drive_accounts.get_drive_account(repo, username or "", req_acct)
+            provider = drive_accounts.build_provider_for_account(acct)
+            created_provider = provider is not None
         else:
             provider = await build_cloud_provider(app_settings, username)
             created_provider = provider is not None
@@ -460,9 +468,9 @@ async def _validate_hls_playlist_urls(
     *,
     depth: int = 0,
 ) -> None:
-    """Validate every URI and #EXT-X-KEY URI inside an HLS playlist against SSRF rules."""
+    """Validate every URI and #EXT-X-KEY URI inside an HLS playlist against SSRF rules (fail-closed)."""
     if depth > 2:
-        return
+        raise RuntimeError("HLS playlist nesting depth exceeds security limit.")
     await asyncio.to_thread(validate_external_url, playlist_url)
     async with httpx.AsyncClient(timeout=15.0, follow_redirects=False) as client:
         cur = playlist_url
@@ -473,7 +481,7 @@ async def _validate_hls_playlist_urls(
                 await asyncio.to_thread(validate_external_url, cur)
                 continue
             if resp.status_code != 200:
-                return
+                raise RuntimeError(f"HLS playlist validation failed (HTTP {resp.status_code}).")
             body = resp.text[:512 * 1024]
             break
         else:
@@ -499,8 +507,10 @@ async def _validate_hls_playlist_urls(
         if host not in seen_hosts:
             await asyncio.to_thread(validate_external_url, target)
             seen_hosts.add(host)
-        if ".m3u8" in urlparse(target).path.lower() and len(nested_playlists) < 3:
+        if ".m3u8" in urlparse(target).path.lower():
             nested_playlists.append(target)
+            if len(nested_playlists) > 12:
+                raise RuntimeError("HLS playlist contains too many nested playlists.")
 
     for sub_url in nested_playlists:
         await _validate_hls_playlist_urls(sub_url, headers, depth=depth + 1)
@@ -573,6 +583,8 @@ def _build_ytdlp_ingest_command(
         [
             "--no-playlist",
             "--no-part",
+            "--proto",
+            "-file,-data",
             "--concurrent-fragments",
             "8",
             "--buffer-size",
@@ -591,8 +603,66 @@ def _build_ytdlp_ingest_command(
     return cmd
 
 
+async def _validate_ytdlp_resolved_urls(url: str, headers: Dict[str, str]) -> None:
+    """Pre-inspect yt-dlp resolved media URLs with --dump-single-json to block HTML-embedded SSRF targets."""
+    await asyncio.to_thread(validate_external_url, url)
+    bin_path = shutil.which("yt-dlp")
+    probe_cmd: List[str] = [bin_path] if bin_path else [sys.executable, "-m", "yt_dlp"]
+    probe_cmd.extend(["--dump-single-json", "--no-download", "--no-playlist", "--proto", "-file,-data"])
+    for k, v in _sanitize_http_headers(headers).items():
+        probe_cmd.extend(["--add-header", f"{k}:{v}"])
+    probe_cmd.append(str(url))
+
+    proc = await asyncio.create_subprocess_exec(
+        *probe_cmd,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    try:
+        out_b, _ = await asyncio.wait_for(proc.communicate(), timeout=45.0)
+    except asyncio.TimeoutError:
+        try:
+            proc.kill()
+            await proc.wait()
+        except Exception:
+            pass
+        raise RuntimeError("Timed out validating external video URL.")
+    if proc.returncode != 0 or not out_b:
+        return
+    try:
+        info = json.loads(out_b.decode("utf-8", errors="ignore"))
+    except Exception:
+        return
+    if not isinstance(info, dict):
+        return
+    urls_to_check: List[str] = []
+    for k in ("url", "manifest_url", "webpage_url"):
+        val = info.get(k)
+        if isinstance(val, str) and val.strip():
+            urls_to_check.append(val.strip())
+    for list_key in ("requested_formats", "formats"):
+        entries = info.get(list_key)
+        if isinstance(entries, list):
+            for f in entries[:40]:
+                if not isinstance(f, dict):
+                    continue
+                for k in ("url", "manifest_url", "fragment_base_url"):
+                    val = f.get(k)
+                    if isinstance(val, str) and val.strip():
+                        urls_to_check.append(val.strip())
+    seen_hosts: set[str] = set()
+    for target in urls_to_check:
+        host = (urlparse(target).hostname or "").lower()
+        if host and host in seen_hosts:
+            continue
+        await asyncio.to_thread(validate_external_url, target)
+        if host:
+            seen_hosts.add(host)
+
+
 async def _download_via_ytdlp(url: str, output_mp4: Path, headers: Dict[str, str]) -> Path:
-    """Fallback extractor using yt-dlp (routes through container HTTP_PROXY / NordVPN)."""
+    """Fallback extractor using yt-dlp (validates extracted stream targets against SSRF first)."""
+    await _validate_ytdlp_resolved_urls(url, headers)
     cmd = _build_ytdlp_ingest_command(url, output_mp4, headers=headers)
     output_mp4.parent.mkdir(parents=True, exist_ok=True)
     log_path = output_mp4.with_suffix(".ytdlp.log")
@@ -698,7 +768,16 @@ async def _parallel_range_download_url(
                     write_off = pos
                     pos += len(chunk)
                     if hasattr(os, "pwrite"):
-                        await asyncio.to_thread(os.pwrite, fd, chunk, write_off)
+                        def _pwrite_all(data: bytes, offset: int) -> None:
+                            view = memoryview(data)
+                            written_n = 0
+                            while written_n < len(view):
+                                n = os.pwrite(fd, view[written_n:], offset + written_n)
+                                if n <= 0:
+                                    raise OSError("Short pwrite on range download")
+                                written_n += n
+
+                        await asyncio.to_thread(_pwrite_all, chunk, write_off)
                     else:
                         async with write_lock:
                             await asyncio.to_thread(os.lseek, fd, write_off, os.SEEK_SET)

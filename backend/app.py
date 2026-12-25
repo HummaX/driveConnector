@@ -25,6 +25,7 @@ from backend.auth import (
     get_current_user_flexible,
     rate_limiter,
     refresh_token_store,
+    user_has_permission,
     web_code_store,
 )
 from backend.config import Settings, settings as global_settings
@@ -400,6 +401,15 @@ def create_app(
                         await u_prov.close()
                     except Exception:
                         pass
+        drive_file_providers = getattr(app.state, "drive_file_providers", None)
+        if isinstance(drive_file_providers, dict):
+            for d_prov in list(drive_file_providers.values()):
+                if d_prov is not None and hasattr(d_prov, "close"):
+                    try:
+                        await d_prov.close()
+                    except Exception:
+                        pass
+            drive_file_providers.clear()
 
         if not testing and db is None:
             try:
@@ -491,8 +501,10 @@ def create_app(
         response.headers.setdefault("X-Request-ID", req_id)
 
         try:
+            raw_path = request.url.path
+            safe_log_path = "/v/[redacted]" if raw_path.startswith("/v/") else raw_path
             metrics_registry.record_http_request(
-                request.method, request.url.path, response.status_code, elapsed
+                request.method, safe_log_path, response.status_code, elapsed
             )
             metrics_registry.set_gauges(
                 active_transfers=len(getattr(app.state, "transfers", {}) or {}),
@@ -503,7 +515,7 @@ def create_app(
                 extra={
                     "request_id": req_id,
                     "method": request.method,
-                    "path": request.url.path,
+                    "path": safe_log_path,
                     "status_code": response.status_code,
                     "duration_ms": round(elapsed * 1000.0, 2),
                 },
@@ -549,6 +561,8 @@ def create_app(
             owner = (video.get("owner_username") or "").strip()
             if not is_admin:
                 if not owner or owner != current_user.get("username"):
+                    return JSONResponse({"detail": "Metadata asset not found"}, status_code=404)
+                if video.get("is_hidden") and not user_has_permission(current_user, "vault"):
                     return JSONResponse({"detail": "Metadata asset not found"}, status_code=404)
         elif not getattr(app_settings, "DISABLE_AUTH", False) and not is_admin:
             return JSONResponse({"detail": "Metadata asset not found"}, status_code=404)
@@ -828,10 +842,14 @@ def create_app(
                 owner = (video.get("owner_username") or "").strip()
                 if not is_admin and (not owner or owner != current_user.get("username")):
                     return {"allowed": False, "status_code": 404, "detail": "Metadata asset not found"}
+                if not is_admin and video.get("is_hidden") and not user_has_permission(current_user, "vault"):
+                    return {"allowed": False, "status_code": 404, "detail": "Metadata asset not found"}
             elif not disable_auth and not is_admin:
                 return {"allowed": False, "status_code": 404, "detail": "Metadata asset not found"}
 
             if not target.is_file():
+                if asset == "poster.jpg" and video is not None:
+                    return {"allowed": True, "fallback_proxy": True}
                 return {"allowed": False, "status_code": 404, "detail": "Metadata asset not found"}
             webp_target = target.with_suffix(".webp")
             webp_path = str(webp_target.resolve()) if (asset == "poster.jpg" and webp_target.is_file()) else ""

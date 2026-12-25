@@ -32,7 +32,7 @@ export function isPlayableVideo(video: VideoItem): boolean {
   return video.status === 'LOCAL_READY' || video.status === 'READY' || video.status === 'REMOTE_ONLY';
 }
 
-function extractSeasonEpisode(video: VideoItem): { season: number; ep: number } {
+export function extractSeasonEpisode(video: VideoItem): { season: number; ep: number } {
   const s = Number(video.season_number || 0);
   const e = Number(video.episode_number || 0);
   if (s > 0 || e > 0) {

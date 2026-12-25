@@ -63,14 +63,22 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({
   onNotify,
 }) => {
   const [subModalOpen, setSubModalOpen] = useState(false);
+
+  useEffect(() => {
+    setSubModalOpen(false);
+  }, [video?.video_id]);
+
   useEffect(() => {
     if (!video) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        if (subModalOpen) setSubModalOpen(false);
+        else onClose();
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [video, onClose]);
+  }, [video, subModalOpen, onClose]);
 
   if (!video) return null;
 
@@ -125,9 +133,11 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({
         {/* Atmospheric Banner */}
         <div className="dc-on-dark relative p-5 sm:p-6 bg-[#111315] border-b border-zinc-300/15 flex items-end gap-4 sm:gap-5 overflow-hidden">
           {video.poster_url && (
-            <div
-              className="absolute inset-0 bg-cover bg-center opacity-25 blur-xl scale-110 pointer-events-none"
-              style={{ backgroundImage: `url("${video.poster_url.replace(/"/g, '\\"')}")` }}
+            <img
+              src={video.poster_url}
+              alt=""
+              aria-hidden="true"
+              className="absolute inset-0 w-full h-full object-cover opacity-25 blur-xl scale-110 pointer-events-none"
             />
           )}
           <div className="relative z-10 w-24 sm:w-32 aspect-[2/3] rounded-2xl bg-black/50 border border-white/15 overflow-hidden shrink-0 shadow-2xl flex items-center justify-center">

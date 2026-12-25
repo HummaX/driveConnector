@@ -247,8 +247,7 @@ async def stream_copy_file(
 
         if init_resp.status_code == 401 and not refreshed:
             refreshed = True
-            dst_provider._access_token = None
-            dst_token = await dst_provider._ensure_access_token() or dst_token
+            dst_token = await dst_provider._ensure_access_token(force_refresh=True, failed_token=dst_token) or dst_token
             continue
         if _is_retryable_drive_error(init_resp.status_code, init_resp.text or "") and attempt < max_retries:
             await asyncio.sleep(
@@ -749,6 +748,20 @@ class DriveTransferManager:
             job["speed_mbs"] = 0.0
             self._publish_to_app(app, job)
         finally:
+            tid = str(job.get("transfer_id") or "")
+            self._tasks.pop(tid, None)
+            self._cancel_events.pop(tid, None)
+            self._pause_events.pop(tid, None)
+            if len(self._jobs) > 100:
+                finished_ids = [
+                    (k, float(v.get("created_at") or 0.0))
+                    for k, v in self._jobs.items()
+                    if v.get("status") in ("LOCAL_READY", "FAILED", "CANCELLED")
+                ]
+                finished_ids.sort(key=lambda pair: pair[1])
+                for old_tid, _ in finished_ids[: max(0, len(self._jobs) - 100)]:
+                    self._jobs.pop(old_tid, None)
+                    self._retry_specs.pop(old_tid, None)
             try:
                 await src_provider.close()
             except Exception:

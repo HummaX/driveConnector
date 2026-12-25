@@ -29,6 +29,13 @@ const TOKEN_KEY = 'dc_access_token';
 const CLIENT_ID_KEY = 'dc_client_id';
 let _refreshInFlight: Promise<boolean> | null = null;
 
+// Purge any legacy JS-readable JWT from localStorage; web sessions authenticate strictly via HttpOnly cookies.
+try {
+  if (typeof localStorage !== 'undefined') localStorage.removeItem(TOKEN_KEY);
+} catch {
+  // ignore
+}
+
 function readCookie(name: string): string | null {
   if (typeof document === 'undefined') return null;
   const match = document.cookie.match(new RegExp(`(?:^|; )${name}=([^;]*)`));
@@ -36,14 +43,14 @@ function readCookie(name: string): string | null {
 }
 
 export function getAuthToken(): string | null {
-  return localStorage.getItem(TOKEN_KEY);
+  return null;
 }
 
-function setAuthToken(token: string | null): void {
-  if (token) {
-    localStorage.setItem(TOKEN_KEY, token);
-  } else {
-    localStorage.removeItem(TOKEN_KEY);
+function setAuthToken(_token: string | null): void {
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.removeItem(TOKEN_KEY);
+  } catch {
+    // ignore
   }
 }
 
@@ -72,15 +79,11 @@ async function trySilentRefresh(): Promise<boolean> {
       if (csrf) headers['X-CSRF-Token'] = csrf;
       const resp = await fetch('/api/auth/refresh', {
         method: 'POST',
+        credentials: 'same-origin',
         headers,
       });
       if (!resp.ok) return false;
-      const data = await resp.json();
-      if (data && data.access_token) {
-        setAuthToken(data.access_token);
-        return true;
-      }
-      return false;
+      return true;
     } catch {
       return false;
     } finally {
@@ -103,15 +106,12 @@ async function request<T>(path: string, options: RequestInit = {}, _retried = fa
     }
   }
 
-  const token = getAuthToken();
-  if (token) {
-    headers.set('Authorization', `Bearer ${token}`);
-  }
   if (!headers.has('Content-Type') && !(options.body instanceof FormData)) {
     headers.set('Content-Type', 'application/json');
   }
 
   const response = await fetch(path, {
+    credentials: 'same-origin',
     ...options,
     headers,
   });
@@ -155,7 +155,9 @@ async function request<T>(path: string, options: RequestInit = {}, _retried = fa
     } catch {
       // non-json error response
     }
-    throw new Error(errorDetail);
+    const err = new Error(errorDetail) as Error & { status?: number };
+    err.status = response.status;
+    throw err;
   }
 
   if (response.status === 204) {
@@ -321,7 +323,7 @@ export const api = {
 
   async saveProgress(
     videoId: string,
-    payload: { positionSeconds: number; durationSeconds?: number | null; watched?: boolean | null }
+    payload: { positionSeconds: number; durationSeconds?: number | null; watched?: boolean | null; keepalive?: boolean }
   ): Promise<void> {
     const body: Record<string, unknown> = { position_seconds: payload.positionSeconds };
     if (payload.durationSeconds !== undefined && payload.durationSeconds !== null) {
@@ -332,6 +334,7 @@ export const api = {
     }
     await request(`/api/media/${encodeURIComponent(videoId)}/progress`, {
       method: 'POST',
+      keepalive: Boolean(payload.keepalive),
       body: JSON.stringify(body),
     });
   },
@@ -369,19 +372,27 @@ export const api = {
   uploadFile(
     file: File,
     folderPath = '',
-    onProgress?: (stats: { loaded: number; total: number; speedBps: number }) => void
+    onProgress?: (stats: { loaded: number; total: number; speedBps: number }) => void,
+    signal?: AbortSignal,
+    _retried = false
   ): Promise<{ status: string; video?: VideoItem }> {
     return new Promise((resolve, reject) => {
+      if (signal?.aborted) {
+        reject(new Error('Upload cancelled'));
+        return;
+      }
       const form = new FormData();
       form.append('file', file);
       form.append('folder_path', folderPath || '');
       const xhr = new XMLHttpRequest();
       xhr.open('POST', '/api/media/upload');
-      const token = getAuthToken();
-      if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+      xhr.withCredentials = true;
       const csrf = readCookie('csrf_token');
       if (csrf) xhr.setRequestHeader('X-CSRF-Token', csrf);
       xhr.setRequestHeader('X-Client-Id', getClientId());
+
+      const onAbort = () => xhr.abort();
+      signal?.addEventListener('abort', onAbort, { once: true });
 
       let lastTime = performance.now();
       let lastLoaded = 0;
@@ -398,7 +409,17 @@ export const api = {
         }
         onProgress({ loaded: ev.loaded, total: ev.total, speedBps: lastBps });
       };
-      xhr.onload = () => {
+      xhr.onload = async () => {
+        signal?.removeEventListener('abort', onAbort);
+        if (xhr.status === 401 && !_retried) {
+          const refreshed = await trySilentRefresh();
+          if (refreshed) {
+            api.uploadFile(file, folderPath, onProgress, signal, true).then(resolve, reject);
+            return;
+          }
+          setAuthToken(null);
+          window.dispatchEvent(new CustomEvent('dc-unauthorized'));
+        }
         let data: { status?: string; video?: VideoItem; detail?: string } = {};
         if (xhr.responseText) {
           try {
@@ -413,8 +434,14 @@ export const api = {
           reject(new Error(data.detail || `Upload failed (${xhr.status || 'network'})`));
         }
       };
-      xhr.onabort = () => reject(new Error('Upload cancelled'));
-      xhr.onerror = () => reject(new Error('Network error during upload'));
+      xhr.onabort = () => {
+        signal?.removeEventListener('abort', onAbort);
+        reject(new Error('Upload cancelled'));
+      };
+      xhr.onerror = () => {
+        signal?.removeEventListener('abort', onAbort);
+        reject(new Error('Network error during upload'));
+      };
       xhr.send(form);
     });
   },
@@ -1149,16 +1176,20 @@ export const api = {
     return res.items || [];
   },
 
-  async saveContinueWatching(payload: {
-    item_id: string;
-    title: string;
-    position_seconds: number;
-    duration_seconds: number;
-    poster_url?: string | null;
-    source_type?: string;
-  }): Promise<void> {
+  async saveContinueWatching(
+    payload: {
+      item_id: string;
+      title: string;
+      position_seconds: number;
+      duration_seconds: number;
+      poster_url?: string | null;
+      source_type?: string;
+    },
+    opts?: { keepalive?: boolean }
+  ): Promise<void> {
     await request('/api/client/continue-watching', {
       method: 'POST',
+      keepalive: Boolean(opts?.keepalive),
       body: JSON.stringify({ client_id: getClientId(), ...payload }),
     });
   },

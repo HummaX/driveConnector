@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AppState } from 'react-native';
 import { VideoSource, useVideoPlayer } from 'expo-video';
 import { rgPreloadCache } from '../../services/rgPreloadCache';
 import { fetchRgGifById } from '../../services/redgifs';
@@ -150,6 +151,22 @@ export function useRgActivePlayer({
       else player.pause();
     } catch {}
   }, [player, isActive, userPaused]);
+
+  // Immediately pause & mute looping RG Reels when the app goes to background or screen locks
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => {
+      try {
+        if (state !== 'active') {
+          player.pause();
+          player.muted = true;
+        } else if (isActiveRef.current && !userPausedRef.current) {
+          player.muted = mutedRef.current;
+          player.play();
+        }
+      } catch {}
+    });
+    return () => sub.remove();
+  }, [player]);
 
   useEffect(() => {
     const s1 = player.addListener('statusChange', (ev) => {

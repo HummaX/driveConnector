@@ -18,6 +18,7 @@ Thumbs.db
 storage/
 storage_test/
 gluetun/
+qbittorrent/
 stremio-cache/
 *.db
 *.db-wal

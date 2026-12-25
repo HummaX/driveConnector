@@ -12,7 +12,7 @@ import {
   rankAndDedupeSniffedMedia,
 } from '../../services/adblock';
 import { nativeBrowserBridge } from '../../services/nativeBrowserBridge';
-import { BrowserPrefs, isAppPlayerEnabledForUrl } from '../../utils/browserConfig';
+import { BrowserPrefs, isAppPlayerEnabledForUrl, shouldBlockStrictRedirect } from '../../utils/browserConfig';
 import { getHostLabel, isNewTabUrl, LongPressTarget } from './browserTypes';
 
 interface UseBrowserMediaActionsParams {
@@ -95,8 +95,11 @@ export function useBrowserMediaActions({
   const onLaunchPlayerRef = useRef(onLaunchPlayer);
   onLaunchPlayerRef.current = onLaunchPlayer;
 
+  const lastOpenTabAtRef = useRef(0);
+
   useEffect(() => {
     return nativeBrowserBridge.addWebViewDownloadListener((ev) => {
+      if (!isActiveRef.current) return;
       const url = (ev.url || '').trim();
       if (!url) return;
       if (!/^https?:\/\//i.test(url)) {
@@ -286,11 +289,32 @@ export function useBrowserMediaActions({
           if (!isActiveRef.current || tabId !== activeTabRef.current?.id) return;
           const targetUrl = msg.url.trim();
           if (!/^https?:\/\//i.test(targetUrl)) return;
-          return openNewTab(targetUrl, Boolean(tabsRef.current.find((t) => t.id === tabId)?.isPrivate));
+          const curTab = tabsRef.current.find((t) => t.id === tabId);
+          if ((curTab?.adblockEnabled ?? true) && isBlockedRequest(targetUrl, getHostLabel(tabUrl))) {
+            incrementBlocked(tabId);
+            return;
+          }
+          if (
+            shouldBlockStrictRedirect(targetUrl, tabUrl, {
+              strictMode: browserPrefsRef.current.strictPopupLock,
+              isIntentionalNav: false,
+            })
+          ) {
+            incrementBlocked(tabId);
+            showBlockedRedirectBanner(targetUrl);
+            return;
+          }
+          const now = Date.now();
+          if (now - lastOpenTabAtRef.current < 1200) return;
+          lastOpenTabAtRef.current = now;
+          return openNewTab(targetUrl, Boolean(curTab?.isPrivate));
         }
         if (msg.type === 'MEDIA_FOUND' && typeof msg.url === 'string') {
           const mediaUrl = msg.url.trim();
           if (!/^https?:\/\//i.test(mediaUrl)) return;
+          if (isNoiseMediaUrl(mediaUrl) || isEmbedPageUrl(mediaUrl)) return;
+          const curTab = tabsRef.current.find((t) => t.id === tabId);
+          if ((curTab?.adblockEnabled ?? true) && isBlockedRequest(mediaUrl, getHostLabel(tabUrl))) return;
           const kind = msg.kind || classifySniffedMediaKind(mediaUrl);
           if (!kind) return;
           const ua = desktopMode ? DESKTOP_CHROME_UA : MOBILE_CHROME_UA;

@@ -1,8 +1,15 @@
+x-logging: &default_logging
+  driver: "json-file"
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   mongodb:
     image: mongo:7.0
     container_name: media_mongodb
     restart: unless-stopped
+    logging: *default_logging
     mem_limit: ${MONGO_MEM_LIMIT:-4g}
     security_opt:
       - no-new-privileges:true
@@ -51,19 +58,22 @@ services:
     image: redis:7-alpine
     container_name: media_redis
     restart: unless-stopped
+    logging: *default_logging
     mem_limit: ${REDIS_MEM_LIMIT:-512m}
     security_opt:
       - no-new-privileges:true
-    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "384mb", "--maxmemory-policy", "noeviction"]
-    ports:
-      # Localhost only; the queue is never exposed publicly
-      - "127.0.0.1:6379:6379"
+    environment:
+      - REDIS_PASSWORD=${REDIS_PASSWORD:-}
+    command:
+      - sh
+      - -c
+      - 'if [ -n "$$REDIS_PASSWORD" ]; then exec redis-server --appendonly yes --maxmemory 384mb --maxmemory-policy noeviction --requirepass "$$REDIS_PASSWORD"; else exec redis-server --appendonly yes --maxmemory 384mb --maxmemory-policy noeviction; fi'
     volumes:
       - ${STORAGE_DIR:-/mnt/storage}/redis:/data
     networks:
       - media_net
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD-SHELL", "if [ -n \"$$REDIS_PASSWORD\" ]; then REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping; else redis-cli ping; fi | grep -q PONG"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -74,6 +84,7 @@ services:
       dockerfile: backend/Dockerfile
     container_name: media_backend
     restart: unless-stopped
+    logging: *default_logging
     init: true
     cpus: ${PROCESSING_CPUS:-2}
     mem_limit: ${PROCESSING_MEM_LIMIT:-4g}
@@ -82,9 +93,10 @@ services:
     ports:
       - "127.0.0.1:8000:8000"
     environment: &backend_environment
+      - ENVIRONMENT=${ENVIRONMENT:-production}
       - MONGODB_URL=${MONGODB_URL:-mongodb://${MONGO_INITDB_ROOT_USERNAME:?Configure the existing database username}:${MONGO_INITDB_ROOT_PASSWORD:?Configure the existing database password}@mongodb:27017/${MONGO_INITDB_DATABASE:-media_db}?authSource=admin}
       - DATABASE_NAME=${MONGO_INITDB_DATABASE:-media_db}
-      - REDIS_URL=${REDIS_URL:-redis://redis:6379/0}
+      - REDIS_URL=${REDIS_URL:-redis://:${REDIS_PASSWORD:-}@redis:6379/0}
       - REDIS_WORKER_CONCURRENCY=${REDIS_WORKER_CONCURRENCY:-4}
       - LOG_FORMAT=${LOG_FORMAT:-json}
       - SENTRY_DSN=${SENTRY_DSN:-}
@@ -128,7 +140,7 @@ services:
       - STREMIO_ADDON_URL=${STREMIO_ADDON_URL:-https://torrentio.strem.fun}
       - REQUIRE_VPN_FOR_STREMIO=${REQUIRE_VPN_FOR_STREMIO:-true}
       - GLUETUN_CONTROL_URL=${GLUETUN_CONTROL_URL:-http://gluetun:8000}
-      - GLUETUN_API_KEY=${GLUETUN_API_KEY:-}
+      - GLUETUN_API_KEY=${GLUETUN_API_KEY:-changeme}
       - GLUETUN_WIREGUARD_DIR=${GLUETUN_WIREGUARD_DIR:-/gluetun/wireguard}
       - HTTP_PROXY=${VPN_HTTP_PROXY:-}
       - HTTPS_PROXY=${VPN_HTTP_PROXY:-}
@@ -157,9 +169,12 @@ services:
     build: *backend_build
     container_name: media_redis_worker
     restart: unless-stopped
+    logging: *default_logging
     init: true
     cpus: ${WORKER_CPUS:-2}
     mem_limit: ${WORKER_MEM_LIMIT:-2g}
+    security_opt:
+      - no-new-privileges:true
     working_dir: /app
     command: ["python", "-m", "backend.redis_worker"]
     environment: *backend_environment
@@ -171,6 +186,11 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os, redis; redis.from_url(os.environ['REDIS_URL'], socket_connect_timeout=2).ping()"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
     networks:
       - media_net
 
@@ -178,15 +198,11 @@ services:
     image: qmcgaw/gluetun:latest
     container_name: media_gluetun
     restart: unless-stopped
+    logging: *default_logging
     cap_add:
       - NET_ADMIN
     devices:
       - /dev/net/tun:/dev/net/tun
-    ports:
-      # Bound strictly to localhost; never expose Stremio (11470) or qBittorrent (8080) publicly
-      - "127.0.0.1:11470:11470"
-      - "127.0.0.1:8080:8080"
-      - "127.0.0.1:8001:8000"
     environment:
       - VPN_SERVICE_PROVIDER=${VPN_SERVICE_PROVIDER:-custom}
       - VPN_TYPE=${VPN_TYPE:-wireguard}
@@ -200,16 +216,20 @@ services:
       - HTTPPROXY=on
       - HTTPPROXY_LISTENING_ADDRESS=:8888
       - HTTP_CONTROL_SERVER_ADDRESS=:8000
-      - 'HTTP_CONTROL_SERVER_AUTH_DEFAULT_ROLE={"auth":"none"}'
+      - HTTP_CONTROL_SERVER_AUTH_DEFAULT_ROLE={"auth":"apikey","apikey":"${GLUETUN_API_KEY:-changeme}"}
     volumes:
       - ./gluetun:/gluetun
     networks:
       - media_net
 
   vpn-stats:
-    image: nginx:alpine
+    image: alpine:3.20
     container_name: media_vpn_stats
     restart: unless-stopped
+    logging: *default_logging
+    user: "10001:10001"
+    security_opt:
+      - no-new-privileges:true
     network_mode: "service:gluetun"
     depends_on:
       - gluetun
@@ -237,6 +257,7 @@ services:
     image: lscr.io/linuxserver/qbittorrent:latest
     container_name: media_qbittorrent
     restart: unless-stopped
+    logging: *default_logging
     network_mode: "service:gluetun"
     depends_on:
       - gluetun
@@ -254,6 +275,7 @@ services:
     container_name: media_stremio
     profiles: ["optional"]
     restart: unless-stopped
+    logging: *default_logging
     network_mode: "service:gluetun"
     depends_on:
       - gluetun
@@ -268,9 +290,12 @@ services:
     container_name: media_worker
     profiles: ["legacy"]
     restart: unless-stopped
+    logging: *default_logging
     init: true
     cpus: ${WORKER_CPUS:-2}
     mem_limit: ${WORKER_MEM_LIMIT:-2g}
+    security_opt:
+      - no-new-privileges:true
     working_dir: /app/backend
     command: ["python", "-m", "media_worker"]
     environment: *backend_environment
@@ -280,6 +305,11 @@ services:
     depends_on:
       mongodb:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os; assert os.path.isdir('/app/backend')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
     networks:
       - media_net
 
@@ -288,13 +318,14 @@ services:
     container_name: media_jdownloader
     profiles: ["optional"]
     restart: unless-stopped
+    logging: *default_logging
     shm_size: 4g
     ports:
       # Bound to JDOWNLOADER_BIND (defaults to 127.0.0.1 for SSH tunnel security; switch to 0.0.0.0 for direct browser access)
       - "${JDOWNLOADER_BIND:-127.0.0.1}:5800:5800"
     environment:
-      - USER_ID=1000
-      - GROUP_ID=1000
+      - USER_ID=10001
+      - GROUP_ID=10001
       - VNC_PASSWORD=${JDOWNLOADER_PASSWORD:?Configure JDownloader password}
       - JVM_OPTIONS=-Xms1024m -Xmx4096m
     volumes:
@@ -313,6 +344,7 @@ services:
       dockerfile: Dockerfile
     container_name: media_go_streamer
     restart: unless-stopped
+    logging: *default_logging
     init: true
     cpus: ${STREAMER_CPUS:-2}
     mem_limit: ${STREAMER_MEM_LIMIT:-512m}
@@ -340,6 +372,7 @@ services:
     image: nginx:alpine
     container_name: media_nginx
     restart: unless-stopped
+    logging: *default_logging
     mem_limit: 256m
     security_opt:
       - no-new-privileges:true
@@ -358,6 +391,7 @@ services:
     container_name: media_caddy
     profiles: ["caddy"]
     restart: unless-stopped
+    logging: *default_logging
     mem_limit: 256m
     security_opt:
       - no-new-privileges:true
@@ -382,17 +416,17 @@ services:
     container_name: media_mongo_backup
     profiles: ["backup"]
     restart: unless-stopped
-    entrypoint: ["/bin/sh", "-c", "while true; do /backup_mongo.sh; sleep 86400; done"]
+    logging: *default_logging
+    security_opt:
+      - no-new-privileges:true
+    entrypoint: ["/bin/sh", "-c", "while true; do bash /backup_mongo.sh; sleep 86400; done"]
     environment:
       - MONGODB_URL=${MONGODB_URL:-mongodb://${MONGO_INITDB_ROOT_USERNAME:?Configure the existing database username}:${MONGO_INITDB_ROOT_PASSWORD:?Configure the existing database password}@mongodb:27017/${MONGO_INITDB_DATABASE:-media_db}?authSource=admin}
-      - PORT=${PORT:-8000}
-      - COLAB_PROFILES_DIR=/data/colab_profiles
-      - COLAB_CLI_ASSIGN_RETRIES=0
-      - STORAGE_DIR=${STORAGE_DIR:-/mnt/storage}
+      - BACKUP_DIR=/backups/mongo
       - BACKUP_RETENTION_DAYS=${BACKUP_RETENTION_DAYS:-7}
     volumes:
       - ./scripts/backup_mongo.sh:/backup_mongo.sh:ro
-      - ${STORAGE_DIR:-/mnt/storage}/backups:/mnt/storage/backups
+      - ${STORAGE_DIR:-/mnt/storage}/backups:/backups
     depends_on:
       mongodb:
         condition: service_healthy

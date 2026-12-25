@@ -69,6 +69,11 @@ jobs:
 
       - name: Align and sign APK
         working-directory: mobile
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASS: ${{ secrets.ANDROID_KEY_PASS }}
         run: |
           set -euo pipefail
           BUILD_TOOLS_DIR=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
@@ -78,32 +83,31 @@ jobs:
             exit 1
           fi
 
-          if [ -n "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" ]; then
-            echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 -d > release.keystore
-            KS_PASS="${{ secrets.ANDROID_KEYSTORE_PASS }}"
-            KEY_ALIAS="${{ secrets.ANDROID_KEY_ALIAS }}"
-            KEY_PASS="${{ secrets.ANDROID_KEY_PASS }}"
+          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > release.keystore
+            KEY_ALIAS="${ANDROID_KEY_ALIAS}"
           else
+            echo "::warning::ANDROID_KEYSTORE_BASE64 secret not set — generating ephemeral debug signing key (in-place OTA upgrades require a persistent release keystore)."
+            export ANDROID_KEYSTORE_PASS="lumio-ephemeral-keystore"
+            export ANDROID_KEY_PASS="lumio-ephemeral-keystore"
+            KEY_ALIAS="lumio"
             keytool -genkeypair -v \
               -keystore release.keystore \
-              -alias cloudcinema \
+              -alias "$KEY_ALIAS" \
               -keyalg RSA \
               -keysize 2048 \
               -validity 10000 \
-              -storepass cloudcinema \
-              -keypass cloudcinema \
-              -dname "CN=CloudCinema, OU=Mobile, O=CloudCinema, L=Cloud, ST=Cloud, C=US"
-            KS_PASS="cloudcinema"
-            KEY_ALIAS="cloudcinema"
-            KEY_PASS="cloudcinema"
+              -storepass:env ANDROID_KEYSTORE_PASS \
+              -keypass:env ANDROID_KEY_PASS \
+              -dname "CN=Lumio, OU=Mobile, O=Lumio, L=Cloud, ST=Cloud, C=US"
           fi
 
           "$BUILD_TOOLS_DIR/zipalign" -f -p 4 "$RAW_APK" aligned.apk
           "$BUILD_TOOLS_DIR/apksigner" sign \
             --ks release.keystore \
             --ks-key-alias "$KEY_ALIAS" \
-            --ks-pass "pass:$KS_PASS" \
-            --key-pass "pass:$KEY_PASS" \
+            --ks-pass env:ANDROID_KEYSTORE_PASS \
+            --key-pass env:ANDROID_KEY_PASS \
             --out CloudCinema-Android.apk \
             aligned.apk
           "$BUILD_TOOLS_DIR/apksigner" verify CloudCinema-Android.apk
@@ -125,13 +129,19 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          APP_VER=$(node -p "require('./app.json').expo.version || '2.2.0'")
           TAG="android-latest"
-          TITLE="Cloud Cinema Android APK (Latest)"
-          NOTES="Automated Android release build of Cloud Cinema (\`${GITHUB_SHA::7}\`) with gesture video player, quality selector, resumable download manager, and built-in ad-blocking browser + video sniffer."
+          TITLE="Lumio Android APK v${APP_VER} (${GITHUB_SHA::7})"
+          NOTES="Automated Android release build of Lumio v${APP_VER} (\`${GITHUB_SHA::7}\`)."
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -f "$TAG" "$GITHUB_SHA"
+          git push origin "refs/tags/$TAG" --force
 
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" CloudCinema-Android.apk --clobber
             gh release edit "$TAG" --title "$TITLE" --notes "$NOTES" --latest
           else
-            gh release create "$TAG" CloudCinema-Android.apk --target main --title "$TITLE" --notes "$NOTES" --latest
+            gh release create "$TAG" CloudCinema-Android.apk --target "$GITHUB_SHA" --title "$TITLE" --notes "$NOTES" --latest
           fi

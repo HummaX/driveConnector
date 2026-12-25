@@ -65,9 +65,16 @@ export function useAdminData() {
 
   const loadMedia = useCallback(async () => {
     try {
-      const res = await api.listMedia({ page: 1, limit: 100 });
-      setMedia(res.items || []);
-      setMediaTotal(Number(res.total ?? (res.items ? res.items.length : 0)));
+      const first = await api.listMedia({ page: 1, limit: 200, include_hidden: true });
+      const all = [...(first.items || [])];
+      const total = Number(first.total ?? all.length);
+      const totalPages = Math.min(10, Math.ceil(total / 200));
+      for (let pg = 2; pg <= totalPages; pg += 1) {
+        const next = await api.listMedia({ page: pg, limit: 200, include_hidden: true });
+        if (next.items?.length) all.push(...next.items);
+      }
+      setMedia(all);
+      setMediaTotal(total);
     } catch {}
   }, []);
 

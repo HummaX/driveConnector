@@ -137,7 +137,7 @@ export const BrowserWebTabView: React.FC<BrowserWebTabViewProps> = React.memo(({
           }
           return true;
         }
-        if (u.startsWith('about:') || u.startsWith('blob:') || u.startsWith('data:')) {
+        if (u.startsWith('about:') || u.startsWith('blob:')) {
           return true;
         }
         return false;

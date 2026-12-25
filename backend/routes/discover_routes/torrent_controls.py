@@ -166,12 +166,19 @@ async def cancel_torrent_transfer(
             pass
 
     is_admin = current_user is None or _is_admin_user(current_user, app_settings)
+    from backend.auth import user_has_permission
+
+    can_vault = bool(is_admin or (current_user is not None and user_has_permission(current_user, "vault")))
     if broker is not None and hasattr(broker, "list_transfers") and current_user is not None:
-        visible = await broker.list_transfers(current_user.get("username") or "", is_admin, include_hidden=True)
+        visible = await broker.list_transfers(current_user.get("username") or "", is_admin, include_hidden=can_vault)
     elif is_admin:
         visible = list(transfers.values())
     else:
         uname = current_user.get("username") if current_user else ""
-        visible = [v for v in transfers.values() if v.get("owner_username") == uname]
+        visible = [
+            v
+            for v in transfers.values()
+            if v.get("owner_username") == uname and (can_vault or not v.get("is_hidden"))
+        ]
 
     return {"cancelled": True, "video_id": video_id, "transfers": visible}

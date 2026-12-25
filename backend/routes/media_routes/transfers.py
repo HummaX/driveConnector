@@ -147,8 +147,11 @@ async def get_active_transfers(
         pass
     app_settings = _get_settings(request)
     is_admin = _is_admin_user(current_user, app_settings)
+    from backend.auth import user_has_permission
+
+    effective_hidden = bool(include_hidden and (is_admin or user_has_permission(current_user, "vault")))
     broker = _get_broker(request)
-    visible = await broker.list_transfers(current_user["username"], is_admin, include_hidden=include_hidden)
+    visible = await broker.list_transfers(current_user["username"], is_admin, include_hidden=effective_hidden)
     return {"transfers": visible}
 
 
@@ -162,6 +165,9 @@ async def stream_transfers(
     """Server-Sent Events stream of the current user's live transfer progress."""
     app_settings = _get_settings(request)
     is_admin = _is_admin_user(current_user, app_settings)
+    from backend.auth import user_has_permission
+
+    effective_hidden = bool(include_hidden and (is_admin or user_has_permission(current_user, "vault")))
     broker = _get_broker(request)
 
     async def _refresh() -> None:
@@ -177,7 +183,7 @@ async def stream_transfers(
             is_admin,
             extra_refresh_fn=_refresh,
             once=once,
-            include_hidden=include_hidden,
+            include_hidden=effective_hidden,
         ),
         media_type="text/event-stream",
         headers={
@@ -191,13 +197,21 @@ async def stream_transfers(
 @router.post("/transfers/clear-finished")
 async def clear_finished_transfers(
     request: Request,
+    include_hidden: bool = Query(False),
     current_user: Dict[str, Any] = Depends(get_current_user),
 ) -> Dict[str, Any]:
     """Remove finished, failed, or stopped transfer cards for the current user."""
     app_settings = _get_settings(request)
     is_admin = _is_admin_user(current_user, app_settings)
+    from backend.auth import user_has_permission
+
+    effective_hidden = bool(include_hidden and (is_admin or user_has_permission(current_user, "vault")))
     broker = _get_broker(request)
-    cleared, visible = await broker.clear_finished(current_user["username"], is_admin)
+    cleared, visible = await broker.clear_finished(
+        current_user["username"],
+        is_admin,
+        include_hidden=effective_hidden,
+    )
     return {"cleared": cleared, "transfers": visible}
 
 

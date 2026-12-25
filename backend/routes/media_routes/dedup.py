@@ -18,7 +18,7 @@ except ImportError:
     from routes.health import invalidate_storage_cache  # type: ignore
 
 from .file_helpers import _cleanup_video_disk_artifacts
-from .helpers import _get_settings
+from .helpers import _assert_can_write, _get_settings
 
 router = APIRouter()
 
@@ -26,10 +26,14 @@ router = APIRouter()
 @router.post("/deduplicate")
 async def deduplicate_library(
     request: Request,
-    include_hidden: bool = Query(True),
+    include_hidden: bool = Query(False),
     current_user: Dict[str, Any] = Depends(get_current_user),
 ) -> Dict[str, Any]:
     """Remove duplicate titles, identical file fingerprints, and perceptual dHash copies."""
+    from backend.auth import user_has_permission
+
+    _assert_can_write(current_user)
+    effective_include_hidden = bool(include_hidden and user_has_permission(current_user, "vault"))
     try:
         from backend.routes.discover import _canonical_media_key
     except ImportError:
@@ -44,7 +48,7 @@ async def deduplicate_library(
         limit=5000,
         owner_username=None if is_admin else cur_user,
         include_unowned=is_admin,
-        include_hidden=include_hidden,
+        include_hidden=effective_include_hidden,
     )
 
     scoped: List[Dict[str, Any]] = []

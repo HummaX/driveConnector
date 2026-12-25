@@ -1,9 +1,12 @@
 """Per-user multi-account Google Drive credential store."""
 
+import asyncio
 from datetime import datetime, timezone
 import logging
 from typing import Any, Dict, List, Optional
 import uuid
+
+_ACCOUNTS_LOCK = asyncio.Lock()
 
 try:
     import backend.drive_catalog as drive_catalog
@@ -113,50 +116,51 @@ async def upsert_drive_account(
     account_data: Dict[str, Any],
 ) -> Dict[str, Any]:
     """Add or update a secondary Google Drive account for `username`."""
-    secondaries = await _load_secondary_accounts(repo, username)
-    da = account_data.get("drive_account") if isinstance(account_data.get("drive_account"), dict) else {}
-    email = str(account_data.get("email") or da.get("email") or "").strip().lower()
-    now_iso = datetime.now(timezone.utc).isoformat()
+    async with _ACCOUNTS_LOCK:
+        secondaries = await _load_secondary_accounts(repo, username)
+        da = account_data.get("drive_account") if isinstance(account_data.get("drive_account"), dict) else {}
+        email = str(account_data.get("email") or da.get("email") or "").strip().lower()
+        now_iso = datetime.now(timezone.utc).isoformat()
 
-    updated_entry: Optional[Dict[str, Any]] = None
-    if email:
-        for existing in secondaries:
-            if _acct_email(existing) == email:
-                existing.update(
-                    {
-                        "auth_type": account_data.get("auth_type") or existing.get("auth_type") or "oauth",
-                        "oauth_token": account_data.get("oauth_token") or existing.get("oauth_token") or "",
-                        "drive_account": da or existing.get("drive_account"),
-                        "email": email,
-                        "display_name": da.get("display_name") or account_data.get("display_name") or existing.get("display_name"),
-                        "photo_url": da.get("photo_url") or account_data.get("photo_url") or existing.get("photo_url"),
-                        "quota": da.get("quota") or account_data.get("quota") or existing.get("quota"),
-                        "is_primary": False,
-                        "updated_at": now_iso,
-                    }
-                )
-                updated_entry = existing
-                break
+        updated_entry: Optional[Dict[str, Any]] = None
+        if email:
+            for existing in secondaries:
+                if _acct_email(existing) == email:
+                    existing.update(
+                        {
+                            "auth_type": account_data.get("auth_type") or existing.get("auth_type") or "oauth",
+                            "oauth_token": account_data.get("oauth_token") or existing.get("oauth_token") or "",
+                            "drive_account": da or existing.get("drive_account"),
+                            "email": email,
+                            "display_name": da.get("display_name") or account_data.get("display_name") or existing.get("display_name"),
+                            "photo_url": da.get("photo_url") or account_data.get("photo_url") or existing.get("photo_url"),
+                            "quota": da.get("quota") or account_data.get("quota") or existing.get("quota"),
+                            "is_primary": False,
+                            "updated_at": now_iso,
+                        }
+                    )
+                    updated_entry = existing
+                    break
 
-    if updated_entry is None:
-        account_id = f"acct_{uuid.uuid4().hex[:8]}"
-        updated_entry = {
-            "account_id": account_id,
-            "auth_type": account_data.get("auth_type") or "oauth",
-            "oauth_token": account_data.get("oauth_token") or "",
-            "drive_account": da or None,
-            "email": email,
-            "display_name": da.get("display_name") or account_data.get("display_name") or email or "Google Drive",
-            "photo_url": da.get("photo_url") or account_data.get("photo_url"),
-            "quota": da.get("quota") or account_data.get("quota"),
-            "is_primary": False,
-            "added_at": now_iso,
-            "updated_at": now_iso,
-        }
-        secondaries.append(updated_entry)
+        if updated_entry is None:
+            account_id = f"acct_{uuid.uuid4().hex[:8]}"
+            updated_entry = {
+                "account_id": account_id,
+                "auth_type": account_data.get("auth_type") or "oauth",
+                "oauth_token": account_data.get("oauth_token") or "",
+                "drive_account": da or None,
+                "email": email,
+                "display_name": da.get("display_name") or account_data.get("display_name") or email or "Google Drive",
+                "photo_url": da.get("photo_url") or account_data.get("photo_url"),
+                "quota": da.get("quota") or account_data.get("quota"),
+                "is_primary": False,
+                "added_at": now_iso,
+                "updated_at": now_iso,
+            }
+            secondaries.append(updated_entry)
 
-    await _save_secondary_accounts(repo, username, secondaries)
-    return mask_drive_account(updated_entry)
+        await _save_secondary_accounts(repo, username, secondaries)
+        return mask_drive_account(updated_entry)
 
 
 async def get_drive_account(repo: Any, username: str, account_id: str) -> Dict[str, Any]:
@@ -174,12 +178,13 @@ async def remove_drive_account(repo: Any, username: str, account_id: str) -> boo
     clean_id = (account_id or "").strip()
     if clean_id == "primary":
         raise ValueError("Disconnect your primary Drive in the Drive Sync tab instead.")
-    secondaries = await _load_secondary_accounts(repo, username)
-    remaining = [a for a in secondaries if str(a.get("account_id") or "") != clean_id]
-    if len(remaining) == len(secondaries):
-        raise KeyError(f"Connected Google Drive account '{clean_id}' was not found.")
-    await _save_secondary_accounts(repo, username, remaining)
-    return True
+    async with _ACCOUNTS_LOCK:
+        secondaries = await _load_secondary_accounts(repo, username)
+        remaining = [a for a in secondaries if str(a.get("account_id") or "") != clean_id]
+        if len(remaining) == len(secondaries):
+            raise KeyError(f"Connected Google Drive account '{clean_id}' was not found.")
+        await _save_secondary_accounts(repo, username, remaining)
+        return True
 
 
 def build_provider_for_account(account: Dict[str, Any]) -> GoogleDriveProvider:

@@ -39,6 +39,8 @@ example_path = pathlib.Path(".env.example")
 secret_keys = {
     "MONGO_INITDB_ROOT_PASSWORD",
     "MONGO_EXPRESS_PASS",
+    "REDIS_PASSWORD",
+    "GLUETUN_API_KEY",
     "JWT_SECRET_KEY",
     "ADMIN_DEFAULT_PASSWORD",
     "JDOWNLOADER_PASSWORD",
@@ -133,6 +135,18 @@ for raw in existing_lines:
             v = "11470,8000,8080,8888"
         elif k == "VPN_HTTP_PROXY" and not v and has_vpn_configured:
             v = "http://gluetun:8888"
+        elif k == "VPN_NO_PROXY" and v:
+            parts = [p.strip() for p in v.split(",") if p.strip()]
+            for req_host in (
+                "go-streamer",
+                "colab.research.google.com",
+                ".colab.research.google.com",
+                "colab.google",
+                ".colab.google",
+            ):
+                if req_host not in parts:
+                    parts.append(req_host)
+            v = ",".join(parts)
         elif k == "FIREWALL_OUTBOUND_SUBNETS" and v == "172.16.0.0/12":
             v = "172.16.0.0/12,192.168.0.0/16,10.0.0.0/8"
         elif k == "DOMAIN" and env_domain:
@@ -179,8 +193,10 @@ if env_domain and "DOMAIN" not in seen:
     out_lines.append(f"DOMAIN={env_domain}")
     seen.add("DOMAIN")
 
-with env_path.open("w", encoding="utf-8", newline="\n") as fh:
+fd = os.open(str(env_path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
     fh.write("\n".join(out_lines) + "\n")
+os.chmod(env_path, 0o600)
 PY
 
 # Read configured STORAGE_DIR / HLS_RAM_DIR / DOMAIN safely
@@ -212,9 +228,9 @@ if conf_path.is_file():
 if not cfg.has_section("Preferences"):
     cfg.add_section("Preferences")
 cfg.set("Preferences", r"WebUI\AuthSubnetWhitelistEnabled", "true")
-cfg.set("Preferences", r"WebUI\AuthSubnetWhitelist", "127.0.0.1/32, 172.16.0.0/12, 192.168.0.0/16, 10.0.0.0/8")
-cfg.set("Preferences", r"WebUI\LocalHostAuth", "false")
-cfg.set("Preferences", r"WebUI\CSRFProtection", "false")
+cfg.set("Preferences", r"WebUI\AuthSubnetWhitelist", "172.16.0.0/12, 192.168.0.0/16, 10.0.0.0/8")
+cfg.set("Preferences", r"WebUI\LocalHostAuth", "true")
+cfg.set("Preferences", r"WebUI\CSRFProtection", "true")
 cfg.set("Preferences", r"Downloads\SavePath", "/downloads/")
 cfg.set("Preferences", r"Downloads\PreAllocation", "false")
 cfg.set("Preferences", r"Connection\ResolvePeerCountries", "false")
@@ -289,6 +305,8 @@ if [ -n "${DOMAIN}" ] && [ "${DOMAIN}" != ":80" ]; then
   export DOMAIN="${DOMAIN}"
   $SUDO_ENV docker compose --profile caddy up -d --build mongodb redis backend redis-worker go-streamer caddy
 else
+  $SUDO docker compose --profile caddy stop caddy >/dev/null 2>&1 || true
+  $SUDO docker compose --profile caddy rm -f caddy >/dev/null 2>&1 || true
   $SUDO_ENV docker compose up -d --build mongodb redis backend redis-worker go-streamer nginx
 fi
 # Remove legacy standalone containers unless optional/legacy profile is explicitly active
@@ -301,7 +319,7 @@ else
   echo "  Note: WireGuard wg0.conf not uploaded yet — VPN & qBittorrent paused. Upload your .conf in Admin -> VPN, then re-run 'bash start.sh'."
 fi
 if [ -n "${DOMAIN}" ] && [ "${DOMAIN}" != ":80" ]; then
-  $SUDO docker compose restart caddy >/dev/null 2>&1 || true
+  $SUDO_ENV docker compose --profile caddy restart caddy >/dev/null 2>&1 || true
 else
   $SUDO docker compose restart nginx >/dev/null 2>&1 || true
 fi

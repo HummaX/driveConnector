@@ -108,28 +108,42 @@ def parse_subtitles_to_cues(raw_text: str) -> List[Dict[str, Any]]:
     return cues
 
 
+_CU_LOCK = asyncio.Lock()
+_TRACKS_LOCK = asyncio.Lock()
+
+
+def _public_job_view(job: Dict[str, Any]) -> Dict[str, Any]:
+    """Return a sanitized copy of a subtitle job safe for API responses (strips server paths & internal IDs)."""
+    return {
+        k: v
+        for k, v in job.items()
+        if k not in ("local_path", "drive_account_id")
+    }
+
+
 async def record_cu_usage(repo: Any, entry: Dict[str, Any]) -> None:
     """Persist per-job Colab GPU runtime & estimated Compute Unit usage to MongoDB."""
-    rows: List[Dict[str, Any]] = []
-    if repo is not None:
-        try:
-            doc = await repo.get_setting(_CU_USAGE_SETTING_KEY)
-            if isinstance(doc, dict) and isinstance(doc.get("runs"), list):
-                rows = [dict(r) for r in doc["runs"] if isinstance(r, dict)]
-        except Exception:
+    async with _CU_LOCK:
+        rows: List[Dict[str, Any]] = []
+        if repo is not None:
+            try:
+                doc = await repo.get_setting(_CU_USAGE_SETTING_KEY)
+                if isinstance(doc, dict) and isinstance(doc.get("runs"), list):
+                    rows = [dict(r) for r in doc["runs"] if isinstance(r, dict)]
+            except Exception:
+                rows = [dict(r) for r in _MEMORY_CU_USAGE]
+        else:
             rows = [dict(r) for r in _MEMORY_CU_USAGE]
-    else:
-        rows = [dict(r) for r in _MEMORY_CU_USAGE]
 
-    rows.insert(0, dict(entry))
-    rows = rows[:100]
-    _MEMORY_CU_USAGE.clear()
-    _MEMORY_CU_USAGE.extend(rows)
-    if repo is not None:
-        try:
-            await repo.save_setting(_CU_USAGE_SETTING_KEY, {"runs": rows})
-        except Exception as exc:
-            logger.debug("Could not persist CU usage log: %s", exc)
+        rows.insert(0, dict(entry))
+        rows = rows[:100]
+        _MEMORY_CU_USAGE.clear()
+        _MEMORY_CU_USAGE.extend(rows)
+        if repo is not None:
+            try:
+                await repo.save_setting(_CU_USAGE_SETTING_KEY, {"runs": rows})
+            except Exception as exc:
+                logger.debug("Could not persist CU usage log: %s", exc)
 
 
 async def get_cu_usage_summary(repo: Any) -> Dict[str, Any]:
@@ -211,7 +225,8 @@ async def list_tracks_for_source(
     for t in all_tracks:
         if t.get("source_type") != source_type or t.get("source_id") != source_id:
             continue
-        if not is_admin and owner_username and t.get("owner_username") not in ("", owner_username):
+        track_owner = str(t.get("owner_username") or "").strip()
+        if not is_admin and owner_username and (not track_owner or track_owner != owner_username):
             continue
         out.append(t)
     out.sort(key=lambda x: str(x.get("created_at") or ""), reverse=True)
@@ -226,20 +241,47 @@ async def get_subtitle_track_by_id(repo: Any, track_id: str) -> Optional[Dict[st
 
 
 async def delete_subtitle_track(repo: Any, track_id: str) -> bool:
-    tracks = await load_subtitle_tracks(repo)
-    target = next((t for t in tracks if t.get("track_id") == track_id), None)
-    if not target:
-        return False
-    for key in ("srt_path", "vtt_path"):
-        p = target.get(key)
-        if p:
-            try:
-                Path(p).unlink(missing_ok=True)
-            except OSError:
-                pass
-    remaining = [t for t in tracks if t.get("track_id") != track_id]
-    await save_subtitle_tracks(repo, remaining)
-    return True
+    async with _TRACKS_LOCK:
+        tracks = await load_subtitle_tracks(repo)
+        target = next((t for t in tracks if t.get("track_id") == track_id), None)
+        if not target:
+            return False
+        for key in ("srt_path", "vtt_path"):
+            p = target.get(key)
+            if p:
+                try:
+                    Path(p).unlink(missing_ok=True)
+                except OSError:
+                    pass
+        remaining = [t for t in tracks if t.get("track_id") != track_id]
+        await save_subtitle_tracks(repo, remaining)
+        return True
+
+
+async def upsert_subtitle_track(repo: Any, track_doc: Dict[str, Any]) -> None:
+    """Atomically replace any existing track for the same (source, language, task, owner) and persist."""
+    async with _TRACKS_LOCK:
+        tracks = await load_subtitle_tracks(repo)
+        kept: List[Dict[str, Any]] = []
+        for old in tracks:
+            if (
+                old.get("source_type") == track_doc["source_type"]
+                and old.get("source_id") == track_doc["source_id"]
+                and old.get("language") == track_doc["language"]
+                and old.get("task") == track_doc["task"]
+                and old.get("owner_username") == track_doc["owner_username"]
+            ):
+                for key in ("srt_path", "vtt_path"):
+                    p = old.get(key)
+                    if p:
+                        try:
+                            Path(p).unlink(missing_ok=True)
+                        except OSError:
+                            pass
+                continue
+            kept.append(old)
+        kept.append(track_doc)
+        await save_subtitle_tracks(repo, kept)
 
 
 def _clean_cli_error_tail(lines: List[str]) -> str:
@@ -284,8 +326,6 @@ def _is_entitlement_error(text: str) -> bool:
             "invalid gpu",
             "unsupported gpu",
             "plan does not include",
-            "permission denied",
-            "403",
         )
     )
 
@@ -429,14 +469,38 @@ class SubtitleQueueManager:
         j = self._jobs.get(job_id)
         return dict(j) if j else None
 
-    def list_jobs_for_source(self, source_type: str, source_id: str) -> List[Dict[str, Any]]:
-        rows = [
-            dict(j)
-            for j in self._jobs.values()
-            if j.get("source_type") == source_type and j.get("source_id") == source_id
-        ]
+    def list_jobs_for_source(
+        self,
+        source_type: str,
+        source_id: str,
+        *,
+        owner_username: Optional[str] = None,
+        is_admin: bool = False,
+    ) -> List[Dict[str, Any]]:
+        rows = []
+        for j in self._jobs.values():
+            if j.get("source_type") != source_type or j.get("source_id") != source_id:
+                continue
+            j_owner = str(j.get("owner_username") or "").strip()
+            if not is_admin and owner_username and (not j_owner or j_owner != owner_username):
+                continue
+            rows.append(_public_job_view(j))
         rows.sort(key=lambda r: float(r.get("created_ts") or 0.0), reverse=True)
         return rows
+
+    def _prune_finished_jobs(self) -> None:
+        if len(self._jobs) <= 100:
+            return
+        finished = [
+            (jid, float(j.get("created_ts") or 0.0))
+            for jid, j in self._jobs.items()
+            if j.get("status") in ("LOCAL_READY", "FAILED", "CANCELLED")
+        ]
+        finished.sort(key=lambda pair: pair[1])
+        excess = len(self._jobs) - 100
+        for jid, _ in finished[:excess]:
+            self._jobs.pop(jid, None)
+            self._cancel_events.pop(jid, None)
 
     def _publish_sse(self, app: Any, job: Dict[str, Any]) -> None:
         job["updated_at"] = datetime.now(timezone.utc).isoformat()
@@ -534,7 +598,7 @@ class SubtitleQueueManager:
             await self._persist_jobs(repo)
             if self._worker_task is None or self._worker_task.done():
                 self._worker_task = asyncio.create_task(self._run_batch_loop(app, repo))
-        return dict(job)
+        return _public_job_view(job)
 
     def cancel_job(self, app: Any, job_id: str, username: str, is_admin: bool = False) -> Dict[str, Any]:
         job = self._jobs.get(job_id)
@@ -548,7 +612,7 @@ class SubtitleQueueManager:
         job["status"] = "CANCELLED"
         job["stage"] = "Cancelled"
         self._publish_sse(app, job)
-        return dict(job)
+        return _public_job_view(job)
 
     async def _provision_session_with_fallback(
         self,
@@ -727,6 +791,10 @@ class SubtitleQueueManager:
                     proc.kill()
                 except Exception:
                     pass
+                try:
+                    await proc.wait()
+                except Exception:
+                    pass
 
     async def _run_batch_loop(self, app: Any, repo: Any) -> None:
         while True:
@@ -769,12 +837,20 @@ class SubtitleQueueManager:
             pre_extracted_consumed = False
 
             try:
-                active_cand, assigned_gpu = await self._provision_session_with_fallback(
-                    app=app,
-                    repo=repo,
-                    first_job=first_job,
-                    session_name=session_name,
-                )
+                try:
+                    active_cand, assigned_gpu = await self._provision_session_with_fallback(
+                        app=app,
+                        repo=repo,
+                        first_job=first_job,
+                        session_name=session_name,
+                    )
+                except asyncio.CancelledError:
+                    if first_cancel_ev.is_set():
+                        async with self._lock:
+                            self._queue = [j for j in self._queue if j.get("job_id") != first_job_id]
+                            self._cancel_events.pop(first_job_id, None)
+                        return
+                    raise
                 self._active_account_ids.add(active_cand["account_id"])
                 env = active_cand["env"]
                 cfg_path = active_cand["config_path"]
@@ -966,20 +1042,7 @@ class SubtitleQueueManager:
                             "created_at": datetime.now(timezone.utc).isoformat(),
                         }
 
-                        tracks = await load_subtitle_tracks(repo)
-                        # Replace existing track for exact same (source_type, source_id, language, task)
-                        for old in list(tracks):
-                            if (
-                                old.get("source_type") == track_doc["source_type"]
-                                and old.get("source_id") == track_doc["source_id"]
-                                and old.get("language") == track_doc["language"]
-                                and old.get("task") == track_doc["task"]
-                                and old.get("owner_username") == track_doc["owner_username"]
-                            ):
-                                await delete_subtitle_track(repo, old["track_id"])
-                        tracks = await load_subtitle_tracks(repo)
-                        tracks.append(track_doc)
-                        await save_subtitle_tracks(repo, tracks)
+                        await upsert_subtitle_track(repo, track_doc)
 
                         job["status"] = "LOCAL_READY"
                         job["gpu_tier"] = actual_gpu
@@ -1036,6 +1099,8 @@ class SubtitleQueueManager:
                             job_json_local.unlink(missing_ok=True)
                         if dl_tmp_dir is not None and dl_tmp_dir.exists():
                             shutil.rmtree(dl_tmp_dir, ignore_errors=True)
+                        self._cancel_events.pop(job["job_id"], None)
+                        self._prune_finished_jobs()
 
             except Exception as batch_exc:
                 logger.warning("Colab GPU batch provisioning failed: %s", batch_exc)

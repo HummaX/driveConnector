@@ -291,7 +291,8 @@ async def generate_subtitles_job(
         video = await repo.get_by_id(payload.source_id)
         if not video:
             raise HTTPException(status_code=404, detail="Video not found.")
-        if not is_admin and video.get("owner_username") not in ("", username):
+        owner = str(video.get("owner_username") or "").strip()
+        if not is_admin and (not owner or owner != username):
             raise HTTPException(status_code=404, detail="Video not found.")
         if video.get("is_hidden") and not user_has_permission(current_user, "vault"):
             raise HTTPException(status_code=403, detail="Private Vault access required.")
@@ -369,7 +370,8 @@ async def get_subtitle_track_content(
         raise HTTPException(status_code=404, detail="Subtitle track not found.")
 
     _assert_source_permission(current_user, str(track.get("source_type") or "local"))
-    if not _is_admin(current_user, request) and track.get("owner_username") not in ("", current_user["username"]):
+    track_owner = str(track.get("owner_username") or "").strip()
+    if not _is_admin(current_user, request) and (not track_owner or track_owner != current_user["username"]):
         raise HTTPException(status_code=404, detail="Subtitle track not found.")
 
     fmt = (format or "vtt").strip().lower()
@@ -432,7 +434,12 @@ async def list_subtitles_for_video(
     # Only surface tracks whose subtitle files still exist on disk
     valid_tracks = [t for t in tracks if _track_files_exist(t)]
     signed_tracks = [_attach_signed_track_urls(t, username) for t in valid_tracks]
-    jobs = subtitle_queue_manager.list_jobs_for_source(st, source_id.strip())
+    jobs = subtitle_queue_manager.list_jobs_for_source(
+        st,
+        source_id.strip(),
+        owner_username=username,
+        is_admin=is_admin,
+    )
     active_job = next((j for j in jobs if j.get("status") in ("QUEUED", "DOWNLOADING", "PROCESSING")), None)
     return {"tracks": signed_tracks, "active_job": active_job}
 
@@ -448,7 +455,8 @@ async def remove_subtitle_track(
     if not track:
         raise HTTPException(status_code=404, detail="Subtitle track not found.")
     _assert_source_permission(current_user, str(track.get("source_type") or "local"))
-    if not _is_admin(current_user, request) and track.get("owner_username") not in ("", current_user["username"]):
+    track_owner = str(track.get("owner_username") or "").strip()
+    if not _is_admin(current_user, request) and (not track_owner or track_owner != current_user["username"]):
         raise HTTPException(status_code=404, detail="Subtitle track not found.")
     deleted = await delete_subtitle_track(repo, track_id)
     return {"deleted": deleted, "track_id": track_id}

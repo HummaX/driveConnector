@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -408,12 +409,15 @@ func newStreamerServer(cfg streamerConfig) (*streamerServer, error) {
 	if err != nil {
 		return nil, fmt.Errorf("invalid BACKEND_URL: %w", err)
 	}
+	dialer := &net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}
 	rp := httputil.NewSingleHostReverseProxy(targetURL)
 	rp.FlushInterval = -1
 	rp.Transport = &http.Transport{
-		MaxIdleConns:        128,
-		MaxIdleConnsPerHost: 64,
-		IdleConnTimeout:     90 * time.Second,
+		DialContext:           dialer.DialContext,
+		MaxIdleConns:          128,
+		MaxIdleConnsPerHost:   64,
+		IdleConnTimeout:       90 * time.Second,
+		ResponseHeaderTimeout: 30 * time.Second,
 	}
 	rp.ErrorHandler = func(w http.ResponseWriter, r *http.Request, proxyErr error) {
 		log.Printf("[go-streamer] backend proxy error (%s %s): %v", r.Method, r.URL.Path, proxyErr)
@@ -427,6 +431,7 @@ func newStreamerServer(cfg streamerConfig) (*streamerServer, error) {
 		httpClient: &http.Client{
 			Timeout: 5 * time.Second,
 			Transport: &http.Transport{
+				DialContext:         dialer.DialContext,
 				MaxIdleConns:        64,
 				MaxIdleConnsPerHost: 32,
 				IdleConnTimeout:     90 * time.Second,
@@ -502,7 +507,7 @@ func (s *streamerServer) resolveResource(ctx context.Context, kind, id string, a
 	return res, nil
 }
 
-func (s *streamerServer) serveRangeFile(w http.ResponseWriter, r *http.Request, filePath, mimeType, etag, cacheControl, contentDisposition string) {
+func (s *streamerServer) serveRangeFile(w http.ResponseWriter, r *http.Request, filePath, mimeType, etag, cacheControl, contentDisposition string, fullRange bool) {
 	f, err := os.Open(filePath)
 	if err != nil {
 		writeJSONError(w, http.StatusNotFound, "Media file not found")
@@ -552,7 +557,11 @@ func (s *streamerServer) serveRangeFile(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 
-	start, end, isPartial, err := selectByteRange(r.Header.Get("Range"), hasRangeHeader, size, s.cfg.StreamBurstBytes)
+	burstCap := s.cfg.StreamBurstBytes
+	if fullRange {
+		burstCap = size
+	}
+	start, end, isPartial, err := selectByteRange(r.Header.Get("Range"), hasRangeHeader, size, burstCap)
 	if err != nil {
 		w.Header().Set("Content-Range", fmt.Sprintf("bytes */%d", size))
 		w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
@@ -619,6 +628,11 @@ func (s *streamerServer) fallbackProxy(w http.ResponseWriter, r *http.Request) {
 
 func (s *streamerServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.Path
+
+	if strings.HasPrefix(path, "/internal/") || path == "/internal" || path == "/api/metrics" {
+		writeJSONError(w, http.StatusNotFound, "Not found")
+		return
+	}
 
 	if path == "/healthz" {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -730,7 +744,7 @@ func (s *streamerServer) handleVideoStream(w http.ResponseWriter, r *http.Reques
 		cacheControl = "no-store"
 		disposition = res.ContentDisposition
 	}
-	s.serveRangeFile(w, r, safePath, res.MimeType, res.ETag, cacheControl, disposition)
+	s.serveRangeFile(w, r, safePath, res.MimeType, res.ETag, cacheControl, disposition, download)
 }
 
 func (s *streamerServer) handleAudioStream(w http.ResponseWriter, r *http.Request, videoID string, trackIdx int) {
@@ -757,7 +771,7 @@ func (s *streamerServer) handleAudioStream(w http.ResponseWriter, r *http.Reques
 		s.fallbackProxy(w, r)
 		return
 	}
-	s.serveRangeFile(w, r, safePath, res.MimeType, res.ETag, "private, max-age=86400", "")
+	s.serveRangeFile(w, r, safePath, res.MimeType, res.ETag, "private, max-age=86400", "", false)
 }
 
 func (s *streamerServer) handleHLSSegment(w http.ResponseWriter, r *http.Request, sessionID, filename string) {
@@ -808,6 +822,10 @@ func (s *streamerServer) handleMetadataAsset(w http.ResponseWriter, r *http.Requ
 			code = http.StatusNotFound
 		}
 		writeJSONError(w, code, res.Detail)
+		return
+	}
+	if res.FallbackProxy || res.LocalPath == "" {
+		s.fallbackProxy(w, r)
 		return
 	}
 	chosen := res.LocalPath

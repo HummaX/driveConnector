@@ -467,6 +467,7 @@ def _tokens_to_words(tokens: List[Any], timestamps: List[Any], offset_sec: float
 
 COHERE_MODEL_ID = "CohereLabs/cohere-transcribe-2.0"
 COHERE_ENGINE_LABEL = "Cohere Transcribe 2.0"
+COHERE_SUPPORTED_LANGS = {"en", "fr", "de", "it", "es", "pt", "el", "nl", "pl", "ja", "vi", "ko", "zh", "ar"}
 
 
 def _parse_semver_tuple(ver_str: str) -> Tuple[int, int, int]:
@@ -920,6 +921,10 @@ def main() -> None:
     use_cohere = (
         task == "transcribe"
         and engine_pref != "whisperx"
+        and (
+            engine_pref == "cohere"
+            or (language != "auto" and language in COHERE_SUPPORTED_LANGS)
+        )
     )
 
     cues: List[Dict[str, Any]] = []

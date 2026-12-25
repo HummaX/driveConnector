@@ -25,6 +25,12 @@ async def download_discover_season(
     _user: Dict[str, Any] = Depends(get_current_user),
 ) -> Dict[str, Any]:
     """Queue best-quality downloads for all episodes in a TV season."""
+    from backend.auth import user_has_permission
+
+    if not user_has_permission(_user, "discover"):
+        raise HTTPException(status_code=403, detail="Discover access required.")
+    if not user_has_permission(_user, "downloads"):
+        raise HTTPException(status_code=403, detail="Downloads permission required.")
     await _require_vpn_connected(request)
     clean_imdb = (payload.imdb_id or "").strip().split(":")[0]
     if not clean_imdb:

@@ -484,19 +484,22 @@ class HLSSessionManager:
                 owner_username=owner_username,
             )
             self.sessions[session_id] = session
-        try:
-            ok = await self._spawn_ffmpeg(session, session.stream_offset_sec, wait_timeout=wait_timeout)
-        except asyncio.CancelledError:
-            await _stop_process(session.process)
-            self.sessions.pop(session_id, None)
-            await asyncio.to_thread(shutil.rmtree, session_dir, True)
-            raise
-        if not ok:
-            self.sessions.pop(session_id, None)
-            await asyncio.to_thread(shutil.rmtree, session_dir, True)
-            reason = f" ({session.last_error[:140]})" if session.last_error else ""
-            raise HTTPException(status_code=500, detail=f"FFmpeg failed to initialize HLS playback.{reason}")
-        session.last_activity = time.monotonic()
+        async with session.lock:
+            if session_id not in self.sessions:
+                raise HTTPException(status_code=404, detail="HLS session was closed during startup.")
+            try:
+                ok = await self._spawn_ffmpeg(session, session.stream_offset_sec, wait_timeout=wait_timeout)
+            except asyncio.CancelledError:
+                await _stop_process(session.process)
+                self.sessions.pop(session_id, None)
+                await asyncio.to_thread(shutil.rmtree, session_dir, True)
+                raise
+            if not ok:
+                self.sessions.pop(session_id, None)
+                await asyncio.to_thread(shutil.rmtree, session_dir, True)
+                reason = f" ({session.last_error[:140]})" if session.last_error else ""
+                raise HTTPException(status_code=500, detail=f"FFmpeg failed to initialize HLS playback.{reason}")
+            session.last_activity = time.monotonic()
         return session
 
     async def seek_session(
@@ -515,7 +518,12 @@ class HLSSessionManager:
             session.process = None
             _wipe_directory_contents(session.session_dir)
             session.stream_offset_sec = max(0.0, float(start_sec or 0.0))
-            ok = await self._spawn_ffmpeg(session, session.stream_offset_sec, wait_timeout=wait_timeout)
+            try:
+                ok = await self._spawn_ffmpeg(session, session.stream_offset_sec, wait_timeout=wait_timeout)
+            except asyncio.CancelledError:
+                await _stop_process(session.process)
+                session.process = None
+                raise
             if not ok:
                 reason = f" ({session.last_error[:140]})" if session.last_error else ""
                 raise HTTPException(status_code=500, detail=f"FFmpeg failed to seek HLS playback.{reason}")

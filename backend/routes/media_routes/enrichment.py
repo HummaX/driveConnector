@@ -31,7 +31,7 @@ except ImportError:
     )
     from metadata import resolve_metadata_asset, validate_video_id
 
-from .helpers import _dep, _get_settings, _is_admin_user, _video_belongs_to_user
+from .helpers import _assert_can_write, _dep, _get_settings, _is_admin_user, _video_belongs_to_user
 from .schemas import MetadataEnrichRequest, SubtitleFetchRequest
 
 router = APIRouter()
@@ -43,6 +43,7 @@ async def enrich_user_library(
     current_user: Dict[str, Any] = Depends(get_current_user),
 ) -> Dict[str, Any]:
     """Parse messy movie/TV filenames and enrich missing posters, ratings, and series tags."""
+    _assert_can_write(current_user)
     app_settings = _get_settings(request)
     repo = getattr(request.app.state, "repository", None) or get_repository()
     is_admin = _is_admin_user(current_user, app_settings)
@@ -115,6 +116,7 @@ async def enrich_single_video(
     current_user: Dict[str, Any] = Depends(get_current_user),
 ) -> Dict[str, Any]:
     """Parse title and fetch or apply poster/rating/episode metadata for a single video."""
+    _assert_can_write(current_user)
     clean_id = validate_video_id(video_id)
     app_settings = _get_settings(request)
     repo = getattr(request.app.state, "repository", None) or get_repository()
@@ -124,9 +126,14 @@ async def enrich_single_video(
 
     explicit: Optional[Dict[str, Any]] = None
     if payload and (payload.clean_title or payload.poster_url or payload.imdb_id):
+        safe_poster = None
+        if payload.poster_url:
+            raw_p = str(payload.poster_url).strip()
+            if raw_p.startswith(("https://", "http://", "/metadata/")):
+                safe_poster = raw_p
         explicit = {
             "clean_title": payload.clean_title,
-            "poster_url": payload.poster_url,
+            "poster_url": safe_poster,
             "imdb_id": payload.imdb_id,
             "tmdb_id": payload.tmdb_id,
             "imdb_rating": payload.imdb_rating,
@@ -182,6 +189,7 @@ async def fetch_external_subtitle_to_video(
     current_user: Dict[str, Any] = Depends(get_current_user),
 ) -> Dict[str, Any]:
     """Download an external .srt/.vtt subtitle, convert to WebVTT, and attach to the video."""
+    _assert_can_write(current_user)
     clean_id = validate_video_id(video_id)
     app_settings = _get_settings(request)
     repo = getattr(request.app.state, "repository", None) or get_repository()

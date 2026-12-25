@@ -266,7 +266,10 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
     request?.subtitleSource ||
     (request?.videoId ? { sourceType: 'local' as const, sourceId: request.videoId } : null);
 
+  const aiTrackSeqRef = useRef(0);
+
   const loadAiTrackCues = useCallback(async (track: SubtitleTrackInfo | null) => {
+    const seq = ++aiTrackSeqRef.current;
     if (!track) {
       setSelectedAiSubtitleId(null);
       setAiCaptionsEnabled(false);
@@ -279,7 +282,7 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
     setAiCaptionsEnabled(true);
     try {
       const res = await api.getSubtitleCuesJson(track.track_id);
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || seq !== aiTrackSeqRef.current) return;
       const mapped = (res.cues || []).map((c) => ({
         start: c.start_ms / 1000,
         end: c.end_ms / 1000,
@@ -287,12 +290,12 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
       }));
       setSubtitleCues(mapped);
     } catch {
-      if (mountedRef.current) {
+      if (mountedRef.current && seq === aiTrackSeqRef.current) {
         flashBanner('audio', 'Could not load subtitle track');
         clearBannerSoon(1300);
       }
     } finally {
-      if (mountedRef.current) setLoadingSubtitle(false);
+      if (mountedRef.current && seq === aiTrackSeqRef.current) setLoadingSubtitle(false);
     }
   }, [flashBanner, clearBannerSoon]);
 
@@ -350,8 +353,17 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
   const driveSpeedStr = formatSpeed(effectiveSpeedBps);
   const drivePillText = fetchStats.fetching && driveSpeedStr ? `Drive · ${driveSpeedStr}` : bufferedAheadSec >= 1 ? `Drive · ${Math.round(bufferedAheadSec)}s` : 'Google Drive';
 
+  const handleBackPress = () => {
+    if (transcriptOpen) {
+      setTranscriptOpen(false);
+      gestures.wakeHud();
+      return;
+    }
+    gestures.handleRequestClose();
+  };
+
   return (
-    <Modal visible animationType="fade" presentationStyle="fullScreen" statusBarTranslucent={false} onRequestClose={gestures.handleRequestClose}>
+    <Modal visible animationType="fade" presentationStyle="fullScreen" statusBarTranslucent={false} onRequestClose={handleBackPress}>
       <StatusBar hidden={isLandscape} barStyle="light-content" backgroundColor="#000000" />
       <SafeAreaProvider style={styles.root}>
         <PlayerSafeFrame isLandscape={isLandscape} portraitSplit={portraitSplit}>

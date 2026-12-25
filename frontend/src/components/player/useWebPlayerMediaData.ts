@@ -103,7 +103,7 @@ export function useWebPlayerMediaData(p: UseWebPlayerMediaDataParams) {
     }
   }, [showNextCard, nextCountdown, p.nextEpisode, p.onPlayNext, autoNextFired, p.autoplayNext]);
 
-  const persistProgress = useCallback(async () => {
+  const persistProgress = useCallback(async (keepalive = false) => {
     const vid = p.videoRef.current;
     const snap = p.progressStateRef.current;
     const rawVidPos = vid ? (p.playbackModeRef.current === 'hls' ? p.hlsOffsetRef.current + (vid.currentTime || 0) : vid.currentTime || 0) : 0;
@@ -112,16 +112,19 @@ export function useWebPlayerMediaData(p: UseWebPlayerMediaDataParams) {
     const dur = Math.floor(rawDur);
     if (!snap.videoId || pos <= 0) return;
     try {
-      await api.saveProgress(snap.videoId, { positionSeconds: pos, durationSeconds: dur || null, watched: dur > 0 ? pos / dur >= 0.9 : null });
+      await api.saveProgress(snap.videoId, { positionSeconds: pos, durationSeconds: dur || null, watched: dur > 0 ? pos / dur >= 0.9 : null, keepalive });
       if (!snap.isHidden) {
-        await api.saveContinueWatching({
-          item_id: snap.videoId,
-          title: snap.title,
-          position_seconds: pos,
-          duration_seconds: dur,
-          poster_url: snap.posterUrl,
-          source_type: 'library',
-        });
+        await api.saveContinueWatching(
+          {
+            item_id: snap.videoId,
+            title: snap.title,
+            position_seconds: pos,
+            duration_seconds: dur,
+            poster_url: snap.posterUrl,
+            source_type: 'library',
+          },
+          { keepalive }
+        );
       }
     } catch {
       // ignore background save failure
@@ -255,17 +258,17 @@ export function useWebPlayerMediaData(p: UseWebPlayerMediaDataParams) {
 
   useEffect(() => {
     if (!p.isPlaying) return;
-    const timer = window.setInterval(persistProgress, 10_000);
+    const timer = window.setInterval(() => persistProgress(false), 10_000);
     return () => window.clearInterval(timer);
   }, [p.isPlaying, persistProgress]);
 
   useEffect(() => {
     const onPageHide = () => {
-      persistProgress();
+      persistProgress(true);
       p.teardownHls({ keepalive: true });
     };
     const onVisibility = () => {
-      if (document.visibilityState === 'hidden') persistProgress();
+      if (document.visibilityState === 'hidden') persistProgress(true);
     };
     window.addEventListener('pagehide', onPageHide);
     document.addEventListener('visibilitychange', onVisibility);
@@ -273,7 +276,7 @@ export function useWebPlayerMediaData(p: UseWebPlayerMediaDataParams) {
       window.removeEventListener('pagehide', onPageHide);
       document.removeEventListener('visibilitychange', onVisibility);
       p.resetTapTimers();
-      persistProgress();
+      persistProgress(true);
       p.teardownHls({ keepalive: true });
     };
   }, [persistProgress, p.teardownHls, p.resetTapTimers]);

@@ -658,6 +658,8 @@ async def enrich_video_record(
     explicit_candidate: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Parse messy filenames and enrich or apply explicit match metadata to a stored video."""
+    if video.get("is_hidden") and not explicit_candidate and not force:
+        return dict(video)
     parsed = parse_media_filename(video.get("title") or video.get("video_id") or "")
     if override_query and override_query.strip():
         parsed["clean_title"] = override_query.strip()

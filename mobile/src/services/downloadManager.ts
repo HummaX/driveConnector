@@ -259,10 +259,8 @@ class DownloadManager {
       !reqHeaders.cookie &&
       nativeBrowserBridge.isAvailable()
     ) {
-      let cookie = await nativeBrowserBridge.getCookiesForUrl(url);
-      if (!cookie && referer) {
-        cookie = await nativeBrowserBridge.getCookiesForUrl(referer);
-      }
+      // Only send cookies belonging to the exact target download URL — never leak Referer origin cookies cross-domain
+      const cookie = await nativeBrowserBridge.getCookiesForUrl(url);
       if (cookie) {
         reqHeaders.Cookie = cookie;
       }
@@ -577,31 +575,40 @@ class DownloadManager {
     const id = `dl_${Date.now()}_${Math.random().toString(16).slice(2, 6)}`;
     const filename = this.sanitizeFilename(title, url);
     const fileUri = `${DOWNLOAD_DIR}${filename}`;
-    const reqHeaders = await this.buildRequestHeaders(url, headers);
+    // Reserve concurrency slot BEFORE async header/cookie lookup to prevent rapid-tap concurrency overflow
     const activeCount = this.getActiveDownloadSlotsUsed();
     const shouldQueue = activeCount >= MAX_CONCURRENT_DOWNLOADS;
-
-    const item: LocalDownloadItem = {
-      id,
-      url,
-      title: title || filename,
-      fileUri,
-      status: shouldQueue ? 'queued' : 'downloading',
-      downloadedBytes: 0,
-      totalBytes: 0,
-      speedBps: 0,
-      etaSeconds: 0,
-      videoId: extractLibraryVideoIdFromUrl(url) || undefined,
-      headers: Object.keys(reqHeaders).length > 0 ? reqHeaders : undefined,
-      createdAt: Date.now(),
-    };
-    this.items = [item, ...this.items];
-    this.emit(true);
-
     if (!shouldQueue) {
-      await this.dispatchDownload(item, filename, reqHeaders);
+      this.startingIds.add(id);
     }
-    return item;
+    try {
+      const reqHeaders = await this.buildRequestHeaders(url, headers);
+      const item: LocalDownloadItem = {
+        id,
+        url,
+        title: title || filename,
+        fileUri,
+        status: shouldQueue ? 'queued' : 'downloading',
+        downloadedBytes: 0,
+        totalBytes: 0,
+        speedBps: 0,
+        etaSeconds: 0,
+        videoId: extractLibraryVideoIdFromUrl(url) || undefined,
+        headers: Object.keys(reqHeaders).length > 0 ? reqHeaders : undefined,
+        createdAt: Date.now(),
+      };
+      this.items = [item, ...this.items];
+      this.startingIds.delete(id);
+      this.emit(true);
+
+      if (!shouldQueue) {
+        await this.dispatchDownload(item, filename, reqHeaders);
+      }
+      return item;
+    } catch (err) {
+      this.startingIds.delete(id);
+      throw err;
+    }
   }
 
   private async dispatchDownload(
@@ -978,6 +985,7 @@ class DownloadManager {
               }
             : it
         );
+        this.startingIds.delete(id);
         this.emit(true);
         this.promoteQueuedDownloads();
         return;

@@ -562,7 +562,7 @@ export const AdminAiSection: React.FC<AdminAiSectionProps> = ({ onNotify, onRequ
             if (e.target === e.currentTarget && !oauthBusy) setOauthOpen(false);
           }}
         >
-          <div className="w-full max-w-md rounded-3xl bg-[#121416] border border-violet-400/30 shadow-2xl p-6 space-y-5">
+          <div className="dc-modal-panel w-full max-w-md rounded-3xl bg-[#121416] border border-violet-400/30 shadow-2xl p-6 space-y-5">
             <div className="flex items-center justify-between">
               <div>
                 <p className="text-[10px] font-mono uppercase tracking-[0.2em] text-violet-300">

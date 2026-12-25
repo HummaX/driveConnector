@@ -786,12 +786,34 @@ class CCBrowserBridgeModule(private val reactContext: ReactApplicationContext) :
             val activity = reactContext.currentActivity ?: return
             activity.runOnUiThread {
                 try {
-                    val win = activity.window ?: return@runOnUiThread
-                    if (enabled) {
-                        win.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
-                    } else {
-                        win.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+                    val applyFlag: (android.view.Window?) -> Unit = { win ->
+                        if (win != null) {
+                            if (enabled) {
+                                win.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+                            } else {
+                                win.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+                            }
+                        }
                     }
+                    applyFlag(activity.window)
+                    // Also apply FLAG_SECURE to any active React Native Modal Dialog windows
+                    try {
+                        val wmgClass = Class.forName("android.view.WindowManagerGlobal")
+                        val wmg = wmgClass.getMethod("getInstance").invoke(null)
+                        val rootsField = wmgClass.getDeclaredField("mRoots")
+                        rootsField.isAccessible = true
+                        val roots = rootsField.get(wmg) as? List<*>
+                        roots?.forEach { root ->
+                            try {
+                                val viewField = root?.javaClass?.getDeclaredField("mView")
+                                viewField?.isAccessible = true
+                                val decor = viewField?.get(root) as? android.view.View
+                                val winField = decor?.javaClass?.getDeclaredField("mWindow")
+                                winField?.isAccessible = true
+                                applyFlag(winField?.get(decor) as? android.view.Window)
+                            } catch (_: Throwable) {}
+                        }
+                    } catch (_: Throwable) {}
                 } catch (_: Throwable) {
                 }
             }
@@ -1040,9 +1062,12 @@ class CCBrowserBridgeModule(private val reactContext: ReactApplicationContext) :
                     reactContext.startService(intent)
                 }
             } else {
-                val intent = Intent(reactContext, CCDownloadService::class.java)
-                intent.action = CCDownloadService.ACTION_STOP
-                reactContext.stopService(intent)
+                // Avoid Android 12-15 ForegroundServiceDidNotStartInTimeException when stopping before startForeground runs
+                if (!CCDownloadService.stopIfRunning()) {
+                    val intent = Intent(reactContext, CCDownloadService::class.java)
+                    intent.action = CCDownloadService.ACTION_STOP
+                    reactContext.stopService(intent)
+                }
             }
         } catch (_: Throwable) {
             // Avoid Android 12+ ForegroundServiceStartNotAllowedException crashing JS caller
@@ -1081,6 +1106,19 @@ class CCDownloadService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val action = intent?.action ?: ACTION_UPDATE
         if (action == ACTION_STOP) {
+            // Satisfy Android O+ startForegroundService() contract even if ACTION_STOP arrived first
+            if (!isForeground && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                try {
+                    val notif = buildNotification("Downloads finished", "", 100)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+                    } else {
+                        startForeground(NOTIF_ID, notif)
+                    }
+                    isForeground = true
+                } catch (_: Throwable) {
+                }
+            }
             stopAndRelease()
             return START_NOT_STICKY
         }
@@ -1271,6 +1309,13 @@ class CCDownloadService : Service() {
             val svc = activeInstance ?: return false
             if (!svc.isForeground) return false
             svc.postNotificationUpdate(count, title, progress, detail)
+            return true
+        }
+
+        fun stopIfRunning(): Boolean {
+            val svc = activeInstance ?: return false
+            if (!svc.isForeground) return false
+            svc.stopAndRelease()
             return true
         }
 
@@ -1468,6 +1513,8 @@ const withNativeAdblock = (config) => {
     const manifest = modConfig.modResults.manifest;
     const app = manifest.application && manifest.application[0];
     if (app) {
+      app.$ = app.$ || {};
+      app.$['android:allowBackup'] = 'false';
       app.provider = app.provider || [];
       const authority = '${applicationId}.ccapkprovider';
       const exists = app.provider.some(

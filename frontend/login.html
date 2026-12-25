@@ -332,28 +332,6 @@
               <i id="button-icon" data-lucide="arrow-right" class="w-4 h-4"></i>
             </button>
           </form>
-
-          <!-- Default Credentials Helper Banner (Recessed Terminal Readout) -->
-          <div class="mt-5 pt-4 border-t border-[#21262d] flex flex-col gap-2">
-            <div class="flex items-center justify-between text-[11px] text-slate-400 font-mono">
-              <span class="flex items-center gap-1.5">
-                <i data-lucide="terminal" class="w-3.5 h-3.5 text-cyan-400"></i>
-                <span>Chassis Factory Credentials:</span>
-              </span>
-              <button
-                type="button"
-                id="copy-creds-btn"
-                class="min-touch text-slate-400 hover:text-cyan-300 font-mono text-[11px] bg-[#010409] hover:bg-[#161b22] px-3 py-1.5 rounded-lg border border-[#21262d] transition-colors inline-flex items-center justify-center"
-              >
-                Copy
-              </button>
-            </div>
-            <div class="flex items-center justify-between font-mono text-[11px] bg-[#010409] px-3 py-2 rounded-lg border border-[#21262d] text-slate-300 tabular-nums">
-              <span class="text-white font-semibold">admin</span>
-              <span class="text-slate-600">/</span>
-              <span class="text-white font-semibold">Admin@Drive2026!</span>
-            </div>
-          </div>
         </div>
 
         <!-- Hardware Server NOC Status Strip Below Card -->
@@ -695,34 +673,6 @@
             passwordEyeIcon.setAttribute('data-lucide', isPassword ? 'eye-off' : 'eye');
             if (window.lucide) lucide.createIcons();
           }
-        });
-      }
-
-      // Default Credentials Auto-Fill and Copy Helpers
-      const fillCredsBtn = document.getElementById('fill-creds-btn');
-      const copyCredsBtn = document.getElementById('copy-creds-btn');
-      const usernameInput = document.getElementById('username');
-
-      function fillDefaultCredentials() {
-        if (usernameInput) usernameInput.value = 'admin';
-        if (passwordInput) passwordInput.value = 'Admin@Drive2026!';
-        if (usernameInput) usernameInput.focus();
-      }
-
-      if (fillCredsBtn) {
-        fillCredsBtn.addEventListener('click', fillDefaultCredentials);
-      }
-
-      if (copyCredsBtn) {
-        copyCredsBtn.addEventListener('click', () => {
-          fillDefaultCredentials();
-          navigator.clipboard.writeText('admin\nAdmin@Drive2026!').then(() => {
-            copyCredsBtn.textContent = 'Copied!';
-            setTimeout(() => { copyCredsBtn.textContent = 'Copy'; }, 1800);
-          }).catch(() => {
-            copyCredsBtn.textContent = 'Filled!';
-            setTimeout(() => { copyCredsBtn.textContent = 'Copy'; }, 1800);
-          });
         });
       }
 

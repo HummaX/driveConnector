@@ -82,7 +82,7 @@ export const PlayerServerFetchOverlay: React.FC<PlayerServerFetchOverlayProps> =
 
     {serverFetch.active && (
       <View style={fetchStyles.serverFetchOverlay}>
-        <View style={fetchStyles.serverFetchHeader}>
+        <View style={[fetchStyles.serverFetchHeader, { top: Math.max(insets.top + 8, 18) }]}>
           <TouchableOpacity onPress={onClose} style={styles.iconPill} accessibilityLabel="Close player">
             <ArrowLeft size={20} color="#fafafa" />
           </TouchableOpacity>
@@ -143,7 +143,7 @@ export const PlayerServerFetchOverlay: React.FC<PlayerServerFetchOverlayProps> =
     )}
 
     {boost2x && (
-      <View style={styles.topCenterBoost} pointerEvents="none">
+      <View style={[styles.topCenterBoost, { top: Math.max(insets.top + 10, 30) }]} pointerEvents="none">
         <View style={styles.boostPill}>
           <Zap size={14} color="#f9fafb" fill="#e5e7eb" />
           <Text style={styles.boostText}>2× Speed</Text>
@@ -209,7 +209,7 @@ export const PlayerServerFetchOverlay: React.FC<PlayerServerFetchOverlayProps> =
     )}
 
     {locked && hudVisible && (
-      <TouchableOpacity onPress={onUnlock} style={styles.unlockFab}>
+      <TouchableOpacity onPress={onUnlock} style={[styles.unlockFab, { bottom: Math.max(insets.bottom + 18, 28) }]}>
         <Unlock size={18} color="#fafafa" />
         <Text style={styles.unlockText}>Unlock Screen</Text>
       </TouchableOpacity>

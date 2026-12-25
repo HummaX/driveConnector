@@ -70,7 +70,7 @@ async def _find_existing_or_duplicate(
         if tr.get("status") not in {"DOWNLOADING", "PROCESSING", "PAUSED"}:
             continue
         tr_owner = (tr.get("owner_username") or "").strip()
-        if is_restricted and tr_owner and owner_name and tr_owner != owner_name:
+        if is_restricted and (not tr_owner or tr_owner != owner_name):
             continue
         tr_imdb_key, tr_title_key = _canonical_media_key(tr.get("title") or tr.get("filename"))
         if (req_imdb_key and tr_imdb_key == req_imdb_key) or (req_title_key and tr_title_key == req_title_key):

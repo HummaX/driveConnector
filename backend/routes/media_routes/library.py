@@ -23,7 +23,7 @@ except ImportError:
     from routes.health import invalidate_storage_cache  # type: ignore
 
 from .file_helpers import _cleanup_video_disk_artifacts
-from .helpers import _get_settings, _is_admin_user, _video_belongs_to_user
+from .helpers import _assert_can_write, _get_settings, _is_admin_user, _video_belongs_to_user
 from .schemas import BulkActionRequest
 
 router = APIRouter()
@@ -233,6 +233,7 @@ async def clear_cloud_local_cache(
     current_user: Dict[str, Any] = Depends(get_current_user),
 ) -> Dict[str, Any]:
     """Delete locally cached video payloads for GDRIVE items belonging to current user."""
+    _assert_can_write(current_user)
     app_settings = _get_settings(request)
     repo = getattr(request.app.state, "repository", None) or get_repository()
     is_admin = _is_admin_user(current_user, app_settings)

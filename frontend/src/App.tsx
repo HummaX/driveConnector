@@ -67,6 +67,9 @@ import { inferNetworkFromTitle, PlatformBadge } from './components/PlatformBadge
 const VideoPlayerModal = lazy(() =>
   import('./components/VideoPlayerModal').then((m) => ({ default: m.VideoPlayerModal }))
 );
+const DriveMediaPlayerModal = lazy(() =>
+  import('./components/drive/DriveMediaPlayerModal').then((m) => ({ default: m.DriveMediaPlayerModal }))
+);
 const DriveWorkspace = lazy(() =>
   import('./components/drive/DriveWorkspace').then((m) => ({ default: m.DriveWorkspace }))
 );
@@ -230,6 +233,18 @@ const AppContent: React.FC<AppContentProps> = ({
   const [vaultSelectMode, setVaultSelectMode] = useState(false);
   const [vaultSelectedIds, setVaultSelectedIds] = useState<Set<string>>(new Set());
   const [vaultBulkBusy, setVaultBulkBusy] = useState<string | null>(null);
+  const [activeDriveResume, setActiveDriveResume] = useState<{
+    accountId: string;
+    item: {
+      id: string;
+      name: string;
+      mime_type: string;
+      is_folder: boolean;
+      size: number;
+      thumbnail_url?: string | null;
+      duration_ms?: number | null;
+    };
+  } | null>(null);
 
   const toggleVaultSelectId = useCallback((videoId: string) => {
     setVaultSelectedIds((prev) => {
@@ -529,10 +544,23 @@ const AppContent: React.FC<AppContentProps> = ({
       setUser(null);
       if (expiredMessage) setAuthMessage(expiredMessage);
       setDiscoverSearch('');
+      setSearchQuery('');
+      setDebouncedSearch('');
+      setVaultSearch('');
+      setDebouncedVaultSearch('');
+      setVaultSubtitleVideo(null);
+      setVaultSelectMode(false);
+      setVaultSelectedIds(new Set());
+      setActivePlaylistId(null);
+      setStatusFilter('all');
+      setCurrentFolder('');
+      setActiveTab('home');
+      setExternalCatalogTitle(null);
       setContinueWatching([]);
       resetLocalTransfers();
       clearSignedMediaUrlCache();
       setActivePlayerVideo(null);
+      setActiveDriveResume(null);
       setInspectedVideo(null);
       setInspectedSeriesKey(null);
       setIsDriveOpen(false);
@@ -543,6 +571,13 @@ const AppContent: React.FC<AppContentProps> = ({
       setDevicesModalOpen(false);
       setSelectedIds(new Set());
       setBulkMode(false);
+      if (typeof window !== 'undefined') {
+        const curPath = window.location.pathname;
+        if (curPath.startsWith('/v/') || curPath.startsWith('/drive') || curPath.startsWith('/admin')) {
+          window.history.replaceState({}, '', '/');
+          navigateTo('/');
+        }
+      }
       queryClient.clear();
     },
     [queryClient, resetLocalTransfers, setUser]
@@ -606,6 +641,10 @@ const AppContent: React.FC<AppContentProps> = ({
     setInspectedSeriesKey(null);
     setDevicesModalOpen(false);
     setActivePlayerVideo(null);
+    setActiveDriveResume(null);
+    setVaultSubtitleVideo(null);
+    setVaultSelectMode(false);
+    setVaultSelectedIds(new Set());
   }, [routePath]);
 
   // Initial session registration + MongoDB preference hydration once signed in
@@ -818,11 +857,19 @@ const AppContent: React.FC<AppContentProps> = ({
     );
   }, [allMainVideos]);
 
-  // Sub-second startup pre-warming on top Continue Watching video
+  // Sub-second startup pre-warming on top Continue Watching video (branch safely for Drive vs Library)
   useEffect(() => {
-    const topId = continueWatching[0]?.item_id;
+    const topItem = continueWatching[0];
+    const topId = topItem?.item_id;
     if (!user || !topId || prewarmedRef.current === topId) return;
     prewarmedRef.current = topId;
+    if (topId.startsWith('drive:')) {
+      const parts = topId.split(':');
+      if (parts.length >= 3 && parts[1] && parts[2]) {
+        api.prewarmDriveFile(parts[1], parts.slice(2).join(':')).catch(() => {});
+      }
+      return;
+    }
     api.prewarmVideo(topId).catch(() => {});
   }, [user, continueWatching]);
 
@@ -1061,14 +1108,6 @@ const AppContent: React.FC<AppContentProps> = ({
             onRequestConfirm={requestConfirm}
           />
         </Suspense>
-        <GenerateSubtitlesModal
-          isOpen={Boolean(vaultSubtitleVideo)}
-          sourceType="vault"
-          sourceId={vaultSubtitleVideo?.video_id || ''}
-          title={vaultSubtitleVideo ? formatDisplayTitle(vaultSubtitleVideo.title) : 'Vault Video'}
-          onClose={() => setVaultSubtitleVideo(null)}
-          onNotify={showToast}
-        />
 
         <ConfirmModal
           isOpen={confirmState.isOpen}
@@ -1721,15 +1760,6 @@ const AppContent: React.FC<AppContentProps> = ({
 
         <ConnectedTransfersDrawer compactBottom />
 
-        <GenerateSubtitlesModal
-          isOpen={Boolean(vaultSubtitleVideo)}
-          sourceType="vault"
-          sourceId={vaultSubtitleVideo?.video_id || ''}
-          title={vaultSubtitleVideo ? formatDisplayTitle(vaultSubtitleVideo.title) : 'Vault Video'}
-          onClose={() => setVaultSubtitleVideo(null)}
-          onNotify={showToast}
-        />
-
         <ConfirmModal
           isOpen={confirmState.isOpen}
           title={confirmState.title}
@@ -1798,6 +1828,24 @@ const AppContent: React.FC<AppContentProps> = ({
               onPlayVideo={(vid, sec) => handlePlay(vid, sec)}
               onInspectVideo={(vid) => setInspectedVideo(vid)}
               onResumeItem={(item) => {
+                if (item.item_id.startsWith('drive:') || item.source_type === 'drive') {
+                  const parts = item.item_id.split(':');
+                  const acctId = parts.length >= 3 ? parts[1] : 'primary';
+                  const fileId = parts.length >= 3 ? parts.slice(2).join(':') : (item.drive_file_id || item.item_id);
+                  setActiveDriveResume({
+                    accountId: acctId,
+                    item: {
+                      id: fileId,
+                      name: item.title,
+                      mime_type: 'video/mp4',
+                      is_folder: false,
+                      size: 0,
+                      thumbnail_url: item.poster_url || null,
+                      duration_ms: item.duration_seconds ? item.duration_seconds * 1000 : null,
+                    },
+                  });
+                  return;
+                }
                 const match = allMainVideos.find((v) => v.video_id === item.item_id);
                 if (match) {
                   handlePlay(match, item.position_seconds);
@@ -2120,13 +2168,15 @@ const AppContent: React.FC<AppContentProps> = ({
           >
             + Playlist
           </button>
-          <button
-            type="button"
-            onClick={() => handleBulkAction('delete')}
-            className="px-2.5 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-200 border border-rose-400/25 shrink-0"
-          >
-            Delete
-          </button>
+          {(canUploads || user?.role === 'admin') && (
+            <button
+              type="button"
+              onClick={() => handleBulkAction('delete')}
+              className="px-2.5 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-200 border border-rose-400/25 shrink-0"
+            >
+              Delete
+            </button>
+          )}
           <button
             type="button"
             onClick={() => {
@@ -2207,6 +2257,19 @@ const AppContent: React.FC<AppContentProps> = ({
             onDownloadDevice={handleDownloadToDevice}
             onDownloadLocal={handleDownloadLocal}
             onNotify={showToast}
+          />
+        </Suspense>
+      )}
+
+      {activeDriveResume && (
+        <Suspense fallback={null}>
+          <DriveMediaPlayerModal
+            accountId={activeDriveResume.accountId}
+            item={activeDriveResume.item}
+            onClose={() => {
+              setActiveDriveResume(null);
+              api.getContinueWatching().then((cw) => setContinueWatching(cw || [])).catch(() => {});
+            }}
           />
         </Suspense>
       )}

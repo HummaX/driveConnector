@@ -244,15 +244,18 @@ class TransferJobBroker:
         return items
 
     async def clear_finished(
-        self, username: str, is_admin: bool = False
+        self,
+        username: str,
+        is_admin: bool = False,
+        include_hidden: bool = False,
     ) -> Tuple[int, List[Dict[str, Any]]]:
-        items = await self.list_transfers(username, is_admin)
+        items = await self.list_transfers(username, is_admin, include_hidden=include_hidden)
         removable = [t for t in items if t.get("status") in FINISHED_STATES]
         for entry in removable:
             tid = entry.get("video_id") or entry.get("id")
             if tid:
                 await self.delete_transfer(str(tid))
-        remaining = await self.list_transfers(username, is_admin)
+        remaining = await self.list_transfers(username, is_admin, include_hidden=include_hidden)
         return len(removable), remaining
 
     # ------------------------------------------------------------------ job queue

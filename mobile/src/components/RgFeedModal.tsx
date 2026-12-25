@@ -210,6 +210,15 @@ export const RgFeedModal: React.FC<RgFeedModalProps> = ({
     if (visible && items.length === 0) onClose();
   }, [visible, items.length, onClose]);
 
+  useEffect(() => {
+    if (!visible) {
+      StatusBar.setHidden(false);
+    }
+    return () => {
+      StatusBar.setHidden(false);
+    };
+  }, [visible]);
+
   if (!visible || items.length === 0) return null;
 
   const initialPoster = items[safeInitialIndex]?.posterUrl || items[safeInitialIndex]?.thumbnailUrl || '';

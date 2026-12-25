@@ -55,8 +55,27 @@ export const GenerateSubtitlesModal: React.FC<GenerateSubtitlesModalProps> = ({
   }, [isOpen, sourceType, sourceId, onTrackReady]);
 
   useEffect(() => {
-    if (isOpen) loadExisting();
-  }, [isOpen, loadExisting]);
+    if (!isOpen) {
+      setTracks([]);
+      setActiveJob(null);
+      return;
+    }
+    setTracks([]);
+    setActiveJob(null);
+    loadExisting();
+  }, [isOpen, sourceType, sourceId, loadExisting]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [isOpen, onClose]);
 
   useEffect(() => {
     if (!isOpen || !activeJob) return;
@@ -117,7 +136,7 @@ export const GenerateSubtitlesModal: React.FC<GenerateSubtitlesModalProps> = ({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-md rounded-3xl bg-[#131519] border border-white/15 shadow-2xl p-5 space-y-4">
+      <div className="dc-modal-panel w-full max-w-md rounded-3xl bg-[#131519] border border-white/15 shadow-2xl p-5 space-y-4">
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
             <p className="text-[10px] font-mono uppercase tracking-[0.18em] text-violet-300 flex items-center gap-1.5">

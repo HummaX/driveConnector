@@ -133,11 +133,16 @@ async def upload_wireguard_config(
 
     def _write_conf() -> None:
         wg_dir.mkdir(parents=True, exist_ok=True)
-        tmp_path.write_text(parsed["sanitized_conf"], encoding="utf-8")
+        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
+        fd = os.open(str(tmp_path), flags, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(parsed["sanitized_conf"])
         if os.name == "posix":
             os.chmod(tmp_path, 0o600)
         tmp_path.replace(wg_path)
-        meta_tmp_path.write_text(json.dumps(meta_payload, indent=2), encoding="utf-8")
+        mfd = os.open(str(meta_tmp_path), flags, 0o600)
+        with os.fdopen(mfd, "w", encoding="utf-8") as mfh:
+            mfh.write(json.dumps(meta_payload, indent=2))
         if os.name == "posix":
             os.chmod(meta_tmp_path, 0o600)
         meta_tmp_path.replace(meta_path)

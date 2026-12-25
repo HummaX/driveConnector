@@ -120,6 +120,10 @@ async def extract_lossless_speech_flac(
                     proc.kill()
                 except Exception:
                     pass
+                try:
+                    await proc.wait()
+                except Exception:
+                    pass
                 out_path.unlink(missing_ok=True)
                 raise asyncio.CancelledError("Subtitle extraction cancelled.")
             try:
@@ -139,6 +143,10 @@ async def extract_lossless_speech_flac(
         if proc.returncode is None:
             try:
                 proc.kill()
+            except Exception:
+                pass
+            try:
+                await proc.wait()
             except Exception:
                 pass
         out_path.unlink(missing_ok=True)

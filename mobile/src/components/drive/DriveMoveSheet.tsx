@@ -1,7 +1,9 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -10,6 +12,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ChevronRight, Folder, FolderPlus, X } from 'lucide-react-native';
 import { DriveBrowserItem } from '../../types';
 import { api } from '../../services/api';
@@ -36,8 +39,11 @@ export const DriveMoveSheet: React.FC<DriveMoveSheetProps> = ({
   onMoved,
   onNotify,
 }) => {
-  const targets = items && items.length > 0 ? items : item ? [item] : [];
-  const targetIds = new Set(targets.map((t) => t.id));
+  const insets = useSafeAreaInsets();
+  const targets = useMemo(() => (items && items.length > 0 ? items : item ? [item] : []), [items, item]);
+  const targetKey = useMemo(() => targets.map((t) => t.id).sort().join(','), [targets]);
+  const targetIds = useMemo(() => new Set(targets.map((t) => t.id)), [targets]);
+  const seqRef = useRef(0);
   const [crumbs, setCrumbs] = useState<Array<{ id: string; name: string }>>([
     { id: 'root', name: 'My Drive' },
   ]);
@@ -52,6 +58,7 @@ export const DriveMoveSheet: React.FC<DriveMoveSheetProps> = ({
   const loadFolders = useCallback(
     async (folderId: string) => {
       if (!accountId) return;
+      const seq = ++seqRef.current;
       setLoading(true);
       try {
         const res = await api.browseDriveAccount(accountId, folderId, '', {
@@ -59,24 +66,25 @@ export const DriveMoveSheet: React.FC<DriveMoveSheetProps> = ({
           fileType: 'folders',
           fetchAll: true,
         });
+        if (seq !== seqRef.current) return;
         setFolders((res.items || []).filter((f) => f.is_folder && !targetIds.has(f.id)));
       } catch (err) {
+        if (seq !== seqRef.current) return;
         onNotify(err instanceof Error ? err.message : 'Failed to load folders');
       } finally {
-        setLoading(false);
+        if (seq === seqRef.current) setLoading(false);
       }
     },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [accountId, targets.length, onNotify]
+    [accountId, targetIds, onNotify]
   );
 
   useEffect(() => {
-    if (!visible || targets.length === 0) return;
+    if (!visible || !targetKey) return;
     setCrumbs([{ id: 'root', name: 'My Drive' }]);
     setCreating(false);
     setNewName('');
     loadFolders('root');
-  }, [visible, targets.length, loadFolders]);
+  }, [visible, targetKey, loadFolders]);
 
   if (!visible || targets.length === 0) return null;
 
@@ -117,10 +125,10 @@ export const DriveMoveSheet: React.FC<DriveMoveSheetProps> = ({
   };
 
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <View style={styles.sheetBackdrop}>
+    <Modal visible={visible} transparent animationType="slide" statusBarTranslucent={false} onRequestClose={onClose}>
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.sheetBackdrop}>
         <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
-        <View style={[styles.sheetCard, { maxHeight: '78%' }]}>
+        <View style={[styles.sheetCard, { maxHeight: '78%', paddingBottom: Math.max(insets.bottom + 14, 24) }]}>
           <View style={styles.sheetHandle} />
           <View style={styles.headerRow}>
             <View style={{ flex: 1 }}>
@@ -218,7 +226,7 @@ export const DriveMoveSheet: React.FC<DriveMoveSheetProps> = ({
             </TouchableOpacity>
           </View>
         </View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 };

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   CopyCheck,
   Film,
@@ -43,16 +43,20 @@ export const DriveStorageInsights: React.FC<DriveStorageInsightsProps> = ({
   const [data, setData] = useState<DriveStorageInsightsData | null>(null);
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState<'largest' | 'duplicates'>('largest');
+  const seqRef = useRef(0);
 
   const load = useCallback(async () => {
+    const seq = ++seqRef.current;
     setLoading(true);
     try {
       const res = await api.getDriveStorageInsights(accountScope || 'all');
+      if (seq !== seqRef.current) return;
       setData(res);
     } catch (err) {
+      if (seq !== seqRef.current) return;
       onNotify(err instanceof Error ? err.message : 'Unable to analyze Drive storage', 'error');
     } finally {
-      setLoading(false);
+      if (seq === seqRef.current) setLoading(false);
     }
   }, [accountScope, onNotify]);
 

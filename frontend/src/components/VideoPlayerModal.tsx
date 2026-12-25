@@ -72,18 +72,24 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
         const res = await api.listSubtitles(st, activeVideo.video_id);
         const list = res.tracks || [];
         setAiTracks(list);
-        if (list.length > 0 && (autoActivateNewest || !activeAiTrackId)) {
+        if (list.length > 0 && autoActivateNewest) {
           setActiveAiTrackId(list[0].track_id);
+        } else if (list.length === 0) {
+          setActiveAiTrackId('');
         }
       } catch {
         // ignore lookup failure
       }
     },
-    [activeVideo.video_id, activeVideo.is_hidden, activeAiTrackId]
+    [activeVideo.video_id, activeVideo.is_hidden]
   );
 
   useEffect(() => {
     let alive = true;
+    // Immediately clear previous video's subtitles on episode/video switch
+    setAiTracks([]);
+    setActiveAiTrackId('');
+    setAiSubModalOpen(false);
     const st = activeVideo.is_hidden ? 'vault' : 'local';
     api
       .listSubtitles(st, activeVideo.video_id)
@@ -93,7 +99,12 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
         setAiTracks(list);
         if (list.length > 0) setActiveAiTrackId(list[0].track_id);
       })
-      .catch(() => {});
+      .catch(() => {
+        if (alive) {
+          setAiTracks([]);
+          setActiveAiTrackId('');
+        }
+      });
     return () => {
       alive = false;
     };
@@ -180,7 +191,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
 
   const controls = useWebPlayerControls({
     videoRef, audioRef, containerRef, settingsRef, activeVideo, duration, volume, isMuted, isPlaying,
-    settingsOpen, activeAudioTrack: mediaData.activeAudioTrack, signedUrls: mediaData.signedUrls,
+    settingsOpen, modalBlocked: aiSubModalOpen, activeAudioTrack: mediaData.activeAudioTrack, signedUrls: mediaData.signedUrls,
     activeVideoRef, activeAudioTrackRef, signedUrlsRef, playbackModeRef: hlsState.playbackModeRef,
     selectedQualityRef: hlsState.selectedQualityRef, isMutedRef, volumeRef, playbackRateRef, resumeAppliedRef,
     hlsFallbackAttemptedRef: hlsState.hlsFallbackAttemptedRef, pendingDirectSeekRef: hlsState.pendingDirectSeekRef,
@@ -225,13 +236,14 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
     return null;
   }, [mediaData.activeSubVal, mediaData.signedUrls, activeVideo.video_id, activeAiTrackId, aiTracks]);
 
-  // Explicitly ensure dynamic HTML5 <track> renders in 'showing' mode in Chrome/Brave/Safari
+  // Explicitly ensure ONLY the selected dynamic HTML5 <track> renders in 'showing' mode (no duplicate native tracks)
   useEffect(() => {
     const vid = videoRef.current;
     if (!vid || !vid.textTracks) return;
     const apply = () => {
-      for (let i = 0; i < vid.textTracks.length; i += 1) {
-        vid.textTracks[i].mode = activeTrackUrl ? 'showing' : 'disabled';
+      const tracksLen = vid.textTracks.length;
+      for (let i = 0; i < tracksLen; i += 1) {
+        vid.textTracks[i].mode = activeTrackUrl && i === tracksLen - 1 ? 'showing' : 'disabled';
       }
     };
     apply();

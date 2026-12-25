@@ -291,14 +291,25 @@ class GoogleDriveProvider:
                 is_directory=data.get("mimeType") == "application/vnd.google-apps.folder",
             )
 
-        await self._ensure_access_token()
+        token = await self._ensure_access_token()
         client = await self._get_client()
         url = f"{self.DRIVE_API_BASE}/files/{file_id}"
-        params = self._get_auth_params()
-        params["fields"] = "id, name, size, mimeType, modifiedTime, md5Checksum, thumbnailLink"
-        params["supportsAllDrives"] = "true"
-
-        resp = await client.get(url, params=params, headers=self._get_auth_headers())
+        resp = None
+        refreshed_auth = False
+        for attempt in range(3):
+            params = self._get_auth_params(token)
+            params["fields"] = "id, name, size, mimeType, modifiedTime, md5Checksum, thumbnailLink"
+            params["supportsAllDrives"] = "true"
+            resp = await client.get(url, params=params, headers=self._get_auth_headers(token))
+            if resp.status_code == 401 and not refreshed_auth:
+                refreshed_auth = True
+                token = await self._ensure_access_token(force_refresh=True, failed_token=token) or token
+                continue
+            if resp.status_code in (429, 500, 502, 503, 504) and attempt < 2:
+                await asyncio.sleep(_compute_backoff_delay(attempt, 0.5, resp.headers.get("Retry-After")))
+                continue
+            break
+        assert resp is not None
         if resp.status_code == 404:
             raise FileNotFoundError(f"Google Drive file not found: {file_id}")
         resp.raise_for_status()
@@ -585,8 +596,7 @@ class GoogleDriveProvider:
 
             if init_resp.status_code == 401 and not refreshed_auth:
                 refreshed_auth = True
-                self._access_token = None
-                token = await self._ensure_access_token() or token
+                token = await self._ensure_access_token(force_refresh=True, failed_token=token) or token
                 continue
 
             if init_resp.status_code == 403 and "storageQuotaExceeded" in (init_resp.text or ""):

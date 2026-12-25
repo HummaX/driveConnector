@@ -1,17 +1,21 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Modal,
+  ScrollView,
   StatusBar,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
 } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Delete, Fingerprint, Lock, X } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { nativeBrowserBridge } from '../services/nativeBrowserBridge';
 import { hashPin, verifyPin } from '../utils/securityLock';
 import { BrandLogo } from './BrandLogo';
+
+const PIN_LOCKOUT_KEY = 'cc_pin_lockout_v1';
 
 interface AppLockOverlayProps {
   visible: boolean;
@@ -67,6 +71,32 @@ export const AppLockOverlay: React.FC<AppLockOverlayProps> = ({
     return () => clearInterval(timer);
   }, [lockoutUntil]);
 
+  const persistLockout = useCallback((fails: number, until: number) => {
+    AsyncStorage.setItem(PIN_LOCKOUT_KEY, JSON.stringify({ fails, until })).catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    if (!visible || mode !== 'unlock') return;
+    let active = true;
+    AsyncStorage.getItem(PIN_LOCKOUT_KEY)
+      .then((raw) => {
+        if (!active || !raw) return;
+        try {
+          const parsed = JSON.parse(raw) as { fails?: number; until?: number };
+          const fails = Math.max(0, Number(parsed.fails || 0));
+          const until = Number(parsed.until || 0);
+          setFailedAttempts(fails);
+          if (until > Date.now()) {
+            setLockoutUntil(until);
+          }
+        } catch {}
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [visible, mode]);
+
   const tryBiometric = useCallback(async () => {
     const ok = await nativeBrowserBridge.authenticateBiometric(
       'Unlock Lumio',
@@ -77,6 +107,7 @@ export const AppLockOverlay: React.FC<AppLockOverlayProps> = ({
       setErrorMsg(null);
       setFailedAttempts(0);
       setLockoutUntil(0);
+      AsyncStorage.removeItem(PIN_LOCKOUT_KEY).catch(() => {});
       onUnlocked();
     }
   }, [onUnlocked]);
@@ -140,6 +171,7 @@ export const AppLockOverlay: React.FC<AppLockOverlayProps> = ({
       setErrorMsg(null);
       setFailedAttempts(0);
       setLockoutUntil(0);
+      AsyncStorage.removeItem(PIN_LOCKOUT_KEY).catch(() => {});
       onUnlocked();
     } else {
       const nextFails = failedAttempts + 1;
@@ -147,9 +179,12 @@ export const AppLockOverlay: React.FC<AppLockOverlayProps> = ({
       setDigits('');
       if (nextFails >= 5) {
         const cooldownSecs = nextFails >= 11 ? 300 : nextFails >= 8 ? 120 : 30;
-        setLockoutUntil(Date.now() + cooldownSecs * 1000);
+        const until = Date.now() + cooldownSecs * 1000;
+        setLockoutUntil(until);
+        persistLockout(nextFails, until);
         setErrorMsg(`Too many attempts — wait ${cooldownSecs}s`);
       } else {
+        persistLockout(nextFails, 0);
         setErrorMsg(`Incorrect PIN (${5 - nextFails} left)`);
       }
     }
@@ -176,7 +211,7 @@ export const AppLockOverlay: React.FC<AppLockOverlayProps> = ({
       transparent={false}
       animationType="none"
       presentationStyle="fullScreen"
-      statusBarTranslucent
+      statusBarTranslucent={false}
       onRequestClose={() => {
         if (mode === 'setup' && onCancelSetup) {
           onCancelSetup();
@@ -184,7 +219,15 @@ export const AppLockOverlay: React.FC<AppLockOverlayProps> = ({
       }}
     >
       <StatusBar hidden={false} barStyle="light-content" backgroundColor="#090a0b" />
-      <View style={styles.overlay}>
+      <ScrollView
+        style={styles.overlayScroll}
+        contentContainerStyle={[
+          styles.overlay,
+          { paddingTop: Math.max(insets.top + 16, 28), paddingBottom: Math.max(insets.bottom + 20, 28) },
+        ]}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+      >
       {mode === 'setup' && onCancelSetup ? (
         <TouchableOpacity
           onPress={onCancelSetup}
@@ -281,15 +324,18 @@ export const AppLockOverlay: React.FC<AppLockOverlayProps> = ({
           </TouchableOpacity>
         </View>
       </View>
-      </View>
+      </ScrollView>
     </Modal>
   );
 };
 
 const styles = StyleSheet.create({
+  overlayScroll: {
+    flex: 1,
+    backgroundColor: '#090a0b',
+  },
   overlay: {
-    ...StyleSheet.absoluteFillObject,
-    zIndex: 1100,
+    flexGrow: 1,
     backgroundColor: '#090a0b',
     alignItems: 'center',
     justifyContent: 'center',

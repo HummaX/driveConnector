@@ -9,6 +9,7 @@ import {
   View,
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Flame, RotateCcw, X } from 'lucide-react-native';
 import {
   RG_TRANS_PRESETS,
@@ -46,6 +47,7 @@ export const RgCategoriesSheet: React.FC<RgCategoriesSheetProps> = ({
   onSelectCreator,
   onResetFilters,
 }) => {
+  const insets = useSafeAreaInsets();
   const activeTag = activeTags && activeTags.length > 0 ? activeTags[activeTags.length - 1] : null;
 
   return (
@@ -53,12 +55,12 @@ export const RgCategoriesSheet: React.FC<RgCategoriesSheetProps> = ({
       visible={visible}
       transparent
       animationType="slide"
-      statusBarTranslucent
+      statusBarTranslucent={false}
       onRequestClose={onClose}
     >
       <View style={styles.sheetBackdrop}>
         <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
-        <View style={styles.sheetCard}>
+        <View style={[styles.sheetCard, { paddingBottom: Math.max(insets.bottom + 14, 24) }]}>
           <View style={styles.sheetHandle} />
 
           <View style={styles.sheetHeader}>

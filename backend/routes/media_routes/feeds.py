@@ -44,10 +44,15 @@ async def get_travel_pack_manifest(
     username = current_user["username"]
     is_admin = _is_admin_user(current_user, app_settings)
 
+    from backend.auth import user_has_permission
+
+    can_rg = user_has_permission(current_user, "rg")
+    can_vault = user_has_permission(current_user, "vault")
+
     manifest: List[Dict[str, Any]] = []
     seen_keys = set()
 
-    stored_favs = await repo.get_setting(f"user_rg_favorites_{username}")
+    stored_favs = await repo.get_setting(f"user_rg_favorites_{username}") if can_rg else None
     raw_favs = stored_favs.get("items") if isinstance(stored_favs, dict) else []
     if isinstance(raw_favs, list):
         for raw in raw_favs:
@@ -75,12 +80,16 @@ async def get_travel_pack_manifest(
             if len(manifest) >= limit:
                 return {"items": manifest, "count": len(manifest), "max_items": limit}
 
-    hidden_items, _ = await repo.list_videos(
-        skip=0,
-        limit=200,
-        owner_username=None if is_admin else username,
-        include_unowned=is_admin,
-        only_hidden=True,
+    hidden_items, _ = (
+        await repo.list_videos(
+            skip=0,
+            limit=200,
+            owner_username=None if is_admin else username,
+            include_unowned=is_admin,
+            only_hidden=True,
+        )
+        if can_vault
+        else ([], 0)
     )
     ready_hidden = [v for v in hidden_items if str(v.get("status") or "").upper() in ("LOCAL_READY", "READY")]
     ready_hidden.sort(key=lambda v: (int(v.get("file_size_bytes") or 0) or 10**12))
@@ -119,7 +128,10 @@ async def fetch_eporner_trans_feed(
     current_user: Dict[str, Any] = Depends(get_current_user),
 ) -> Dict[str, Any]:
     """Fetch trans-focused HD/4K videos via Eporner's official v2 JSON API (through server/VPN)."""
-    _ = current_user
+    from backend.auth import user_has_permission
+
+    if not user_has_permission(current_user, "rg"):
+        raise HTTPException(status_code=403, detail="Adult/RG feed access required.")
     clean_q = (query or "trans").strip()[:120] or "trans"
     if "trans" not in clean_q.lower() and "shemale" not in clean_q.lower() and "ts" not in clean_q.lower().split():
         clean_q = f"trans {clean_q}"
@@ -183,6 +195,10 @@ async def fetch_reddit_trans_feed(
     limit: int = Query(30, ge=5, le=60),
     current_user: Dict[str, Any] = Depends(get_current_user),
 ) -> Dict[str, Any]:
+    from backend.auth import user_has_permission
+
+    if not user_has_permission(current_user, "rg"):
+        raise HTTPException(status_code=403, detail="Adult/RG feed access required.")
     """Fetch & deduplicate trans clips from curated Reddit communities via server/VPN."""
     _ = current_user
     clean_sub = _ALLOWED_REDDIT_SUBS.get((sub or "Tgirls").strip().lower())

@@ -52,13 +52,24 @@ export const UpdatePromptModal: React.FC<UpdatePromptModalProps> = ({
     }
   }, []);
 
+  const mountedRef = useRef(true);
+  const pollInFlightRef = useRef(false);
+
   useEffect(() => {
-    return () => stopPolling();
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      stopPolling();
+    };
   }, [stopPolling]);
 
   useEffect(() => {
     if (!visible) {
       stopPolling();
+      if (phase === 'downloading') {
+        activeDownloadIdRef.current = null;
+        setPhase('idle');
+      }
       return;
     }
     if (phase !== 'downloading' && phase !== 'ready' && phase !== 'permission_required') {
@@ -124,37 +135,43 @@ export const UpdatePromptModal: React.FC<UpdatePromptModalProps> = ({
 
       let missingPolls = 0;
       pollTimerRef.current = setInterval(async () => {
+        if (pollInFlightRef.current || !mountedRef.current) return;
         const id = activeDownloadIdRef.current;
         if (!id) return;
-        const map = await nativeBrowserBridge.queryNativeDownloads([id]);
-        if (!map) return;
-        const snap = map[id];
-        if (!snap) {
-          missingPolls += 1;
-          if (missingPolls >= 3) {
+        pollInFlightRef.current = true;
+        try {
+          const map = await nativeBrowserBridge.queryNativeDownloads([id]);
+          if (!map || !mountedRef.current) return;
+          const snap = map[id];
+          if (!snap) {
+            missingPolls += 1;
+            if (missingPolls >= 3) {
+              stopPolling();
+              activeDownloadIdRef.current = null;
+              setPhase('error');
+              setErrorMsg('Download was cancelled. Tap Try Again or Open in Browser.');
+            }
+            return;
+          }
+          missingPolls = 0;
+
+          setDownloadedBytes(snap.downloadedBytes || 0);
+          setTotalBytes(Math.max(snap.totalBytes || 0, updateInfo.assetSizeBytes || 0));
+
+          if (snap.status === 'successful' && snap.localUri) {
+            stopPolling();
+            activeDownloadIdRef.current = null;
+            setDownloadedUri(snap.localUri);
+            setPhase('ready');
+            await launchInstaller(snap.localUri);
+          } else if (snap.status === 'failed') {
             stopPolling();
             activeDownloadIdRef.current = null;
             setPhase('error');
-            setErrorMsg('Download was cancelled. Tap Try Again or Open in Browser.');
+            setErrorMsg('Download failed. Tap Open in Browser to install manually.');
           }
-          return;
-        }
-        missingPolls = 0;
-
-        setDownloadedBytes(snap.downloadedBytes || 0);
-        setTotalBytes(Math.max(snap.totalBytes || 0, updateInfo.assetSizeBytes || 0));
-
-        if (snap.status === 'successful' && snap.localUri) {
-          stopPolling();
-          activeDownloadIdRef.current = null;
-          setDownloadedUri(snap.localUri);
-          setPhase('ready');
-          await launchInstaller(snap.localUri);
-        } else if (snap.status === 'failed') {
-          stopPolling();
-          activeDownloadIdRef.current = null;
-          setPhase('error');
-          setErrorMsg('Download failed. Tap Open in Browser to install manually.');
+        } finally {
+          pollInFlightRef.current = false;
         }
       }, 500);
     } catch (err: unknown) {

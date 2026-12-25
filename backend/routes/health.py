@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, PlainTextResponse
 
 try:
-    from backend.auth import require_admin
+    from backend.auth import decode_access_token, require_admin
     from backend.config import settings as global_settings
     from backend.database import get_repository
     from backend.observability import metrics_registry
@@ -23,7 +23,7 @@ try:
         invalidate_storage_cache,
     )
 except ImportError:
-    from auth import require_admin
+    from auth import decode_access_token, require_admin
     from config import settings as global_settings
     from database import get_repository
     from observability import metrics_registry
@@ -82,12 +82,21 @@ async def health_check(request: Request) -> Any:
         except Exception:
             db_status = "disconnected"
 
-    # Determine if caller is authenticated (Bearer header, cookie, or DISABLE_AUTH)
-    has_auth = bool(
-        getattr(app_settings, "DISABLE_AUTH", False)
-        or request.headers.get("authorization")
-        or request.cookies.get("access_token")
-    )
+    # Determine if caller is genuinely authenticated (valid JWT Bearer/cookie, or DISABLE_AUTH)
+    has_auth = bool(getattr(app_settings, "DISABLE_AUTH", False))
+    if not has_auth:
+        raw_tok = ""
+        auth_hdr = (request.headers.get("authorization") or "").strip()
+        if auth_hdr.lower().startswith("bearer "):
+            raw_tok = auth_hdr[7:].strip()
+        if not raw_tok:
+            raw_tok = (request.cookies.get("access_token") or "").strip()
+        if raw_tok:
+            try:
+                payload = decode_access_token(raw_tok, secret_key=app_settings.JWT_SECRET_KEY)
+                has_auth = bool(payload and payload.get("sub"))
+            except Exception:
+                has_auth = False
     if not has_auth:
         return {
             "status": "healthy" if db_status == "connected" else "degraded",

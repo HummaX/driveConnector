@@ -39,6 +39,12 @@ async def download_cloud_media_to_local(
     current_user: Dict[str, Any] = Depends(get_current_user),
 ) -> Dict[str, Any]:
     """Download a remote Drive video into local persistent storage for offline/fast playback."""
+    from backend.auth import user_has_permission
+    from .helpers import _assert_can_write
+
+    _assert_can_write(current_user)
+    if not (user_has_permission(current_user, "downloads") or user_has_permission(current_user, "drive")):
+        raise HTTPException(status_code=403, detail="Downloads or Drive permission required.")
     clean_id = validate_video_id(video_id)
     app_settings = _get_settings(request)
     repo = getattr(request.app.state, "repository", None) or get_repository()
@@ -102,6 +108,7 @@ async def download_cloud_media_to_local(
         "owner_username": current_user["username"],
         "title": title,
         "source": "GDRIVE",
+        "is_hidden": bool(video.get("is_hidden", False)),
         "status": "DOWNLOADING",
         "stage": "Downloading from Google Drive",
         "downloaded_bytes": 0,

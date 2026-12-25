@@ -161,7 +161,7 @@ class TransferStreamManager {
     };
 
     try {
-      xhr.open('GET', `${baseUrl}/api/media/transfers/stream?include_hidden=1`, true);
+      xhr.open('GET', `${baseUrl}/api/media/transfers/stream`, true);
       xhr.setRequestHeader('Accept', 'text/event-stream');
       xhr.setRequestHeader('Authorization', `Bearer ${token}`);
       xhr.setRequestHeader('Cache-Control', 'no-cache');

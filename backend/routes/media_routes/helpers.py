@@ -53,7 +53,14 @@ def _video_belongs_to_user(video: Dict[str, Any], user: Dict[str, Any], app_sett
     if _is_admin_user(user, app_settings):
         return True
     owner = (video.get("owner_username") or "").strip()
-    return bool(owner) and owner == user.get("username")
+    if not owner or owner != user.get("username"):
+        return False
+    if video.get("is_hidden") and video.get("source") != "GDRIVE":
+        from backend.auth import user_has_permission
+
+        if not user_has_permission(user, "vault"):
+            return False
+    return True
 
 
 def _get_transfers(request: Request) -> Dict[str, Dict[str, Any]]:

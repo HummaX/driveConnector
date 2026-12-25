@@ -143,6 +143,7 @@ async def apply_torrent_speed_preferences(base_url: str, force: bool = False) ->
             resp = await client.post(
                 f"{clean}/api/v2/app/setPreferences",
                 data={"json": json.dumps(TORRENT_SPEED_PREFERENCES)},
+                headers={"Origin": clean, "Referer": f"{clean}/"},
             )
             if resp.status_code == 200:
                 _TORRENT_CLIENT_TUNED_AT[clean] = now
@@ -196,6 +197,7 @@ async def set_torrent_file_priority(
                     "id": "|".join(str(i) for i in file_ids),
                     "priority": str(int(priority)),
                 },
+                headers={"Origin": clean, "Referer": f"{clean}/"},
             )
             return resp.status_code == 200
     except Exception:
@@ -257,7 +259,11 @@ async def add_magnet(
     }
     try:
         async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
-            resp = await client.post(f"{clean}/api/v2/torrents/add", data=form)
+            resp = await client.post(
+                f"{clean}/api/v2/torrents/add",
+                data=form,
+                headers={"Origin": clean, "Referer": f"{clean}/"},
+            )
             return resp.status_code == 200
     except Exception:
         return False
@@ -341,7 +347,11 @@ async def _post_torrent_hashes(base_url: str, endpoints: tuple[str, ...], infoha
     try:
         async with httpx.AsyncClient(timeout=5.0, follow_redirects=True) as client:
             for ep in endpoints:
-                resp = await client.post(f"{clean}{ep}", data=data)
+                resp = await client.post(
+                    f"{clean}{ep}",
+                    data=data,
+                    headers={"Origin": clean, "Referer": f"{clean}/"},
+                )
                 if resp.status_code == 200:
                     return True
                 if resp.status_code not in (404, 405):

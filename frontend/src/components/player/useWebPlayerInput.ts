@@ -5,6 +5,7 @@ interface UseWebPlayerInputParams {
   settingsRef: React.RefObject<HTMLDivElement | null>;
   isPlaying: boolean;
   settingsOpen: boolean;
+  modalBlocked?: boolean;
   volume: number;
   isMuted: boolean;
   tapTimerRef: React.MutableRefObject<number | null>;
@@ -104,6 +105,7 @@ export function useWebPlayerInput(p: UseWebPlayerInputParams) {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (p.modalBlocked) return;
       if (e.key === 'Escape') return p.settingsOpen ? p.setSettingsOpen(false) : p.onClose();
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const activeEl = document.activeElement as HTMLElement | null;
@@ -137,7 +139,7 @@ export function useWebPlayerInput(p: UseWebPlayerInputParams) {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [p.seekTo, p.getAbsoluteTime, p.toggleFullscreen, p.volume, p.isMuted, p.settingsOpen, p.onClose, p.setSettingsOpen, p.videoRef, p.applyVolume]);
+  }, [p.modalBlocked, p.seekTo, p.getAbsoluteTime, p.toggleFullscreen, p.volume, p.isMuted, p.settingsOpen, p.onClose, p.setSettingsOpen, p.videoRef, p.applyVolume]);
 
   return { wakeHud, handleViewportTap };
 }

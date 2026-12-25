@@ -183,4 +183,13 @@ async def verify_web_login_code(
     await rate_limiter.reset_async(client_ip, bucket="webcode")
     role = str(user.get("role") or entry.get("role") or "user")
     display_name = str(user.get("display_name") or username)
-    return await _issue_session_cookies(request, response, username, role, display_name)
+    from backend.auth import resolve_user_permissions
+
+    return await _issue_session_cookies(
+        request,
+        response,
+        username,
+        role,
+        display_name,
+        permissions=resolve_user_permissions(user),
+    )

@@ -128,8 +128,8 @@ export const PlayerTranscriptPanel: React.FC<PlayerTranscriptPanelProps> = ({
         cuesCacheRef.current[trackId] = list;
         setCues(list);
         onSyncCuesToPlayer(list, captionsEnabled);
-        if (source) {
-          saveCachedTranscript(source.sourceType, source.sourceId, curTracks, cuesCacheRef.current);
+        if (source && source.sourceType !== 'vault') {
+          saveCachedTranscript(source.sourceType, source.sourceId, curTracks, { [trackId]: list });
         }
       } catch {
         setCues([]);
@@ -176,6 +176,19 @@ export const PlayerTranscriptPanel: React.FC<PlayerTranscriptPanelProps> = ({
       setLoading(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [source?.sourceType, source?.sourceId]);
+
+  // Reset all transcript state & in-memory cue cache whenever the playing video source changes
+  useEffect(() => {
+    setTracks([]);
+    setSelectedTrackId('');
+    setCues([]);
+    setActiveJob(null);
+    setSearchQuery('');
+    setSearchOpen(false);
+    setAutoScrollPaused(false);
+    cuesCacheRef.current = {};
+    lastAutoIndexRef.current = -1;
   }, [source?.sourceType, source?.sourceId]);
 
   useEffect(() => {

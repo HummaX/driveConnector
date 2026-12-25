@@ -302,20 +302,31 @@ async def load_drive_config_from_db(username: Optional[str] = None) -> Dict[str,
             _ACTIVE_DRIVE_CONFIG["folder_id"] = settings.GOOGLE_DRIVE_FOLDER_ID
     return dict(_ACTIVE_DRIVE_CONFIG)
 
+_DRIVE_CONFIG_TTL_SECONDS = 30.0
+_DRIVE_CONFIG_LOADED_AT: Dict[str, float] = {}
+
+
 async def get_drive_config(username: Optional[str] = None) -> Dict[str, Any]:
-    """Retrieves active configuration, falling back to database if memory is blank."""
+    """Retrieves active configuration, periodically refreshing from DB so workers never hold stale tokens."""
+    now = time.monotonic()
     if username:
         cached = _USER_DRIVE_CONFIGS.get(username)
-        if not cached or (
+        loaded_at = _DRIVE_CONFIG_LOADED_AT.get(username, 0.0)
+        stale = (now - loaded_at) >= _DRIVE_CONFIG_TTL_SECONDS
+        if stale or not cached or (
             not cached.get("api_key")
             and not cached.get("service_account_json")
             and not cached.get("oauth_token")
         ):
             await load_drive_config_from_db(username=username)
+            _DRIVE_CONFIG_LOADED_AT[username] = now
         return get_active_drive_config(username=username)
 
-    if not _ACTIVE_DRIVE_CONFIG.get("api_key") and not _ACTIVE_DRIVE_CONFIG.get("service_account_json") and not _ACTIVE_DRIVE_CONFIG.get("oauth_token"):
+    loaded_at = _DRIVE_CONFIG_LOADED_AT.get("__global__", 0.0)
+    stale = (now - loaded_at) >= _DRIVE_CONFIG_TTL_SECONDS
+    if stale or (not _ACTIVE_DRIVE_CONFIG.get("api_key") and not _ACTIVE_DRIVE_CONFIG.get("service_account_json") and not _ACTIVE_DRIVE_CONFIG.get("oauth_token")):
         await load_drive_config_from_db()
+        _DRIVE_CONFIG_LOADED_AT["__global__"] = now
     return get_active_drive_config()
 
 async def save_drive_config(new_data: Dict[str, Any], username: Optional[str] = None) -> Dict[str, Any]:

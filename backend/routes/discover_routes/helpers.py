@@ -103,7 +103,14 @@ def _video_belongs_to_user(video: Dict[str, Any], user: Optional[Dict[str, Any]]
     if _is_admin_user(user, app_settings):
         return True
     owner = (video.get("owner_username") or "").strip()
-    return bool(owner) and bool(user) and owner == user.get("username")
+    if not owner or not user or owner != user.get("username"):
+        return False
+    if video.get("is_hidden") and video.get("source") != "GDRIVE":
+        from backend.auth import user_has_permission
+
+        if not user_has_permission(user, "vault"):
+            return False
+    return True
 
 
 def _safe_int(val: Any, default: int = 0) -> int:
@@ -131,7 +138,14 @@ async def _assert_sprite_owner(request: Request, media_key: str, user: Optional[
     if repo is None:
         return
     video = await repo.get_by_id(media_key)
-    if video is not None and not _video_belongs_to_user(video, user, app_settings):
+    if video is not None:
+        if not _video_belongs_to_user(video, user, app_settings):
+            raise HTTPException(status_code=404, detail="Sprite sheet not found.")
+        return
+    # Allow active Discover infohash sprite streams only if user has discover permission
+    from backend.auth import user_has_permission
+
+    if not user or not user_has_permission(user, "discover") or "_" not in media_key:
         raise HTTPException(status_code=404, detail="Sprite sheet not found.")
 
 

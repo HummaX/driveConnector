@@ -112,7 +112,7 @@ export const DetectedVideosSheet: React.FC<DetectedVideosSheetProps> = ({
                   <TouchableOpacity
                     style={mStyles.mediaSecondaryBtn}
                     onPress={async () => {
-                      const cookieStr = await nativeBrowserBridge.getCookiesForUrl(item.pageUrl || item.url).catch(() => '');
+                      const cookieStr = await nativeBrowserBridge.getCookiesForUrl(item.url).catch(() => '');
                       const headers: Record<string, string> = { ...(item.headers || {}) };
                       if (cookieStr) headers.Cookie = cookieStr;
                       onClose();

@@ -65,8 +65,11 @@ async def get_secret_vault_info(
     request: Request,
     current_user: Dict[str, Any] = Depends(get_current_user),
 ) -> Dict[str, Any]:
-    """Return the configured secret web vault route path for authenticated clients."""
-    _assert_can_write(current_user)
+    """Return the configured secret web vault route path for authorized Vault users."""
+    from backend.auth import user_has_permission
+
+    if not user_has_permission(current_user, "vault"):
+        raise HTTPException(status_code=403, detail="Private Vault access required.")
     app_settings = _get_settings(request)
     slug = (getattr(app_settings, "SECRET_VAULT_SLUG", "vault-9x7k") or "vault-9x7k").strip() or "vault-9x7k"
     return {"vault_path": f"/v/{slug}"}

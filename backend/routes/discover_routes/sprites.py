@@ -12,7 +12,7 @@ except ImportError:
     from auth import get_current_user, get_current_user_flexible
     from sprite_worker import validate_media_key
 
-from .helpers import _assert_sprite_owner, _get_sprite_queue, _resolve_media_source
+from .helpers import _assert_sprite_owner, _get_sprite_queue, _require_vpn_connected, _resolve_media_source
 from .schemas import SpriteEnqueueRequest
 
 router = APIRouter()
@@ -25,6 +25,12 @@ async def enqueue_animated_sprites(
     _user: Dict[str, Any] = Depends(get_current_user),
 ) -> Dict[str, Any]:
     """Queue background 1fps WebP sprite generation (deduplicated, max 2 concurrent)."""
+    if payload.infohash:
+        from backend.auth import user_has_permission
+
+        if not user_has_permission(_user, "discover"):
+            raise HTTPException(status_code=403, detail="Discover access required.")
+        await _require_vpn_connected(request)
     source_url, media_key, _ = await _resolve_media_source(
         request, payload.infohash, payload.file_idx, payload.video_id, current_user=_user
     )
@@ -62,5 +68,5 @@ async def get_animated_sprite_sheet(
     return FileResponse(
         sheet_path,
         media_type="image/webp",
-        headers={"Cache-Control": "public, max-age=31536000, immutable"},
+        headers={"Cache-Control": "private, max-age=86400"},
     )

@@ -312,7 +312,7 @@ export const VaultVideosModal: React.FC<VaultVideosModalProps> = ({
       visible={visible}
       animationType="slide"
       presentationStyle="fullScreen"
-      statusBarTranslucent
+      statusBarTranslucent={false}
       onRequestClose={onClose}
     >
       <SafeAreaView style={styles.root} edges={['top', 'bottom']}>
@@ -560,7 +560,7 @@ export const VaultVideosModal: React.FC<VaultVideosModalProps> = ({
                       source={posterSource}
                       style={styles.posterImg}
                       contentFit="cover"
-                      cachePolicy="memory-disk"
+                      cachePolicy="memory"
                       transition={150}
                     />
                   ) : (

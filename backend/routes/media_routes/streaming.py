@@ -84,7 +84,11 @@ def _stream_local_file(
         )
 
     try:
-        byte_range = select_byte_range(range_header, file_size, STREAM_BURST_CHUNK_SIZE_BYTES)
+        byte_range = select_byte_range(
+            range_header,
+            file_size,
+            file_size if download else STREAM_BURST_CHUNK_SIZE_BYTES,
+        )
     except UnsatisfiableRange:
         return PlainResponse(
             status_code=status.HTTP_416_RANGE_NOT_SATISFIABLE,

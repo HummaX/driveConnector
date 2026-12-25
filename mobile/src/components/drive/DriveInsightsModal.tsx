@@ -9,6 +9,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CopyCheck, Film, HardDrive, Play, RefreshCw, Trash2, X } from 'lucide-react-native';
 import { DriveBrowserItem, DriveStorageInsightsData } from '../../types';
 import { api } from '../../services/api';
@@ -41,6 +42,7 @@ export const DriveInsightsModal: React.FC<DriveInsightsModalProps> = ({
   onTrashItem,
   onNotify,
 }) => {
+  const insets = useSafeAreaInsets();
   const [data, setData] = useState<DriveStorageInsightsData | null>(null);
   const [loading, setLoading] = useState(false);
   const [tab, setTab] = useState<'largest' | 'duplicates'>('largest');
@@ -70,10 +72,10 @@ export const DriveInsightsModal: React.FC<DriveInsightsModalProps> = ({
   );
 
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+    <Modal visible={visible} transparent animationType="slide" statusBarTranslucent={false} onRequestClose={onClose}>
       <View style={styles.sheetBackdrop}>
         <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
-        <View style={[styles.sheetCard, { maxHeight: '88%' }]}>
+        <View style={[styles.sheetCard, { maxHeight: '88%', paddingBottom: Math.max(insets.bottom + 14, 24) }]}>
           <View style={styles.sheetHandle} />
           <View style={styles.headerRow}>
             <View style={{ flex: 1 }}>

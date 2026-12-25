@@ -39,10 +39,14 @@ async def trigger_drive_sync(
 
     drive_service = getattr(request.app.state, "drive_client", None)
     repo = getattr(request.app.state, "repository", None) or get_repository()
-    sync_service = getattr(request.app.state, "drive_sync_service", None)
+    services_by_user = getattr(request.app.state, "drive_sync_services_by_user", None)
+    if not isinstance(services_by_user, dict):
+        services_by_user = {}
+        request.app.state.drive_sync_services_by_user = services_by_user
+    sync_service = services_by_user.get(username)
     if sync_service is None:
         sync_service = dc_mod.DriveCatalogService(drive_service=drive_service, repository=repo)
-        request.app.state.drive_sync_service = sync_service
+        services_by_user[username] = sync_service
     else:
         sync_service.drive_service = drive_service
         sync_service.repository = repo
@@ -203,10 +207,22 @@ async def update_sync_schedule(
 
 
 @router.get("/status")
-async def get_sync_status(request: Request) -> Dict[str, Any]:
-    """Check whether a catalog sync is currently active."""
-    sync_service = getattr(request.app.state, "drive_sync_service", None)
+async def get_sync_status(
+    request: Request,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Check whether a catalog sync is currently active for the current user."""
+    username = current_user["username"]
+    services_by_user = getattr(request.app.state, "drive_sync_services_by_user", None)
+    sync_service = services_by_user.get(username) if isinstance(services_by_user, dict) else None
+    raw_last = sync_service.last_result if sync_service else None
+    summary_last = None
+    if isinstance(raw_last, dict):
+        summary_last = {
+            "status": raw_last.get("status"),
+            "total_cataloged": int(raw_last.get("total_cataloged") or 0),
+        }
     return {
-        "is_syncing": sync_service.is_syncing if sync_service else False,
-        "last_result": sync_service.last_result if sync_service else None,
+        "is_syncing": bool(sync_service.is_syncing) if sync_service else False,
+        "last_result": summary_last,
     }

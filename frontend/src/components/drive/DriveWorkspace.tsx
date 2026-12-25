@@ -146,6 +146,21 @@ export const DriveWorkspace: React.FC<DriveWorkspaceProps> = ({
     (modifiedDays > 0 ? 1 : 0) +
     (ownerFilter !== 'all' ? 1 : 0);
 
+  const dragDepthRef = useRef(0);
+
+  useEffect(() => {
+    const resetDrag = () => {
+      dragDepthRef.current = 0;
+      setExternalDragOver(false);
+    };
+    window.addEventListener('dragend', resetDrag);
+    window.addEventListener('drop', resetDrag);
+    return () => {
+      window.removeEventListener('dragend', resetDrag);
+      window.removeEventListener('drop', resetDrag);
+    };
+  }, []);
+
   useEffect(() => {
     const t = window.setTimeout(() => setDebouncedSearch(search.trim()), 260);
     return () => window.clearTimeout(t);
@@ -611,6 +626,13 @@ export const DriveWorkspace: React.FC<DriveWorkspaceProps> = ({
   return (
     <div
       className="min-h-screen flex flex-col relative"
+      onDragEnter={(e) => {
+        if (e.dataTransfer.types.includes('Files')) {
+          e.preventDefault();
+          dragDepthRef.current += 1;
+          setExternalDragOver(true);
+        }
+      }}
       onDragOver={(e) => {
         if (e.dataTransfer.types.includes('Files')) {
           e.preventDefault();
@@ -618,19 +640,25 @@ export const DriveWorkspace: React.FC<DriveWorkspaceProps> = ({
         }
       }}
       onDragLeave={(e) => {
-        if (e.currentTarget === e.target) setExternalDragOver(false);
+        if (e.dataTransfer.types.includes('Files')) {
+          dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+          if (dragDepthRef.current === 0) setExternalDragOver(false);
+        }
       }}
       onDrop={(e) => {
+        dragDepthRef.current = 0;
         if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
           e.preventDefault();
           setExternalDragOver(false);
           handleUploadFiles(e.dataTransfer.files);
+        } else {
+          setExternalDragOver(false);
         }
       }}
     >
       {/* Full-Canvas Drag-and-Drop Upload Overlay */}
       {externalDragOver && (
-        <div className="fixed inset-0 z-[90] bg-[#090a0b]/90 backdrop-blur-xl border-4 border-dashed border-sky-400/70 flex flex-col items-center justify-center gap-3 pointer-events-none">
+        <div className="dc-on-dark fixed inset-0 z-[90] bg-[#090a0b]/90 backdrop-blur-xl border-4 border-dashed border-sky-400/70 flex flex-col items-center justify-center gap-3 pointer-events-none">
           <div className="w-16 h-16 rounded-2xl bg-sky-400/15 border border-white/25 flex items-center justify-center">
             <Upload className="w-8 h-8 text-sky-300" />
           </div>
@@ -1392,7 +1420,7 @@ export const DriveWorkspace: React.FC<DriveWorkspaceProps> = ({
 
       {/* Multi-Select Floating Batch Action Bar */}
       {selectedItemsList.length > 0 && (
-        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-40 px-4 py-2.5 rounded-2xl bg-[#121416]/95 backdrop-blur-2xl border border-white/22 shadow-2xl flex items-center gap-1.5 max-w-[calc(100vw-1.5rem)] overflow-x-auto no-scrollbar text-xs">
+        <div className="dc-surface fixed bottom-20 sm:bottom-5 left-1/2 -translate-x-1/2 z-40 px-4 py-2.5 rounded-2xl bg-[#121416]/95 backdrop-blur-2xl border border-white/22 shadow-2xl flex items-center gap-1.5 max-w-[calc(100vw-1.5rem)] overflow-x-auto no-scrollbar text-xs">
           <span className="font-bold text-sky-200 mr-1.5 shrink-0">{selectedItemsList.length} selected</span>
           {activeView === 'trash' ? (
             <>
@@ -1466,9 +1494,12 @@ export const DriveWorkspace: React.FC<DriveWorkspaceProps> = ({
       {/* Right-Click / Overflow Context Menu */}
       {contextMenu && (
         <div
-          style={{ left: Math.max(12, contextMenu.x), top: Math.max(12, contextMenu.y) }}
+          style={{
+            left: Math.max(12, Math.min(contextMenu.x, window.innerWidth - 224)),
+            top: Math.max(12, Math.min(contextMenu.y, Math.max(12, window.innerHeight - 360))),
+          }}
           onClick={(e) => e.stopPropagation()}
-          className="fixed z-[88] w-52 rounded-2xl bg-[#121416]/98 backdrop-blur-2xl border border-white/15 shadow-2xl py-1.5 text-xs"
+          className="dc-glass-popover fixed z-[88] w-52 max-h-[calc(100dvh-24px)] overflow-y-auto rounded-2xl bg-[#121416]/98 backdrop-blur-2xl border border-white/15 shadow-2xl py-1.5 text-xs"
         >
           {(() => {
             const it = contextMenu.item;
@@ -1651,7 +1682,7 @@ export const DriveWorkspace: React.FC<DriveWorkspaceProps> = ({
             if (e.target === e.currentTarget) setNewFolderOpen(false);
           }}
         >
-          <div className="w-full max-w-sm rounded-2xl bg-[#121416] border border-white/15 p-5 space-y-4">
+          <div className="dc-modal-panel w-full max-w-sm rounded-2xl bg-[#121416] border border-white/15 p-5 space-y-4">
             <h3 className="text-sm font-bold text-white">New Folder in {activeFolder.name}</h3>
             <input
               autoFocus
@@ -1695,7 +1726,7 @@ export const DriveWorkspace: React.FC<DriveWorkspaceProps> = ({
             if (e.target === e.currentTarget) setRenameItem(null);
           }}
         >
-          <div className="w-full max-w-sm rounded-2xl bg-[#121416] border border-white/15 p-5 space-y-4">
+          <div className="dc-modal-panel w-full max-w-sm rounded-2xl bg-[#121416] border border-white/15 p-5 space-y-4">
             <h3 className="text-sm font-bold text-white">Rename Item</h3>
             <input
               autoFocus

@@ -121,6 +121,7 @@ async def ensure_mp4_faststart(file_path: Path) -> bool:
         "+faststart",
         str(tmp_path),
     ]
+    proc = None
     try:
         proc = await asyncio.create_subprocess_exec(
             *cmd,
@@ -141,9 +142,20 @@ async def ensure_mp4_faststart(file_path: Path) -> bool:
         await asyncio.to_thread(os.replace, str(tmp_path), str(file_path))
         logger.info("Optimized MP4 faststart for %s (%d -> %d bytes)", file_path.name, orig_size, new_size)
         return True
-    except Exception as exc:
-        logger.warning("MP4 faststart remux error for %s: %s", file_path.name, exc)
+    except BaseException as exc:
+        if proc is not None and proc.returncode is None:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+            try:
+                await proc.wait()
+            except Exception:
+                pass
         tmp_path.unlink(missing_ok=True)
+        if isinstance(exc, asyncio.CancelledError):
+            raise
+        logger.warning("MP4 faststart remux error for %s: %s", file_path.name, exc)
         return False
 
 
@@ -284,6 +296,7 @@ async def _extract_and_save_metadata(
                 latest_doc = await repo.get_by_id(video_id)
                 if (
                     latest_doc
+                    and not latest_doc.get("is_hidden")
                     and not _is_internal_media_title(latest_doc.get("title"))
                     and (not latest_doc.get("imdb_id") or not latest_doc.get("overview"))
                 ):
@@ -382,8 +395,10 @@ async def recover_interrupted_jobs(
                 if transfers is not None:
                     entry = {
                         "video_id": vid_id,
+                        "owner_username": video.get("owner_username") or "",
                         "title": video.get("title") or local_file.stem,
                         "source": video.get("source") or "LOCAL",
+                        "is_hidden": bool(video.get("is_hidden", False)),
                         "status": "PROCESSING",
                         "stage": "Resuming metadata extraction",
                         "downloaded_bytes": file_size,

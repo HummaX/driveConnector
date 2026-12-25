@@ -168,6 +168,11 @@ async def upload_local_video_to_drive(
     current_user: Dict[str, Any] = Depends(get_current_user),
 ) -> Dict[str, Any]:
     """Stream a local video file to the current user's Google Drive folder."""
+    from backend.auth import user_has_permission
+
+    _assert_can_write(current_user)
+    if not user_has_permission(current_user, "drive"):
+        raise HTTPException(status_code=403, detail="Google Drive access required.")
     clean_id = validate_video_id(video_id)
     app_settings = _get_settings(request)
     repo = getattr(request.app.state, "repository", None) or get_repository()
@@ -251,6 +256,7 @@ async def upload_local_video_to_drive(
         "owner_username": username,
         "title": f"Drive Upload · {raw_title}",
         "source": "GDRIVE_UPLOAD",
+        "is_hidden": bool(video.get("is_hidden", False)),
         "status": "DOWNLOADING",
         "stage": "Starting Google Drive upload...",
         "downloaded_bytes": 0,
@@ -265,10 +271,19 @@ async def upload_local_video_to_drive(
 
     broker = _get_broker(request)
     await broker.set_transfer(transfer_key, transfers[transfer_key])
+    run_locally = _must_run_locally(request) or not getattr(broker, "use_redis", False)
+    if not run_locally and req_acct and provider is not None and hasattr(provider, "close"):
+        try:
+            await provider.close()
+        except Exception:
+            pass
     upload_job_payload = {
         "video_id": clean_id,
         "transfer_id": transfer_key,
         "owner_username": username,
+        "account_id": req_acct,
+        "is_hidden": bool(video.get("is_hidden", False)),
+        "close_provider_override": bool(req_acct and run_locally),
         "local_path": str(local_path),
         "file_size_bytes": file_size,
         "upload_name": upload_name,
@@ -280,7 +295,7 @@ async def upload_local_video_to_drive(
         "upload_drive",
         upload_job_payload,
         local_runner=lambda: run_upload_drive_job(
-            repo, app_settings, broker, upload_job_payload, provider_override=provider
+            repo, app_settings, broker, upload_job_payload, provider_override=provider if run_locally else None
         ),
         force_local=_must_run_locally(request),
     )

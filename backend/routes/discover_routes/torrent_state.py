@@ -75,6 +75,8 @@ async def _sync_torrent_transfers_state(
             title = (doc or {}).get("title") or str(raw_info.get("name") or f"Torrent · {ih[:10]}").strip()
             transfers[video_id] = {
                 "video_id": video_id,
+                "owner_username": (doc or {}).get("owner_username") or "",
+                "is_hidden": bool((doc or {}).get("is_hidden", False)),
                 "title": title,
                 "source": "DISCOVER_VPN",
                 "engine": "torrent_client",

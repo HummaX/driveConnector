@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   Linking,
   Modal,
   Pressable,
@@ -12,6 +13,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   ArrowDownToLine,
   ChevronRight,
@@ -80,6 +82,7 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
   onClose,
   onLogout,
 }) => {
+  const insets = useSafeAreaInsets();
   const [browserLoginOpen, setBrowserLoginOpen] = useState(false);
   const [info, setInfo] = useState<WebLoginCodeInfo | null>(null);
   const [secondsLeft, setSecondsLeft] = useState(0);
@@ -171,11 +174,15 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
       .catch(() => {
         if (active) setServerOnline(false);
       });
-    api.getVaultInfo()
-      .then((res) => {
-        if (active && res?.vault_path) setVaultPath(res.vault_path);
-      })
-      .catch(() => {});
+    if (canVault) {
+      api.getVaultInfo()
+        .then((res) => {
+          if (active && res?.vault_path) setVaultPath(res.vault_path);
+        })
+        .catch(() => {});
+    } else {
+      setVaultPath(null);
+    }
     nativeBrowserBridge.canUseBiometrics()
       .then((ok) => {
         if (active) setBioAvailable(ok);
@@ -212,10 +219,10 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
   }
 
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+    <Modal visible={visible} transparent animationType="slide" statusBarTranslucent={false} onRequestClose={onClose}>
       <View style={styles.backdrop}>
         <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
-        <View style={styles.sheet}>
+        <View style={[styles.sheet, { paddingBottom: Math.max(insets.bottom + 14, 24) }]}>
           <View style={styles.grabHandle} />
 
           <View style={styles.header}>
@@ -285,13 +292,33 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
                 </View>
                 <Switch
                   value={privacyPrefs.lockEnabled}
-                  onValueChange={(v) => {
+                  onValueChange={async (v) => {
                     if (v && !privacyPrefs.pinHash) {
                       onClose();
                       onOpenPinSetup();
-                    } else {
-                      onUpdatePrivacyPrefs({ lockEnabled: v });
+                      return;
                     }
+                    if (!v && privacyPrefs.lockEnabled) {
+                      if (bioAvailable) {
+                        const ok = await nativeBrowserBridge.authenticateBiometric(
+                          'Disable App Lock',
+                          'Verify identity to disable App Lock'
+                        );
+                        if (!ok) return;
+                        onUpdatePrivacyPrefs({ lockEnabled: false });
+                      } else {
+                        Alert.alert(
+                          'Disable App Lock?',
+                          'Your 4-digit PIN lock will be turned off on this device.',
+                          [
+                            { text: 'Cancel', style: 'cancel' },
+                            { text: 'Disable', style: 'destructive', onPress: () => onUpdatePrivacyPrefs({ lockEnabled: false }) },
+                          ]
+                        );
+                      }
+                      return;
+                    }
+                    onUpdatePrivacyPrefs({ lockEnabled: v });
                   }}
                   trackColor={{ false: '#27272a', true: '#22c55e' }}
                   thumbColor="#ffffff"
@@ -319,7 +346,14 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
                   )}
                   <View style={styles.rowDivider} />
                   <TouchableOpacity
-                    onPress={() => {
+                    onPress={async () => {
+                      if (bioAvailable) {
+                        const ok = await nativeBrowserBridge.authenticateBiometric(
+                          'Change 4-Digit PIN',
+                          'Verify identity before changing your PIN'
+                        );
+                        if (!ok) return;
+                      }
                       onClose();
                       onOpenPinSetup();
                     }}
@@ -392,7 +426,7 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
                 </>
               ) : null}
 
-              {vaultPath ? (
+              {canVault && vaultPath ? (
                 <>
                   <View style={styles.rowDivider} />
                   <TouchableOpacity onPress={() => setVaultOpen((v) => !v)} style={styles.rowItem}>

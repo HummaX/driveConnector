@@ -183,6 +183,9 @@ def _pack_profile_dir(profile_dir: Path) -> bytes:
     return buf.getvalue()
 
 
+_STATE_LOCK = asyncio.Lock()
+
+
 def _unpack_profile_dir(profile_dir: Path, raw_tgz: bytes) -> None:
     profile_dir.mkdir(parents=True, exist_ok=True)
     base_resolved = profile_dir.resolve()
@@ -191,7 +194,7 @@ def _unpack_profile_dir(profile_dir: Path, raw_tgz: bytes) -> None:
             if not member.isfile():
                 continue
             target = (profile_dir / member.name).resolve()
-            if not str(target).startswith(str(base_resolved)):
+            if not target.is_relative_to(base_resolved):
                 continue
             target.parent.mkdir(parents=True, exist_ok=True)
             src = tf.extractfile(member)
@@ -324,6 +327,10 @@ async def run_colab_cmd(
     except asyncio.TimeoutError:
         try:
             proc.kill()
+        except Exception:
+            pass
+        try:
+            await proc.wait()
         except Exception:
             pass
         raise RuntimeError(f"colab {' '.join(args[:2])} timed out after {int(timeout)}s.")
@@ -476,14 +483,26 @@ async def start_colab_oauth_session() -> Dict[str, Any]:
 
     if pty is not None and os.name == "posix":
         master_fd, slave_fd = pty.openpty()
-        proc = await asyncio.create_subprocess_exec(
-            *cmd,
-            stdin=slave_fd,
-            stdout=slave_fd,
-            stderr=slave_fd,
-            env=env,
-            close_fds=True,
-        )
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                *cmd,
+                stdin=slave_fd,
+                stdout=slave_fd,
+                stderr=slave_fd,
+                env=env,
+                close_fds=True,
+            )
+        except Exception:
+            try:
+                os.close(master_fd)
+            except OSError:
+                pass
+            try:
+                os.close(slave_fd)
+            except OSError:
+                pass
+            shutil.rmtree(temp_dir, ignore_errors=True)
+            raise
         os.close(slave_fd)
 
         deadline = time.monotonic() + 20.0
@@ -588,29 +607,44 @@ async def complete_colab_oauth_session(
 
     try:
         if isinstance(master_fd, int):
-            os.write(master_fd, (clean_code + "\n").encode("utf-8"))
-            deadline = time.monotonic() + 30.0
-            output_buf = ""
-            while time.monotonic() < deadline:
+            try:
+                os.write(master_fd, (clean_code + "\n").encode("utf-8"))
+                deadline = time.monotonic() + 30.0
+                output_buf = ""
+                while time.monotonic() < deadline:
+                    try:
+                        chunk = os.read(master_fd, 4096)
+                        if chunk:
+                            output_buf += chunk.decode("utf-8", errors="replace")
+                    except BlockingIOError:
+                        pass
+                    except OSError:
+                        break
+                    if proc.returncode is not None:
+                        break
+                    await asyncio.sleep(0.15)
                 try:
-                    chunk = os.read(master_fd, 4096)
-                    if chunk:
-                        output_buf += chunk.decode("utf-8", errors="replace")
-                except BlockingIOError:
-                    pass
+                    await asyncio.wait_for(proc.wait(), timeout=5.0)
+                except asyncio.TimeoutError:
+                    proc.kill()
+                    try:
+                        await proc.wait()
+                    except Exception:
+                        pass
+            finally:
+                try:
+                    os.close(master_fd)
                 except OSError:
-                    break
-                if proc.returncode is not None:
-                    break
-                await asyncio.sleep(0.15)
-            try:
-                await asyncio.wait_for(proc.wait(), timeout=5.0)
-            except asyncio.TimeoutError:
-                proc.kill()
-            try:
-                os.close(master_fd)
-            except OSError:
-                pass
+                    pass
+                if proc.returncode is None:
+                    try:
+                        proc.kill()
+                    except Exception:
+                        pass
+                    try:
+                        await proc.wait()
+                    except Exception:
+                        pass
         else:
             if proc.stdin is not None:
                 proc.stdin.write((clean_code + "\n").encode("utf-8"))
@@ -619,6 +653,10 @@ async def complete_colab_oauth_session(
                 await asyncio.wait_for(proc.communicate(), timeout=30.0)
             except asyncio.TimeoutError:
                 proc.kill()
+                try:
+                    await proc.wait()
+                except Exception:
+                    pass
 
         # Verify login & inspect identity + live compute units in the isolated profile
         env, cfg_path = build_isolated_colab_env(temp_dir)
@@ -633,47 +671,48 @@ async def complete_colab_oauth_session(
         email = (email_m.group(1).strip().lower() if email_m else "")
         cu_balance, plan_hint = _parse_usage_output(f"{out_use}\n{err_use}")
 
-        state = await _load_state(repo)
-        accounts = state["accounts"]
+        async with _STATE_LOCK:
+            state = await _load_state(repo)
+            accounts = state["accounts"]
 
-        # Reuse account_id if same email is re-authenticating
-        existing = next((a for a in accounts if email and str(a.get("email") or "").lower() == email), None)
-        account_id = str(existing["account_id"]) if existing else f"ai_{uuid.uuid4().hex[:10]}"
+            # Reuse account_id if same email is re-authenticating
+            existing = next((a for a in accounts if email and str(a.get("email") or "").lower() == email), None)
+            account_id = str(existing["account_id"]) if existing else f"ai_{uuid.uuid4().hex[:10]}"
 
-        final_dir = get_colab_profiles_root() / account_id
-        if final_dir.exists():
-            shutil.rmtree(final_dir, ignore_errors=True)
-        shutil.move(str(temp_dir), str(final_dir))
-        _enforce_strict_permissions(final_dir)
-        await persist_account_profile(repo, account_id, final_dir)
+            final_dir = get_colab_profiles_root() / account_id
+            if final_dir.exists():
+                shutil.rmtree(final_dir, ignore_errors=True)
+            shutil.move(str(temp_dir), str(final_dir))
+            _enforce_strict_permissions(final_dir)
+            await persist_account_profile(repo, account_id, final_dir)
 
-        now_iso = datetime.now(timezone.utc).isoformat()
-        clean_label = str(label or "").strip() or (existing.get("label") if existing else "") or email or "Google AI Account"
-        record = {
-            "account_id": account_id,
-            "email": email,
-            "label": clean_label,
-            "plan": plan_hint or (existing.get("plan") if existing else ""),
-            "is_active": bool(existing.get("is_active")) if existing else len(accounts) == 0,
-            "token_status": "connected",
-            "cached_compute_units": cu_balance,
-            "ineligible_gpus": [],
-            "last_checked_at": now_iso,
-            "created_at": (existing.get("created_at") if existing else now_iso),
-        }
+            now_iso = datetime.now(timezone.utc).isoformat()
+            clean_label = str(label or "").strip() or (existing.get("label") if existing else "") or email or "Google AI Account"
+            record = {
+                "account_id": account_id,
+                "email": email,
+                "label": clean_label,
+                "plan": plan_hint or (existing.get("plan") if existing else ""),
+                "is_active": bool(existing.get("is_active")) if existing else len(accounts) == 0,
+                "token_status": "connected",
+                "cached_compute_units": cu_balance,
+                "ineligible_gpus": [],
+                "last_checked_at": now_iso,
+                "created_at": (existing.get("created_at") if existing else now_iso),
+            }
 
-        if existing:
-            existing.update(record)
-        else:
-            accounts.append(record)
+            if existing:
+                existing.update(record)
+            else:
+                accounts.append(record)
 
-        if not state.get("active_account_id") or record["is_active"]:
-            state["active_account_id"] = account_id
-            for a in accounts:
-                a["is_active"] = a["account_id"] == account_id
+            if not state.get("active_account_id") or record["is_active"]:
+                state["active_account_id"] = account_id
+                for a in accounts:
+                    a["is_active"] = a["account_id"] == account_id
 
-        await _save_state(repo, state)
-        return dict(record)
+            await _save_state(repo, state)
+            return dict(record)
     except Exception:
         if temp_dir.exists():
             shutil.rmtree(temp_dir, ignore_errors=True)
@@ -706,30 +745,30 @@ async def update_ai_settings(
     auto_fallback: Optional[bool] = None,
 ) -> Dict[str, Any]:
     """Update GPU selector, active Google AI account, or auto-fallback toggle."""
-    state = await _load_state(repo)
-    if gpu_preference is not None:
-        clean_gpu = str(gpu_preference).strip()
-        if clean_gpu not in VALID_GPU_PREFERENCES:
-            raise ValueError(f"Invalid GPU option '{clean_gpu}'. Choose one of: {', '.join(VALID_GPU_PREFERENCES)}")
-        state["gpu_preference"] = clean_gpu
-    if active_account_id is not None:
-        clean_aid = str(active_account_id).strip()
-        if clean_aid and not any(a.get("account_id") == clean_aid for a in state["accounts"]):
-            raise KeyError(f"AI account '{clean_aid}' not found.")
-        state["active_account_id"] = clean_aid
-        for a in state["accounts"]:
-            a["is_active"] = a.get("account_id") == clean_aid
-    if auto_fallback is not None:
-        state["auto_fallback"] = bool(auto_fallback)
-    await _save_state(repo, state)
+    async with _STATE_LOCK:
+        state = await _load_state(repo)
+        if gpu_preference is not None:
+            clean_gpu = str(gpu_preference).strip()
+            if clean_gpu not in VALID_GPU_PREFERENCES:
+                raise ValueError(f"Invalid GPU option '{clean_gpu}'. Choose one of: {', '.join(VALID_GPU_PREFERENCES)}")
+            state["gpu_preference"] = clean_gpu
+        if active_account_id is not None:
+            clean_aid = str(active_account_id).strip()
+            if clean_aid and not any(a.get("account_id") == clean_aid for a in state["accounts"]):
+                raise KeyError(f"AI account '{clean_aid}' not found.")
+            state["active_account_id"] = clean_aid
+            for a in state["accounts"]:
+                a["is_active"] = a.get("account_id") == clean_aid
+        if auto_fallback is not None:
+            state["auto_fallback"] = bool(auto_fallback)
+        await _save_state(repo, state)
     return await list_ai_accounts_and_settings(repo)
 
 
 async def refresh_ai_account(repo: Any, account_id: str) -> Dict[str, Any]:
     """Re-verify OAuth health and live Compute Unit balance via `colab whoami` and `colab usage`."""
-    state = await _load_state(repo)
-    acct = next((a for a in state["accounts"] if a.get("account_id") == account_id), None)
-    if not acct:
+    state_snap = await _load_state(repo)
+    if not any(a.get("account_id") == account_id for a in state_snap["accounts"]):
         raise KeyError(f"AI account '{account_id}' not found.")
 
     profile_dir = await hydrate_account_profile(repo, account_id)
@@ -745,43 +784,50 @@ async def refresh_ai_account(repo: Any, account_id: str) -> Dict[str, Any]:
     auth_failed = rc_who != 0 or any(
         m in combined.lower() for m in ("not logged in", "expired", "invalid_grant", "re-authenticate", "unauthorized")
     )
-    acct["token_status"] = "reauth_required" if auth_failed else "connected"
-    if email_m:
-        acct["email"] = email_m.group(1).strip().lower()
-    if cu_balance is not None:
-        acct["cached_compute_units"] = cu_balance
-    if plan_hint:
-        acct["plan"] = plan_hint
-    acct["last_checked_at"] = now_iso
-
     if not auth_failed:
         await persist_account_profile(repo, account_id, profile_dir)
-    await _save_state(repo, state)
-    return dict(acct)
+
+    async with _STATE_LOCK:
+        state = await _load_state(repo)
+        acct = next((a for a in state["accounts"] if a.get("account_id") == account_id), None)
+        if not acct:
+            raise KeyError(f"AI account '{account_id}' not found.")
+        acct["token_status"] = "reauth_required" if auth_failed else "connected"
+        if email_m:
+            acct["email"] = email_m.group(1).strip().lower()
+        if cu_balance is not None:
+            acct["cached_compute_units"] = cu_balance
+        if plan_hint:
+            acct["plan"] = plan_hint
+        acct["last_checked_at"] = now_iso
+        await _save_state(repo, state)
+        return dict(acct)
 
 
 async def mark_gpu_ineligible(repo: Any, account_id: str, gpu_tier: str) -> None:
     """Remember that `account_id` is not entitled to `gpu_tier` so future runs skip it."""
     if gpu_tier not in GPU_FALLBACK_LADDER:
         return
-    state = await _load_state(repo)
-    acct = next((a for a in state["accounts"] if a.get("account_id") == account_id), None)
-    if not acct:
-        return
-    inel = list(acct.get("ineligible_gpus") or [])
-    if gpu_tier not in inel:
-        inel.append(gpu_tier)
-        acct["ineligible_gpus"] = inel
-        await _save_state(repo, state)
+    async with _STATE_LOCK:
+        state = await _load_state(repo)
+        acct = next((a for a in state["accounts"] if a.get("account_id") == account_id), None)
+        if not acct:
+            return
+        inel = list(acct.get("ineligible_gpus") or [])
+        if gpu_tier not in inel:
+            inel.append(gpu_tier)
+            acct["ineligible_gpus"] = inel
+            await _save_state(repo, state)
 
 
 async def mark_account_token_status(repo: Any, account_id: str, token_status: str) -> None:
-    state = await _load_state(repo)
-    acct = next((a for a in state["accounts"] if a.get("account_id") == account_id), None)
-    if acct:
-        acct["token_status"] = token_status
-        acct["last_checked_at"] = datetime.now(timezone.utc).isoformat()
-        await _save_state(repo, state)
+    async with _STATE_LOCK:
+        state = await _load_state(repo)
+        acct = next((a for a in state["accounts"] if a.get("account_id") == account_id), None)
+        if acct:
+            acct["token_status"] = token_status
+            acct["last_checked_at"] = datetime.now(timezone.utc).isoformat()
+            await _save_state(repo, state)
 
 
 async def delete_ai_account(
@@ -794,37 +840,38 @@ async def delete_ai_account(
     if active_job_account_ids and account_id in active_job_account_ids:
         raise ValueError("Cannot delete this AI account while a subtitle job is actively running on it.")
 
-    state = await _load_state(repo)
-    target = next((a for a in state["accounts"] if a.get("account_id") == account_id), None)
-    if not target:
-        raise KeyError(f"AI account '{account_id}' not found.")
+    async with _STATE_LOCK:
+        state = await _load_state(repo)
+        target = next((a for a in state["accounts"] if a.get("account_id") == account_id), None)
+        if not target:
+            raise KeyError(f"AI account '{account_id}' not found.")
 
-    profile_dir = get_colab_profiles_root() / account_id
-    if profile_dir.exists():
-        try:
-            env, cfg_path = build_isolated_colab_env(profile_dir)
-            await run_colab_cmd(["logout"], env=env, config_path=cfg_path, timeout=15.0)
-        except Exception:
-            pass
-        shutil.rmtree(profile_dir, ignore_errors=True)
+        profile_dir = get_colab_profiles_root() / account_id
+        if profile_dir.exists():
+            try:
+                env, cfg_path = build_isolated_colab_env(profile_dir)
+                await run_colab_cmd(["logout"], env=env, config_path=cfg_path, timeout=15.0)
+            except Exception:
+                pass
+            shutil.rmtree(profile_dir, ignore_errors=True)
 
-    _MEMORY_PROFILES.pop(account_id, None)
-    if repo is not None:
-        try:
-            await repo.save_setting(f"{_PROFILE_SETTING_PREFIX}{account_id}", {"deleted": True})
-        except Exception:
-            pass
+        _MEMORY_PROFILES.pop(account_id, None)
+        if repo is not None:
+            try:
+                await repo.save_setting(f"{_PROFILE_SETTING_PREFIX}{account_id}", {"deleted": True})
+            except Exception:
+                pass
 
-    remaining = [a for a in state["accounts"] if a.get("account_id") != account_id]
-    state["accounts"] = remaining
-    if state.get("active_account_id") == account_id:
-        next_active = remaining[0]["account_id"] if remaining else ""
-        state["active_account_id"] = next_active
-        for a in remaining:
-            a["is_active"] = a.get("account_id") == next_active
+        remaining = [a for a in state["accounts"] if a.get("account_id") != account_id]
+        state["accounts"] = remaining
+        if state.get("active_account_id") == account_id:
+            next_active = remaining[0]["account_id"] if remaining else ""
+            state["active_account_id"] = next_active
+            for a in remaining:
+                a["is_active"] = a.get("account_id") == next_active
 
-    await _save_state(repo, state)
-    return {"deleted": True, "account_id": account_id}
+        await _save_state(repo, state)
+        return {"deleted": True, "account_id": account_id}
 
 
 def build_gpu_ladder(gpu_preference: str, ineligible_gpus: Optional[List[str]] = None) -> List[str]:

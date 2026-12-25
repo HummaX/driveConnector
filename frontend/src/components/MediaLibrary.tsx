@@ -20,7 +20,7 @@ import {
 } from 'lucide-react';
 import { PlaylistItem, VideoItem } from '../types';
 import { formatBytes, formatDisplayTitle, formatDuration } from '../utils/format';
-import { inferSeriesName, isPlayableVideo } from '../utils/libraryGrouping';
+import { extractSeasonEpisode, inferSeriesName, isPlayableVideo } from '../utils/libraryGrouping';
 import { inferNetworkFromTitle, PlatformBadge } from './PlatformBadge';
 import { MediaCard } from './MediaCard';
 
@@ -170,14 +170,12 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
       if (sName) {
         const key = sName.toLowerCase();
         const arr = seriesBuckets.get(key) || [];
-        if (v.season_number != null && v.episode_number != null) {
-          const epIdx = arr.findIndex(
-            (ex) =>
-              ex.season_number != null &&
-              ex.episode_number != null &&
-              Number(ex.season_number) === Number(v.season_number) &&
-              Number(ex.episode_number) === Number(v.episode_number)
-          );
+        const vParsed = extractSeasonEpisode(v);
+        if (vParsed.ep > 0) {
+          const epIdx = arr.findIndex((ex) => {
+            const exParsed = extractSeasonEpisode(ex);
+            return exParsed.ep > 0 && exParsed.season === vParsed.season && exParsed.ep === vParsed.ep;
+          });
           if (epIdx >= 0) {
             const ex = arr[epIdx];
             if (
@@ -204,14 +202,14 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
       const sName = inferSeriesName(v);
       const key = sName.toLowerCase();
       const bucket = sName ? seriesBuckets.get(key) : undefined;
-      if (bucket && (bucket.length >= 2 || v.season_number != null)) {
+      if (bucket && (bucket.length >= 2 || v.season_number != null || extractSeasonEpisode(v).ep > 0)) {
         if (!emittedSeries.has(key)) {
           emittedSeries.add(key);
-          const sorted = [...bucket].sort(
-            (a, b) =>
-              Number(a.season_number || 1) - Number(b.season_number || 1) ||
-              Number(a.episode_number || 0) - Number(b.episode_number || 0)
-          );
+          const sorted = [...bucket].sort((a, b) => {
+            const ae = extractSeasonEpisode(a);
+            const be = extractSeasonEpisode(b);
+            return ae.season - be.season || ae.ep - be.ep || (a.title || '').localeCompare(b.title || '');
+          });
           entries.push({ kind: 'series', key, name: sName, episodes: sorted });
         }
       } else {
@@ -232,7 +230,7 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
 
   const activeSeriesSeasons = useMemo(() => {
     if (!activeSeriesEntry) return [];
-    return [...new Set(activeSeriesEntry.episodes.map((ep) => Number(ep.season_number || 1)))].sort(
+    return [...new Set(activeSeriesEntry.episodes.map((ep) => extractSeasonEpisode(ep).season))].sort(
       (a, b) => a - b
     );
   }, [activeSeriesEntry]);
@@ -613,7 +611,7 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
                 role="button"
                 tabIndex={0}
                 onClick={() => {
-                  const seasons = [...new Set(entry.episodes.map((ep) => Number(ep.season_number || 1)))].sort(
+                  const seasons = [...new Set(entry.episodes.map((ep) => extractSeasonEpisode(ep).season))].sort(
                     (a, b) => a - b
                   );
                   setSelectedSeason(seasons[0] || 1);
@@ -622,7 +620,7 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' || e.key === ' ') {
                     e.preventDefault();
-                    const seasons = [...new Set(entry.episodes.map((ep) => Number(ep.season_number || 1)))].sort(
+                    const seasons = [...new Set(entry.episodes.map((ep) => extractSeasonEpisode(ep).season))].sort(
                       (a, b) => a - b
                     );
                     setSelectedSeason(seasons[0] || 1);
@@ -659,7 +657,7 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
                     ) : null;
                   })()}
                   <span className="dc-poster-overlay-pill absolute bottom-2.5 right-2.5 px-2 py-0.5 rounded-md bg-black/80 text-[10px] font-mono text-white border border-white/20">
-                    {new Set(entry.episodes.map((ep) => Number(ep.season_number || 1))).size}S · {entry.episodes.length} Ep
+                    {new Set(entry.episodes.map((ep) => extractSeasonEpisode(ep).season)).size}S · {entry.episodes.length} Ep
                   </span>
                 </div>
                 <div className="pt-2 px-0.5 space-y-0.5 min-w-0">
@@ -753,11 +751,12 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
 
             <div className="p-4 sm:p-5 space-y-2 overflow-y-auto">
               {activeSeriesEntry.episodes
-                .filter((ep) => Number(ep.season_number || 1) === selectedSeason)
+                .filter((ep) => extractSeasonEpisode(ep).season === selectedSeason)
                 .map((ep) => {
+                  const parsedEp = extractSeasonEpisode(ep);
                   const epCode =
-                    ep.episode_number != null
-                      ? `E${String(ep.episode_number).padStart(2, '0')}`
+                    parsedEp.ep > 0
+                      ? `E${String(parsedEp.ep).padStart(2, '0')}`
                       : 'EP';
                   const playable = isPlayableVideo(ep);
                   const isFailed = ep.status === 'FAILED';
@@ -775,13 +774,15 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
                         isFailed ? 'border-rose-500/25 opacity-85' : 'border-white/10'
                       }`}
                     >
-                      <div
+                      <button
+                        type="button"
+                        disabled={!playable}
                         onClick={() => {
                           if (!playable) return;
                           setActiveSeriesKey(null);
                           onPlay(ep);
                         }}
-                        className={`min-w-0 flex-1 ${playable ? 'cursor-pointer' : ''}`}
+                        className={`min-w-0 flex-1 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 rounded-lg ${playable ? 'cursor-pointer' : 'cursor-default'}`}
                       >
                         <div className="flex items-center gap-2 min-w-0">
                           <span className="px-2 py-0.5 rounded bg-white/10 border border-white/15 text-[10px] font-mono font-bold text-white shrink-0">
@@ -810,7 +811,7 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
                             .filter(Boolean)
                             .join(' • ')}
                         </p>
-                      </div>
+                      </button>
                       <div className="flex items-center gap-1.5 shrink-0">
                         {playable ? (
                           <>

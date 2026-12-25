@@ -1,4 +1,5 @@
 import * as FileSystem from 'expo-file-system';
+import { rgPreloadCache } from './rgPreloadCache';
 
 export interface AppStorageUsage {
   downloadsBytes: number;
@@ -114,6 +115,7 @@ export async function getAppStorageUsage(): Promise<AppStorageUsage> {
 }
 
 export async function clearAppCache(): Promise<void> {
+  await rgPreloadCache.clearAll().catch(() => {});
   if (!FileSystem.cacheDirectory) return;
   const cacheBase = ensureTrailingSlash(FileSystem.cacheDirectory);
   let entries: string[] = [];

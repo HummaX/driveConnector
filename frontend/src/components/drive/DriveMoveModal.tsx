@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronRight, Folder, FolderInput, FolderPlus, Loader2, X } from 'lucide-react';
 import { api } from '../../api/client';
 import { DriveBreadcrumb, DriveBrowserItem } from './driveTypes';
@@ -24,8 +24,10 @@ export const DriveMoveModal: React.FC<DriveMoveModalProps> = ({
   onMoved,
   onNotify,
 }) => {
-  const targets = items && items.length > 0 ? items : item ? [item] : [];
-  const targetIds = new Set(targets.map((t) => t.id));
+  const targets = useMemo(() => (items && items.length > 0 ? items : item ? [item] : []), [items, item]);
+  const targetKey = useMemo(() => targets.map((t) => t.id).sort().join(','), [targets]);
+  const targetIds = useMemo(() => new Set(targets.map((t) => t.id)), [targets]);
+  const seqRef = useRef(0);
   const [crumbs, setCrumbs] = useState<DriveBreadcrumb[]>([{ id: 'root', name: 'My Drive' }]);
   const [folders, setFolders] = useState<DriveBrowserItem[]>([]);
   const [loading, setLoading] = useState(false);
@@ -38,30 +40,32 @@ export const DriveMoveModal: React.FC<DriveMoveModalProps> = ({
   const loadFolders = useCallback(
     async (folderId: string) => {
       if (!accountId) return;
+      const seq = ++seqRef.current;
       setLoading(true);
       try {
         const res = await api.browseDriveAccount(accountId, folderId, '', '', true, { view: 'my_drive', fileType: 'folders' });
+        if (seq !== seqRef.current) return;
         const onlyFolders = (res.items || []).filter(
           (f) => f.is_folder && !targetIds.has(f.id)
         );
         setFolders(onlyFolders);
       } catch (err) {
+        if (seq !== seqRef.current) return;
         onNotify(err instanceof Error ? err.message : 'Failed to load Drive folders', 'error');
       } finally {
-        setLoading(false);
+        if (seq === seqRef.current) setLoading(false);
       }
     },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [accountId, targets.length, onNotify]
+    [accountId, targetIds, onNotify]
   );
 
   useEffect(() => {
-    if (!isOpen || targets.length === 0) return;
+    if (!isOpen || !targetKey) return;
     setCrumbs([{ id: 'root', name: 'My Drive' }]);
     setCreating(false);
     setNewFolderName('');
     loadFolders('root');
-  }, [isOpen, targets.length, loadFolders]);
+  }, [isOpen, targetKey, loadFolders]);
 
   if (!isOpen || targets.length === 0) return null;
 
