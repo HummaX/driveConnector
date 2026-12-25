@@ -14,6 +14,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -73,6 +74,22 @@ class StageHeartbeat:
 
 
 def run_pip(packages: List[str]) -> None:
+    """Install Python packages quickly using `uv pip install --system` (10x faster than pip), falling back to pip."""
+    uv_bin = shutil.which("uv")
+    if not uv_bin:
+        try:
+            subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", "uv"])
+            uv_bin = shutil.which("uv")
+        except Exception:
+            uv_bin = None
+
+    if uv_bin:
+        try:
+            subprocess.check_call([uv_bin, "pip", "install", "--system", "--quiet", *packages])
+            return
+        except Exception:
+            pass
+
     cmd = [sys.executable, "-m", "pip", "install", "-q", "--upgrade-strategy", "only-if-needed", *packages]
     subprocess.check_call(cmd)
 
@@ -321,42 +338,148 @@ def clean_hallucinated_cues(cues: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return cleaned
 
 
+def _split_long_segment_into_cues(
+    start_s: float,
+    end_s: float,
+    text: str,
+    max_line_chars: int = 42,
+    max_lines: int = 2,
+) -> List[Dict[str, Any]]:
+    """Split a long VAD speech segment proportionally into clean, readable 2-line subtitle cues."""
+    cleaned = re.sub(r"\s+", " ", (text or "").strip())
+    if not cleaned:
+        return []
+    max_cue_chars = max_line_chars * max_lines
+    dur = max(0.35, float(end_s) - float(start_s))
+    words = cleaned.split(" ")
+    if len(cleaned) <= max_cue_chars and dur <= 6.5:
+        if len(cleaned) <= max_line_chars:
+            return [{"start": start_s, "end": start_s + dur, "text": cleaned}]
+        mid = len(cleaned) // 2
+        split_idx = -1
+        for delta in range(0, min(18, mid)):
+            if mid + delta < len(cleaned) and cleaned[mid + delta] == " ":
+                split_idx = mid + delta
+                break
+            if mid - delta > 0 and cleaned[mid - delta] == " ":
+                split_idx = mid - delta
+                break
+        formatted = (
+            cleaned[:split_idx].strip() + "\n" + cleaned[split_idx + 1 :].strip()
+            if split_idx > 0
+            else cleaned
+        )
+        return [{"start": start_s, "end": start_s + dur, "text": formatted}]
+
+    # Group words into chunks <= max_cue_chars and allocate timestamps proportionally by char length
+    groups: List[str] = []
+    cur: List[str] = []
+    for w in words:
+        cand = " ".join([*cur, w])
+        if cur and len(cand) > max_cue_chars:
+            groups.append(" ".join(cur))
+            cur = [w]
+        else:
+            cur.append(w)
+            if w.endswith((".", "!", "?")) and len(" ".join(cur)) >= max_line_chars:
+                groups.append(" ".join(cur))
+                cur = []
+    if cur:
+        groups.append(" ".join(cur))
+
+    total_chars = max(1, sum(len(g) for g in groups))
+    out: List[Dict[str, Any]] = []
+    cursor = start_s
+    for g in groups:
+        seg_dur = max(0.35, dur * (len(g) / float(total_chars)))
+        seg_end = min(end_s, cursor + seg_dur)
+        if seg_end <= cursor:
+            seg_end = cursor + 0.35
+        if len(g) > max_line_chars:
+            mid = len(g) // 2
+            split_idx = -1
+            for delta in range(0, min(18, mid)):
+                if mid + delta < len(g) and g[mid + delta] == " ":
+                    split_idx = mid + delta
+                    break
+                if mid - delta > 0 and g[mid - delta] == " ":
+                    split_idx = mid - delta
+                    break
+            formatted = g[:split_idx].strip() + "\n" + g[split_idx + 1 :].strip() if split_idx > 0 else g
+        else:
+            formatted = g
+        out.append({"start": cursor, "end": seg_end, "text": formatted})
+        cursor = seg_end
+    return out
+
+
+def _tokens_to_words(tokens: List[Any], timestamps: List[Any], offset_sec: float) -> List[Dict[str, Any]]:
+    """Reconstruct word-level timestamps from SentencePiece/BPE token lists emitted by onnx-asr."""
+    words: List[Dict[str, Any]] = []
+    cur_text = ""
+    cur_start: Optional[float] = None
+    cur_end: float = offset_sec
+
+    for idx, tok_raw in enumerate(tokens):
+        tok = str(tok_raw or "")
+        if not tok:
+            continue
+        ts_val = float(timestamps[idx]) + offset_sec if idx < len(timestamps) else cur_end
+        next_ts = float(timestamps[idx + 1]) + offset_sec if (idx + 1) < len(timestamps) else (ts_val + 0.22)
+        starts_word = tok.startswith((" ", "\u2581"))
+        piece = tok.lstrip(" \u2581")
+        if not piece:
+            continue
+        if starts_word and cur_text:
+            words.append({"word": cur_text, "start": cur_start if cur_start is not None else ts_val, "end": max(cur_end, ts_val)})
+            cur_text = piece
+            cur_start = ts_val
+            cur_end = max(ts_val + 0.08, min(next_ts, ts_val + 0.45))
+        else:
+            if cur_start is None:
+                cur_start = ts_val
+            cur_text += piece
+            cur_end = max(cur_end, min(next_ts, ts_val + 0.45))
+    if cur_text and cur_start is not None:
+        words.append({"word": cur_text, "start": cur_start, "end": max(cur_start + 0.12, cur_end)})
+    return words
+
+
 def run_parakeet_v3(audio_path: Path, gpu: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], str]:
-    """Primary English ASR using NVIDIA Parakeet TDT 0.6B v3 with long-audio chunking safety."""
+    """Primary English ASR using NVIDIA Parakeet TDT 0.6B v3 via fast onnx-asr[gpu,hub] + Silero VAD."""
+    import soundfile as sf
     import torch
 
     cache = _get_cache()
-    cache_key = "parakeet_v3"
+    cache_key = "parakeet_v3_onnx"
     _evict_other_engines(cache_key)
 
     if cache_key not in cache:
         try:
-            import nemo.collections.asr as nemo_asr  # type: ignore
+            import onnx_asr  # type: ignore
         except ImportError:
-            with StageHeartbeat("Installing NVIDIA NeMo ASR runtime...", 18, gpu=gpu["gpu_tier"], engine="Parakeet v3"):
-                run_pip(["nemo_toolkit[asr]", "soundfile"])
-            import nemo.collections.asr as nemo_asr  # type: ignore
+            with StageHeartbeat("Installing fast ONNX Parakeet v3 runtime (uv)...", 18, gpu=gpu["gpu_tier"], engine="Parakeet v3"):
+                run_pip(["onnx-asr[gpu,hub]", "soundfile"])
+            import onnx_asr  # type: ignore
 
-        with StageHeartbeat("Loading NVIDIA Parakeet TDT 0.6B v3...", 32, gpu=gpu["gpu_tier"], engine="Parakeet v3"):
-            model = nemo_asr.models.ASRModel.from_pretrained(model_name="nvidia/parakeet-tdt-0.6b-v3")
-            model.eval()
-            if torch.cuda.is_available():
-                model = model.to("cuda")
-            # Mandatory long-audio attention & subsampling safety for 40-60+ min files
+        preload_nvidia_cuda_libs()
+        providers = (
+            ["CUDAExecutionProvider", "CPUExecutionProvider"]
+            if torch.cuda.is_available()
+            else ["CPUExecutionProvider"]
+        )
+        with StageHeartbeat("Loading NVIDIA Parakeet TDT 0.6B v3 (ONNX CUDA)...", 32, gpu=gpu["gpu_tier"], engine="Parakeet v3"):
+            vad = onnx_asr.load_vad("silero")
             try:
-                model.change_attention_model("rel_pos_local_attn", [256, 256])
-            except Exception:
-                pass
-            try:
-                model.change_subsampling_conv_chunking_factor(1)
-            except Exception:
-                pass
-        cache[cache_key] = model
+                base_model = onnx_asr.load_model("nemo-parakeet-tdt-0.6b-v3", providers=providers)
+            except TypeError:
+                base_model = onnx_asr.load_model("nemo-parakeet-tdt-0.6b-v3")
+            pipeline = base_model.with_vad(vad)
+        cache[cache_key] = pipeline
 
-    asr_model = cache[cache_key]
+    pipeline = cache[cache_key]
     chunks = split_audio_on_silence(audio_path, target_chunk_sec=780.0)
-    all_words: List[Dict[str, Any]] = []
-    amp_dtype = torch.bfloat16 if gpu["torch_dtype"] == "bfloat16" else torch.float16
+    all_cues: List[Dict[str, Any]] = []
 
     for idx, (chunk_path, offset_sec) in enumerate(chunks):
         pct = 40.0 + (idx / max(1, len(chunks))) * 50.0
@@ -366,36 +489,31 @@ def run_parakeet_v3(audio_path: Path, gpu: Dict[str, Any]) -> Tuple[List[Dict[st
             gpu=gpu["gpu_tier"],
             engine="Parakeet v3",
         ):
-            # Do NOT pass preserve_alignments=True; use AMP autocast so NeMo STFT stays fp32-safe
-            if torch.cuda.is_available():
-                try:
-                    with torch.inference_mode(), torch.amp.autocast("cuda", dtype=amp_dtype):
-                        outputs = asr_model.transcribe([str(chunk_path)], timestamps=True)
-                except Exception:
-                    with torch.inference_mode():
-                        outputs = asr_model.transcribe([str(chunk_path)], timestamps=True)
-            else:
-                with torch.inference_mode():
-                    outputs = asr_model.transcribe([str(chunk_path)], timestamps=True)
-        if not outputs:
-            continue
-        first = outputs[0]
-        ts = getattr(first, "timestamp", None)
-        word_entries = ts.get("word") if isinstance(ts, dict) else None
-        if isinstance(word_entries, list) and word_entries:
-            for w in word_entries:
-                w_text = str(w.get("word") or w.get("char") or "").strip()
-                if not w_text:
-                    continue
-                all_words.append(
-                    {
-                        "word": w_text,
-                        "start": float(w.get("start", 0.0)) + offset_sec,
-                        "end": float(w.get("end", 0.0)) + offset_sec,
-                    }
-                )
+            waveform, sr = sf.read(str(chunk_path), dtype="float32", always_2d=False)
+            if getattr(waveform, "ndim", 1) > 1:
+                waveform = waveform.mean(axis=1)
+            segments = list(pipeline.recognize(waveform, sample_rate=int(sr)))
 
-    cues = clean_hallucinated_cues(group_words_into_cues(all_words))
+        for seg in segments:
+            raw_seg_start = float(getattr(seg, "start", 0.0) or 0.0)
+            seg_start = raw_seg_start + offset_sec
+            seg_end = float(getattr(seg, "end", raw_seg_start + 1.0) or (raw_seg_start + 1.0)) + offset_sec
+            raw_text = getattr(seg, "text", "")
+            seg_text = str(getattr(raw_text, "text", raw_text) or "").strip()
+            if not seg_text:
+                continue
+            seg_tokens = getattr(seg, "tokens", None) or getattr(raw_text, "tokens", None)
+            seg_ts = getattr(seg, "timestamps", None) or getattr(raw_text, "timestamps", None)
+            if isinstance(seg_tokens, list) and isinstance(seg_ts, list) and seg_tokens and seg_ts:
+                first_ts = float(seg_ts[0])
+                token_offset = seg_start if (raw_seg_start > 1.0 and first_ts < (raw_seg_start - 0.5)) else offset_sec
+                words = _tokens_to_words(seg_tokens, seg_ts, token_offset)
+                if words:
+                    all_cues.extend(group_words_into_cues(words))
+                    continue
+            all_cues.extend(_split_long_segment_into_cues(seg_start, seg_end, seg_text))
+
+    cues = clean_hallucinated_cues(all_cues)
     return cues, "en"
 
 
