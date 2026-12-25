@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   ArrowRight,
   ArrowUpDown,
+  Captions,
   Clapperboard,
   Clock,
   CloudUpload,
@@ -52,6 +53,7 @@ import { SeriesDetailModal } from './components/SeriesDetailModal';
 import { ActiveDevicesModal } from './components/ActiveDevicesModal';
 import { MobileAppBanner } from './components/MobileAppBanner';
 import { VaultReelsView, VaultSplitWallView, VaultViewMode } from './components/VaultViews';
+import { GenerateSubtitlesModal } from './components/GenerateSubtitlesModal';
 import {
   buildSmartShelves,
   findNextEpisode,
@@ -223,6 +225,7 @@ const AppContent: React.FC<AppContentProps> = ({
   const [devicesModalOpen, setDevicesModalOpen] = useState(false);
   const [vaultViewMode, setVaultViewMode] = useState<VaultViewMode>('grid');
   const [dedupingVault, setDedupingVault] = useState(false);
+  const [vaultSubtitleVideo, setVaultSubtitleVideo] = useState<VideoItem | null>(null);
   const prewarmedRef = useRef<string | null>(null);
   const playSeqRef = useRef(0);
   const userRef = useRef<UserSession | null>(null);
@@ -1045,6 +1048,15 @@ const AppContent: React.FC<AppContentProps> = ({
             onRequestConfirm={requestConfirm}
           />
         </Suspense>
+        <GenerateSubtitlesModal
+          isOpen={Boolean(vaultSubtitleVideo)}
+          sourceType="vault"
+          sourceId={vaultSubtitleVideo?.video_id || ''}
+          title={vaultSubtitleVideo ? formatDisplayTitle(vaultSubtitleVideo.title) : 'Vault Video'}
+          onClose={() => setVaultSubtitleVideo(null)}
+          onNotify={showToast}
+        />
+
         <ConfirmModal
           isOpen={confirmState.isOpen}
           title={confirmState.title}
@@ -1293,6 +1305,7 @@ const AppContent: React.FC<AppContentProps> = ({
               videos={filteredVideos}
               suspended={Boolean(activePlayerVideo)}
               onPlay={(item) => handlePlay(item)}
+              onOpenSubtitles={(item) => setVaultSubtitleVideo(item)}
               onDownloadDevice={handleDownloadToDevice}
               onDelete={handleDeleteVideo}
             />
@@ -1334,6 +1347,15 @@ const AppContent: React.FC<AppContentProps> = ({
                         <span className="truncate">Drive</span>
                       </button>
                     )}
+                    <button
+                      type="button"
+                      onClick={() => setVaultSubtitleVideo(v)}
+                      title="Generate Subtitles"
+                      aria-label="Generate Subtitles"
+                      className="p-1.5 rounded-lg bg-violet-500/15 hover:bg-violet-500/25 border border-violet-400/35 text-violet-300 transition shrink-0"
+                    >
+                      <Captions className="w-3.5 h-3.5" />
+                    </button>
                     <button
                       type="button"
                       onClick={() => handleToggleVaultVisibility(v.video_id, false)}
@@ -1426,6 +1448,15 @@ const AppContent: React.FC<AppContentProps> = ({
           onDelete={handleDeleteVideo}
         />
 
+        <GenerateSubtitlesModal
+          isOpen={Boolean(vaultSubtitleVideo)}
+          sourceType="vault"
+          sourceId={vaultSubtitleVideo?.video_id || ''}
+          title={vaultSubtitleVideo ? formatDisplayTitle(vaultSubtitleVideo.title) : 'Vault Video'}
+          onClose={() => setVaultSubtitleVideo(null)}
+          onNotify={showToast}
+        />
+
         <ConfirmModal
           isOpen={confirmState.isOpen}
           title={confirmState.title}
@@ -1483,6 +1514,15 @@ const AppContent: React.FC<AppContentProps> = ({
         </Suspense>
 
         <ConnectedTransfersDrawer compactBottom />
+
+        <GenerateSubtitlesModal
+          isOpen={Boolean(vaultSubtitleVideo)}
+          sourceType="vault"
+          sourceId={vaultSubtitleVideo?.video_id || ''}
+          title={vaultSubtitleVideo ? formatDisplayTitle(vaultSubtitleVideo.title) : 'Vault Video'}
+          onClose={() => setVaultSubtitleVideo(null)}
+          onNotify={showToast}
+        />
 
         <ConfirmModal
           isOpen={confirmState.isOpen}

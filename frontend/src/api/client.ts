@@ -1039,7 +1039,8 @@ export const api = {
     language: string;
     task: 'transcribe' | 'translate';
     engine?: 'auto' | 'parakeet' | 'whisperx';
-  }): Promise<{ status: string; job: any }> {
+    force?: boolean;
+  }): Promise<{ status: string; already_exists?: boolean; track?: any; job: any | null }> {
     return await request('/api/subtitles/generate', {
       method: 'POST',
       body: JSON.stringify(payload),

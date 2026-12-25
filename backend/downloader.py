@@ -895,6 +895,10 @@ async def download_via_ytdl(video_id: str, url: str):
             'no_warnings': True,
             'overwrites': True,
             'socket_timeout': 30,
+            'concurrent_fragment_downloads': 8,
+            'buffersize': 1024 * 1024,
+            'http_chunk_size': 10 * 1024 * 1024,
+            'retries': 5,
             'extractor_args': {
                 'youtube': {
                     'player_client': ['android', 'web', 'mweb'],

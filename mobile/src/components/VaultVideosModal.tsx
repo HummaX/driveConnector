@@ -17,6 +17,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   ArrowLeft,
   ArrowUpDown,
+  Captions,
   Check,
   CloudUpload,
   Download,
@@ -38,6 +39,7 @@ import { getServerUrl } from '../services/serverConfig';
 import { formatBytes, formatDisplayTitle, formatDuration, resolveAbsoluteUrl } from '../utils/format';
 import { LinearFade } from './ui/LinearFade';
 import { PosterSkeletonGrid } from './ui/PosterSkeletonGrid';
+import { GenerateSubtitlesSheet } from './GenerateSubtitlesSheet';
 import { MIDNIGHT } from '../theme/palette';
 import { FONTS, TABULAR_NUMS } from '../theme/typography';
 
@@ -85,6 +87,7 @@ export const VaultVideosModal: React.FC<VaultVideosModalProps> = ({
   const [search, setSearch] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
   const [actionItem, setActionItem] = useState<VideoItem | null>(null);
+  const [subtitleItem, setSubtitleItem] = useState<VideoItem | null>(null);
   const [uploadingDriveId, setUploadingDriveId] = useState<string | null>(null);
   const searchInputRef = useRef<TextInput | null>(null);
   const seqRef = useRef(0);
@@ -96,6 +99,7 @@ export const VaultVideosModal: React.FC<VaultVideosModalProps> = ({
   useEffect(() => {
     if (panicNonce > 0) {
       setActionItem(null);
+      setSubtitleItem(null);
       onClose();
     }
   }, [panicNonce, onClose]);
@@ -595,6 +599,19 @@ export const VaultVideosModal: React.FC<VaultVideosModalProps> = ({
                 </TouchableOpacity>
 
                 <TouchableOpacity
+                  onPress={() => {
+                    const target = actionItem;
+                    setActionItem(null);
+                    setSubtitleItem(target);
+                  }}
+                  style={[styles.sheetBtn, { borderColor: 'rgba(167,139,250,0.38)', backgroundColor: 'rgba(139,92,246,0.12)' }]}
+                  activeOpacity={0.84}
+                >
+                  <Captions size={16} color="#a78bfa" />
+                  <Text style={[styles.sheetBtnText, { color: '#ede9fe' }]}>Generate Subtitles</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
                   onPress={() => handleDownloadToPhone(actionItem)}
                   style={styles.sheetBtn}
                   activeOpacity={0.84}
@@ -683,6 +700,14 @@ export const VaultVideosModal: React.FC<VaultVideosModalProps> = ({
             </View>
           </View>
         )}
+        <GenerateSubtitlesSheet
+          visible={Boolean(subtitleItem)}
+          sourceType="vault"
+          sourceId={subtitleItem?.video_id || ''}
+          title={subtitleItem ? formatDisplayTitle(subtitleItem.title) : 'Vault Video'}
+          onClose={() => setSubtitleItem(null)}
+          onNotify={onNotify}
+        />
       </SafeAreaView>
     </Modal>
   );

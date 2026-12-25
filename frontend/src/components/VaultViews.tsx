@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Captions,
   ChevronDown,
   ChevronUp,
   Download,
@@ -22,6 +23,7 @@ interface VaultViewProps {
   videos: VideoItem[];
   suspended?: boolean;
   onPlay: (video: VideoItem) => void;
+  onOpenSubtitles?: (video: VideoItem) => void;
   onDownloadDevice: (video: VideoItem) => void;
   onDelete: (videoId: string, title: string) => void;
 }
@@ -30,6 +32,7 @@ export const VaultReelsView: React.FC<VaultViewProps> = ({
   videos,
   suspended = false,
   onPlay,
+  onOpenSubtitles,
   onDownloadDevice,
   onDelete,
 }) => {
@@ -283,6 +286,16 @@ export const VaultReelsView: React.FC<VaultViewProps> = ({
             >
               <Maximize2 className="w-4 h-4" />
             </button>
+            {onOpenSubtitles && (
+              <button
+                type="button"
+                onClick={() => onOpenSubtitles(current)}
+                title="Generate Subtitles"
+                className="p-2 rounded-xl bg-violet-500/25 hover:bg-violet-500/40 text-violet-200 transition"
+              >
+                <Captions className="w-4 h-4" />
+              </button>
+            )}
             <button
               type="button"
               onClick={() => onDownloadDevice(current)}

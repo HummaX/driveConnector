@@ -9,7 +9,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { Captions, Cpu, Sparkles, Trash2, X } from 'lucide-react-native';
+import { Captions, CheckCircle2, Cpu, RefreshCw, Sparkles, Trash2, X } from 'lucide-react-native';
 import { SubtitleTrackInfo } from '../types';
 import { api } from '../services/api';
 import { useServerTransfers } from '../services/transferStream';
@@ -26,8 +26,8 @@ interface GenerateSubtitlesSheetProps {
 }
 
 const LANGUAGES = [
-  { code: 'en', label: 'English (Parakeet v3)' },
-  { code: 'auto', label: 'Auto-Detect (WhisperX)' },
+  { code: 'en', label: 'English (Fast)' },
+  { code: 'auto', label: 'Auto-Detect' },
   { code: 'es', label: 'Spanish' },
   { code: 'fr', label: 'French' },
   { code: 'de', label: 'German' },
@@ -95,9 +95,19 @@ export const GenerateSubtitlesSheet: React.FC<GenerateSubtitlesSheetProps> = ({
     return () => clearInterval(id);
   }, [visible, activeJob, liveJob?.status, loadExisting]);
 
+  const matchingTrack = useMemo(
+    () =>
+      tracks.find(
+        (t) =>
+          (t.task || 'transcribe') === task &&
+          (t.language === language || language === 'auto' || (task === 'translate' && t.language === 'en'))
+      ) || null,
+    [tracks, language, task]
+  );
+
   if (!visible) return null;
 
-  const handleGenerate = async () => {
+  const handleGenerate = async (force = false) => {
     setSubmitting(true);
     try {
       const res = await api.generateSubtitles({
@@ -108,7 +118,13 @@ export const GenerateSubtitlesSheet: React.FC<GenerateSubtitlesSheetProps> = ({
         language,
         task,
         engine,
+        force,
       });
+      if (res.already_exists) {
+        onNotify?.('Subtitles are already generated for this video.');
+        await loadExisting();
+        return;
+      }
       setActiveJob(res.job);
       onNotify?.('Subtitle generation queued on Colab GPU');
     } catch (err) {
@@ -201,33 +217,53 @@ export const GenerateSubtitlesSheet: React.FC<GenerateSubtitlesSheetProps> = ({
             </View>
 
             <View style={{ gap: 6 }}>
-              <Text style={s.label}>ASR ENGINE</Text>
+              <Text style={s.label}>QUALITY MODE</Text>
               <View style={s.btnRow}>
                 <TouchableOpacity
                   onPress={() => setEngine('auto')}
                   style={[s.segBtn, engine === 'auto' && s.segBtnActive]}
                 >
-                  <Text style={[s.segText, engine === 'auto' && s.segTextActive]}>Auto (Smart)</Text>
+                  <Text style={[s.segText, engine === 'auto' && s.segTextActive]}>Auto (Fast)</Text>
                 </TouchableOpacity>
                 <TouchableOpacity
                   onPress={() => setEngine('whisperx')}
                   style={[s.segBtn, engine === 'whisperx' && s.segBtnActive]}
                 >
-                  <Text style={[s.segText, engine === 'whisperx' && s.segTextActive]}>Force WhisperX</Text>
+                  <Text style={[s.segText, engine === 'whisperx' && s.segTextActive]}>Multilingual</Text>
                 </TouchableOpacity>
               </View>
             </View>
 
-            <TouchableOpacity
-              disabled={submitting || Boolean(activeJob)}
-              onPress={handleGenerate}
-              style={[s.primaryBtn, (submitting || Boolean(activeJob)) && { opacity: 0.5 }]}
-            >
-              {submitting ? <ActivityIndicator size="small" color="#090a0b" /> : <Captions size={16} color="#090a0b" />}
-              <Text style={s.primaryText}>
-                {submitting ? 'Queueing...' : 'Generate Subtitles on GPU'}
-              </Text>
-            </TouchableOpacity>
+            {matchingTrack && !activeJob ? (
+              <View style={[s.savedRow, { borderColor: 'rgba(52,211,153,0.35)', backgroundColor: 'rgba(16,185,129,0.1)' }]}>
+                <CheckCircle2 size={16} color="#34d399" />
+                <View style={{ flex: 1 }}>
+                  <Text style={[s.savedTitle, { color: '#a7f3d0' }]}>Subtitles Already Generated</Text>
+                  <Text style={s.metaText}>
+                    {matchingTrack.label} · {matchingTrack.cue_count} cues ready
+                  </Text>
+                </View>
+                <TouchableOpacity
+                  disabled={submitting}
+                  onPress={() => handleGenerate(true)}
+                  style={[s.delBtn, { backgroundColor: 'rgba(255,255,255,0.1)', flexDirection: 'row', gap: 4, paddingHorizontal: 10 }]}
+                >
+                  <RefreshCw size={12} color="#e5e7eb" />
+                  <Text style={{ color: '#e5e7eb', fontSize: 11, fontWeight: '700' }}>Redo</Text>
+                </TouchableOpacity>
+              </View>
+            ) : (
+              <TouchableOpacity
+                disabled={submitting || Boolean(activeJob)}
+                onPress={() => handleGenerate(false)}
+                style={[s.primaryBtn, (submitting || Boolean(activeJob)) && { opacity: 0.5 }]}
+              >
+                {submitting ? <ActivityIndicator size="small" color="#090a0b" /> : <Captions size={16} color="#090a0b" />}
+                <Text style={s.primaryText}>
+                  {submitting ? 'Queueing...' : 'Generate Subtitles on GPU'}
+                </Text>
+              </TouchableOpacity>
+            )}
 
             {tracks.length > 0 && (
               <View style={{ gap: 8, paddingTop: 6, borderTopWidth: 1, borderTopColor: 'rgba(255,255,255,0.1)' }}>

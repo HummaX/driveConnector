@@ -11,9 +11,10 @@ RUN npm run build
 # ---- Stage 2: Python 3.12 runtime (required by google-colab-cli >= 3.12) ----
 FROM python:3.12-slim
 
-# Install system dependencies: FFmpeg, curl, ca-certificates, tini
+# Install system dependencies: FFmpeg, aria2, curl, ca-certificates, tini
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ffmpeg \
+    aria2 \
     curl \
     ca-certificates \
     tini \

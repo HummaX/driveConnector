@@ -811,6 +811,25 @@ class SubtitleQueueManager:
                         actual_lang = str(meta.get("language") or job["language"] or "en")
                         cue_count = int(meta.get("cue_count") or len(parse_subtitles_to_cues(final_vtt.read_text(encoding="utf-8"))))
 
+                        lang_names = {
+                            "en": "English",
+                            "es": "Spanish",
+                            "fr": "French",
+                            "de": "German",
+                            "ja": "Japanese",
+                            "ko": "Korean",
+                            "zh": "Chinese",
+                            "ar": "Arabic",
+                            "ur": "Urdu",
+                            "hi": "Hindi",
+                            "pt": "Portuguese",
+                            "ru": "Russian",
+                            "it": "Italian",
+                        }
+                        friendly_lang = lang_names.get(actual_lang.lower(), actual_lang.upper())
+                        track_label = (
+                            f"{friendly_lang} (Translated)" if job["task"] == "translate" else friendly_lang
+                        )
                         track_doc = {
                             "track_id": track_id,
                             "owner_username": job["owner_username"],
@@ -820,7 +839,7 @@ class SubtitleQueueManager:
                             "title": job["title"],
                             "language": actual_lang,
                             "task": job["task"],
-                            "label": f"{actual_lang.upper()} ({'Translated' if job['task'] == 'translate' else actual_engine})",
+                            "label": track_label,
                             "gpu_tier": actual_gpu,
                             "engine": actual_engine,
                             "fallback_reason": str(meta.get("fallback_reason") or ""),

@@ -573,6 +573,10 @@ def _build_ytdlp_ingest_command(
         [
             "--no-playlist",
             "--no-part",
+            "--concurrent-fragments",
+            "8",
+            "--buffer-size",
+            "1M",
             "--merge-output-format",
             "mp4",
             "-f",
@@ -641,6 +645,92 @@ async def _download_via_ytdlp(url: str, output_mp4: Path, headers: Dict[str, str
     return output_mp4
 
 
+async def _parallel_range_download_url(
+    *,
+    client: httpx.AsyncClient,
+    url: str,
+    headers: Dict[str, str],
+    part_path: Path,
+    total_bytes: int,
+    entry: Any,
+    tracker: _ProgressTracker,
+    workers: int = 6,
+) -> bool:
+    """Download a direct URL in parallel HTTP 206 byte ranges (6x speedup on per-stream throttled CDNs)."""
+    if total_bytes < 12 * 1024 * 1024:
+        return False
+    num_workers = max(2, min(workers, total_bytes // (4 * 1024 * 1024)))
+    slice_size = (total_bytes + num_workers - 1) // num_workers
+    ranges = [
+        (i * slice_size, min(total_bytes - 1, (i + 1) * slice_size - 1))
+        for i in range(num_workers)
+        if i * slice_size < total_bytes
+    ]
+    if len(ranges) < 2:
+        return False
+
+    part_path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(str(part_path), os.O_CREAT | os.O_RDWR | os.O_TRUNC, 0o644)
+    try:
+        os.ftruncate(fd, total_bytes)
+    except OSError:
+        os.close(fd)
+        part_path.unlink(missing_ok=True)
+        return False
+
+    downloaded_counter = [0]
+    write_lock = asyncio.Lock()
+
+    async def _fetch_slice(start: int, end: int) -> None:
+        expected_len = end - start + 1
+        pos = start
+        for attempt in range(3):
+            slice_headers = dict(headers)
+            slice_headers["Range"] = f"bytes={pos}-{end}"
+            req = client.build_request("GET", url, headers=slice_headers)
+            resp = await client.send(req, stream=True)
+            try:
+                if resp.status_code != 206:
+                    raise RuntimeError(f"Range rejected (HTTP {resp.status_code})")
+                async for chunk in resp.aiter_bytes(chunk_size=1024 * 1024):
+                    if not chunk:
+                        continue
+                    write_off = pos
+                    pos += len(chunk)
+                    if hasattr(os, "pwrite"):
+                        await asyncio.to_thread(os.pwrite, fd, chunk, write_off)
+                    else:
+                        async with write_lock:
+                            await asyncio.to_thread(os.lseek, fd, write_off, os.SEEK_SET)
+                            await asyncio.to_thread(os.write, fd, chunk)
+                    downloaded_counter[0] += len(chunk)
+                    upd = tracker.sample(downloaded_counter[0], total_bytes)
+                    if upd:
+                        entry.update(upd)
+                if pos - start >= expected_len:
+                    return
+                raise RuntimeError("Truncated range slice")
+            except Exception:
+                if attempt >= 2 or pos == start:
+                    raise
+                await asyncio.sleep(0.8 * (attempt + 1))
+            finally:
+                await resp.aclose()
+
+    try:
+        entry.update({"stage": f"Downloading ({len(ranges)}× parallel streams)", "total_bytes": total_bytes})
+        await asyncio.gather(*(_fetch_slice(s, e) for s, e in ranges))
+        return downloaded_counter[0] >= total_bytes
+    except Exception:
+        part_path.unlink(missing_ok=True)
+        return False
+    finally:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+
+
 async def run_download_url_job(
     repo: Any,
     app_settings: Any,
@@ -705,6 +795,35 @@ async def run_download_url_job(
                     last_disk_check = 0
                     min_free_bytes = app_settings.effective_min_free_disk_bytes(app_settings.videos_dir)
                     tracker = _ProgressTracker()
+                    accept_ranges = (resp.headers.get("accept-ranges") or "").lower()
+                    can_parallel = (
+                        total_bytes >= 12 * 1024 * 1024
+                        and "bytes" in accept_ranges
+                        and "none" not in accept_ranges
+                    )
+                    if can_parallel:
+                        usage = await asyncio.to_thread(shutil.disk_usage, app_settings.videos_dir)
+                        if usage.free - total_bytes < min_free_bytes:
+                            raise RuntimeError("Server storage reserve reached — aborting download.")
+                        await resp.aclose()
+                        parallel_ok = await _parallel_range_download_url(
+                            client=client,
+                            url=current_url,
+                            headers=clean_headers,
+                            part_path=part_path,
+                            total_bytes=total_bytes,
+                            entry=entry,
+                            tracker=tracker,
+                            workers=6,
+                        )
+                        if parallel_ok:
+                            break
+                        # Parallel range rejected by origin — reopen clean single stream
+                        req = client.build_request("GET", current_url, headers=clean_headers or None)
+                        resp = await client.send(req, stream=True)
+                        if resp.status_code not in (200, 206):
+                            raise RuntimeError(f"Upstream returned HTTP {resp.status_code}")
+
                     entry.update({"stage": "Downloading from URL", "total_bytes": total_bytes})
 
                     def _open_part():

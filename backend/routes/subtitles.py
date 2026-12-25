@@ -98,6 +98,20 @@ class GenerateSubtitleRequest(BaseModel):
     language: str = "en"            # "en", "auto", or ISO code ("ja", "es", etc.)
     task: str = "transcribe"        # "transcribe" | "translate"
     engine: str = "auto"            # "auto" | "parakeet" | "whisperx"
+    force: bool = False             # if False, return existing track when files exist on disk
+
+
+def _track_files_exist(track: Dict[str, Any]) -> bool:
+    for key in ("vtt_path", "srt_path"):
+        raw = str(track.get(key) or "").strip()
+        if raw:
+            p = Path(raw)
+            try:
+                if p.is_file() and p.stat().st_size > 0:
+                    return True
+            except OSError:
+                pass
+    return False
 
 
 # ====================================================================
@@ -278,21 +292,53 @@ async def generate_subtitles_job(
     else:
         title = title or payload.source_id
 
+    req_lang = (payload.language or "en").strip().lower()
+    req_task = "translate" if str(payload.task or "").strip().lower() == "translate" else "transcribe"
+    clean_source_id = payload.source_id.strip()
+
+    # Skip re-generation if a matching subtitle track already exists on disk (unless force=True)
+    existing_tracks = await list_tracks_for_source(
+        repo,
+        source_type=st,
+        source_id=clean_source_id,
+        owner_username=username,
+        is_admin=is_admin,
+    )
+    for tr in existing_tracks:
+        tr_task = str(tr.get("task") or "transcribe").strip().lower()
+        tr_lang = str(tr.get("language") or "en").strip().lower()
+        same_target = (tr_task == req_task) and (
+            tr_lang == req_lang or req_lang == "auto" or (req_task == "translate" and tr_lang == "en")
+        )
+        if not same_target:
+            continue
+        if not _track_files_exist(tr):
+            # Missing on disk -> remove stale index entry so we cleanly regenerate
+            await delete_subtitle_track(repo, str(tr.get("track_id") or ""))
+            continue
+        if not payload.force:
+            return {
+                "status": "already_exists",
+                "already_exists": True,
+                "track": _attach_signed_track_urls(tr, username),
+                "job": None,
+            }
+
     try:
         job = await subtitle_queue_manager.enqueue_job(
             app=request.app,
             repo=repo,
             username=username,
             source_type=st,
-            source_id=payload.source_id.strip(),
+            source_id=clean_source_id,
             account_id=(payload.account_id or "primary").strip(),
             local_path=local_path,
             title=title,
-            language=payload.language,
-            task=payload.task,
+            language=req_lang,
+            task=req_task,
             engine=payload.engine,
         )
-        return {"status": "queued", "job": job}
+        return {"status": "queued", "already_exists": False, "job": job}
     except RuntimeError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -371,7 +417,9 @@ async def list_subtitles_for_video(
         owner_username=username,
         is_admin=is_admin,
     )
-    signed_tracks = [_attach_signed_track_urls(t, username) for t in tracks]
+    # Only surface tracks whose subtitle files still exist on disk
+    valid_tracks = [t for t in tracks if _track_files_exist(t)]
+    signed_tracks = [_attach_signed_track_urls(t, username) for t in valid_tracks]
     jobs = subtitle_queue_manager.list_jobs_for_source(st, source_id.strip())
     active_job = next((j for j in jobs if j.get("status") in ("QUEUED", "DOWNLOADING", "PROCESSING")), None)
     return {"tracks": signed_tracks, "active_job": active_job}

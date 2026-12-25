@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { Captions, Cpu, Download, Loader2, Sparkles, Trash2, X } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Captions, CheckCircle2, Cpu, Download, Loader2, RefreshCw, Sparkles, Trash2, X } from 'lucide-react';
 import { api } from '../api/client';
 
 export interface GeneratedSubtitleTrack {
@@ -27,8 +27,8 @@ interface GenerateSubtitlesModalProps {
 }
 
 const LANGUAGES = [
-  { code: 'en', label: 'English — Parakeet v3 (Fastest)' },
-  { code: 'auto', label: 'Auto-Detect — WhisperX large-v3' },
+  { code: 'en', label: 'English (Fast)' },
+  { code: 'auto', label: 'Auto-Detect Language' },
   { code: 'es', label: 'Spanish' },
   { code: 'fr', label: 'French' },
   { code: 'de', label: 'German' },
@@ -85,9 +85,19 @@ export const GenerateSubtitlesModal: React.FC<GenerateSubtitlesModalProps> = ({
     return () => window.clearInterval(id);
   }, [isOpen, activeJob, loadExisting]);
 
+  const matchingTrack = useMemo(
+    () =>
+      tracks.find(
+        (t) =>
+          (t.task || 'transcribe') === task &&
+          (t.language === language || language === 'auto' || (task === 'translate' && t.language === 'en'))
+      ) || null,
+    [tracks, language, task]
+  );
+
   if (!isOpen) return null;
 
-  const handleGenerate = async () => {
+  const handleGenerate = async (force = false) => {
     setSubmitting(true);
     try {
       const res = await api.generateSubtitles({
@@ -98,7 +108,13 @@ export const GenerateSubtitlesModal: React.FC<GenerateSubtitlesModalProps> = ({
         language,
         task,
         engine,
+        force,
       });
+      if (res.already_exists) {
+        onNotify?.('Subtitles are already generated for this video.', 'info');
+        await loadExisting();
+        return;
+      }
       setActiveJob(res.job);
       onNotify?.('Subtitle generation queued on Colab GPU', 'success');
     } catch (err) {
@@ -225,7 +241,7 @@ export const GenerateSubtitlesModal: React.FC<GenerateSubtitlesModalProps> = ({
           </div>
 
           <div className="space-y-1">
-            <label className="font-semibold text-zinc-300">ASR Engine</label>
+            <label className="font-semibold text-zinc-300">Quality Mode</label>
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
@@ -236,7 +252,7 @@ export const GenerateSubtitlesModal: React.FC<GenerateSubtitlesModalProps> = ({
                     : 'bg-[#090a0b] border-white/10 text-zinc-400'
                 }`}
               >
-                Auto (Parakeet / WhisperX)
+                Auto (Fast &amp; Smart)
               </button>
               <button
                 type="button"
@@ -247,20 +263,45 @@ export const GenerateSubtitlesModal: React.FC<GenerateSubtitlesModalProps> = ({
                     : 'bg-[#090a0b] border-white/10 text-zinc-400'
                 }`}
               >
-                Force WhisperX large-v3
+                Multilingual High-Accuracy
               </button>
             </div>
           </div>
 
-          <button
-            type="button"
-            disabled={submitting || Boolean(activeJob)}
-            onClick={handleGenerate}
-            className="btn-cinema w-full py-2.5 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-2 disabled:opacity-50"
-          >
-            {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Captions className="w-4 h-4" />}
-            <span>{submitting ? 'Queueing...' : 'Generate Subtitles on GPU'}</span>
-          </button>
+          {matchingTrack && !activeJob ? (
+            <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-400/30 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-emerald-200 truncate">
+                    Subtitles Already Generated
+                  </p>
+                  <p className="text-[10.5px] text-zinc-400 truncate">
+                    {matchingTrack.label} · {matchingTrack.cue_count} cues ready
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => handleGenerate(true)}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 border border-white/15 text-[11px] font-semibold text-zinc-200 shrink-0 transition disabled:opacity-50"
+              >
+                <RefreshCw className="w-3 h-3" />
+                <span>Regenerate</span>
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              disabled={submitting || Boolean(activeJob)}
+              onClick={() => handleGenerate(false)}
+              className="btn-cinema w-full py-2.5 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-2 disabled:opacity-50"
+            >
+              {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Captions className="w-4 h-4" />}
+              <span>{submitting ? 'Queueing...' : 'Generate Subtitles on GPU'}</span>
+            </button>
+          )}
         </div>
 
         {/* Existing Saved Tracks */}

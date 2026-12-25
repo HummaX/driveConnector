@@ -322,6 +322,11 @@ export const PlayerTranscriptPanel: React.FC<PlayerTranscriptPanelProps> = ({
         task: 'transcribe',
         engine: 'auto',
       });
+      if (res.already_exists) {
+        onFlashBanner?.('Subtitles already ready — loading transcript');
+        await fetchTracks();
+        return;
+      }
       setActiveJob(res.job);
       onFlashBanner?.('Queued transcript on Colab GPU');
     } catch (err) {
