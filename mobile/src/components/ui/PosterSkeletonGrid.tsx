@@ -61,9 +61,9 @@ const styles = StyleSheet.create({
   wrap: { flex: 1, overflow: 'hidden', paddingHorizontal: 14, paddingTop: 10, gap: 16 },
   heroCard: {
     borderRadius: 22,
-    backgroundColor: '#0b1124',
+    backgroundColor: '#141210',
     borderWidth: 1,
-    borderColor: 'rgba(56,189,248,0.16)',
+    borderColor: 'rgba(245,180,75,0.16)',
     padding: 16,
     gap: 10,
   },
@@ -78,9 +78,9 @@ const styles = StyleSheet.create({
   poster: {
     width: '100%',
     borderRadius: 16,
-    backgroundColor: '#0b1124',
+    backgroundColor: '#141210',
     borderWidth: 1,
-    borderColor: 'rgba(148,163,184,0.12)',
+    borderColor: 'rgba(245,236,224,0.12)',
   },
   linePrimary: { width: '82%', height: 13, borderRadius: 6, backgroundColor: '#121d3b' },
   lineSecondary: { width: '48%', height: 10, borderRadius: 5, backgroundColor: '#0d152c' },

@@ -3,7 +3,7 @@ import { StyleSheet } from 'react-native';
 export const ntpStyles = StyleSheet.create({
   ntpCanvas: {
     flex: 1,
-    backgroundColor: '#050814',
+    backgroundColor: '#0a0908',
   },
   ntpCanvasPrivate: {
     backgroundColor: '#0d0924',
@@ -21,9 +21,9 @@ export const ntpStyles = StyleSheet.create({
     flex: 1,
     padding: 14,
     borderRadius: 20,
-    backgroundColor: '#0b1124',
+    backgroundColor: '#141210',
     borderWidth: 1,
-    borderColor: 'rgba(56,189,248,0.22)',
+    borderColor: 'rgba(245,180,75,0.22)',
     gap: 4,
   },
   ntpBentoTop: {
@@ -56,9 +56,9 @@ export const ntpStyles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 9,
     borderRadius: 999,
-    backgroundColor: '#0b1124',
+    backgroundColor: '#141210',
     borderWidth: 1,
-    borderColor: 'rgba(56,189,248,0.26)',
+    borderColor: 'rgba(245,180,75,0.26)',
   },
   shieldSlimPillPrivate: {
     backgroundColor: '#130e2e',
@@ -97,19 +97,19 @@ export const ntpStyles = StyleSheet.create({
     paddingVertical: 14,
     paddingHorizontal: 8,
     borderRadius: 20,
-    backgroundColor: '#0b1124',
+    backgroundColor: '#141210',
     borderWidth: 1,
-    borderColor: 'rgba(148,163,184,0.14)',
+    borderColor: 'rgba(245,236,224,0.14)',
     alignItems: 'center',
     gap: 8,
   },
   dialAddTile: {
     borderStyle: 'dashed',
-    borderColor: 'rgba(56,189,248,0.38)',
-    backgroundColor: 'rgba(56,189,248,0.06)',
+    borderColor: 'rgba(245,180,75,0.38)',
+    backgroundColor: 'rgba(245,180,75,0.06)',
   },
   dialAddAvatar: {
-    backgroundColor: 'rgba(56,189,248,0.16)',
+    backgroundColor: 'rgba(245,180,75,0.16)',
   },
   dialRemoveBtn: {
     position: 'absolute',
@@ -169,13 +169,13 @@ export const ntpStyles = StyleSheet.create({
     paddingHorizontal: 11,
     paddingVertical: 5,
     borderRadius: 999,
-    backgroundColor: '#0b1124',
+    backgroundColor: '#141210',
     borderWidth: 1,
-    borderColor: 'rgba(148,163,184,0.16)',
+    borderColor: 'rgba(245,236,224,0.16)',
   },
   folderPillActive: {
-    backgroundColor: 'rgba(56,189,248,0.18)',
-    borderColor: 'rgba(56,189,248,0.52)',
+    backgroundColor: 'rgba(245,180,75,0.18)',
+    borderColor: 'rgba(245,180,75,0.52)',
   },
   folderPillText: {
     color: '#94a3b8',

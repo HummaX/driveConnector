@@ -26,12 +26,12 @@ export const ContinueWatching: React.FC<ContinueWatchingProps> = ({
   return (
     <section className="space-y-3">
       <div className="flex items-center justify-between gap-2">
-        <h2 className="text-xs font-semibold uppercase tracking-wider text-neutral-300 flex items-center gap-2">
-          <History className="w-4 h-4 text-accent" />
+        <h2 className="font-display text-base font-bold text-white flex items-center gap-2">
+          <History className="w-4 h-4 text-amber-400" />
           <span>Continue Watching</span>
         </h2>
-        <span className="px-2 py-0.5 rounded-md bg-white/5 border border-white/10 text-[10px] font-mono text-neutral-400">
-          This Browser
+        <span className="px-2.5 py-0.5 rounded-full bg-white/[0.04] border border-white/10 text-[10px] font-mono text-stone-400">
+          Synced Session
         </span>
       </div>
 
@@ -50,20 +50,20 @@ export const ContinueWatching: React.FC<ContinueWatchingProps> = ({
             <div
               key={item.item_id}
               onClick={() => onResume(item)}
-              className="cinema-card group relative shrink-0 w-52 sm:w-64 rounded-2xl bg-[#0b1124]/90 border border-slate-700/50 hover:border-cyan-400/50 overflow-hidden cursor-pointer"
+              className="cinema-card group relative shrink-0 w-56 sm:w-64 rounded-2xl bg-[#141210]/95 border border-white/10 hover:border-amber-400/45 overflow-hidden cursor-pointer"
             >
-              <div className="relative aspect-video bg-[#080d1d] flex items-center justify-center">
+              <div className="relative aspect-video bg-[#0a0908] flex items-center justify-center">
                 {poster ? (
                   <img src={poster} alt={displayTitle} className="card-poster w-full h-full object-cover" />
                 ) : (
-                  <Film className="w-7 h-7 text-neutral-500" />
+                  <Film className="w-7 h-7 text-stone-600" />
                 )}
-                <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-transparent to-transparent" />
+                <div className="absolute inset-0 bg-gradient-to-t from-[#0a0908]/90 via-transparent to-transparent" />
 
                 {fromCloud && (
                   <span
-                    title="Cloud video"
-                    className="dc-poster-overlay-pill absolute top-2 left-2 inline-flex items-center px-1.5 py-0.5 rounded bg-black/80 text-[10px] text-white border border-white/20"
+                    title="Cloud copy"
+                    className="dc-poster-overlay-pill absolute top-2 left-2 inline-flex items-center px-1.5 py-0.5 rounded-md bg-black/80 text-[10px] text-white border border-white/20"
                   >
                     <Cloud className="w-3 h-3" />
                   </span>
@@ -75,24 +75,24 @@ export const ContinueWatching: React.FC<ContinueWatchingProps> = ({
                     e.stopPropagation();
                     onRemove(item.item_id);
                   }}
-                  aria-label="Remove from Continue Watching"
-                  title="Remove"
-                  className="dc-poster-overlay-pill opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus-visible:opacity-100 absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-black/80 text-white border border-white/25 flex items-center justify-center transition"
+                  aria-label="Dismiss from Continue Watching"
+                  title="Dismiss"
+                  className="dc-poster-overlay-pill opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus-visible:opacity-100 absolute top-2 right-2 w-6 h-6 rounded-full bg-black/80 text-white border border-white/25 flex items-center justify-center transition"
                 >
                   <X className="w-3 h-3" />
                 </button>
 
-                <span className="dc-poster-overlay-pill absolute bottom-2 left-2 px-1.5 py-0.5 rounded bg-black/80 text-[10px] font-mono text-white">
-                  {remainingMin > 0 ? `${remainingMin}m left` : `Resume ${formatDuration(pos) || '0:00'}`}
+                <span className="dc-poster-overlay-pill absolute bottom-2 left-2 px-2 py-0.5 rounded-md bg-black/80 text-[10px] font-mono text-amber-200 border border-amber-400/20">
+                  {remainingMin > 0 ? `${remainingMin}m left` : `At ${formatDuration(pos) || '0:00'}`}
                 </span>
 
-                <div className="absolute bottom-0 inset-x-0 h-1 bg-slate-800/80">
+                <div className="absolute bottom-0 inset-x-0 h-1 bg-white/15">
                   <div className="h-full bg-accent-fill" style={{ width: `${pct}%` }} />
                 </div>
               </div>
 
               <div className="p-2.5">
-                <p title={item.title} className="text-xs font-medium text-white truncate">
+                <p title={item.title} className="text-xs font-semibold text-white truncate">
                   {displayTitle}
                 </p>
               </div>

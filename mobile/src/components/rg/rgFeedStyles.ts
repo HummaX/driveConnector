@@ -63,13 +63,13 @@ export const rgFeedStyles = StyleSheet.create({
     borderRadius: 20,
     backgroundColor: 'rgba(11, 17, 36, 0.72)',
     borderWidth: 1,
-    borderColor: 'rgba(148, 163, 184, 0.24)',
+    borderColor: 'rgba(245, 236, 224, 0.24)',
     alignItems: 'center',
     justifyContent: 'center',
   },
   topIconBtnActive: {
-    backgroundColor: 'rgba(56, 189, 248, 0.2)',
-    borderColor: 'rgba(56, 189, 248, 0.5)',
+    backgroundColor: 'rgba(245, 180, 75, 0.2)',
+    borderColor: 'rgba(245, 180, 75, 0.5)',
   },
   topRightPills: {
     flexDirection: 'row',
@@ -85,7 +85,7 @@ export const rgFeedStyles = StyleSheet.create({
     borderRadius: 999,
     backgroundColor: 'rgba(11, 17, 36, 0.72)',
     borderWidth: 1,
-    borderColor: 'rgba(148, 163, 184, 0.24)',
+    borderColor: 'rgba(245, 236, 224, 0.24)',
   },
   hudPillText: {
     color: MIDNIGHT.textSecondary,
@@ -106,7 +106,7 @@ export const rgFeedStyles = StyleSheet.create({
     borderRadius: 999,
     backgroundColor: 'rgba(11, 17, 36, 0.72)',
     borderWidth: 1,
-    borderColor: 'rgba(148, 163, 184, 0.22)',
+    borderColor: 'rgba(245, 236, 224, 0.22)',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -135,7 +135,7 @@ export const rgFeedStyles = StyleSheet.create({
     borderRadius: 22,
     backgroundColor: 'rgba(11, 17, 36, 0.72)',
     borderWidth: 1,
-    borderColor: 'rgba(148, 163, 184, 0.24)',
+    borderColor: 'rgba(245, 236, 224, 0.24)',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -144,8 +144,8 @@ export const rgFeedStyles = StyleSheet.create({
     borderColor: 'rgba(251, 113, 133, 0.62)',
   },
   railCircleActive: {
-    backgroundColor: 'rgba(56, 189, 248, 0.22)',
-    borderColor: 'rgba(56, 189, 248, 0.52)',
+    backgroundColor: 'rgba(245, 180, 75, 0.22)',
+    borderColor: 'rgba(245, 180, 75, 0.52)',
   },
   railCircleCloud: {
     backgroundColor: 'rgba(52, 211, 153, 0.22)',
@@ -185,7 +185,7 @@ export const rgFeedStyles = StyleSheet.create({
     borderRadius: 999,
     backgroundColor: 'rgba(11, 17, 36, 0.78)',
     borderWidth: 1,
-    borderColor: 'rgba(148, 163, 184, 0.26)',
+    borderColor: 'rgba(245, 236, 224, 0.26)',
     maxWidth: '72%',
   },
   creatorMonogram: {
@@ -216,7 +216,7 @@ export const rgFeedStyles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 4,
     borderRadius: 999,
-    backgroundColor: 'rgba(5, 8, 20, 0.58)',
+    backgroundColor: 'rgba(10, 9, 8, 0.58)',
   },
   viewsText: {
     color: MIDNIGHT.textSecondary,
@@ -234,7 +234,7 @@ export const rgFeedStyles = StyleSheet.create({
     borderRadius: 999,
     backgroundColor: 'rgba(11, 17, 36, 0.72)',
     borderWidth: 1,
-    borderColor: 'rgba(148, 163, 184, 0.22)',
+    borderColor: 'rgba(245, 236, 224, 0.22)',
   },
   tagText: {
     color: '#e2e8f0',

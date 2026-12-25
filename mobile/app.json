@@ -10,7 +10,7 @@
     "splash": {
       "image": "./assets/splash-icon.png",
       "resizeMode": "contain",
-      "backgroundColor": "#050814"
+      "backgroundColor": "#0a0908"
     },
     "android": {
       "package": "com.cloudcinema.app",
@@ -18,7 +18,7 @@
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "monochromeImage": "./assets/adaptive-icon.png",
-        "backgroundColor": "#050814"
+        "backgroundColor": "#0a0908"
       },
       "permissions": [
         "INTERNET",

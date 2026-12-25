@@ -554,8 +554,8 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
                 }}
                 style={styles.rowItem}
               >
-                <View style={[styles.iconBox, { backgroundColor: 'rgba(56,189,248,0.14)' }]}>
-                  <Globe size={15} color="#7dd3fc" />
+                <View style={[styles.iconBox, { backgroundColor: 'rgba(245,180,75,0.14)' }]}>
+                  <Globe size={15} color="#fcd34d" />
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.rowTitle}>Login on Computer</Text>
@@ -575,7 +575,7 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
                   </Text>
                   <View style={styles.codeCenter}>
                     {loading ? (
-                      <ActivityIndicator size="large" color="#38bdf8" />
+                      <ActivityIndicator size="large" color="#f5b44b" />
                     ) : errorMsg ? (
                       <Text style={styles.errText}>{errorMsg}</Text>
                     ) : (
@@ -626,7 +626,7 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
               {devicesOpen && (
                 <View style={styles.expandPanel}>
                   {devicesLoading ? (
-                    <ActivityIndicator size="small" color="#38bdf8" />
+                    <ActivityIndicator size="small" color="#f5b44b" />
                   ) : devices.length === 0 ? (
                     <Text style={styles.codeHint}>No active device sessions reported yet.</Text>
                   ) : (
@@ -754,18 +754,18 @@ const styles = StyleSheet.create({
     width: '100%',
     maxHeight: '88%',
     overflow: 'hidden',
-    backgroundColor: '#0b1124',
+    backgroundColor: '#141210',
     borderTopLeftRadius: 28,
     borderTopRightRadius: 28,
     borderTopWidth: 1,
-    borderColor: 'rgba(56,189,248,0.26)',
+    borderColor: 'rgba(245,180,75,0.26)',
     paddingTop: 10,
   },
   grabHandle: {
     width: 38,
     height: 4,
     borderRadius: 2,
-    backgroundColor: 'rgba(148,163,184,0.32)',
+    backgroundColor: 'rgba(245,236,224,0.32)',
     alignSelf: 'center',
     marginBottom: 10,
   },
@@ -786,7 +786,7 @@ const styles = StyleSheet.create({
     width: 32,
     height: 32,
     borderRadius: 16,
-    backgroundColor: 'rgba(148,163,184,0.14)',
+    backgroundColor: 'rgba(245,236,224,0.14)',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -803,19 +803,19 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
-    backgroundColor: '#101834',
+    backgroundColor: '#1d1916',
     borderRadius: 18,
     borderWidth: 1,
-    borderColor: 'rgba(56,189,248,0.32)',
+    borderColor: 'rgba(245,180,75,0.32)',
     padding: 14,
   },
   avatarCircle: {
     width: 46,
     height: 46,
     borderRadius: 23,
-    backgroundColor: 'rgba(56,189,248,0.2)',
+    backgroundColor: 'rgba(245,180,75,0.2)',
     borderWidth: 1,
-    borderColor: 'rgba(56,189,248,0.48)',
+    borderColor: 'rgba(245,180,75,0.48)',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -839,12 +839,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 2,
     borderRadius: 999,
-    backgroundColor: 'rgba(56,189,248,0.18)',
+    backgroundColor: 'rgba(245,180,75,0.18)',
     borderWidth: 1,
-    borderColor: 'rgba(56,189,248,0.4)',
+    borderColor: 'rgba(245,180,75,0.4)',
   },
   roleBadgeText: {
-    color: '#bae6fd',
+    color: '#fde68a',
     fontSize: 10,
     fontWeight: '800',
   },
@@ -872,10 +872,10 @@ const styles = StyleSheet.create({
     marginLeft: 4,
   },
   groupCard: {
-    backgroundColor: '#101834',
+    backgroundColor: '#1d1916',
     borderRadius: 17,
     borderWidth: 1,
-    borderColor: 'rgba(148,163,184,0.16)',
+    borderColor: 'rgba(245,236,224,0.16)',
     overflow: 'hidden',
   },
   rowItem: {
@@ -908,11 +908,11 @@ const styles = StyleSheet.create({
     marginTop: 1,
   },
   expandPanel: {
-    backgroundColor: '#070c1c',
+    backgroundColor: '#0f0d0b',
     padding: 14,
     gap: 10,
     borderTopWidth: 1,
-    borderTopColor: 'rgba(56,189,248,0.12)',
+    borderTopColor: 'rgba(245,180,75,0.12)',
   },
   vaultUrlRow: {
     flexDirection: 'row',
@@ -1040,7 +1040,7 @@ const styles = StyleSheet.create({
   whiteBtn: {
     height: 39,
     borderRadius: 12,
-    backgroundColor: '#38bdf8',
+    backgroundColor: '#f5b44b',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -1048,7 +1048,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
   },
   whiteBtnText: {
-    color: '#040814',
+    color: '#0a0908',
     fontSize: 12.5,
     fontWeight: '800',
     flexShrink: 1,

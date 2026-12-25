@@ -33,9 +33,9 @@ export const rgFeedSheetStyles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 2.5,
     borderRadius: 999,
-    backgroundColor: 'rgba(56, 189, 248, 0.2)',
+    backgroundColor: 'rgba(245, 180, 75, 0.2)',
     borderWidth: 1,
-    borderColor: 'rgba(56, 189, 248, 0.45)',
+    borderColor: 'rgba(245, 180, 75, 0.45)',
   },
   loungeMetaText: {
     color: MIDNIGHT.cyanSoft,
@@ -60,8 +60,8 @@ export const rgFeedSheetStyles = StyleSheet.create({
     fontFamily: FONTS.bold,
   },
   loungePillActive: {
-    backgroundColor: 'rgba(56, 189, 248, 0.24)',
-    borderColor: 'rgba(56, 189, 248, 0.58)',
+    backgroundColor: 'rgba(245, 180, 75, 0.24)',
+    borderColor: 'rgba(245, 180, 75, 0.58)',
   },
   followBtn: {
     flexDirection: 'row',

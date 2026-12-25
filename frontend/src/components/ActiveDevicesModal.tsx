@@ -57,7 +57,7 @@ export const ActiveDevicesModal: React.FC<ActiveDevicesModalProps> = ({
         role="dialog"
         aria-modal="true"
         aria-label="Devices and Playback"
-        className="dc-modal-panel w-full max-w-md rounded-3xl bg-[#0b1124]/95 backdrop-blur-2xl border border-cyan-400/25 shadow-2xl overflow-hidden flex flex-col max-h-[88dvh]"
+        className="dc-modal-panel w-full max-w-md rounded-3xl bg-[#141210]/95 backdrop-blur-2xl border border-amber-400/25 shadow-2xl overflow-hidden flex flex-col max-h-[88dvh]"
       >
         <div className="px-5 py-4 border-b border-white/10 flex items-center justify-between">
           <div className="flex items-center gap-2">

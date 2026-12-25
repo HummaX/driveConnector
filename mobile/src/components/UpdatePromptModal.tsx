@@ -189,7 +189,7 @@ export const UpdatePromptModal: React.FC<UpdatePromptModalProps> = ({
           <View style={styles.header}>
             <View style={styles.titleRow}>
               <View style={styles.iconCircle}>
-                <Sparkles size={17} color="#38bdf8" />
+                <Sparkles size={17} color="#f5b44b" />
               </View>
               <View style={{ flex: 1 }}>
                 <Text style={styles.title}>Update Available</Text>
@@ -219,7 +219,7 @@ export const UpdatePromptModal: React.FC<UpdatePromptModalProps> = ({
             </View>
             <Text style={styles.verArrow}>→</Text>
             <View style={styles.verCol}>
-              <Text style={[styles.verEyebrow, { color: '#38bdf8' }]}>LATEST</Text>
+              <Text style={[styles.verEyebrow, { color: '#f5b44b' }]}>LATEST</Text>
               <Text style={[styles.verValue, { color: '#e0f2fe' }]} numberOfLines={1}>
                 {updateInfo.latestLabel}
               </Text>
@@ -320,10 +320,10 @@ const styles = StyleSheet.create({
     padding: 20,
   },
   card: {
-    backgroundColor: '#0b1124',
+    backgroundColor: '#141210',
     borderRadius: 24,
     borderWidth: 1,
-    borderColor: 'rgba(56,189,248,0.32)',
+    borderColor: 'rgba(245,180,75,0.32)',
     padding: 18,
     gap: 14,
   },
@@ -343,9 +343,9 @@ const styles = StyleSheet.create({
     width: 38,
     height: 38,
     borderRadius: 12,
-    backgroundColor: 'rgba(56,189,248,0.14)',
+    backgroundColor: 'rgba(245,180,75,0.14)',
     borderWidth: 1,
-    borderColor: 'rgba(56,189,248,0.36)',
+    borderColor: 'rgba(245,180,75,0.36)',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -359,7 +359,7 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(15,23,48,0.72)',
     borderRadius: 14,
     borderWidth: 1,
-    borderColor: 'rgba(148,163,184,0.16)',
+    borderColor: 'rgba(245,236,224,0.16)',
     padding: 12,
   },
   verCol: { flex: 1, gap: 2 },
@@ -382,14 +382,14 @@ const styles = StyleSheet.create({
   },
   progressHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   progressLabel: { color: '#e4e4e7', fontSize: 12, fontWeight: '600' },
-  progressPct: { color: '#38bdf8', fontSize: 12, fontWeight: '800' },
+  progressPct: { color: '#f5b44b', fontSize: 12, fontWeight: '800' },
   progressTrack: {
     height: 6,
     borderRadius: 3,
-    backgroundColor: 'rgba(148,163,184,0.18)',
+    backgroundColor: 'rgba(245,236,224,0.18)',
     overflow: 'hidden',
   },
-  progressFill: { height: '100%', backgroundColor: '#38bdf8' },
+  progressFill: { height: '100%', backgroundColor: '#f5b44b' },
   progressMeta: { color: '#a1a1aa', fontSize: 11 },
   noticeBox: {
     flexDirection: 'row',
@@ -410,7 +410,7 @@ const styles = StyleSheet.create({
   primaryBtn: {
     height: 44,
     borderRadius: 13,
-    backgroundColor: '#38bdf8',
+    backgroundColor: '#f5b44b',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',

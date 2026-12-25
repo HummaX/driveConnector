@@ -157,8 +157,8 @@ export const RgSlide: React.FC<RgSlideProps> = React.memo(
                   style={[styles.hudPill, loungeMode && sheetStyles.loungePillActive]}
                   activeOpacity={0.82}
                 >
-                  <Shuffle size={11.5} color={loungeMode ? '#bae6fd' : '#cbd5e1'} />
-                  <Text style={[styles.hudPillText, loungeMode && { color: '#bae6fd' }]}>
+                  <Shuffle size={11.5} color={loungeMode ? '#fde68a' : '#cbd5e1'} />
+                  <Text style={[styles.hudPillText, loungeMode && { color: '#fde68a' }]}>
                     {loungeMode ? 'Lounge' : 'Auto'}
                   </Text>
                 </TouchableOpacity>
@@ -196,7 +196,7 @@ export const RgSlide: React.FC<RgSlideProps> = React.memo(
               accessibilityLabel={cleanMode ? 'Show feed controls' : 'Hide feed controls'}
             >
               {cleanMode ? (
-                <Eye size={17} color="#bae6fd" />
+                <Eye size={17} color="#fde68a" />
               ) : (
                 <EyeOff size={16} color="#cbd5e1" />
               )}
@@ -240,7 +240,7 @@ export const RgSlide: React.FC<RgSlideProps> = React.memo(
                   {muted ? (
                     <VolumeX size={19} color="#fda4af" />
                   ) : (
-                    <Volume2 size={19} color="#bae6fd" />
+                    <Volume2 size={19} color="#fde68a" />
                   )}
                 </View>
                 <Text style={styles.railLabel}>
@@ -289,7 +289,7 @@ export const RgSlide: React.FC<RgSlideProps> = React.memo(
                 activeOpacity={0.82}
               >
                 <View style={styles.railCircle}>
-                  <Search size={18} color="#7dd3fc" />
+                  <Search size={18} color="#fcd34d" />
                 </View>
                 <Text style={styles.railLabel}>Full Vid</Text>
               </TouchableOpacity>

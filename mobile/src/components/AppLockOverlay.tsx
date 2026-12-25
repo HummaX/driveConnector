@@ -183,7 +183,7 @@ export const AppLockOverlay: React.FC<AppLockOverlayProps> = ({
         }
       }}
     >
-      <StatusBar hidden={false} barStyle="light-content" backgroundColor="#050814" />
+      <StatusBar hidden={false} barStyle="light-content" backgroundColor="#0a0908" />
       <View style={styles.overlay}>
       {mode === 'setup' && onCancelSetup ? (
         <TouchableOpacity
@@ -200,7 +200,7 @@ export const AppLockOverlay: React.FC<AppLockOverlayProps> = ({
           <BrandLogo size={38} />
         </View>
         <View style={styles.titleRow}>
-          <Lock size={14} color="#38bdf8" />
+          <Lock size={14} color="#f5b44b" />
           <Text style={styles.title}>{title}</Text>
         </View>
         <Text style={styles.subtitle}>{subtitle}</Text>
@@ -257,7 +257,7 @@ export const AppLockOverlay: React.FC<AppLockOverlayProps> = ({
               !(mode === 'unlock' && bioAvailable && biometricEnabled) && { opacity: 0.2 },
             ]}
           >
-            <Fingerprint size={24} color="#38bdf8" />
+            <Fingerprint size={24} color="#f5b44b" />
           </TouchableOpacity>
 
           <TouchableOpacity
@@ -290,7 +290,7 @@ const styles = StyleSheet.create({
   overlay: {
     ...StyleSheet.absoluteFillObject,
     zIndex: 1100,
-    backgroundColor: '#050814',
+    backgroundColor: '#0a0908',
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 28,
@@ -310,9 +310,9 @@ const styles = StyleSheet.create({
     width: 68,
     height: 68,
     borderRadius: 20,
-    backgroundColor: '#0b1124',
+    backgroundColor: '#141210',
     borderWidth: 1,
-    borderColor: 'rgba(56,189,248,0.42)',
+    borderColor: 'rgba(245,180,75,0.42)',
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 4,
@@ -341,12 +341,12 @@ const styles = StyleSheet.create({
     height: 14,
     borderRadius: 7,
     borderWidth: 1.5,
-    borderColor: 'rgba(148,163,184,0.34)',
+    borderColor: 'rgba(245,236,224,0.34)',
     backgroundColor: 'transparent',
   },
   dotFilled: {
-    backgroundColor: '#22d3ee',
-    borderColor: '#7dd3fc',
+    backgroundColor: '#f8c668',
+    borderColor: '#fcd34d',
   },
   dotError: {
     borderColor: '#fb7185',
@@ -372,9 +372,9 @@ const styles = StyleSheet.create({
     width: 70,
     height: 70,
     borderRadius: 35,
-    backgroundColor: '#0b1124',
+    backgroundColor: '#141210',
     borderWidth: 1,
-    borderColor: 'rgba(56,189,248,0.2)',
+    borderColor: 'rgba(245,180,75,0.2)',
     alignItems: 'center',
     justifyContent: 'center',
   },

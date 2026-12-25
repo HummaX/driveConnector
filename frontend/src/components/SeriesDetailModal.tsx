@@ -37,8 +37,8 @@ export const SeriesDetailModal: React.FC<SeriesDetailModalProps> = ({ series, on
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="dc-modal-panel w-full sm:max-w-xl rounded-t-3xl sm:rounded-none sm:rounded-l-3xl bg-[#0b1124]/98 backdrop-blur-2xl border-t sm:border-t-0 sm:border-l border-cyan-400/25 shadow-2xl overflow-hidden max-h-[92dvh] sm:max-h-none sm:h-full flex flex-col">
-        <div className="dc-on-dark relative p-5 sm:p-6 bg-[#080e20] border-b border-cyan-400/15 flex items-end gap-4 overflow-hidden">
+      <div className="dc-modal-panel w-full sm:max-w-xl rounded-t-3xl sm:rounded-none sm:rounded-l-3xl bg-[#141210]/98 backdrop-blur-2xl border-t sm:border-t-0 sm:border-l border-amber-400/25 shadow-2xl overflow-hidden max-h-[92dvh] sm:max-h-none sm:h-full flex flex-col">
+        <div className="dc-on-dark relative p-5 sm:p-6 bg-[#12100d] border-b border-amber-400/15 flex items-end gap-4 overflow-hidden">
           {series.posterUrl && (
             <div
               className="absolute inset-0 bg-cover bg-center opacity-25 blur-xl scale-110 pointer-events-none"

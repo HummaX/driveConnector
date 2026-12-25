@@ -266,7 +266,7 @@ export const DriveScreen: React.FC<DriveScreenProps> = ({
 
   const renderIcon = (item: DriveBrowserItem, size = 26) => {
     if (item.is_folder) return <Folder size={size} color="#fbbf24" fill="rgba(251,191,36,0.2)" />;
-    if (isDriveVideo(item)) return <Film size={size} color="#38bdf8" />;
+    if (isDriveVideo(item)) return <Film size={size} color="#f5b44b" />;
     if (isDriveImage(item)) return <ImageIcon size={size} color="#34d399" />;
     return <File size={size} color="#94a3b8" />;
   };
@@ -285,11 +285,11 @@ export const DriveScreen: React.FC<DriveScreenProps> = ({
               </TouchableOpacity>
             ) : (
               <View style={styles.emblem}>
-                <Cloud size={17} color="#38bdf8" />
+                <Cloud size={17} color="#f5b44b" />
               </View>
             )}
             <View style={{ flex: 1 }}>
-              <Text style={styles.eyebrow}>GOOGLE DRIVE</Text>
+              <Text style={styles.eyebrow}>DRIVE ATELIER</Text>
               <Text numberOfLines={1} style={styles.title}>
                 {activeFolder.name}
               </Text>
@@ -310,7 +310,7 @@ export const DriveScreen: React.FC<DriveScreenProps> = ({
               }}
               style={[styles.iconBtn, showSearch && styles.iconBtnActive]}
             >
-              {showSearch ? <X size={15} color="#38bdf8" /> : <Search size={15} color="#cbd5e1" />}
+              {showSearch ? <X size={15} color="#f5b44b" /> : <Search size={15} color="#cbd5e1" />}
             </TouchableOpacity>
 
             {accountId ? (
@@ -367,7 +367,7 @@ export const DriveScreen: React.FC<DriveScreenProps> = ({
 
         {showSearch && (
           <View style={styles.searchBox}>
-            <Search size={14} color="#38bdf8" />
+            <Search size={14} color="#f5b44b" />
             <TextInput
               ref={searchRef}
               value={search}
@@ -403,7 +403,7 @@ export const DriveScreen: React.FC<DriveScreenProps> = ({
             </ScrollView>
 
             <TouchableOpacity onPress={() => setSortSheetOpen(true)} style={styles.sortPill}>
-              <ArrowUpDown size={12} color="#38bdf8" />
+              <ArrowUpDown size={12} color="#f5b44b" />
               <Text style={styles.sortPillText}>{sortLabel}</Text>
             </TouchableOpacity>
           </View>
@@ -412,11 +412,11 @@ export const DriveScreen: React.FC<DriveScreenProps> = ({
 
       {/* Body */}
       {loadingAccounts ? (
-        <ActivityIndicator color="#38bdf8" style={{ marginTop: 60 }} />
+        <ActivityIndicator color="#f5b44b" style={{ marginTop: 60 }} />
       ) : accounts.length === 0 ? (
         <View style={styles.emptyCard}>
           <View style={styles.emblem}>
-            <Cloud size={20} color="#38bdf8" />
+            <Cloud size={20} color="#f5b44b" />
           </View>
           <Text style={styles.emptyTitle}>No Google Drive Linked</Text>
           <Text style={styles.emptySub}>
@@ -427,13 +427,13 @@ export const DriveScreen: React.FC<DriveScreenProps> = ({
               onPress={() => onOpenBrowserUrl(`${serverBase.replace(/\/+$/, '')}/drive`)}
               style={styles.primaryBtn}
             >
-              <Cloud size={14} color="#040814" />
+              <Cloud size={14} color="#0a0908" />
               <Text style={styles.primaryBtnText}>Open Drive Setup</Text>
             </TouchableOpacity>
           ) : null}
         </View>
       ) : loadingItems && sortedItems.length === 0 ? (
-        <ActivityIndicator color="#38bdf8" style={{ marginTop: 60 }} />
+        <ActivityIndicator color="#f5b44b" style={{ marginTop: 60 }} />
       ) : (
         <FlatList
           key={viewMode}
@@ -446,9 +446,9 @@ export const DriveScreen: React.FC<DriveScreenProps> = ({
             <RefreshControl
               refreshing={refreshing}
               onRefresh={() => loadFolder(accountId, activeFolder.id, search.trim(), true)}
-              tintColor="#38bdf8"
-              colors={['#38bdf8']}
-              progressBackgroundColor="#0b1124"
+              tintColor="#f5b44b"
+              colors={['#f5b44b']}
+              progressBackgroundColor="#141210"
             />
           }
           ListEmptyComponent={
@@ -558,12 +558,12 @@ export const DriveScreen: React.FC<DriveScreenProps> = ({
                     setSortBy(opt.id);
                     setSortSheetOpen(false);
                   }}
-                  style={[styles.sheetBtn, active && { borderColor: 'rgba(56,189,248,0.5)', backgroundColor: 'rgba(56,189,248,0.12)' }]}
+                  style={[styles.sheetBtn, active && { borderColor: 'rgba(245,180,75,0.5)', backgroundColor: 'rgba(245,180,75,0.12)' }]}
                 >
-                  <Text style={[styles.sheetBtnText, { flex: 1 }, active && { color: '#7dd3fc' }]}>
+                  <Text style={[styles.sheetBtnText, { flex: 1 }, active && { color: '#fcd34d' }]}>
                     {opt.label}
                   </Text>
-                  {active && <Check size={16} color="#38bdf8" />}
+                  {active && <Check size={16} color="#f5b44b" />}
                 </TouchableOpacity>
               );
             })}
@@ -594,7 +594,7 @@ export const DriveScreen: React.FC<DriveScreenProps> = ({
 
               {isDriveVideo(actionItem) && (
                 <TouchableOpacity onPress={() => handlePlayFile(actionItem)} style={styles.primaryBtn}>
-                  <Play size={15} color="#040814" fill="#040814" />
+                  <Play size={15} color="#0a0908" fill="#0a0908" />
                   <Text style={styles.primaryBtnText}>Play Video</Text>
                 </TouchableOpacity>
               )}
@@ -608,7 +608,7 @@ export const DriveScreen: React.FC<DriveScreenProps> = ({
                 }}
                 style={styles.sheetBtn}
               >
-                <Pencil size={15} color="#38bdf8" />
+                <Pencil size={15} color="#f5b44b" />
                 <Text style={styles.sheetBtnText}>Rename</Text>
               </TouchableOpacity>
 

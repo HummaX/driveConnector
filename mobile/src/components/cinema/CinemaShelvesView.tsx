@@ -36,9 +36,9 @@ export const CinemaShelvesView: React.FC<CinemaShelvesViewProps> = ({
       <RefreshControl
         refreshing={refreshing}
         onRefresh={onRefresh}
-        tintColor="#38bdf8"
-        colors={['#38bdf8']}
-        progressBackgroundColor="#0b1124"
+        tintColor="#f5b44b"
+        colors={['#f5b44b']}
+        progressBackgroundColor="#141210"
       />
     }
   >

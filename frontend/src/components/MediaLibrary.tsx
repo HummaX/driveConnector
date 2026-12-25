@@ -441,8 +441,8 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
       {/* Studio Workspace Control Card */}
       <div className="dc-bento-card rounded-3xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5">
         <div className="flex flex-wrap items-center gap-2.5">
-          <div className="w-9 h-9 rounded-2xl bg-cyan-400/15 border border-cyan-400/30 flex items-center justify-center shrink-0">
-            <Clapperboard className="w-4 h-4 text-cyan-300" />
+          <div className="w-9 h-9 rounded-2xl bg-amber-400/15 border border-amber-400/30 flex items-center justify-center shrink-0">
+            <Clapperboard className="w-4 h-4 text-amber-300" />
           </div>
           <div>
             <h1 className="font-display text-lg sm:text-xl font-extrabold text-white tracking-tight leading-none">
@@ -503,12 +503,12 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
             onChange={(e) => onSortChange(e.target.value as SortType)}
             className="py-2 sm:py-1.5 px-3 sm:px-2.5 leading-normal rounded-xl bg-white/5 border border-white/10 text-xs text-neutral-200 focus:outline-none"
           >
-            <option value="newest" className="bg-[#0b1124] text-white">Newest</option>
-            <option value="oldest" className="bg-[#0b1124] text-white">Oldest</option>
-            <option value="title" className="bg-[#0b1124] text-white">Name A–Z</option>
-            <option value="title_desc" className="bg-[#0b1124] text-white">Name Z–A</option>
-            <option value="largest" className="bg-[#0b1124] text-white">Largest</option>
-            <option value="smallest" className="bg-[#0b1124] text-white">Smallest</option>
+            <option value="newest" className="bg-[#141210] text-white">Newest</option>
+            <option value="oldest" className="bg-[#141210] text-white">Oldest</option>
+            <option value="title" className="bg-[#141210] text-white">Name A–Z</option>
+            <option value="title_desc" className="bg-[#141210] text-white">Name Z–A</option>
+            <option value="largest" className="bg-[#141210] text-white">Largest</option>
+            <option value="smallest" className="bg-[#141210] text-white">Smallest</option>
           </select>
 
           <button
@@ -566,7 +566,7 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
       </div>
 
       {/* Row 2: Unified Filter & Search Command Bar */}
-      <div className="dc-surface p-1.5 rounded-2xl bg-[#0b1124]/80 backdrop-blur-xl border border-cyan-400/15 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+      <div className="dc-surface p-1.5 rounded-2xl bg-[#141210]/80 backdrop-blur-xl border border-amber-400/15 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
         <div className="grid grid-cols-4 sm:inline-flex items-center gap-1 w-full sm:w-auto">
           {FILTER_PILLS.map((pill) => {
             const active = statusFilter === pill.value;
@@ -582,7 +582,7 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
                 className={`whitespace-nowrap px-2.5 sm:px-3.5 py-2 sm:py-1.5 rounded-xl text-xs text-center transition ${
                   active
                     ? 'btn-cinema font-semibold shadow-sm'
-                    : 'font-medium text-slate-400 hover:text-white hover:bg-slate-800/60'
+                    : 'font-medium text-slate-400 hover:text-white hover:bg-[#1c1916]/60'
                 }`}
               >
                 {pill.label}
@@ -592,13 +592,13 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
         </div>
 
         <div className="relative w-full sm:w-64">
-          <Search className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-cyan-400/75 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <Search className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-amber-400/75 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="text"
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
             placeholder="Search your library..."
-            className="w-full h-9 sm:h-8 pl-9 pr-8 rounded-xl bg-[#060b19] border border-slate-700/60 text-sm sm:text-xs text-white placeholder-slate-500 focus:outline-none focus:border-cyan-400/60"
+            className="w-full h-9 sm:h-8 pl-9 pr-8 rounded-xl bg-[#0e0c0a] border border-white/10/60 text-sm sm:text-xs text-white placeholder-slate-500 focus:outline-none focus:border-amber-400/60"
           />
           {searchQuery && (
             <button
@@ -1074,7 +1074,7 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
             if (e.target === e.currentTarget) setActiveSeriesKey(null);
           }}
         >
-          <div className="dc-modal-panel w-full sm:max-w-xl rounded-t-3xl sm:rounded-none sm:rounded-l-3xl bg-[#0b1124]/98 backdrop-blur-2xl border-t sm:border-t-0 sm:border-l border-cyan-400/25 shadow-2xl overflow-hidden max-h-[92dvh] sm:max-h-none sm:h-full flex flex-col">
+          <div className="dc-modal-panel w-full sm:max-w-xl rounded-t-3xl sm:rounded-none sm:rounded-l-3xl bg-[#141210]/98 backdrop-blur-2xl border-t sm:border-t-0 sm:border-l border-amber-400/25 shadow-2xl overflow-hidden max-h-[92dvh] sm:max-h-none sm:h-full flex flex-col">
             <div className="px-4 sm:px-5 py-3.5 border-b border-white/10 flex items-center justify-between gap-3">
               <div className="min-w-0">
                 <h2 className="text-base font-bold text-white truncate flex items-center gap-2">

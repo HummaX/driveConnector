@@ -351,7 +351,7 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = React.memo(({
       <View style={styles.header}>
         <View style={{ flex: 1 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-            <Compass size={13} color="#38bdf8" />
+            <Compass size={13} color="#f5b44b" />
             <Text style={styles.eyebrow}>GLOBAL CATALOG</Text>
           </View>
           <Text style={styles.title}>Explore Cinema</Text>
@@ -360,7 +360,7 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = React.memo(({
 
       <View style={styles.searchRow}>
         <View style={styles.searchBox}>
-          <Search size={15} color="#38bdf8" />
+          <Search size={15} color="#f5b44b" />
           <TextInput
             value={searchInput}
             onChangeText={setSearchInput}
@@ -425,9 +425,9 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = React.memo(({
             <RefreshControl
               refreshing={refreshing}
               onRefresh={() => loadCatalog(true)}
-              tintColor="#38bdf8"
-              colors={['#38bdf8']}
-              progressBackgroundColor="#0b1124"
+              tintColor="#f5b44b"
+              colors={['#f5b44b']}
+              progressBackgroundColor="#141210"
             />
           }
           ListEmptyComponent={
@@ -677,7 +677,7 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = React.memo(({
               )}
 
               {loadingStreams ? (
-                <ActivityIndicator size="large" color="#38bdf8" style={{ marginVertical: 24 }} />
+                <ActivityIndicator size="large" color="#f5b44b" style={{ marginVertical: 24 }} />
               ) : (
                 <FlatList
                   data={filteredStreams}
@@ -777,7 +777,7 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = React.memo(({
 });
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: '#050814' },
+  root: { flex: 1, backgroundColor: '#0a0908' },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -786,11 +786,11 @@ const styles = StyleSheet.create({
     paddingTop: 12,
     paddingBottom: 6,
   },
-  eyebrow: { color: '#38bdf8', fontSize: 9.5, fontFamily: FONTS.extrabold, letterSpacing: 1.6 },
+  eyebrow: { color: '#f5b44b', fontSize: 9.5, fontFamily: FONTS.extrabold, letterSpacing: 1.6 },
   title: { color: '#f8fafc', fontSize: 24, fontFamily: FONTS.extrabold, letterSpacing: -0.6, marginTop: 2 },
-  toggleActive: { backgroundColor: '#38bdf8' },
+  toggleActive: { backgroundColor: '#f5b44b' },
   toggleText: { color: '#94a3b8', fontSize: 12, fontFamily: FONTS.semibold },
-  toggleTextActive: { color: '#040814', fontSize: 12, fontFamily: FONTS.extrabold },
+  toggleTextActive: { color: '#0a0908', fontSize: 12, fontFamily: FONTS.extrabold },
   searchRow: { paddingHorizontal: 16, paddingTop: 6, paddingBottom: 10 },
   searchBox: {
     flexDirection: 'row',
@@ -798,9 +798,9 @@ const styles = StyleSheet.create({
     gap: 8,
     height: 48,
     borderRadius: 999,
-    backgroundColor: '#0b1124',
+    backgroundColor: '#141210',
     borderWidth: 1,
-    borderColor: 'rgba(56,189,248,0.24)',
+    borderColor: 'rgba(245,180,75,0.24)',
     paddingLeft: 16,
     paddingRight: 5,
   },
@@ -809,7 +809,7 @@ const styles = StyleSheet.create({
     height: 38,
     paddingHorizontal: 16,
     borderRadius: 999,
-    backgroundColor: '#38bdf8',
+    backgroundColor: '#f5b44b',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -819,9 +819,9 @@ const styles = StyleSheet.create({
     marginBottom: 8,
     padding: 4,
     borderRadius: 999,
-    backgroundColor: '#0b1124',
+    backgroundColor: '#141210',
     borderWidth: 1,
-    borderColor: 'rgba(148,163,184,0.14)',
+    borderColor: 'rgba(245,236,224,0.14)',
     gap: 4,
   },
   typeFilterRow: {
@@ -838,10 +838,10 @@ const styles = StyleSheet.create({
     borderRadius: 999,
   },
   typeChipActive: {
-    backgroundColor: '#38bdf8',
+    backgroundColor: '#f5b44b',
   },
   typeChipText: { color: '#94a3b8', fontSize: 12, fontWeight: '600' },
-  typeChipTextActive: { color: '#040814', fontWeight: '800' },
+  typeChipTextActive: { color: '#0a0908', fontWeight: '800' },
   gridContent: { padding: 14, gap: 14 },
   gridRow: { gap: 12 },
   card: { flex: 1, maxWidth: '48.5%', gap: 5 },
@@ -849,9 +849,9 @@ const styles = StyleSheet.create({
     marginTop: 20,
     padding: 24,
     borderRadius: 20,
-    backgroundColor: '#0b1124',
+    backgroundColor: '#141210',
     borderWidth: 1,
-    borderColor: 'rgba(56,189,248,0.2)',
+    borderColor: 'rgba(245,180,75,0.2)',
     alignItems: 'center',
     gap: 10,
   },
@@ -859,10 +859,10 @@ const styles = StyleSheet.create({
   posterBox: {
     aspectRatio: 2 / 3,
     borderRadius: 16,
-    backgroundColor: '#0b1124',
+    backgroundColor: '#141210',
     overflow: 'hidden',
     borderWidth: 1,
-    borderColor: 'rgba(148,163,184,0.16)',
+    borderColor: 'rgba(245,236,224,0.16)',
   },
   posterImg: { width: '100%', height: '100%' },
   posterFallback: { flex: 1, alignItems: 'center', justifyContent: 'center' },
@@ -882,11 +882,11 @@ const styles = StyleSheet.create({
   cardMeta: { color: '#94a3b8', fontSize: 11 },
   sheetBackdrop: { flex: 1, backgroundColor: 'rgba(2,6,23,0.82)', justifyContent: 'flex-end' },
   sheet: {
-    backgroundColor: '#0b1124',
+    backgroundColor: '#141210',
     borderTopLeftRadius: 26,
     borderTopRightRadius: 26,
     borderTopWidth: 1,
-    borderColor: 'rgba(56,189,248,0.25)',
+    borderColor: 'rgba(245,180,75,0.25)',
     padding: 18,
     maxHeight: '85%',
     gap: 12,
@@ -899,11 +899,11 @@ const styles = StyleSheet.create({
     gap: 10,
     padding: 12,
     borderRadius: 16,
-    backgroundColor: 'rgba(56,189,248,0.1)',
+    backgroundColor: 'rgba(245,180,75,0.1)',
     borderWidth: 1,
-    borderColor: 'rgba(56,189,248,0.34)',
+    borderColor: 'rgba(245,180,75,0.34)',
   },
-  smartEyebrow: { color: '#bae6fd', fontSize: 10, fontWeight: '800' },
+  smartEyebrow: { color: '#fde68a', fontSize: 10, fontWeight: '800' },
   smartBtn: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -911,15 +911,15 @@ const styles = StyleSheet.create({
     height: 38,
     paddingHorizontal: 14,
     borderRadius: 11,
-    backgroundColor: '#38bdf8',
+    backgroundColor: '#f5b44b',
   },
   filterChip: {
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: 999,
-    backgroundColor: '#101834',
+    backgroundColor: '#1d1916',
     borderWidth: 1,
-    borderColor: 'rgba(148,163,184,0.18)',
+    borderColor: 'rgba(245,236,224,0.18)',
   },
   sourceRow: {
     flexDirection: 'row',
@@ -927,9 +927,9 @@ const styles = StyleSheet.create({
     gap: 10,
     padding: 12,
     borderRadius: 14,
-    backgroundColor: '#101834',
+    backgroundColor: '#1d1916',
     borderWidth: 1,
-    borderColor: 'rgba(148,163,184,0.16)',
+    borderColor: 'rgba(245,236,224,0.16)',
     borderLeftWidth: 3,
   },
   rowOk: { borderLeftColor: '#22c55e' },
@@ -967,7 +967,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 8,
     borderRadius: 10,
-    backgroundColor: '#38bdf8',
+    backgroundColor: '#f5b44b',
   },
   metaActionsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, alignItems: 'center' },
   inLibPill: {

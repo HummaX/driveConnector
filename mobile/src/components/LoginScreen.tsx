@@ -18,7 +18,7 @@ import { FONTS } from '../theme/typography';
 import { BrandLogo } from './BrandLogo';
 import { LinearFade } from './ui/LinearFade';
 
-const LOGIN_FADE_COLORS = ['rgba(34,211,238,0.22)', 'rgba(99,102,241,0.12)', 'rgba(5,8,20,0)'] as const;
+const LOGIN_FADE_COLORS = ['rgba(245,180,75,0.2)', 'rgba(217,119,6,0.1)', 'rgba(10,9,8,0)'] as const;
 const LOGIN_FADE_STYLE = { bottom: undefined, height: 340 } as const;
 
 interface LoginScreenProps {
@@ -76,20 +76,20 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess }) => {
                 <BrandLogo size={24} />
               </View>
               <View>
-                <Text style={styles.brandEyebrow}>LUMIO STUDIO</Text>
-                <Text style={styles.brandName}>Personal Cinema</Text>
+                <Text style={styles.brandEyebrow}>LUMIO ATELIER</Text>
+                <Text style={styles.brandName}>Private Cinema</Text>
               </View>
             </View>
-            <Text style={styles.title}>Welcome back</Text>
+            <Text style={styles.title}>Step into your studio</Text>
             <Text style={styles.subtitle}>
-              Sign in to stream full-bitrate media and sync downloads across your devices.
+              Stream full-bitrate media, manage Google Drive, and sync offline playback across every screen.
             </Text>
           </View>
 
           <View style={styles.field}>
             <Text style={styles.label}>Username</Text>
             <View style={[styles.inputRow, focusedField === 'username' && styles.inputRowFocused]}>
-              <User size={15} color={focusedField === 'username' ? '#38bdf8' : '#64748b'} />
+              <User size={15} color={focusedField === 'username' ? '#f5b44b' : '#64748b'} />
               <TextInput
                 value={username}
                 onChangeText={setUsername}
@@ -111,7 +111,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess }) => {
           <View style={styles.field}>
             <Text style={styles.label}>Password</Text>
             <View style={[styles.inputRow, focusedField === 'password' && styles.inputRowFocused]}>
-              <Lock size={15} color={focusedField === 'password' ? '#38bdf8' : '#64748b'} />
+              <Lock size={15} color={focusedField === 'password' ? '#f5b44b' : '#64748b'} />
               <TextInput
                 ref={passwordInputRef}
                 value={password}
@@ -155,9 +155,9 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess }) => {
             style={[styles.submitBtn, submitting && { opacity: 0.6 }]}
           >
             {submitting ? (
-              <ActivityIndicator size="small" color="#09090b" />
+              <ActivityIndicator size="small" color="#0a0908" />
             ) : (
-              <Text style={styles.submitText}>Sign In</Text>
+              <Text style={styles.submitText}>Enter Lumio</Text>
             )}
           </TouchableOpacity>
 
@@ -175,7 +175,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess }) => {
             <View style={styles.field}>
               <Text style={styles.label}>Server URL</Text>
               <View style={[styles.inputRow, focusedField === 'server' && styles.inputRowFocused]}>
-                <Globe size={15} color={focusedField === 'server' ? '#38bdf8' : '#64748b'} />
+                <Globe size={15} color={focusedField === 'server' ? '#f5b44b' : '#64748b'} />
                 <TextInput
                   value={serverInput}
                   onChangeText={setServerInput}
@@ -199,7 +199,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess }) => {
 const styles = StyleSheet.create({
   root: {
     flex: 1,
-    backgroundColor: '#050814',
+    backgroundColor: '#0a0908',
   },
   scrollContent: {
     flexGrow: 1,
@@ -216,13 +216,13 @@ const styles = StyleSheet.create({
     width: 48,
     height: 48,
     borderRadius: 16,
-    backgroundColor: 'rgba(34,211,238,0.14)',
+    backgroundColor: 'rgba(248,198,104,0.14)',
     borderWidth: 1,
-    borderColor: 'rgba(56,189,248,0.42)',
+    borderColor: 'rgba(245,180,75,0.42)',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  brandEyebrow: { color: '#38bdf8', fontSize: 10, fontFamily: FONTS.extrabold, letterSpacing: 1.8 },
+  brandEyebrow: { color: '#f5b44b', fontSize: 10, fontFamily: FONTS.extrabold, letterSpacing: 1.8 },
   brandName: { color: '#cbd5e1', fontSize: 13, fontFamily: FONTS.semibold, marginTop: 1 },
   title: { color: '#f8fafc', fontSize: 32, fontFamily: FONTS.extrabold, letterSpacing: -0.9 },
   subtitle: { color: '#94a3b8', fontSize: 13.5, fontFamily: FONTS.regular, lineHeight: 20 },
@@ -232,15 +232,15 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    backgroundColor: '#0b1124',
+    backgroundColor: '#141210',
     borderRadius: 18,
     borderWidth: 1,
-    borderColor: 'rgba(148,163,184,0.2)',
+    borderColor: 'rgba(245,236,224,0.2)',
     paddingHorizontal: 16,
     height: 54,
   },
   inputRowFocused: {
-    borderColor: '#38bdf8',
+    borderColor: '#f5b44b',
     backgroundColor: '#0e1730',
   },
   input: { flex: 1, color: '#f8fafc', fontSize: 14.5, fontFamily: FONTS.medium },
@@ -255,12 +255,12 @@ const styles = StyleSheet.create({
   submitBtn: {
     height: 54,
     borderRadius: 999,
-    backgroundColor: '#38bdf8',
+    backgroundColor: '#f5b44b',
     alignItems: 'center',
     justifyContent: 'center',
     marginTop: 6,
   },
-  submitText: { color: '#040814', fontSize: 15, fontFamily: FONTS.extrabold },
+  submitText: { color: '#0a0908', fontSize: 15, fontFamily: FONTS.extrabold },
   serverToggleBtn: {
     flexDirection: 'row',
     alignItems: 'center',

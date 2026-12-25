@@ -168,13 +168,13 @@ export const PlayerControlsBar: React.FC<PlayerControlsBarProps> = ({
         onMouseLeave={() => {
           if (!draggingSeekRef.current) setHoverPreview(null);
         }}
-        className="relative h-2 rounded-full bg-slate-800/80 cursor-pointer overflow-hidden hover:h-2.5 transition-all touch-none"
+        className="relative h-2 rounded-full bg-[#1c1916]/80 cursor-pointer overflow-hidden hover:h-2.5 transition-all touch-none"
       >
         <div
-          className="absolute inset-y-0 left-0 bg-cyan-300/30 pointer-events-none"
+          className="absolute inset-y-0 left-0 bg-amber-300/30 pointer-events-none"
           style={{ width: `${bufferedPct}%` }}
         />
-        <div className="relative z-10 h-full bg-gradient-to-r from-cyan-400 via-sky-400 to-indigo-400 pointer-events-none" style={{ width: `${effectivePct}%` }} />
+        <div className="relative z-10 h-full bg-gradient-to-r from-amber-400 via-sky-400 to-indigo-400 pointer-events-none" style={{ width: `${effectivePct}%` }} />
       </div>
     </div>
 
@@ -240,7 +240,7 @@ export const PlayerControlsBar: React.FC<PlayerControlsBarProps> = ({
           onClick={() => setSettingsOpen((o) => !o)}
           className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full transition text-[11px] font-mono ${
             settingsOpen || hasNonDefaultTrack
-              ? 'bg-cyan-400/20 text-cyan-100 border border-cyan-400/40'
+              ? 'bg-amber-400/20 text-amber-100 border border-amber-400/40'
               : 'hover:bg-white/15 text-slate-200'
           }`}
         >

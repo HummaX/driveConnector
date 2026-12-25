@@ -85,29 +85,29 @@ const DiscoverSection = lazy(() =>
 function renderShelfIcon(shelfId: string): React.ReactNode {
   if (shelfId === 'continue') {
     return (
-      <span className="w-7 h-7 rounded-xl bg-cyan-400/15 border border-cyan-400/30 flex items-center justify-center shrink-0">
-        <Play className="w-3.5 h-3.5 text-cyan-300 fill-current" />
+      <span className="w-7 h-7 rounded-xl bg-amber-400/15 border border-amber-400/35 flex items-center justify-center shrink-0">
+        <Play className="w-3.5 h-3.5 text-amber-300 fill-current" />
       </span>
     );
   }
   if (shelfId === 'recent') {
     return (
-      <span className="w-7 h-7 rounded-xl bg-sky-400/15 border border-sky-400/30 flex items-center justify-center shrink-0">
-        <Clock className="w-3.5 h-3.5 text-sky-300" />
+      <span className="w-7 h-7 rounded-xl bg-amber-500/15 border border-amber-400/30 flex items-center justify-center shrink-0">
+        <Clock className="w-3.5 h-3.5 text-amber-300" />
       </span>
     );
   }
   if (shelfId === 'shows' || shelfId === 'library') {
     return (
-      <span className="w-7 h-7 rounded-xl bg-indigo-500/15 border border-indigo-400/30 flex items-center justify-center shrink-0">
-        <Tv className="w-3.5 h-3.5 text-indigo-300" />
+      <span className="w-7 h-7 rounded-xl bg-orange-500/15 border border-orange-400/30 flex items-center justify-center shrink-0">
+        <Tv className="w-3.5 h-3.5 text-amber-200" />
       </span>
     );
   }
   if (shelfId === 'movies') {
     return (
-      <span className="w-7 h-7 rounded-xl bg-blue-500/15 border border-blue-400/30 flex items-center justify-center shrink-0">
-        <Film className="w-3.5 h-3.5 text-blue-300" />
+      <span className="w-7 h-7 rounded-xl bg-amber-400/15 border border-amber-300/30 flex items-center justify-center shrink-0">
+        <Film className="w-3.5 h-3.5 text-amber-300" />
       </span>
     );
   }
@@ -126,8 +126,8 @@ function renderShelfIcon(shelfId: string): React.ReactNode {
     );
   }
   return (
-    <span className="w-7 h-7 rounded-xl bg-cyan-400/15 border border-indigo-400/30 flex items-center justify-center shrink-0">
-      <Sparkles className="w-3.5 h-3.5 text-cyan-300" />
+    <span className="w-7 h-7 rounded-xl bg-amber-400/15 border border-amber-400/30 flex items-center justify-center shrink-0">
+      <Sparkles className="w-3.5 h-3.5 text-amber-300" />
     </span>
   );
 }
@@ -1122,16 +1122,16 @@ const AppContent: React.FC<AppContentProps> = ({
     }
     return (
       <div className="min-h-screen flex flex-col">
-        <header className="sticky top-0 z-30 border-b border-cyan-400/15 bg-[#050814]/[0.88] backdrop-blur-2xl">
+        <header className="sticky top-0 z-30 dc-topbar border-b border-violet-400/15">
           <div className="max-w-7xl mx-auto px-3 sm:px-6 h-16 flex items-center justify-between gap-2 sm:gap-3">
             <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
-              <div className="w-9 h-9 rounded-xl bg-cyan-400/15 border border-cyan-400/35 flex items-center justify-center shrink-0">
-                <Lock className="w-4 h-4 text-cyan-300" />
+              <div className="w-9 h-9 rounded-xl bg-violet-400/15 border border-violet-400/35 flex items-center justify-center shrink-0">
+                <Lock className="w-4 h-4 text-violet-300" />
               </div>
               <div className="min-w-0">
-                <h1 className="text-sm sm:text-base font-extrabold tracking-tight truncate">Private Vault</h1>
-                <p className="text-[11px] text-neutral-400">
-                  {filteredVideos.length} {filteredVideos.length === 1 ? 'item' : 'items'}
+                <h1 className="font-display text-base sm:text-lg font-bold tracking-tight text-white truncate">Velvet Vault</h1>
+                <p className="text-[11px] font-mono text-stone-400">
+                  {filteredVideos.length} private {filteredVideos.length === 1 ? 'clip' : 'clips'}
                 </p>
               </div>
             </div>
@@ -1144,7 +1144,7 @@ const AppContent: React.FC<AppContentProps> = ({
                   loadLibrary();
                   refreshTransfers();
                 }}
-                className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-medium text-neutral-200 transition"
+                className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-medium text-stone-200 transition"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
                 <span className="hidden sm:inline">Refresh</span>
@@ -1153,11 +1153,11 @@ const AppContent: React.FC<AppContentProps> = ({
               <button
                 type="button"
                 onClick={() => navigateTo('/')}
-                className="btn-accent inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-semibold transition"
+                className="btn-accent inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold transition"
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Back to Library</span>
-                <span className="sm:hidden">Back</span>
+                <span className="hidden sm:inline">Exit Vault</span>
+                <span className="sm:hidden">Exit</span>
               </button>
             </div>
           </div>
@@ -1237,12 +1237,12 @@ const AppContent: React.FC<AppContentProps> = ({
                   onChange={(e) => setSortBy(e.target.value as SortType)}
                   className="bg-transparent text-xs font-semibold text-white focus:outline-none cursor-pointer"
                 >
-                  <option value="newest" className="bg-[#0b1124] text-white">Newest</option>
-                  <option value="oldest" className="bg-[#0b1124] text-white">Oldest</option>
-                  <option value="title" className="bg-[#0b1124] text-white">Name A–Z</option>
-                  <option value="title_desc" className="bg-[#0b1124] text-white">Name Z–A</option>
-                  <option value="largest" className="bg-[#0b1124] text-white">Largest</option>
-                  <option value="smallest" className="bg-[#0b1124] text-white">Smallest</option>
+                  <option value="newest" className="bg-[#141210] text-white">Newest</option>
+                  <option value="oldest" className="bg-[#141210] text-white">Oldest</option>
+                  <option value="title" className="bg-[#141210] text-white">Name A–Z</option>
+                  <option value="title_desc" className="bg-[#141210] text-white">Name Z–A</option>
+                  <option value="largest" className="bg-[#141210] text-white">Largest</option>
+                  <option value="smallest" className="bg-[#141210] text-white">Smallest</option>
                 </select>
               </label>
 
@@ -1470,7 +1470,7 @@ const AppContent: React.FC<AppContentProps> = ({
     if (!canDrive) {
       return (
         <div className="min-h-screen flex items-center justify-center p-6">
-          <div className="max-w-md w-full rounded-2xl border border-white/10 bg-[#0b1124] p-6 text-center space-y-3">
+          <div className="max-w-md w-full rounded-2xl border border-white/10 bg-[#141210] p-6 text-center space-y-3">
             <h2 className="text-base font-bold text-white">Google Drive access restricted</h2>
             <p className="text-xs text-slate-400">Your account does not have permission to open Google Drive.</p>
             <button
@@ -1524,14 +1524,14 @@ const AppContent: React.FC<AppContentProps> = ({
   }
 
   return (
-    <div className="min-h-screen flex flex-col pb-28 md:pb-12 md:pl-[78px] xl:pl-[248px]">
+    <div className="min-h-screen flex flex-col pb-28 md:pb-12">
       {draggingFiles && (
-        <div className="dc-on-dark fixed inset-0 z-[75] bg-[#050814]/[0.88] backdrop-blur-xl border-4 border-dashed border-cyan-400/60 flex flex-col items-center justify-center gap-3 pointer-events-none">
-          <div className="w-16 h-16 rounded-2xl bg-cyan-400/15 border border-cyan-300/35 flex items-center justify-center text-cyan-200 shadow-lg shadow-cyan-500/20">
+        <div className="dc-on-dark fixed inset-0 z-[75] bg-[#0a0908]/[0.9] backdrop-blur-xl border-4 border-dashed border-amber-400/60 flex flex-col items-center justify-center gap-3 pointer-events-none">
+          <div className="w-16 h-16 rounded-2xl bg-amber-400/15 border border-amber-300/35 flex items-center justify-center text-amber-200 shadow-lg shadow-amber-950/30">
             <UploadCloud className="w-8 h-8" />
           </div>
-          <p className="text-lg font-bold text-white">Drop video files to upload</p>
-          <p className="text-xs text-slate-300">MP4, MKV, WebM, MOV, AVI, TS — streamed straight to your library</p>
+          <p className="font-display text-xl font-bold text-white">Drop videos to add to your Catalog</p>
+          <p className="text-xs text-stone-300">MP4, MKV, WebM, MOV, AVI, TS — streamed straight to your server</p>
         </div>
       )}
 
@@ -1565,49 +1565,6 @@ const AppContent: React.FC<AppContentProps> = ({
       />
 
       <MobileAppBanner />
-
-      {/* Minimal Desktop Canvas Context Header */}
-      <div className="hidden md:flex items-center justify-between gap-4 max-w-[1440px] w-full mx-auto px-6 lg:px-10 pt-6 pb-1">
-        <div className="flex items-baseline gap-3 min-w-0">
-          <h2 className="font-display text-2xl font-extrabold tracking-tight text-white">
-            {activeTab === 'home' ? 'Studio Home' : activeTab === 'library' ? 'Media Library' : 'Discover Cinema'}
-          </h2>
-          <span className="text-xs font-mono text-slate-400">
-            {activeTab === 'home'
-              ? `${allMainVideos.length} ${allMainVideos.length === 1 ? 'title' : 'titles'}`
-              : activeTab === 'library'
-              ? `${filteredVideos.length} shown`
-              : 'Movies & Series'}
-          </span>
-        </div>
-        <div className="flex items-center gap-2">
-          {canUploads && activeTab !== 'discover' && (
-            <button
-              type="button"
-              onClick={() => {
-                setSourcesTab('upload');
-                setIsSourcesOpen(true);
-              }}
-              className="btn-cinema h-9 px-4 rounded-full text-xs font-bold inline-flex items-center gap-1.5 transition"
-            >
-              <UploadCloud className="w-3.5 h-3.5" />
-              <span>Upload</span>
-            </button>
-          )}
-          {canDrive && (
-            <a
-              href="/drive"
-              onClick={(e) => {
-                e.preventDefault();
-                navigateTo('/drive');
-              }}
-              className="h-9 px-3.5 rounded-full bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-xs font-semibold text-slate-200 inline-flex items-center gap-1.5 transition"
-            >
-              <span>Google Drive</span>
-            </a>
-          )}
-        </div>
-      </div>
 
       <main className="flex-1 w-full">
         {activeTab === 'home' && (
@@ -1684,8 +1641,11 @@ const AppContent: React.FC<AppContentProps> = ({
                 </button>
               </section>
             ) : smartShelves.length === 0 ? (
-              <section className="rounded-2xl border border-dashed border-white/15 bg-white/[0.02] p-8 text-center">
-                <p className="text-sm font-semibold text-white">No media in your library yet.</p>
+              <section className="dc-bento-card rounded-3xl border border-dashed border-amber-400/25 p-10 text-center space-y-2.5">
+                <p className="font-display text-lg font-bold text-white">Your screening room is ready</p>
+                <p className="text-xs text-stone-400 max-w-md mx-auto">
+                  Upload a film, paste a direct link, explore new releases, or manage your cloud library inside Google Drive.
+                </p>
               </section>
             ) : (
               smartShelves
@@ -1704,10 +1664,10 @@ const AppContent: React.FC<AppContentProps> = ({
                             setActiveTab('library');
                             window.scrollTo({ top: 0, behavior: 'smooth' });
                           }}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-xs font-semibold text-slate-200 hover:text-white transition"
+                          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-xs font-semibold text-stone-200 hover:text-white transition"
                         >
-                          <span>View Library</span>
-                          <ArrowRight className="w-3.5 h-3.5 text-cyan-300" />
+                          <span>Full Catalog</span>
+                          <ArrowRight className="w-3.5 h-3.5 text-amber-300" />
                         </button>
                       )}
                     </div>
@@ -1722,7 +1682,7 @@ const AppContent: React.FC<AppContentProps> = ({
                               onClick={() => setInspectedSeriesKey(entry.series.key)}
                               className="group text-left space-y-2 focus:outline-none"
                             >
-                              <div className="relative aspect-[2/3] w-full rounded-2xl bg-[#0b1124] overflow-hidden border border-slate-700/50 group-hover:border-cyan-400/50 shadow-lg flex items-center justify-center transition">
+                              <div className="relative aspect-[2/3] w-full rounded-[20px] bg-[#141210] overflow-hidden border border-white/10 group-hover:border-amber-400/50 shadow-lg flex items-center justify-center transition">
                                 {entry.series.posterUrl ? (
                                   <img
                                     src={entry.series.posterUrl}
@@ -1731,9 +1691,9 @@ const AppContent: React.FC<AppContentProps> = ({
                                     className="w-full h-full object-cover group-hover:scale-105 transition duration-500"
                                   />
                                 ) : (
-                                  <Film className="w-8 h-8 text-slate-600" />
+                                  <Film className="w-8 h-8 text-stone-600" />
                                 )}
-                                <span className="dc-poster-overlay-pill absolute top-2.5 left-2.5 px-2.5 py-0.5 rounded-full bg-indigo-500/85 text-[10px] font-bold uppercase text-white border border-indigo-300/40 backdrop-blur-md">
+                                <span className="dc-poster-overlay-pill absolute top-2.5 left-2.5 px-2.5 py-0.5 rounded-full bg-amber-400/90 text-[10px] font-bold uppercase text-[#0a0908] backdrop-blur-md">
                                   Series · {entry.series.totalCount} {entry.series.totalCount === 1 ? 'Ep' : 'Eps'}
                                 </span>
                                 {(entry.series.network ||
@@ -1916,7 +1876,7 @@ const AppContent: React.FC<AppContentProps> = ({
       </main>
 
       {/* Midnight Glass Footer */}
-      <footer className="border-t border-cyan-400/10 bg-[#050814]/80 mt-6">
+      <footer className="border-t border-amber-400/10 bg-[#0a0908]/80 mt-6">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-300">
           <div className="flex flex-wrap items-center gap-2.5">
             <span className="inline-flex items-center gap-1.5 font-bold text-white">
@@ -1935,9 +1895,9 @@ const AppContent: React.FC<AppContentProps> = ({
                   navigateTo('/admin');
                 }
               }}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900/70 hover:bg-slate-800/80 border border-cyan-400/20 text-[11px] font-mono text-cyan-200 transition"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#141210]/70 hover:bg-[#1c1916]/80 border border-amber-400/20 text-[11px] font-mono text-amber-200 transition"
             >
-              <SlidersHorizontal className="w-3.5 h-3.5 text-cyan-400" />
+              <SlidersHorizontal className="w-3.5 h-3.5 text-amber-400" />
               <span>Admin Console</span>
             </a>
           )}
@@ -1946,7 +1906,7 @@ const AppContent: React.FC<AppContentProps> = ({
 
       {/* Bulk Floating Action Bar */}
       {selectedIds.size > 0 && (
-        <div className="dc-drawer-spring dc-surface fixed bottom-20 sm:bottom-5 left-1/2 -translate-x-1/2 z-40 px-4 py-2.5 rounded-2xl bg-[#0b1124]/95 backdrop-blur-2xl border border-cyan-400/30 shadow-2xl flex items-center gap-1.5 whitespace-nowrap max-w-[calc(100vw-1.5rem)] overflow-x-auto no-scrollbar text-xs">
+        <div className="dc-drawer-spring dc-surface fixed bottom-20 sm:bottom-5 left-1/2 -translate-x-1/2 z-40 px-4 py-2.5 rounded-2xl bg-[#141210]/95 backdrop-blur-2xl border border-amber-400/30 shadow-2xl flex items-center gap-1.5 whitespace-nowrap max-w-[calc(100vw-1.5rem)] overflow-x-auto no-scrollbar text-xs">
           <span className="font-semibold text-white mr-1 shrink-0">{selectedIds.size} selected</span>
           <button
             type="button"

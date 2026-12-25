@@ -28,10 +28,10 @@ export const ToastContainer: React.FC<{
             transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
             className={`dc-on-dark pointer-events-auto flex items-center justify-between gap-2.5 px-4 py-2.5 rounded-xl border text-xs font-medium shadow-2xl backdrop-blur-xl w-full ${
               t.type === 'error'
-                ? 'border-rose-400/40 bg-[#0b1124]/95 text-rose-100'
+                ? 'border-rose-400/40 bg-[#141210]/95 text-rose-100'
                 : t.type === 'success'
-                ? 'border-cyan-400/40 bg-[#0b1124]/95 text-cyan-50'
-                : 'border-slate-700/60 bg-[#0b1124]/95 text-slate-100'
+                ? 'border-amber-400/40 bg-[#141210]/95 text-cyan-50'
+                : 'border-white/10/60 bg-[#141210]/95 text-slate-100'
             }`}
           >
             <div className="flex items-start gap-2 min-w-0">
@@ -108,7 +108,7 @@ export const ConfirmModal: React.FC<{
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 10, scale: 0.97 }}
             transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-            className="dc-modal-panel w-full max-w-md rounded-2xl bg-[#0b1124]/95 backdrop-blur-2xl border border-cyan-400/25 shadow-2xl overflow-hidden"
+            className="dc-modal-panel w-full max-w-md rounded-2xl bg-[#141210]/95 backdrop-blur-2xl border border-amber-400/25 shadow-2xl overflow-hidden"
           >
             <div className="px-5 py-4 border-b border-white/10 flex items-center gap-2.5">
               <AlertTriangle className="w-4 h-4 text-white shrink-0" />
@@ -194,7 +194,7 @@ export const PlaylistModal: React.FC<{
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 10, scale: 0.97 }}
             transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-            className="dc-modal-panel w-full max-w-sm rounded-2xl bg-[#0b1124]/95 backdrop-blur-2xl border border-cyan-400/25 shadow-2xl overflow-hidden"
+            className="dc-modal-panel w-full max-w-sm rounded-2xl bg-[#141210]/95 backdrop-blur-2xl border border-amber-400/25 shadow-2xl overflow-hidden"
           >
             <div className="px-5 py-4 border-b border-white/10 flex items-center justify-between">
               <div className="flex items-center gap-2">
@@ -398,7 +398,7 @@ export const CommandPalette: React.FC<{
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -10, scale: 0.97 }}
             transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-            className="dc-modal-panel w-full max-w-lg rounded-2xl bg-[#0b1124]/95 backdrop-blur-2xl border border-cyan-400/25 shadow-2xl overflow-hidden"
+            className="dc-modal-panel w-full max-w-lg rounded-2xl bg-[#141210]/95 backdrop-blur-2xl border border-amber-400/25 shadow-2xl overflow-hidden"
           >
             <div className="px-4 py-3 border-b border-white/10 flex items-center gap-2.5">
               <Command className="w-4 h-4 text-accent" />

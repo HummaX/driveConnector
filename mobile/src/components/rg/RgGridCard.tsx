@@ -8,11 +8,11 @@ import { formatCompactCount, getRgMediaHeaders, RgGifItem } from '../../utils/re
 import { LinearFade } from '../ui/LinearFade';
 import { RG_ACCENT, rgScreenStyles as styles } from './rgScreenStyles';
 
-const TOP_SCRIM_COLORS = ['rgba(5, 8, 20, 0.56)', 'rgba(5, 8, 20, 0)'] as const;
+const TOP_SCRIM_COLORS = ['rgba(10, 9, 8, 0.56)', 'rgba(10, 9, 8, 0)'] as const;
 const TOP_SCRIM_STYLE = { bottom: '68%' } as const;
-const BOTTOM_SCRIM_COLORS = ['rgba(5, 8, 20, 0)', 'rgba(5, 8, 20, 0.62)', 'rgba(5, 8, 20, 0.94)'] as const;
+const BOTTOM_SCRIM_COLORS = ['rgba(10, 9, 8, 0)', 'rgba(10, 9, 8, 0.62)', 'rgba(10, 9, 8, 0.94)'] as const;
 const BOTTOM_SCRIM_STYLE = { top: '42%' } as const;
-const COMPACT_BOTTOM_SCRIM = ['rgba(5, 8, 20, 0)', 'rgba(5, 8, 20, 0.86)'] as const;
+const COMPACT_BOTTOM_SCRIM = ['rgba(10, 9, 8, 0)', 'rgba(10, 9, 8, 0.86)'] as const;
 const COMPACT_BOTTOM_STYLE = { top: '56%' } as const;
 
 interface RgGridCardProps {

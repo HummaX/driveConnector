@@ -191,8 +191,8 @@ export const CinemaDetailModal: React.FC<CinemaDetailModalProps> = ({
                     }}
                     style={mStyles.smallBtn}
                   >
-                    <CloudUpload size={13} color="#38bdf8" />
-                    <Text style={[mStyles.smallBtnText, { color: '#7dd3fc' }]}>To Drive</Text>
+                    <CloudUpload size={13} color="#f5b44b" />
+                    <Text style={[mStyles.smallBtnText, { color: '#fcd34d' }]}>To Drive</Text>
                   </TouchableOpacity>
                 )}
 

@@ -159,7 +159,7 @@ export const RgBrowseStrip: React.FC<RgBrowseStripProps> = React.memo(({
           accessibilityLabel={columns === 2 ? 'Switch to 3-column compact grid' : 'Switch to 2-column grid'}
         >
           {columns === 3 ? (
-            <Grid3x3 size={15} color="#38bdf8" />
+            <Grid3x3 size={15} color="#f5b44b" />
           ) : (
             <LayoutGrid size={15} color="#cbd5e1" />
           )}

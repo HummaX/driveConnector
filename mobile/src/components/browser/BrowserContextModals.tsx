@@ -85,7 +85,7 @@ export const BrowserContextModals: React.FC<BrowserContextModalsProps> = ({
             </View>
 
             <View style={styles.shieldToggleRow}>
-              <Play size={16} color="#38bdf8" />
+              <Play size={16} color="#f5b44b" />
               <View style={{ flex: 1 }}>
                 <Text style={styles.shieldToggleText}>App Player on this site</Text>
                 <Text style={styles.shieldToggleSub}>
@@ -123,7 +123,7 @@ export const BrowserContextModals: React.FC<BrowserContextModalsProps> = ({
                 } catch {}
               }}
             >
-              <Share2 size={16} color="#7dd3fc" />
+              <Share2 size={16} color="#fcd34d" />
               <Text style={[styles.shieldToggleText, { flex: 1 }]}>Share / Copy URL</Text>
             </TouchableOpacity>
 
@@ -196,7 +196,7 @@ export const BrowserContextModals: React.FC<BrowserContextModalsProps> = ({
                         try { await Share.share({ message: u }); } catch {}
                       }}
                     >
-                      <Share2 size={18} color="#7dd3fc" />
+                      <Share2 size={18} color="#fcd34d" />
                       <Text style={mStyles.menuRowText}>Share / Copy link</Text>
                     </TouchableOpacity>
 
@@ -221,7 +221,7 @@ export const BrowserContextModals: React.FC<BrowserContextModalsProps> = ({
                         }
                       }}
                     >
-                      {sendingToCloud ? <ActivityIndicator size="small" color="#38bdf8" /> : <Cloud size={18} color="#38bdf8" />}
+                      {sendingToCloud ? <ActivityIndicator size="small" color="#f5b44b" /> : <Cloud size={18} color="#f5b44b" />}
                       <Text style={mStyles.menuRowText}>Send to Server (yt-dlp)</Text>
                     </TouchableOpacity>
                   </>

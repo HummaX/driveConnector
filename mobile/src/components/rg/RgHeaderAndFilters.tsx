@@ -142,7 +142,7 @@ export const RgHeaderAndFilters: React.FC<RgHeaderAndFiltersProps> = ({
                 activeOpacity={0.82}
                 accessibilityLabel="Auto-Shuffle Lounge"
               >
-                <Shuffle size={15} color="#38bdf8" />
+                <Shuffle size={15} color="#f5b44b" />
               </TouchableOpacity>
 
               <TouchableOpacity

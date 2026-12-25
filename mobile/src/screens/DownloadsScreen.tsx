@@ -220,7 +220,7 @@ export const DownloadsScreen: React.FC<DownloadsScreenProps> = React.memo(({
             style={[styles.bentoCard, subTab === 'phone' && styles.bentoCardActive]}
           >
             <View style={styles.bentoTopRow}>
-              <Smartphone size={14} color={subTab === 'phone' ? '#040814' : '#38bdf8'} />
+              <Smartphone size={14} color={subTab === 'phone' ? '#0a0908' : '#f5b44b'} />
               <Text style={[styles.bentoLabel, subTab === 'phone' && styles.bentoLabelActive]}>ON PHONE</Text>
             </View>
             <Text style={[styles.bentoCount, subTab === 'phone' && styles.bentoCountActive]}>
@@ -234,10 +234,10 @@ export const DownloadsScreen: React.FC<DownloadsScreenProps> = React.memo(({
             style={[styles.bentoCard, subTab === 'server' && styles.bentoCardActive]}
           >
             <View style={styles.bentoTopRow}>
-              <CloudDownload size={14} color={subTab === 'server' ? '#040814' : '#818cf8'} />
+              <CloudDownload size={14} color={subTab === 'server' ? '#0a0908' : '#818cf8'} />
               <Text style={[styles.bentoLabel, subTab === 'server' && styles.bentoLabelActive]}>CLOUD QUEUE</Text>
               {connectionState === 'live' && (
-                <View style={[styles.liveDot, subTab === 'server' && { backgroundColor: '#042f2e', borderWidth: 1.5, borderColor: '#040814' }]} />
+                <View style={[styles.liveDot, subTab === 'server' && { backgroundColor: '#042f2e', borderWidth: 1.5, borderColor: '#0a0908' }]} />
               )}
             </View>
             <Text style={[styles.bentoCount, subTab === 'server' && styles.bentoCountActive]}>
@@ -487,7 +487,7 @@ export const DownloadsScreen: React.FC<DownloadsScreenProps> = React.memo(({
           ListEmptyComponent={
             <View style={styles.emptyBox}>
               <View style={[styles.emptyIconCircle, styles.emptyIconCloud]}>
-                <CloudDownload size={26} color="#38bdf8" />
+                <CloudDownload size={26} color="#f5b44b" />
               </View>
               <Text style={styles.emptyTitle}>Cloud queue is empty</Text>
             </View>
@@ -516,7 +516,7 @@ export const DownloadsScreen: React.FC<DownloadsScreenProps> = React.memo(({
                         style={styles.packBadge}
                       >
                         <Text style={styles.packBadgeText}>{item.children.length} eps</Text>
-                        {isExpanded ? <ChevronUp size={11} color="#7dd3fc" /> : <ChevronDown size={11} color="#7dd3fc" />}
+                        {isExpanded ? <ChevronUp size={11} color="#fcd34d" /> : <ChevronDown size={11} color="#fcd34d" />}
                       </TouchableOpacity>
                     )}
                   </View>
@@ -662,14 +662,14 @@ export const DownloadsScreen: React.FC<DownloadsScreenProps> = React.memo(({
 });
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: '#050814' },
+  root: { flex: 1, backgroundColor: '#0a0908' },
   header: {
     paddingHorizontal: 16,
     paddingTop: 12,
     paddingBottom: 10,
     gap: 12,
   },
-  eyebrow: { color: '#38bdf8', fontSize: 9.5, fontFamily: FONTS.extrabold, letterSpacing: 1.6 },
+  eyebrow: { color: '#f5b44b', fontSize: 9.5, fontFamily: FONTS.extrabold, letterSpacing: 1.6 },
   title: { color: '#f8fafc', fontSize: 24, fontFamily: FONTS.extrabold, letterSpacing: -0.6, marginTop: 1 },
   bentoSwitcher: {
     flexDirection: 'row',
@@ -680,27 +680,27 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 12,
     borderRadius: 20,
-    backgroundColor: '#0b1124',
+    backgroundColor: '#141210',
     borderWidth: 1,
-    borderColor: 'rgba(148,163,184,0.16)',
+    borderColor: 'rgba(245,236,224,0.16)',
     gap: 4,
   },
   bentoCardActive: {
-    backgroundColor: '#38bdf8',
-    borderColor: '#7dd3fc',
+    backgroundColor: '#f5b44b',
+    borderColor: '#fcd34d',
   },
   bentoTopRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   bentoLabel: { color: '#94a3b8', fontSize: 10, fontFamily: FONTS.extrabold, letterSpacing: 1 },
-  bentoLabelActive: { color: '#040814' },
+  bentoLabelActive: { color: '#0a0908' },
   bentoCount: { color: '#f8fafc', fontSize: 24, fontFamily: FONTS.extrabold, letterSpacing: -0.6 },
-  bentoCountActive: { color: '#040814' },
+  bentoCountActive: { color: '#0a0908' },
   switcher: {
     flexDirection: 'row',
     padding: 3,
     borderRadius: 15,
-    backgroundColor: '#0b1124',
+    backgroundColor: '#141210',
     borderWidth: 1,
-    borderColor: 'rgba(148,163,184,0.16)',
+    borderColor: 'rgba(245,236,224,0.16)',
   },
   switchBtn: {
     flex: 1,
@@ -712,9 +712,9 @@ const styles = StyleSheet.create({
     paddingVertical: 7.5,
     borderRadius: 12,
   },
-  switchActive: { backgroundColor: '#38bdf8' },
+  switchActive: { backgroundColor: '#f5b44b' },
   switchText: { color: '#94a3b8', fontSize: 11, fontWeight: '600' },
-  switchTextActive: { color: '#040814', fontWeight: '800' },
+  switchTextActive: { color: '#0a0908', fontWeight: '800' },
   liveDot: {
     width: 6,
     height: 6,
@@ -729,9 +729,9 @@ const styles = StyleSheet.create({
     gap: 6,
     height: 43,
     borderRadius: 15,
-    backgroundColor: '#0b1124',
+    backgroundColor: '#141210',
     borderWidth: 1,
-    borderColor: 'rgba(148,163,184,0.18)',
+    borderColor: 'rgba(245,236,224,0.18)',
     paddingHorizontal: 12,
   },
   pasteInput: {
@@ -746,9 +746,9 @@ const styles = StyleSheet.create({
     height: 43,
     paddingHorizontal: 15,
     borderRadius: 15,
-    backgroundColor: '#38bdf8',
+    backgroundColor: '#f5b44b',
   },
-  addBtnText: { color: '#040814', fontSize: 12, fontWeight: '800' },
+  addBtnText: { color: '#0a0908', fontSize: 12, fontWeight: '800' },
   listContent: { padding: 14, gap: 10, paddingBottom: 28 },
   summaryBanner: {
     flexDirection: 'row',
@@ -758,9 +758,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 10,
     borderRadius: 15,
-    backgroundColor: '#0b1124',
+    backgroundColor: '#141210',
     borderWidth: 1,
-    borderColor: 'rgba(56,189,248,0.24)',
+    borderColor: 'rgba(245,180,75,0.24)',
   },
   summaryLeft: { flexDirection: 'row', alignItems: 'center', gap: 9, flex: 1 },
   summaryIcon: {
@@ -784,9 +784,9 @@ const styles = StyleSheet.create({
   emptyBox: {
     padding: 32,
     borderRadius: 22,
-    backgroundColor: '#0b1124',
+    backgroundColor: '#141210',
     borderWidth: 1,
-    borderColor: 'rgba(56,189,248,0.18)',
+    borderColor: 'rgba(245,180,75,0.18)',
     alignItems: 'center',
     gap: 10,
   },
@@ -802,8 +802,8 @@ const styles = StyleSheet.create({
     marginBottom: 2,
   },
   emptyIconCloud: {
-    backgroundColor: 'rgba(56,189,248,0.14)',
-    borderColor: 'rgba(56,189,248,0.35)',
+    backgroundColor: 'rgba(245,180,75,0.14)',
+    borderColor: 'rgba(245,180,75,0.35)',
   },
   emptyTitle: { color: '#f8fafc', fontSize: 15, fontWeight: '700' },
   vaultQuickBtn: {
@@ -825,9 +825,9 @@ const styles = StyleSheet.create({
   card: {
     padding: 14,
     borderRadius: 19,
-    backgroundColor: '#0b1124',
+    backgroundColor: '#141210',
     borderWidth: 1,
-    borderColor: 'rgba(148,163,184,0.16)',
+    borderColor: 'rgba(245,236,224,0.16)',
     gap: 8,
   },
   cardHeaderRow: { flexDirection: 'row', alignItems: 'center', gap: 11 },
@@ -836,9 +836,9 @@ const styles = StyleSheet.create({
     width: 82,
     height: 50,
     borderRadius: 11,
-    backgroundColor: '#101834',
+    backgroundColor: '#1d1916',
     borderWidth: 1,
-    borderColor: 'rgba(56,189,248,0.22)',
+    borderColor: 'rgba(245,180,75,0.22)',
     overflow: 'hidden',
     alignItems: 'center',
     justifyContent: 'center',
@@ -846,10 +846,10 @@ const styles = StyleSheet.create({
   thumbImg: { width: '100%', height: '100%' },
   cardTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
   cardTitle: { color: '#f8fafc', fontSize: 13, fontFamily: FONTS.bold, flex: 1 },
-  pctText: { color: '#7dd3fc', fontSize: 12, fontFamily: FONTS.extrabold, ...TABULAR_NUMS },
-  progressTrack: { height: 5, borderRadius: 3, backgroundColor: 'rgba(148,163,184,0.16)', overflow: 'hidden' },
+  pctText: { color: '#fcd34d', fontSize: 12, fontFamily: FONTS.extrabold, ...TABULAR_NUMS },
+  progressTrack: { height: 5, borderRadius: 3, backgroundColor: 'rgba(245,236,224,0.16)', overflow: 'hidden' },
   progressFill: { height: '100%', backgroundColor: '#6366f1' },
-  progressFillPhone: { backgroundColor: '#22d3ee' },
+  progressFillPhone: { backgroundColor: '#f8c668' },
   metaRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   metaText: { color: '#a1a1aa', fontSize: 11, fontFamily: FONTS.medium, ...TABULAR_NUMS },
   statusPill: {
@@ -872,9 +872,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 7,
     borderRadius: 10,
-    backgroundColor: '#38bdf8',
+    backgroundColor: '#f5b44b',
   },
-  primaryPillText: { color: '#040814', fontSize: 11, fontWeight: '800' },
+  primaryPillText: { color: '#0a0908', fontSize: 11, fontWeight: '800' },
   secondaryPill: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -882,9 +882,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 11,
     paddingVertical: 7,
     borderRadius: 10,
-    backgroundColor: '#101834',
+    backgroundColor: '#1d1916',
     borderWidth: 1,
-    borderColor: 'rgba(148,163,184,0.18)',
+    borderColor: 'rgba(245,236,224,0.18)',
   },
   secondaryPillText: { color: '#e4e4e7', fontSize: 11, fontWeight: '600' },
   clearBtn: {
@@ -920,12 +920,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 999,
-    backgroundColor: 'rgba(56,189,248,0.16)',
+    backgroundColor: 'rgba(245,180,75,0.16)',
     borderWidth: 1,
-    borderColor: 'rgba(56,189,248,0.38)',
+    borderColor: 'rgba(245,180,75,0.38)',
   },
   packBadgeText: {
-    color: '#bae6fd',
+    color: '#fde68a',
     fontSize: 11,
     fontWeight: '700',
   },

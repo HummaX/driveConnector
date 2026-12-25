@@ -129,7 +129,7 @@ export const PlayerBookmarksOverlay: React.FC<PlayerBookmarksOverlayProps> = ({
       <View style={styles.card}>
         <View style={styles.header}>
           <View style={styles.titleRow}>
-            <Bookmark size={16} color="#38bdf8" />
+            <Bookmark size={16} color="#f5b44b" />
             <Text style={styles.title}>Bookmarks ({items.length})</Text>
           </View>
           <TouchableOpacity onPress={onClose} style={styles.closeBtn} accessibilityLabel="Close bookmarks">
@@ -186,22 +186,22 @@ export const PlayerBookmarksOverlay: React.FC<PlayerBookmarksOverlayProps> = ({
 
 const styles = StyleSheet.create({
   backdrop: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(2,6,23,0.74)', justifyContent: 'center', alignItems: 'center', padding: 14, zIndex: 32 },
-  card: { width: '100%', maxWidth: 420, maxHeight: '88%', backgroundColor: '#0b1124', borderRadius: 22, borderWidth: 1, borderColor: 'rgba(56,189,248,0.34)', padding: 14, gap: 10 },
+  card: { width: '100%', maxWidth: 420, maxHeight: '88%', backgroundColor: '#141210', borderRadius: 22, borderWidth: 1, borderColor: 'rgba(245,180,75,0.34)', padding: 14, gap: 10 },
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   titleRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   title: { color: '#f8fafc', fontSize: 15, fontWeight: '800' },
-  closeBtn: { width: 30, height: 30, borderRadius: 15, backgroundColor: 'rgba(148,163,184,0.14)', alignItems: 'center', justifyContent: 'center' },
+  closeBtn: { width: 30, height: 30, borderRadius: 15, backgroundColor: 'rgba(245,236,224,0.14)', alignItems: 'center', justifyContent: 'center' },
   addRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  input: { flex: 1, height: 38, borderRadius: 11, paddingHorizontal: 11, backgroundColor: '#060a18', borderWidth: 1, borderColor: 'rgba(56,189,248,0.22)', color: '#f8fafc', fontSize: 12.5 },
-  saveBtn: { flexDirection: 'row', alignItems: 'center', gap: 5, height: 38, paddingHorizontal: 12, borderRadius: 11, backgroundColor: '#38bdf8' },
-  saveBtnText: { color: '#040814', fontSize: 12, fontWeight: '800' },
+  input: { flex: 1, height: 38, borderRadius: 11, paddingHorizontal: 11, backgroundColor: '#060a18', borderWidth: 1, borderColor: 'rgba(245,180,75,0.22)', color: '#f8fafc', fontSize: 12.5 },
+  saveBtn: { flexDirection: 'row', alignItems: 'center', gap: 5, height: 38, paddingHorizontal: 12, borderRadius: 11, backgroundColor: '#f5b44b' },
+  saveBtnText: { color: '#0a0908', fontSize: 12, fontWeight: '800' },
   scroll: { flexShrink: 1 },
   list: { gap: 7, paddingBottom: 4 },
   empty: { color: '#94a3b8', fontSize: 12, textAlign: 'center', paddingVertical: 14 },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 8, paddingHorizontal: 10, borderRadius: 12, backgroundColor: '#101834', borderWidth: 1, borderColor: 'rgba(148,163,184,0.14)' },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 8, paddingHorizontal: 10, borderRadius: 12, backgroundColor: '#1d1916', borderWidth: 1, borderColor: 'rgba(245,236,224,0.14)' },
   rowMain: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10, minWidth: 0 },
-  timeBadge: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 7, backgroundColor: 'rgba(56,189,248,0.2)', borderWidth: 1, borderColor: 'rgba(56,189,248,0.45)' },
-  timeBadgeText: { color: '#bae6fd', fontSize: 11.5, fontWeight: '800' },
+  timeBadge: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 7, backgroundColor: 'rgba(245,180,75,0.2)', borderWidth: 1, borderColor: 'rgba(245,180,75,0.45)' },
+  timeBadgeText: { color: '#fde68a', fontSize: 11.5, fontWeight: '800' },
   rowLabel: { flex: 1, color: '#f8fafc', fontSize: 13, fontWeight: '600' },
   delBtn: { padding: 6 },
 });
