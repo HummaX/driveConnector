@@ -1,5 +1,5 @@
-const CACHE_NAME = 'lumio-shell-v2';
-const SHELL_ASSETS = ['/static/favicon.svg', '/static/site.webmanifest'];
+const CACHE_NAME = 'lumio-shell-v3';
+const SHELL_ASSETS = ['/static/favicon.svg?v=8', '/static/site.webmanifest?v=8'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
