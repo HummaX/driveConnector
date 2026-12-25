@@ -164,9 +164,17 @@ async def delete_subtitle_track(repo: Any, track_id: str) -> bool:
 
 
 def _clean_cli_error_tail(lines: List[str]) -> str:
-    """Strip Rich/ANSI box-drawing noise from CLI error output for clean UI messages."""
+    """Strip Rich/ANSI box-drawing noise and Colab boilerplate footers for clean UI messages."""
     cleaned_parts: List[str] = []
-    for raw in lines[-12:]:
+    skip_phrases = (
+        "manually install dependencies",
+        "open examples",
+        "if your import is failing",
+        "common dependencies, click",
+        "button below",
+        "------",
+    )
+    for raw in lines[-35:]:
         # Remove ANSI escape sequences and Rich box-drawing characters
         s = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", raw or "")
         s = re.sub(r"[╭╮╰╯│─━┃┏┓┗┛┣┫┳┻╋]+", " ", s)
@@ -174,6 +182,9 @@ def _clean_cli_error_tail(lines: List[str]) -> str:
         if not s or s.isdigit():
             continue
         if s.startswith("LUMIO_EVENT:"):
+            continue
+        low = s.lower()
+        if any(p in low for p in skip_phrases):
             continue
         cleaned_parts.append(s)
     joined = " | ".join(cleaned_parts[-4:])

@@ -31,7 +31,7 @@ const (
 	defaultBackendURL     = "http://backend:8000"
 	defaultStorageDir     = "/mnt/storage"
 	defaultHLSRamDir      = "/mnt/hls-ram"
-	defaultStreamBurst    = 16 * 1024 * 1024
+	defaultStreamBurst    = 4 * 1024 * 1024
 	defaultCacheTTLVideo  = 15 * time.Second
 	defaultCacheTTLMeta   = 30 * time.Second
 	maxResolveCacheSize   = 4096

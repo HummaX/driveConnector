@@ -10,6 +10,7 @@ import builtins
 import ctypes
 import gc
 import glob
+import importlib
 import json
 import os
 from pathlib import Path
@@ -74,7 +75,7 @@ class StageHeartbeat:
 
 
 def run_pip(packages: List[str]) -> None:
-    """Install Python packages quickly using `uv pip install --system` (10x faster than pip), falling back to pip."""
+    """Install Python packages into the active kernel interpreter using `uv` (10x faster), falling back to pip."""
     uv_bin = shutil.which("uv")
     if not uv_bin:
         try:
@@ -85,13 +86,15 @@ def run_pip(packages: List[str]) -> None:
 
     if uv_bin:
         try:
-            subprocess.check_call([uv_bin, "pip", "install", "--system", "--quiet", *packages])
+            subprocess.check_call([uv_bin, "pip", "install", "--python", sys.executable, "--quiet", *packages])
+            importlib.invalidate_caches()
             return
         except Exception:
             pass
 
     cmd = [sys.executable, "-m", "pip", "install", "-q", "--upgrade-strategy", "only-if-needed", *packages]
     subprocess.check_call(cmd)
+    importlib.invalidate_caches()
 
 
 def detect_gpu_profile() -> Dict[str, Any]:
@@ -182,10 +185,19 @@ def _evict_other_engines(keep_key: str) -> None:
 
 
 def preload_nvidia_cuda_libs() -> None:
-    """Preload cuBLAS / cuDNN 9 shared libraries via ctypes.CDLL so WhisperX/CTranslate2 never fail linking."""
+    """Preload cuBLAS / cuDNN 9 shared libraries via ctypes.CDLL and onnxruntime so CUDA providers link cleanly."""
+    try:
+        import onnxruntime as ort  # type: ignore
+
+        if hasattr(ort, "preload_dlls"):
+            ort.preload_dlls(cuda=True, cudnn=True)
+    except Exception:
+        pass
     patterns = [
         "/usr/local/lib/python*/dist-packages/nvidia/cublas/lib/libcublas*.so*",
         "/usr/local/lib/python*/dist-packages/nvidia/cudnn/lib/libcudnn*.so*",
+        "/usr/local/lib/python*/site-packages/nvidia/cublas/lib/libcublas*.so*",
+        "/usr/local/lib/python*/site-packages/nvidia/cudnn/lib/libcudnn*.so*",
     ]
     for pat in patterns:
         for so_path in sorted(glob.glob(pat)):
@@ -457,9 +469,10 @@ def run_parakeet_v3(audio_path: Path, gpu: Dict[str, Any]) -> Tuple[List[Dict[st
     if cache_key not in cache:
         try:
             import onnx_asr  # type: ignore
+            import onnxruntime  # type: ignore
         except ImportError:
             with StageHeartbeat("Installing fast ONNX Parakeet v3 runtime (uv)...", 18, gpu=gpu["gpu_tier"], engine="Parakeet v3"):
-                run_pip(["onnx-asr[gpu,hub]", "soundfile"])
+                run_pip(["onnx-asr[gpu,hub]", "soundfile", "nvidia-cublas-cu12", "nvidia-cudnn-cu12==9.*"])
             import onnx_asr  # type: ignore
 
         preload_nvidia_cuda_libs()
@@ -472,7 +485,8 @@ def run_parakeet_v3(audio_path: Path, gpu: Dict[str, Any]) -> Tuple[List[Dict[st
             vad = onnx_asr.load_vad("silero")
             try:
                 base_model = onnx_asr.load_model("nemo-parakeet-tdt-0.6b-v3", providers=providers)
-            except TypeError:
+            except Exception:
+                # Retry with default providers if explicit provider arg fails
                 base_model = onnx_asr.load_model("nemo-parakeet-tdt-0.6b-v3")
             pipeline = base_model.with_vad(vad)
         cache[cache_key] = pipeline
@@ -524,99 +538,95 @@ def run_whisperx(
     language: str,
     task: str,
 ) -> Tuple[List[Dict[str, Any]], str]:
-    """Multilingual / Translation / Fallback ASR using WhisperX large-v3 + VAD + wav2vec2 alignment."""
+    """Multilingual / Translation / Fallback ASR using fast faster-whisper large-v3 + Silero VAD + word timestamps."""
     import torch
 
     cache = _get_cache()
-    cache_key = f"whisperx_large_v3_{gpu['compute_type']}"
+    cache_key = f"faster_whisper_large_v3_{gpu['compute_type']}"
     _evict_other_engines(cache_key)
 
     if cache_key not in cache:
         try:
-            import whisperx  # type: ignore
+            from faster_whisper import WhisperModel  # type: ignore
         except ImportError:
-            with StageHeartbeat("Installing WhisperX large-v3 GPU runtime...", 18, gpu=gpu["gpu_tier"], engine="WhisperX large-v3"):
-                run_pip(["whisperx[fast]", "nvidia-cublas-cu12", "nvidia-cudnn-cu12==9.*", "soundfile"])
-            import whisperx  # type: ignore
+            with StageHeartbeat("Installing fast Whisper large-v3 GPU runtime (uv)...", 22, gpu=gpu["gpu_tier"], engine="Whisper large-v3"):
+                run_pip(["faster-whisper", "nvidia-cublas-cu12", "nvidia-cudnn-cu12==9.*", "soundfile"])
+            from faster_whisper import WhisperModel  # type: ignore
 
         preload_nvidia_cuda_libs()
         with StageHeartbeat(
-            f"Loading WhisperX large-v3 ({gpu['compute_type']}, batch {gpu['batch_size']})...",
-            34,
+            f"Loading Whisper large-v3 ({gpu['compute_type']}, batch {gpu['batch_size']})...",
+            36,
             gpu=gpu["gpu_tier"],
-            engine="WhisperX large-v3",
+            engine="Whisper large-v3",
         ):
             device = "cuda" if torch.cuda.is_available() else "cpu"
-            asr_options = {
-                "condition_on_previous_text": False,
-                "beam_size": 5,
-                "temperatures": [0.0, 0.2, 0.4],
-            }
+            compute_type = gpu["compute_type"] if device == "cuda" else "int8"
             try:
-                model = whisperx.load_model(
-                    "large-v3",
-                    device,
-                    compute_type=gpu["compute_type"],
-                    vad_method="silero",
-                    asr_options=asr_options,
-                )
+                model = WhisperModel("large-v3", device=device, compute_type=compute_type)
             except Exception:
-                model = whisperx.load_model(
-                    "large-v3",
-                    device,
-                    compute_type=gpu["compute_type"],
-                    asr_options=asr_options,
-                )
+                model = WhisperModel("large-v3", device=device, compute_type="float16" if device == "cuda" else "int8")
         cache[cache_key] = model
 
-    import whisperx  # type: ignore
-
     model = cache[cache_key]
-    device = "cuda" if torch.cuda.is_available() else "cpu"
+    lang_arg = None if (not language or language == "auto") else language
     with StageHeartbeat(
-        f"{'Translating' if task == 'translate' else 'Transcribing'} on {gpu['gpu_tier']} via WhisperX large-v3",
-        52,
+        f"{'Translating' if task == 'translate' else 'Transcribing'} on {gpu['gpu_tier']} via Whisper large-v3",
+        54,
         gpu=gpu["gpu_tier"],
-        engine="WhisperX large-v3",
+        engine="Whisper large-v3",
     ):
-        audio = whisperx.load_audio(str(audio_path))
-        lang_arg = None if (not language or language == "auto") else language
-        result = model.transcribe(
-            audio,
-            batch_size=int(gpu["batch_size"]),
-            language=lang_arg,
-            task="translate" if task == "translate" else "transcribe",
-        )
-    detected_lang = str(result.get("language") or lang_arg or "en")
+        try:
+            from faster_whisper import BatchedInferencePipeline  # type: ignore
 
-    # Forced alignment via wav2vec2 when transcribing and language is supported
-    if task != "translate" and result.get("segments"):
-        with StageHeartbeat("Running wav2vec2 word-level alignment...", 78, gpu=gpu["gpu_tier"], engine="WhisperX large-v3"):
-            try:
-                align_model, align_meta = whisperx.load_align_model(language_code=detected_lang, device=device)
-                result = whisperx.align(
-                    result["segments"], align_model, align_meta, audio, device, return_char_alignments=False
-                )
-                del align_model
-                gc.collect()
-                if torch.cuda.is_available():
-                    torch.cuda.empty_cache()
-            except Exception:
-                pass
+            batched = BatchedInferencePipeline(model=model)
+            segments_iter, info = batched.transcribe(
+                str(audio_path),
+                batch_size=int(gpu["batch_size"]),
+                language=lang_arg,
+                task="translate" if task == "translate" else "transcribe",
+                beam_size=5,
+                vad_filter=True,
+                vad_parameters={"min_silence_duration_ms": 500},
+                word_timestamps=True,
+                condition_on_previous_text=False,
+            )
+        except Exception:
+            segments_iter, info = model.transcribe(
+                str(audio_path),
+                language=lang_arg,
+                task="translate" if task == "translate" else "transcribe",
+                beam_size=5,
+                vad_filter=True,
+                vad_parameters={"min_silence_duration_ms": 500},
+                word_timestamps=True,
+                condition_on_previous_text=False,
+            )
+        segments = list(segments_iter)
 
+    detected_lang = str(getattr(info, "language", None) or lang_arg or "en")
+    all_words: List[Dict[str, Any]] = []
     raw_cues: List[Dict[str, Any]] = []
-    for seg in result.get("segments") or []:
-        txt = str(seg.get("text") or "").strip()
-        if not txt:
-            continue
-        raw_cues.append(
-            {
-                "start": float(seg.get("start", 0.0)),
-                "end": float(seg.get("end", 0.0)),
-                "text": txt,
-            }
-        )
-    return clean_hallucinated_cues(raw_cues), ("en" if task == "translate" else detected_lang)
+    for seg in segments:
+        seg_words = getattr(seg, "words", None)
+        if seg_words:
+            for w in seg_words:
+                wt = str(getattr(w, "word", "") or "").strip()
+                if wt:
+                    all_words.append(
+                        {
+                            "word": wt,
+                            "start": float(getattr(w, "start", seg.start)),
+                            "end": float(getattr(w, "end", seg.end)),
+                        }
+                    )
+        else:
+            txt = str(getattr(seg, "text", "") or "").strip()
+            if txt:
+                raw_cues.extend(_split_long_segment_into_cues(float(seg.start), float(seg.end), txt))
+
+    cues = group_words_into_cues(all_words) if all_words else raw_cues
+    return clean_hallucinated_cues(cues), ("en" if task == "translate" else detected_lang)
 
 
 def _fmt_ts_srt(sec: float) -> str:
@@ -688,16 +698,18 @@ def main() -> None:
             if not cues:
                 raise RuntimeError("Parakeet returned 0 subtitle cues")
         except Exception as exc:
-            fallback_reason = f"Parakeet fallback: {str(exc)[:180]}"
-            engine_used = "WhisperX large-v3"
+            err_brief = f"{type(exc).__name__}: {str(exc)[:140]}"
+            fallback_reason = f"Parakeet fallback ({err_brief})"
+            engine_used = "Whisper large-v3"
             emit(
-                f"Falling back to WhisperX large-v3 on {gpu['gpu_tier']}...",
+                f"Parakeet notice ({err_brief}) — falling back to Whisper large-v3 on {gpu['gpu_tier']}...",
                 42,
                 gpu=gpu["gpu_tier"],
                 engine=engine_used,
             )
             cues, detected_lang = run_whisperx(audio_path, gpu, language=language, task=task)
     else:
+        engine_used = "Whisper large-v3"
         cues, detected_lang = run_whisperx(audio_path, gpu, language=language, task=task)
 
     emit("Finalizing SRT, VTT & transcript metadata...", 95, gpu=gpu["gpu_tier"], engine=engine_used)
