@@ -51,11 +51,21 @@ const renderTransferCard = (t: TransferItem) => {
             </>
           )}
           {t.owner_username && (
-            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white/5 border border-white/15 text-neutral-200">
+            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded-md bg-sky-500/15 border border-sky-400/30 text-sky-200 font-semibold">
               @{t.owner_username}
             </span>
           )}
-          <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white/10 border border-white/15 text-white">
+          <span
+            className={`text-[10px] font-mono px-1.5 py-0.5 rounded-md border font-semibold ${
+              t.status === 'LOCAL_READY' || t.status === 'READY'
+                ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-300'
+                : t.status === 'FAILED'
+                ? 'bg-rose-500/15 border-rose-400/35 text-rose-300'
+                : t.status === 'QUEUED'
+                ? 'bg-amber-500/15 border-amber-400/35 text-amber-200'
+                : 'bg-cyan-500/15 border-cyan-400/35 text-cyan-200'
+            }`}
+          >
             {t.status}
           </span>
         </div>
@@ -90,12 +100,14 @@ export const AdminTransfersSection: React.FC<AdminTransfersSectionProps> = ({
   }, [transfers]);
 
   return (
-    <section className="dc-surface rounded-2xl bg-white/[0.03] border border-white/10 p-4 sm:p-5 space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-white/10">
-        <div className="flex items-center gap-2">
-          <Activity className="w-4 h-4 text-accent" />
+    <section className="dc-bento-card rounded-2xl p-4 sm:p-5 space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-3.5 border-b border-white/10">
+        <div className="flex items-center gap-2.5">
+          <span className="w-8 h-8 rounded-xl bg-gradient-to-br from-cyan-500/25 via-sky-500/20 to-indigo-500/20 border border-cyan-400/35 flex items-center justify-center shrink-0">
+            <Activity className="w-4 h-4 text-cyan-400" />
+          </span>
           <h2 className="text-sm font-bold text-white">Active Transfers (All Users)</h2>
-          <span className="px-2 py-0.5 rounded-full bg-white/10 border border-white/15 text-[10px] font-mono text-white">
+          <span className="px-2.5 py-0.5 rounded-full bg-cyan-500/15 border border-cyan-400/35 text-[10.5px] font-mono font-bold text-cyan-200">
             {activeTransfersList.length}
           </span>
         </div>

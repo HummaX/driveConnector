@@ -37,6 +37,7 @@ interface PlayerTranscriptPanelProps {
   currentTimeSec: number;
   captionsEnabled: boolean;
   onToggleCaptions: (enabled: boolean) => void;
+  onTracksLoaded?: (tracks: SubtitleTrackInfo[]) => void;
   onSyncCuesToPlayer: (cues: TranscriptCue[], enabled: boolean) => void;
   onSeekToMs: (ms: number) => void;
   onClose: () => void;
@@ -79,6 +80,7 @@ export const PlayerTranscriptPanel: React.FC<PlayerTranscriptPanelProps> = ({
   currentTimeSec,
   captionsEnabled,
   onToggleCaptions,
+  onTracksLoaded,
   onSyncCuesToPlayer,
   onSeekToMs,
   onClose,
@@ -215,6 +217,7 @@ export const PlayerTranscriptPanel: React.FC<PlayerTranscriptPanelProps> = ({
           setActiveJob(res.active_job || null);
           if ((res.tracks || []).length > tracks.length) {
             setTracks(res.tracks);
+            onTracksLoaded?.(res.tracks);
             const newest = res.tracks[0];
             setSelectedTrackId(newest.track_id);
             loadTrackCues(newest.track_id, res.tracks);

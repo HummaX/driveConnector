@@ -1,5 +1,6 @@
 import React from 'react';
 import { HlsQualityOption, PlaybackQualityMode, SignedMediaUrls, VideoItem } from '../../types';
+import { GeneratedSubtitleTrack } from '../GenerateSubtitlesModal';
 
 interface PlayerSettingsPopoverProps {
   playbackMode: 'direct' | 'hls';
@@ -7,6 +8,7 @@ interface PlayerSettingsPopoverProps {
   selectedQuality: PlaybackQualityMode;
   signedUrls: SignedMediaUrls | null;
   activeVideo: VideoItem;
+  aiTracks?: GeneratedSubtitleTrack[];
   qualityOptionsList: HlsQualityOption[];
   playbackRate: number;
   activeAudioTrack: number;
@@ -23,6 +25,7 @@ export const PlayerSettingsPopover: React.FC<PlayerSettingsPopoverProps> = ({
   selectedQuality,
   signedUrls,
   activeVideo,
+  aiTracks = [],
   qualityOptionsList,
   playbackRate,
   activeAudioTrack,
@@ -120,6 +123,11 @@ export const PlayerSettingsPopover: React.FC<PlayerSettingsPopoverProps> = ({
         className="w-full h-9 px-2.5 rounded-xl bg-white/10 border border-white/15 text-xs text-white focus:outline-none"
       >
         <option value="off">Subtitles: Off</option>
+        {aiTracks.map((tr) => (
+          <option key={`ai-${tr.track_id}`} value={`ai:${tr.track_id}`}>
+            {tr.label || tr.language?.toUpperCase() || 'Subtitles'}
+          </option>
+        ))}
         {(activeVideo.subtitle_tracks || []).map((t) => (
           <option key={`s-${t.index}`} value={`server:${t.index}`}>
             {t.title || t.language || `Sub ${t.index + 1}`}

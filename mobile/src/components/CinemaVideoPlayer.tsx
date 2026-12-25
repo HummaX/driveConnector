@@ -394,6 +394,13 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
           currentTimeSec={displayTime}
           captionsEnabled={aiCaptionsEnabled}
           onToggleCaptions={setAiCaptionsEnabled}
+          onTracksLoaded={(nextTracks) => {
+            setAiSubtitleTracks(nextTracks);
+            if (nextTracks.length > 0) {
+              setSelectedAiSubtitleId(nextTracks[0].track_id);
+              setAiCaptionsEnabled(true);
+            }
+          }}
           onSyncCuesToPlayer={handleSyncAiCues}
           onSeekToMs={(ms) => {
             gestures.handleScrubEnd(ms / 1000);

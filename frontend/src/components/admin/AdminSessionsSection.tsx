@@ -20,12 +20,14 @@ export const AdminSessionsSection: React.FC<AdminSessionsSectionProps> = ({
   onNotify,
 }) => (
   <>
-    <section className="dc-surface rounded-2xl bg-white/[0.03] border border-white/10 p-4 sm:p-5 space-y-4">
-      <div className="flex items-center justify-between gap-2 pb-3 border-b border-white/10">
-        <div className="flex items-center gap-2">
-          <MonitorSmartphone className="w-4 h-4 text-accent" />
+    <section className="dc-bento-card rounded-2xl p-4 sm:p-5 space-y-4">
+      <div className="flex items-center justify-between gap-2 pb-3.5 border-b border-white/10">
+        <div className="flex items-center gap-2.5">
+          <span className="w-8 h-8 rounded-xl bg-gradient-to-br from-indigo-500/25 via-violet-500/20 to-sky-500/20 border border-indigo-400/35 flex items-center justify-center shrink-0">
+            <MonitorSmartphone className="w-4 h-4 text-indigo-400" />
+          </span>
           <h2 className="text-sm font-bold text-white">Active Authenticated Devices</h2>
-          <span className="px-2 py-0.5 rounded-full bg-white/10 border border-white/15 text-[10px] font-mono text-white">
+          <span className="px-2.5 py-0.5 rounded-full bg-indigo-500/15 border border-indigo-400/35 text-[10.5px] font-mono font-bold text-indigo-200">
             {deviceSessions.length}
           </span>
         </div>
@@ -72,7 +74,7 @@ export const AdminSessionsSection: React.FC<AdminSessionsSectionProps> = ({
               <div className="min-w-0 space-y-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-bold text-white">{d.device_label}</span>
-                  <span className="px-2 py-0.5 rounded-full bg-white/10 border border-white/15 text-[10px] font-mono text-neutral-200">
+                  <span className="px-2 py-0.5 rounded-full bg-sky-500/15 border border-sky-400/30 text-[10px] font-mono font-semibold text-sky-200">
                     @{d.username}
                   </span>
                   {d.is_current && (
@@ -119,10 +121,12 @@ export const AdminSessionsSection: React.FC<AdminSessionsSectionProps> = ({
       )}
     </section>
 
-    <section className="dc-surface rounded-2xl bg-white/[0.03] border border-white/10 p-4 sm:p-5 space-y-4">
-      <div className="flex items-center justify-between gap-2 pb-3 border-b border-white/10">
-        <div className="flex items-center gap-2">
-          <MonitorSmartphone className="w-4 h-4 text-accent" />
+    <section className="dc-bento-card rounded-2xl p-4 sm:p-5 space-y-4">
+      <div className="flex items-center justify-between gap-2 pb-3.5 border-b border-white/10">
+        <div className="flex items-center gap-2.5">
+          <span className="w-8 h-8 rounded-xl bg-gradient-to-br from-sky-500/25 via-cyan-500/20 to-indigo-500/20 border border-sky-400/35 flex items-center justify-center shrink-0">
+            <MonitorSmartphone className="w-4 h-4 text-sky-400" />
+          </span>
           <h2 className="text-sm font-bold text-white">Browser Profiles &amp; IP Login History</h2>
         </div>
         <button

@@ -633,6 +633,27 @@ html[data-theme="light"] .dc-torrent-leech {
 .dc-buffer-card { animation: dc-buffer-enter 180ms cubic-bezier(0.16, 1, 0.3, 1) both; }
 .dc-buffer-shimmer { animation: dc-buffer-shimmer 1.4s ease-in-out infinite; }
 
+/* Responsive Cinema-Proportioned HTML5 Subtitles (Clean, Screen-Scaled, Never Oversized) */
+video::cue {
+  font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-size: clamp(0.8rem, 1.35vw, 1.05rem);
+  font-weight: 500;
+  line-height: 1.36;
+  color: #f8fafc;
+  background-color: rgba(9, 10, 12, 0.72);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.92), 0 0 8px rgba(0, 0, 0, 0.65);
+  white-space: pre-line;
+}
+video:fullscreen::cue,
+video:-webkit-full-screen::cue {
+  font-size: clamp(0.95rem, 1.6vw, 1.25rem);
+}
+@media (max-width: 640px) {
+  video::cue {
+    font-size: clamp(0.74rem, 3.1vw, 0.9rem);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   button, header, .cinema-card, .explore-card, .card-poster, .card-overlay, .card-play-btn,
   .dc-auth-card, .dc-backdrop, .dc-modal-panel, .dc-glass-popover, .dc-drawer-spring, .dc-card-enter,

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Animated, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Animated, StyleSheet, Text, TouchableOpacity, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ArrowLeft, Bookmark, Captions, ChevronDown, Cloud, EllipsisVertical, FileText, Lock, Pause, Play } from 'lucide-react-native';
 import { PlayerLaunchRequest } from '../../types';
@@ -88,9 +88,17 @@ export const PlayerHudOverlay: React.FC<PlayerHudOverlayProps> = ({
   onScrubCancel,
 }) => {
   const insets = useSafeAreaInsets();
+  const { width: winW, height: winH } = useWindowDimensions();
   const topPad = isLandscape ? undefined : Math.max(insets.top + 8, 20);
   const bottomPad = isLandscape ? undefined : Math.max(insets.bottom + 10, 18);
   const horizPad = isLandscape ? Math.max(insets.left, insets.right, 16) : 16;
+
+  // Screen-scaled cinema subtitle typography (compact & crisp across small phones, tablets, portrait & landscape)
+  const captionFontSize = isLandscape
+    ? Math.min(14.5, Math.max(12, Math.round(winH * 0.034)))
+    : Math.min(13, Math.max(11.5, Math.round(winW * 0.031)));
+  const captionLineHeight = Math.round(captionFontSize * 1.35);
+  const captionBottom = hudVisible && !locked ? (isLandscape ? 92 : 98) : isLandscape ? 18 : 22;
 
   return (
   <>
@@ -200,8 +208,30 @@ export const PlayerHudOverlay: React.FC<PlayerHudOverlayProps> = ({
     </Animated.View>
 
     {activeSubtitleText ? (
-      <View style={[styles.captionWrap, hudVisible && !locked ? styles.captionWrapHudUp : null]} pointerEvents="none">
-        <Text style={styles.captionText}>{activeSubtitleText}</Text>
+      <View
+        style={[
+          styles.captionWrap,
+          {
+            bottom: captionBottom,
+            left: isLandscape ? Math.max(horizPad + 36, Math.round(winW * 0.14)) : 18,
+            right: isLandscape ? Math.max(horizPad + 36, Math.round(winW * 0.14)) : 18,
+          },
+        ]}
+        pointerEvents="none"
+      >
+        <Text
+          style={[
+            styles.captionText,
+            {
+              fontSize: captionFontSize,
+              lineHeight: captionLineHeight,
+              paddingHorizontal: isLandscape ? 12 : 10,
+              paddingVertical: isLandscape ? 4.5 : 3.5,
+            },
+          ]}
+        >
+          {activeSubtitleText}
+        </Text>
       </View>
     ) : null}
   </>

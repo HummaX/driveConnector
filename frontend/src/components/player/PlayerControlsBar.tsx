@@ -9,6 +9,7 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { HlsQualityOption, PlaybackQualityMode, SignedMediaUrls, VideoItem } from '../../types';
+import { GeneratedSubtitleTrack } from '../GenerateSubtitlesModal';
 import { formatDuration } from '../../utils/format';
 import { PlayerSettingsPopover } from './PlayerSettingsPopover';
 import { VttSpriteCue } from './vttSprites';
@@ -35,6 +36,7 @@ interface PlayerControlsBarProps {
   selectedQuality: PlaybackQualityMode;
   signedUrls: SignedMediaUrls | null;
   activeVideo: VideoItem;
+  aiTracks?: GeneratedSubtitleTrack[];
   qualityOptionsList: HlsQualityOption[];
   playbackRate: number;
   activeAudioTrack: number;
@@ -74,6 +76,7 @@ export const PlayerControlsBar: React.FC<PlayerControlsBarProps> = ({
   selectedQuality,
   signedUrls,
   activeVideo,
+  aiTracks = [],
   qualityOptionsList,
   playbackRate,
   activeAudioTrack,
@@ -221,6 +224,7 @@ export const PlayerControlsBar: React.FC<PlayerControlsBarProps> = ({
             selectedQuality={selectedQuality}
             signedUrls={signedUrls}
             activeVideo={activeVideo}
+            aiTracks={aiTracks}
             qualityOptionsList={qualityOptionsList}
             playbackRate={playbackRate}
             activeAudioTrack={activeAudioTrack}

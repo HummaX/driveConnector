@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Captions } from 'lucide-react';
 import { api } from '../api/client';
+import { useTransfersState } from '../contexts/TransfersContext';
 import { GeneratedSubtitleTrack, GenerateSubtitlesModal } from './GenerateSubtitlesModal';
 import { SignedMediaUrls, VideoItem } from '../types';
 import { formatDisplayTitle } from '../utils/format';
@@ -64,6 +65,23 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
   const [activeAiTrackId, setActiveAiTrackId] = useState<string>('');
   const [aiSubModalOpen, setAiSubModalOpen] = useState(false);
 
+  const refreshAiSubtitles = useCallback(
+    async (autoActivateNewest = false) => {
+      const st = activeVideo.is_hidden ? 'vault' : 'local';
+      try {
+        const res = await api.listSubtitles(st, activeVideo.video_id);
+        const list = res.tracks || [];
+        setAiTracks(list);
+        if (list.length > 0 && (autoActivateNewest || !activeAiTrackId)) {
+          setActiveAiTrackId(list[0].track_id);
+        }
+      } catch {
+        // ignore lookup failure
+      }
+    },
+    [activeVideo.video_id, activeVideo.is_hidden, activeAiTrackId]
+  );
+
   useEffect(() => {
     let alive = true;
     const st = activeVideo.is_hidden ? 'vault' : 'local';
@@ -80,6 +98,22 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
       alive = false;
     };
   }, [activeVideo.video_id, activeVideo.is_hidden]);
+
+  const { transfers: liveTransfers } = useTransfersState();
+  const lastCompletedSubJobRef = useRef<string>('');
+  useEffect(() => {
+    const completed = liveTransfers.find(
+      (t) =>
+        t.source === 'SUBTITLE_AI' &&
+        (t as any).source_id === activeVideo.video_id &&
+        (t.status === 'LOCAL_READY' || t.status === 'READY')
+    );
+    const jobKey = completed ? `${completed.video_id || completed.id}:${completed.updated_at || ''}` : '';
+    if (jobKey && jobKey !== lastCompletedSubJobRef.current) {
+      lastCompletedSubJobRef.current = jobKey;
+      refreshAiSubtitles(true);
+    }
+  }, [liveTransfers, activeVideo.video_id, refreshAiSubtitles]);
 
   const resumeAppliedRef = useRef(false);
   const lastTapRef = useRef<{ time: number; side: 'left' | 'right' | 'center' }>({ time: 0, side: 'center' });
@@ -158,6 +192,28 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
     startHlsPlayback: hlsState.startHlsPlayback, seekHls: hlsState.seekHls, onClose,
   });
 
+  const effectiveSubVal = useMemo(() => {
+    if (mediaData.activeSubVal.startsWith('server:')) return mediaData.activeSubVal;
+    if (activeAiTrackId) return `ai:${activeAiTrackId}`;
+    return 'off';
+  }, [mediaData.activeSubVal, activeAiTrackId]);
+
+  const handleUnifiedSubChange = useCallback(
+    (val: string) => {
+      if (val === 'off') {
+        setActiveAiTrackId('');
+        mediaData.setActiveSubVal('off');
+      } else if (val.startsWith('ai:')) {
+        mediaData.setActiveSubVal('off');
+        setActiveAiTrackId(val.slice(3));
+      } else {
+        setActiveAiTrackId('');
+        mediaData.setActiveSubVal(val);
+      }
+    },
+    [mediaData]
+  );
+
   const activeTrackUrl = useMemo(() => {
     if (mediaData.activeSubVal.startsWith('server:')) {
       const idx = mediaData.activeSubVal.split(':')[1];
@@ -169,6 +225,20 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
     return null;
   }, [mediaData.activeSubVal, mediaData.signedUrls, activeVideo.video_id, activeAiTrackId, aiTracks]);
 
+  // Explicitly ensure dynamic HTML5 <track> renders in 'showing' mode in Chrome/Brave/Safari
+  useEffect(() => {
+    const vid = videoRef.current;
+    if (!vid || !vid.textTracks) return;
+    const apply = () => {
+      for (let i = 0; i < vid.textTracks.length; i += 1) {
+        vid.textTracks[i].mode = activeTrackUrl ? 'showing' : 'disabled';
+      }
+    };
+    apply();
+    const t = window.setTimeout(apply, 150);
+    return () => window.clearTimeout(t);
+  }, [activeTrackUrl]);
+
   const matchedCue = useMemo(() => {
     if (!hoverPreview || mediaData.spriteCues.length === 0) return null;
     return mediaData.spriteCues.find((c) => hoverPreview.sec >= c.start && hoverPreview.sec < c.end) || null;
@@ -178,7 +248,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
   const streamUrl = mediaData.signedReady ? mediaData.signedUrls?.stream_url || api.getStreamUrl(activeVideo.video_id) : undefined;
   const directVideoSrc = hlsState.playbackMode === 'direct' ? streamUrl : undefined;
   const startOffset = resumeSeconds > 0 ? resumeSeconds : Number(activeVideo.last_position_seconds || 0);
-  const hasNonDefaultTrack = playbackRate !== 1 || mediaData.activeAudioTrack >= 0 || mediaData.activeSubVal !== 'off' || hlsState.selectedQuality !== 'auto' || hlsState.playbackMode === 'hls';
+  const hasNonDefaultTrack = playbackRate !== 1 || mediaData.activeAudioTrack >= 0 || effectiveSubVal !== 'off' || hlsState.selectedQuality !== 'auto' || hlsState.playbackMode === 'hls';
   const activeQualityTag = hlsState.playbackMode === 'hls' ? hlsState.hlsSession?.quality || hlsState.selectedQuality : 'direct';
   const qualityOptionsList = hlsState.hlsQualityOptions.length > 0 ? hlsState.hlsQualityOptions : DEFAULT_HLS_QUALITY_OPTIONS;
 
@@ -261,10 +331,18 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
         sourceType={activeVideo.is_hidden ? 'vault' : 'local'}
         sourceId={activeVideo.video_id}
         title={formatDisplayTitle(activeVideo.title)}
-        onClose={() => setAiSubModalOpen(false)}
+        onClose={() => {
+          setAiSubModalOpen(false);
+          refreshAiSubtitles(false);
+        }}
         onTrackReady={(next) => {
           setAiTracks(next);
-          if (next.length > 0) setActiveAiTrackId(next[0].track_id);
+          if (next.length > 0) {
+            mediaData.setActiveSubVal('off');
+            setActiveAiTrackId(next[0].track_id);
+          } else {
+            setActiveAiTrackId('');
+          }
         }}
         onNotify={onNotify}
       />
@@ -286,9 +364,9 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
         settingsOpen={settingsOpen} hasNonDefaultTrack={hasNonDefaultTrack}
         playbackMode={hlsState.playbackMode} hlsQuality={hlsState.hlsSession?.quality}
         selectedQuality={hlsState.selectedQuality} signedUrls={mediaData.signedUrls}
-        activeVideo={activeVideo} qualityOptionsList={qualityOptionsList}
+        activeVideo={activeVideo} aiTracks={aiTracks} qualityOptionsList={qualityOptionsList}
         playbackRate={playbackRate} activeAudioTrack={mediaData.activeAudioTrack}
-        activeSubVal={mediaData.activeSubVal} isFullscreen={isFullscreen}
+        activeSubVal={effectiveSubVal} isFullscreen={isFullscreen}
         setHoverPreview={setHoverPreview} setSettingsOpen={setSettingsOpen} seekTo={controls.seekTo}
         onTogglePlayPause={() => { const vid = videoRef.current; if (vid) vid.paused ? vid.play().catch(() => {}) : vid.pause(); }}
         onApplyVolume={controls.applyVolume} onQualityChange={controls.handleQualityChange}
@@ -297,7 +375,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
           if (videoRef.current) videoRef.current.playbackRate = rate;
           if (audioRef.current) audioRef.current.playbackRate = rate;
         }}
-        onAudioChange={controls.handleAudioChange} onSubChange={mediaData.setActiveSubVal}
+        onAudioChange={controls.handleAudioChange} onSubChange={handleUnifiedSubChange}
         onToggleFullscreen={controls.toggleFullscreen}
       />
     </div>
