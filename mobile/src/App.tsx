@@ -722,7 +722,6 @@ export default function App() {
                     isActive={activeTab === 'downloads' && !isLocked && !playerRequest && !vaultOpen}
                     canVault={canVault}
                     initialSubTab={downloadsNavRequest}
-                    onOpenVault={handleOpenVault}
                     onLaunchPlayer={launchPlayerClean}
                     onNotify={notify}
                   />
@@ -828,8 +827,8 @@ export default function App() {
                     strokeWidth={activeTab === 'discover' ? 2.25 : 1.8}
                   />
                   {activeTab === 'discover' && (
-                    <Text numberOfLines={1} maxFontSizeMultiplier={1.1} style={[styles.tabLabel, styles.tabLabelDiscover]}>
-                      Discover
+                    <Text numberOfLines={1} maxFontSizeMultiplier={1.05} style={[styles.tabLabel, styles.tabLabelDiscover]}>
+                      Explore
                     </Text>
                   )}
                 </TouchableOpacity>
@@ -1038,7 +1037,7 @@ const styles = StyleSheet.create({
   content: { flex: 1 },
   tabBarOuter: {
     backgroundColor: '#090a0b',
-    paddingHorizontal: 16,
+    paddingHorizontal: 10,
     paddingTop: 6,
     paddingBottom: 10,
   },
@@ -1050,9 +1049,9 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     borderWidth: 1,
     borderColor: 'rgba(134,239,172,0.24)',
-    paddingVertical: 6,
-    paddingHorizontal: 8,
-    gap: 4,
+    paddingVertical: 5,
+    paddingHorizontal: 5,
+    gap: 3,
     elevation: 14,
     shadowColor: '#020617',
     shadowOpacity: 0.72,
@@ -1064,20 +1063,20 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 6,
-    height: 44,
-    paddingHorizontal: 10,
+    gap: 5,
+    height: 42,
+    paddingHorizontal: 6,
     borderRadius: 999,
     borderWidth: 1,
     borderColor: 'transparent',
   },
-  tabWrapHome: { flex: 1.55, backgroundColor: 'rgba(134,239,172,0.16)', borderColor: 'rgba(134,239,172,0.4)' },
-  tabWrapDiscover: { flex: 1.65, backgroundColor: 'rgba(99,102,241,0.18)', borderColor: 'rgba(129,140,248,0.42)' },
-  tabWrapDrive: { flex: 1.5, backgroundColor: 'rgba(134,239,172,0.16)', borderColor: 'rgba(134,239,172,0.42)' },
-  tabWrapRg: { flex: 1.4, backgroundColor: 'rgba(244,63,94,0.16)', borderColor: 'rgba(251,113,133,0.4)' },
-  tabWrapBrowser: { flex: 1.5, backgroundColor: 'rgba(74,222,128,0.16)', borderColor: 'rgba(74,222,128,0.42)' },
-  tabWrapDownloads: { flex: 1.55, backgroundColor: 'rgba(52,211,153,0.16)', borderColor: 'rgba(52,211,153,0.4)' },
-  tabLabel: { fontSize: 11.5, color: '#64748b', fontFamily: FONTS.bold, letterSpacing: 0.1 },
+  tabWrapHome: { flex: 1.45, backgroundColor: 'rgba(134,239,172,0.16)', borderColor: 'rgba(134,239,172,0.4)' },
+  tabWrapDiscover: { flex: 1.55, backgroundColor: 'rgba(99,102,241,0.18)', borderColor: 'rgba(129,140,248,0.42)' },
+  tabWrapDrive: { flex: 1.45, backgroundColor: 'rgba(134,239,172,0.16)', borderColor: 'rgba(134,239,172,0.42)' },
+  tabWrapRg: { flex: 1.32, backgroundColor: 'rgba(244,63,94,0.16)', borderColor: 'rgba(251,113,133,0.4)' },
+  tabWrapBrowser: { flex: 1.38, backgroundColor: 'rgba(74,222,128,0.16)', borderColor: 'rgba(74,222,128,0.42)' },
+  tabWrapDownloads: { flex: 1.48, backgroundColor: 'rgba(52,211,153,0.16)', borderColor: 'rgba(52,211,153,0.4)' },
+  tabLabel: { fontSize: 11, color: '#64748b', fontFamily: FONTS.bold, letterSpacing: 0.05 },
   tabLabelHome: { color: '#dcfce7', fontFamily: FONTS.extrabold },
   tabLabelDiscover: { color: '#c7d2fe', fontFamily: FONTS.extrabold },
   tabLabelDrive: { color: '#bbf7d0', fontFamily: FONTS.extrabold },

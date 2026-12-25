@@ -15,7 +15,6 @@ import {
   CloudDownload,
   Download,
   Film,
-  Lock,
   Pause,
   Play,
   RotateCw,
@@ -42,7 +41,6 @@ interface DownloadsScreenProps {
   isActive?: boolean;
   canVault?: boolean;
   initialSubTab?: { subTab: 'phone' | 'server'; nonce: number } | null;
-  onOpenVault?: () => void;
   onLaunchPlayer: (req: PlayerLaunchRequest) => void;
   onNotify: (msg: string) => void;
 }
@@ -60,7 +58,6 @@ export const DownloadsScreen: React.FC<DownloadsScreenProps> = React.memo(({
   isActive = true,
   canVault = false,
   initialSubTab = null,
-  onOpenVault,
   onLaunchPlayer,
   onNotify,
 }) => {
@@ -201,17 +198,6 @@ export const DownloadsScreen: React.FC<DownloadsScreenProps> = React.memo(({
             <Text style={styles.eyebrow}>OFFLINE &amp; CLOUD</Text>
             <Text style={styles.title}>Transfer Hub</Text>
           </View>
-          {canVault && onOpenVault ? (
-            <TouchableOpacity
-              onPress={onOpenVault}
-              activeOpacity={0.82}
-              style={styles.vaultQuickBtn}
-              accessibilityLabel="Open Private Vault videos"
-            >
-              <Lock size={13} color="#c4b5fd" />
-              <Text style={styles.vaultQuickText}>Vault</Text>
-            </TouchableOpacity>
-          ) : null}
         </View>
         <View style={styles.bentoSwitcher}>
           <TouchableOpacity
@@ -313,6 +299,9 @@ export const DownloadsScreen: React.FC<DownloadsScreenProps> = React.memo(({
                 <Smartphone size={26} color="#34d399" />
               </View>
               <Text style={styles.emptyTitle}>No offline downloads</Text>
+              <Text style={styles.emptySub}>
+                Paste a link above or tap Download on any movie, Drive file, or browser video.
+              </Text>
             </View>
           }
           renderItem={({ item }) => {
@@ -806,21 +795,12 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(134,239,172,0.35)',
   },
   emptyTitle: { color: '#f8fafc', fontSize: 15, fontWeight: '700' },
-  vaultQuickBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    height: 36,
-    paddingHorizontal: 13,
-    borderRadius: 999,
-    backgroundColor: 'rgba(139,92,246,0.18)',
-    borderWidth: 1,
-    borderColor: 'rgba(192,132,252,0.45)',
-  },
-  vaultQuickText: {
-    color: '#e9d5ff',
+  emptySub: {
+    color: '#94a3b8',
     fontSize: 12,
-    fontFamily: FONTS.extrabold,
+    textAlign: 'center',
+    lineHeight: 18,
+    maxWidth: 260,
   },
   card: {
     padding: 14,

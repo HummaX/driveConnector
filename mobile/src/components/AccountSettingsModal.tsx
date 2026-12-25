@@ -204,20 +204,11 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
   const cleanServerHost = getServerUrl().replace(/^https?:\/\//i, '').replace(/\/+$/, '');
   const totalStorage = storageUsage?.totalBytes || 0;
   const dlBytes = storageUsage?.downloadsBytes || 0;
-  const packBytes = storageUsage?.travelPackBytes || 0;
   const cacheBytes = storageUsage?.cacheBytes || 0;
   let dlPct = totalStorage > 0 && dlBytes > 0 ? Math.max(4, Math.round((dlBytes / totalStorage) * 100)) : 0;
-  let packPct = totalStorage > 0 && packBytes > 0 ? Math.max(4, Math.round((packBytes / totalStorage) * 100)) : 0;
   let cachePct = totalStorage > 0 && cacheBytes > 0 ? Math.max(4, Math.round((cacheBytes / totalStorage) * 100)) : 0;
-  const pctSum = dlPct + packPct + cachePct;
-  if (pctSum > 100) {
-    if (cachePct >= pctSum - 100) {
-      cachePct = Math.max(0, 100 - dlPct - packPct);
-    } else if (packPct >= pctSum - 100) {
-      packPct = Math.max(0, 100 - dlPct - cachePct);
-    } else {
-      dlPct = Math.max(0, 100 - packPct - cachePct);
-    }
+  if (dlPct + cachePct > 100) {
+    cachePct = Math.max(0, 100 - dlPct);
   }
 
   return (
@@ -302,7 +293,7 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
                       onUpdatePrivacyPrefs({ lockEnabled: v });
                     }
                   }}
-                  trackColor={{ false: '#1e293b', true: '#0284c7' }}
+                  trackColor={{ false: '#27272a', true: '#22c55e' }}
                   thumbColor="#ffffff"
                 />
               </View>
@@ -320,7 +311,7 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
                         <Switch
                           value={privacyPrefs.biometricEnabled}
                           onValueChange={(v) => onUpdatePrivacyPrefs({ biometricEnabled: v })}
-                          trackColor={{ false: '#1e293b', true: '#0284c7' }}
+                          trackColor={{ false: '#27272a', true: '#22c55e' }}
                           thumbColor="#ffffff"
                         />
                       </View>
@@ -355,7 +346,7 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
                 <Switch
                   value={privacyPrefs.recentsBlackout}
                   onValueChange={(v) => onUpdatePrivacyPrefs({ recentsBlackout: v })}
-                  trackColor={{ false: '#1e293b', true: '#0284c7' }}
+                  trackColor={{ false: '#27272a', true: '#22c55e' }}
                   thumbColor="#ffffff"
                 />
               </View>
@@ -372,7 +363,7 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
                 <Switch
                   value={privacyPrefs.panicEnabled}
                   onValueChange={(v) => onUpdatePrivacyPrefs({ panicEnabled: v })}
-                  trackColor={{ false: '#1e293b', true: '#0284c7' }}
+                  trackColor={{ false: '#27272a', true: '#22c55e' }}
                   thumbColor="#ffffff"
                 />
               </View>
@@ -459,8 +450,8 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
             <View style={styles.groupCard}>
               <View style={styles.storageTop}>
                 <View style={styles.storageTitleRow}>
-                  <View style={[styles.iconBox, { backgroundColor: 'rgba(167,139,250,0.16)' }]}>
-                    <HardDrive size={15} color="#a78bfa" />
+                  <View style={[styles.iconBox, { backgroundColor: 'rgba(134,239,172,0.15)' }]}>
+                    <HardDrive size={15} color="#86efac" />
                   </View>
                   <View style={{ flex: 1 }}>
                     <Text style={styles.rowTitle}>
@@ -504,10 +495,7 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
                 {storageUsage && totalStorage > 0 && (
                   <View style={styles.segmentTrack}>
                     {dlPct > 0 && (
-                      <View style={[styles.segmentFill, { width: `${dlPct}%`, backgroundColor: '#8b5cf6' }]} />
-                    )}
-                    {packPct > 0 && (
-                      <View style={[styles.segmentFill, { width: `${packPct}%`, backgroundColor: '#10b981' }]} />
+                      <View style={[styles.segmentFill, { width: `${dlPct}%`, backgroundColor: '#4ade80' }]} />
                     )}
                     {cachePct > 0 && (
                       <View style={[styles.segmentFill, { width: `${cachePct}%`, backgroundColor: '#f59e0b' }]} />
@@ -518,21 +506,12 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
                 {storageUsage && (
                   <View style={styles.legendCol}>
                     <View style={styles.legendRow}>
-                      <View style={[styles.legendDot, { backgroundColor: '#8b5cf6' }]} />
+                      <View style={[styles.legendDot, { backgroundColor: '#4ade80' }]} />
                       <Text style={styles.legendLabel}>
                         Offline Downloads ({storageUsage.downloadsCount})
                       </Text>
                       <Text style={styles.legendVal}>{formatBytes(storageUsage.downloadsBytes)}</Text>
                     </View>
-                    {storageUsage.travelPackBytes > 0 && (
-                      <View style={styles.legendRow}>
-                        <View style={[styles.legendDot, { backgroundColor: '#10b981' }]} />
-                        <Text style={styles.legendLabel}>
-                          Hidden Travel Pack ({storageUsage.travelPackCount})
-                        </Text>
-                        <Text style={styles.legendVal}>{formatBytes(storageUsage.travelPackBytes)}</Text>
-                      </View>
-                    )}
                     <View style={styles.legendRow}>
                       <View style={[styles.legendDot, { backgroundColor: '#f59e0b' }]} />
                       <Text style={styles.legendLabel}>App Cache</Text>
@@ -678,27 +657,18 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
             <View style={styles.groupCard}>
               <View style={styles.infoRow}>
                 <View style={styles.infoLeft}>
-                  <GitBranch size={13} color="#a1a1aa" />
-                  <Text style={styles.infoLabel}>App Version</Text>
+                  <GitBranch size={13} color="#86efac" />
+                  <View>
+                    <Text style={styles.infoLabel}>Version</Text>
+                    <Text style={styles.rowSub}>
+                      Built {APP_BUILD_DATE}{serverCommit ? ` · Cloud ${serverCommit}` : ''}
+                    </Text>
+                  </View>
                 </View>
                 <Text style={styles.infoVal}>
                   v{APP_VERSION} · {APP_GIT_COMMIT}
                 </Text>
               </View>
-              <View style={styles.rowDivider} />
-              <View style={styles.infoRow}>
-                <Text style={styles.infoLabel}>Built</Text>
-                <Text style={styles.infoVal}>{APP_BUILD_DATE}</Text>
-              </View>
-              {serverCommit ? (
-                <>
-                  <View style={styles.rowDivider} />
-                  <View style={styles.infoRow}>
-                    <Text style={styles.infoLabel}>Cloud Build</Text>
-                    <Text style={styles.infoVal}>{serverCommit}</Text>
-                  </View>
-                </>
-              ) : null}
               <View style={styles.rowDivider} />
               <View style={styles.updateSection}>
                 {updateChecking ? (

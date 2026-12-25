@@ -316,7 +316,7 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({
                 onClose();
                 onDelete(video.video_id, displayTitle);
               }}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs bg-white/5 hover:bg-white/15 text-neutral-300 hover:text-white border border-white/10 transition"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-400/25 transition"
             >
               <Trash2 className="w-3.5 h-3.5" />
               <span>Delete</span>

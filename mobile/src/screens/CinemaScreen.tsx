@@ -2,7 +2,7 @@ import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { FlatList, RefreshControl, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { Image } from 'expo-image';
 import * as Haptics from 'expo-haptics';
-import { Film, RefreshCw, Search } from 'lucide-react-native';
+import { Compass, Film, RefreshCw } from 'lucide-react-native';
 import { PlayerLaunchRequest, VideoItem } from '../types';
 import { useCompletedDownloadVideoIds } from '../services/downloadManager';
 import { useServerTransfers } from '../services/transferStream';
@@ -36,6 +36,7 @@ const CinemaScreenInner: React.FC<CinemaScreenProps> = ({
   canVault = false,
   onOpenAccount,
   onOpenVault,
+  onOpenDiscover,
   onLaunchPlayer,
   onStartDownload,
   onNotify,
@@ -164,8 +165,16 @@ const CinemaScreenInner: React.FC<CinemaScreenProps> = ({
               <Text style={styles.offlineText}>
                 {lib.search.trim() || lib.filter !== 'all'
                   ? 'Try clearing your search or switching back to All.'
-                  : 'Download or upload titles to see them in Your Library.'}
+                  : 'Queue movies & series from Explore or upload files to build your library.'}
               </Text>
+              {!lib.search.trim() && lib.filter === 'all' && onOpenDiscover ? (
+                <View style={styles.offlineBtns}>
+                  <TouchableOpacity onPress={onOpenDiscover} style={styles.primaryBtn}>
+                    <Compass size={14} color="#09090b" />
+                    <Text style={styles.primaryBtnText}>Explore Titles</Text>
+                  </TouchableOpacity>
+                </View>
+              ) : null}
             </View>
           }
           ListHeaderComponent={lib.search.trim().length >= 2 ? <Text style={styles.shelfTitle}>In Your Library</Text> : null}
@@ -208,10 +217,6 @@ const CinemaScreenInner: React.FC<CinemaScreenProps> = ({
           )}
         />
       )}
-
-      <TouchableOpacity onPress={() => searchInputRef.current?.focus()} style={styles.thumbSearchBtn} activeOpacity={0.85} accessibilityLabel="Focus library search">
-        <Search size={16} color="#86efac" />
-      </TouchableOpacity>
 
       <CinemaQuickPreviewModal
         video={quickPreviewVideo}

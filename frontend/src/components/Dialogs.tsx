@@ -30,8 +30,8 @@ export const ToastContainer: React.FC<{
               t.type === 'error'
                 ? 'border-rose-400/40 bg-[#121416]/95 text-rose-100'
                 : t.type === 'success'
-                ? 'border-green-300/40 bg-[#121416]/95 text-cyan-50'
-                : 'border-white/10/60 bg-[#121416]/95 text-slate-100'
+                ? 'border-green-300/40 bg-[#121416]/95 text-green-50'
+                : 'border-white/10 bg-[#121416]/95 text-zinc-100'
             }`}
           >
             <div className="flex items-start gap-2 min-w-0">

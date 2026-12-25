@@ -470,7 +470,7 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
               style={{ animationDelay: `${Math.min(idx, 10) * 20}ms` }}
               className="explore-card dc-card-enter group text-left flex flex-col select-none"
             >
-              <div className="relative aspect-[2/3] w-full rounded-2xl bg-[#121416] overflow-hidden border border-white/10/50 group-hover:border-green-300/55 shadow-lg transition">
+              <div className="relative aspect-[2/3] w-full rounded-2xl bg-[#121416] overflow-hidden border border-white/10 group-hover:border-green-300/55 shadow-lg transition">
                 {item.poster && !brokenPosters[`${item.type}-${item.id}`] ? (
                   <img
                     src={item.poster}

@@ -2,7 +2,6 @@ import React, { useState } from 'react';
 import { Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { ArrowUpDown, CircleUserRound, HardDrive, Heart, LayoutGrid, Lock, Search, X } from 'lucide-react-native';
 import { HealthInfo, StorageBreakdownInfo, VpnStatusInfo } from '../../types';
-import { formatBytes } from '../../utils/format';
 import { BrandLogo } from '../BrandLogo';
 import { cinemaStyles as styles } from './cinemaStyles';
 
@@ -41,8 +40,6 @@ export const CinemaHeader: React.FC<CinemaHeaderProps> = ({
   hasAppUpdate,
   canVault = false,
   vpnStatus,
-  serverHealth,
-  storageBreakdown,
   search,
   setSearch,
   filter,
@@ -56,7 +53,6 @@ export const CinemaHeader: React.FC<CinemaHeaderProps> = ({
 }) => {
   const [searchExpanded, setSearchExpanded] = useState(false);
   const showSearchBar = searchExpanded || search.length > 0;
-  const freeBytes = storageBreakdown?.free_bytes ?? serverHealth?.storage?.free_bytes ?? 0;
 
   return (
     <View style={styles.controls}>
@@ -106,7 +102,6 @@ export const CinemaHeader: React.FC<CinemaHeaderProps> = ({
             <View style={[styles.vpnQuickDot, { backgroundColor: vpnStatus?.connected ? '#34d399' : '#f87171' }]} />
             <Text numberOfLines={1} style={styles.vpnQuickText}>
               {vpnStatus?.connected ? (vpnStatus.country_code || 'VPN') : 'Off'}
-              {freeBytes > 0 ? ` · ${formatBytes(freeBytes)}` : ''}
             </Text>
           </TouchableOpacity>
 
