@@ -47,6 +47,8 @@ _JOBS_SETTING_KEY = "lumio_subtitle_jobs_v1"
 _COLAB_SCRIPT_PATH = Path(__file__).resolve().parent / "colab_scripts" / "lumio_transcribe.py"
 _COLAB_EXEC_IDLE_TIMEOUT = str(os.environ.get("COLAB_EXEC_IDLE_TIMEOUT", "1800") or "1800")
 _COLAB_EXEC_MAX_WALL_SECONDS = float(os.environ.get("COLAB_EXEC_MAX_WALL_SECONDS", "2700") or 2700)
+_WARM_IDLE_SECONDS = float(os.environ.get("COLAB_WARM_IDLE_SECONDS", "120") or 120)
+_WARM_ELIGIBLE_GPUS = {"T4", "L4"}
 _MEMORY_TRACKS: List[Dict[str, Any]] = []
 _CIRCUIT_COOLDOWN_SECONDS = float(os.environ.get("COLAB_CIRCUIT_COOLDOWN_SECONDS", "600") or 600)
 # Process-wide single-session lock: strictly 1 active Colab session at a time (never concurrent `colab new`)
@@ -310,6 +312,7 @@ class SubtitleQueueManager:
         self._worker_task: Optional[asyncio.Task[None]] = None
         self._active_account_ids: Set[str] = set()
         self._lock = asyncio.Lock()
+        self._wake_event = asyncio.Event()
         self._circuit_open_until: float = 0.0
         self._circuit_reason: str = ""
 
@@ -449,6 +452,7 @@ class SubtitleQueueManager:
             self._jobs[job_id] = job
             self._cancel_events[job_id] = asyncio.Event()
             self._queue.append(job)
+            self._wake_event.set()
             self._publish_sse(app, job)
             await self._persist_jobs(repo)
             if self._worker_task is None or self._worker_task.done():
@@ -661,11 +665,31 @@ class SubtitleQueueManager:
             async with _GLOBAL_COLAB_SESSION_LOCK:
                 await self._run_locked_session_batch(app, repo, first_job)
 
+    async def _extract_audio_for_job(self, job: Dict[str, Any], cancel_ev: asyncio.Event) -> Tuple[Path, float]:
+        if job["source_type"] == "drive":
+            src_input = build_internal_drive_stream_url(
+                account_id=job["drive_account_id"] or "primary",
+                file_id=job["source_id"],
+                username=job["owner_username"],
+            )
+        else:
+            src_input = job["local_path"]
+            if not src_input or not os.path.isfile(src_input):
+                raise RuntimeError("Source video file is not available on server disk.")
+        return await extract_lossless_speech_flac(src_input, job["job_id"], cancel_event=cancel_ev)
+
     async def _run_locked_session_batch(self, app: Any, repo: Any, first_job: Dict[str, Any]) -> None:
             batch_id = uuid.uuid4().hex[:10]
             session_name = f"lumio_sub_{batch_id}"
             active_cand: Optional[Dict[str, Any]] = None
             assigned_gpu = ""
+            # Start VPS ffmpeg audio extraction IN PARALLEL with `colab new` to save ~15-25s!
+            first_job_id = first_job["job_id"]
+            first_cancel_ev = self._cancel_events.get(first_job_id, asyncio.Event())
+            pre_extract_task: Optional[asyncio.Task[Tuple[Path, float]]] = asyncio.create_task(
+                self._extract_audio_for_job(first_job, first_cancel_ev)
+            )
+            pre_extracted_consumed = False
 
             try:
                 active_cand, assigned_gpu = await self._provision_session_with_fallback(
@@ -678,12 +702,31 @@ class SubtitleQueueManager:
                 env = active_cand["env"]
                 cfg_path = active_cand["config_path"]
 
-                # Process EVERY queued job inside this single warm Colab session until queue empties
+                # Process queued jobs in this warm session; keep T4/L4 warm for up to 2 min idle (0s for H100/G4/A100)
                 while True:
+                    job: Optional[Dict[str, Any]] = None
                     async with self._lock:
-                        if not self._queue:
-                            break
-                        job = self._queue.pop(0)
+                        while self._queue and self._cancel_events.get(self._queue[0]["job_id"], asyncio.Event()).is_set():
+                            self._queue.pop(0)
+                        if self._queue:
+                            job = self._queue.pop(0)
+                        else:
+                            self._wake_event.clear()
+
+                    if job is None:
+                        if assigned_gpu in _WARM_ELIGIBLE_GPUS and _WARM_IDLE_SECONDS > 0:
+                            logger.info(
+                                "Keeping warm Colab %s session %s alive for up to %ds for quick follow-up jobs",
+                                assigned_gpu,
+                                session_name,
+                                int(_WARM_IDLE_SECONDS),
+                            )
+                            try:
+                                await asyncio.wait_for(self._wake_event.wait(), timeout=_WARM_IDLE_SECONDS)
+                                continue
+                            except asyncio.TimeoutError:
+                                break
+                        break
 
                     cancel_ev = self._cancel_events.get(job["job_id"], asyncio.Event())
                     if cancel_ev.is_set():
@@ -702,22 +745,11 @@ class SubtitleQueueManager:
                         job["percentage"] = 10.0
                         self._publish_sse(app, job)
 
-                        if job["source_type"] == "drive":
-                            src_input = build_internal_drive_stream_url(
-                                account_id=job["drive_account_id"] or "primary",
-                                file_id=job["source_id"],
-                                username=job["owner_username"],
-                            )
+                        if pre_extract_task is not None and not pre_extracted_consumed and job["job_id"] == first_job_id:
+                            pre_extracted_consumed = True
+                            flac_path, duration_sec = await pre_extract_task
                         else:
-                            src_input = job["local_path"]
-                            if not src_input or not os.path.isfile(src_input):
-                                raise RuntimeError("Source video file is not available on server disk.")
-
-                        flac_path, duration_sec = await extract_lossless_speech_flac(
-                            src_input,
-                            job["job_id"],
-                            cancel_event=cancel_ev,
-                        )
+                            flac_path, duration_sec = await self._extract_audio_for_job(job, cancel_ev)
 
                         job["stage"] = f"Uploading lossless FLAC to Colab {assigned_gpu}..."
                         job["percentage"] = 18.0
@@ -905,7 +937,16 @@ class SubtitleQueueManager:
                         self._publish_sse(app, j)
                 await self._persist_jobs(repo)
             finally:
-                # GUARANTEED zero-leak teardown: immediately stop the Colab GPU VM so H100/G4/A100 never sit idle
+                # Clean up pre-extracted audio if provisioning failed or first job was skipped
+                if pre_extract_task is not None and not pre_extracted_consumed:
+                    if not pre_extract_task.done():
+                        pre_extract_task.cancel()
+                    try:
+                        leftover_flac, _ = await pre_extract_task
+                        leftover_flac.unlink(missing_ok=True)
+                    except BaseException:
+                        pass
+                # GUARANTEED zero-leak teardown: immediately stop the Colab GPU VM (0s on H100/G4/A100, or after 2m idle on T4/L4)
                 if active_cand is not None:
                     self._active_account_ids.discard(active_cand["account_id"])
                     try:

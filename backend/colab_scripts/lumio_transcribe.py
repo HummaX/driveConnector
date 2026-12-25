@@ -27,6 +27,7 @@ from typing import Any, Dict, List, Optional, Tuple
 JOB_CONFIG_PATH = Path("/content/lumio_job.json")
 os.environ.setdefault("HF_HUB_DISABLE_PROGRESS_BARS", "1")
 os.environ.setdefault("TQDM_DISABLE", "1")
+os.environ.setdefault("HF_HUB_ENABLE_HF_TRANSFER", "1")
 
 # Known Whisper hallucination phantom phrases on silent/ambient spans
 PHANTOM_PATTERNS = [
@@ -471,8 +472,9 @@ def run_parakeet_v3(audio_path: Path, gpu: Dict[str, Any]) -> Tuple[List[Dict[st
             import onnx_asr  # type: ignore
             import onnxruntime  # type: ignore
         except ImportError:
-            with StageHeartbeat("Installing fast ONNX Parakeet v3 runtime (uv)...", 18, gpu=gpu["gpu_tier"], engine="Parakeet v3"):
-                run_pip(["onnx-asr[gpu,hub]", "soundfile", "nvidia-cublas-cu12", "nvidia-cudnn-cu12==9.*"])
+            with StageHeartbeat("Installing fast ONNX Parakeet runtime (uv)...", 18, gpu=gpu["gpu_tier"], engine="Parakeet v3"):
+                # Skip redundant 600 MB CUDA wheels first — Colab ships CUDA 12 + cuDNN 9 preinstalled
+                run_pip(["onnx-asr[gpu,hub]", "hf_transfer", "soundfile"])
             import onnx_asr  # type: ignore
 
         preload_nvidia_cuda_libs()
@@ -481,13 +483,19 @@ def run_parakeet_v3(audio_path: Path, gpu: Dict[str, Any]) -> Tuple[List[Dict[st
             if torch.cuda.is_available()
             else ["CPUExecutionProvider"]
         )
-        with StageHeartbeat("Loading NVIDIA Parakeet TDT 0.6B v3 (ONNX CUDA)...", 32, gpu=gpu["gpu_tier"], engine="Parakeet v3"):
+        with StageHeartbeat("Loading Parakeet v3 int8 (~640 MB, hf_transfer)...", 32, gpu=gpu["gpu_tier"], engine="Parakeet v3"):
             vad = onnx_asr.load_vad("silero")
             try:
-                base_model = onnx_asr.load_model("nemo-parakeet-tdt-0.6b-v3", providers=providers)
-            except Exception:
-                # Retry with default providers if explicit provider arg fails
-                base_model = onnx_asr.load_model("nemo-parakeet-tdt-0.6b-v3")
+                base_model = onnx_asr.load_model("nemo-parakeet-tdt-0.6b-v3", quantization="int8", providers=providers)
+            except Exception as load_exc:
+                err_low = str(load_exc).lower()
+                if any(k in err_low for k in ("cublas", "cudnn", "cuda", "libnv", ".so")):
+                    run_pip(["nvidia-cublas-cu12", "nvidia-cudnn-cu12==9.*"])
+                    preload_nvidia_cuda_libs()
+                    base_model = onnx_asr.load_model("nemo-parakeet-tdt-0.6b-v3", quantization="int8", providers=providers)
+                else:
+                    # Fallback to default precision/providers if int8 unavailable
+                    base_model = onnx_asr.load_model("nemo-parakeet-tdt-0.6b-v3")
             pipeline = base_model.with_vad(vad)
         cache[cache_key] = pipeline
 
@@ -549,8 +557,8 @@ def run_whisperx(
         try:
             from faster_whisper import WhisperModel  # type: ignore
         except ImportError:
-            with StageHeartbeat("Installing fast Whisper large-v3 GPU runtime (uv)...", 22, gpu=gpu["gpu_tier"], engine="Whisper large-v3"):
-                run_pip(["faster-whisper", "nvidia-cublas-cu12", "nvidia-cudnn-cu12==9.*", "soundfile"])
+            with StageHeartbeat("Installing fast Whisper large-v3 runtime (uv)...", 22, gpu=gpu["gpu_tier"], engine="Whisper large-v3"):
+                run_pip(["faster-whisper", "hf_transfer", "soundfile"])
             from faster_whisper import WhisperModel  # type: ignore
 
         preload_nvidia_cuda_libs()
@@ -564,7 +572,10 @@ def run_whisperx(
             compute_type = gpu["compute_type"] if device == "cuda" else "int8"
             try:
                 model = WhisperModel("large-v3", device=device, compute_type=compute_type)
-            except Exception:
+            except Exception as load_exc:
+                if device == "cuda" and any(k in str(load_exc).lower() for k in ("cublas", "cudnn", "cuda", ".so")):
+                    run_pip(["nvidia-cublas-cu12", "nvidia-cudnn-cu12==9.*"])
+                    preload_nvidia_cuda_libs()
                 model = WhisperModel("large-v3", device=device, compute_type="float16" if device == "cuda" else "int8")
         cache[cache_key] = model
 

@@ -836,10 +836,10 @@ def build_gpu_ladder(gpu_preference: str, ineligible_gpus: Optional[List[str]] =
     pref = str(gpu_preference or "auto_best").strip()
 
     if pref in GPU_FALLBACK_LADDER:
-        primary = pref if pref not in skip else next((g for g in ("A100", "L4", "T4") if g not in skip), "T4")
+        primary = pref if pref not in skip else next((g for g in ("L4", "T4") if g not in skip), "T4")
     else:
-        # auto_best: pick highest reliable eligible compute tier (A100 -> L4 -> T4)
-        primary = next((g for g in ("A100", "L4", "T4") if g not in skip), "T4")
+        # auto_best: prefer fast-booting L4 -> T4 (high availability, 24 GB VRAM, avoids slow A100 503 delays)
+        primary = next((g for g in ("L4", "T4") if g not in skip), "T4")
 
     if primary == "T4":
         return ["T4"]
