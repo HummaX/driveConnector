@@ -260,14 +260,15 @@ data.update({
 })
 cfg_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
 PY
-$SUDO mkdir -p "${STORAGE_DIR}" "${STORAGE_DIR}/videos" "${STORAGE_DIR}/metadata" "${STORAGE_DIR}/config" "${STORAGE_DIR}/sprites"
+$SUDO mkdir -p "${STORAGE_DIR}" "${STORAGE_DIR}/videos" "${STORAGE_DIR}/metadata" "${STORAGE_DIR}/config" "${STORAGE_DIR}/sprites" "${STORAGE_DIR}/subtitles/drive" "${STORAGE_DIR}/subtitles/vault" "${STORAGE_DIR}/subtitles/local" "${STORAGE_DIR}/colab_profiles"
 HLS_RAM_DIR="${HLS_RAM_DIR}" HLS_RAM_SIZE="${HLS_RAM_SIZE}" bash "${REPO_ROOT}/scripts/setup-ramdisk.sh"
 FSTAB_LINE="tmpfs ${HLS_RAM_DIR} tmpfs defaults,noatime,size=${HLS_RAM_SIZE},mode=0775,uid=10001,gid=10001 0 0"
 if ! grep -Fq "${HLS_RAM_DIR} " /etc/fstab 2>/dev/null; then
   echo "${FSTAB_LINE}" | $SUDO tee -a /etc/fstab >/dev/null
 fi
 $SUDO chown 10001:10001 "${STORAGE_DIR}"
-$SUDO chown -R 10001:10001 "${REPO_ROOT}/gluetun" "${REPO_ROOT}/qbittorrent" "${STORAGE_DIR}/videos" "${STORAGE_DIR}/metadata" "${STORAGE_DIR}/config" "${STORAGE_DIR}/sprites" "${HLS_RAM_DIR}"
+$SUDO chown -R 10001:10001 "${REPO_ROOT}/gluetun" "${REPO_ROOT}/qbittorrent" "${STORAGE_DIR}/videos" "${STORAGE_DIR}/metadata" "${STORAGE_DIR}/config" "${STORAGE_DIR}/sprites" "${STORAGE_DIR}/subtitles" "${STORAGE_DIR}/colab_profiles" "${HLS_RAM_DIR}"
+$SUDO chmod 700 "${STORAGE_DIR}/colab_profiles"
 
 # 4. Export git build metadata, build & start the lean Docker Compose stack
 echo "[4/5] Building and starting containers..."
