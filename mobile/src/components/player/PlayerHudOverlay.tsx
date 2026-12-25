@@ -1,7 +1,7 @@
 import React from 'react';
 import { Animated, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { ArrowLeft, Bookmark, Captions, ChevronDown, Cloud, EllipsisVertical, Lock, Pause, Play } from 'lucide-react-native';
+import { ArrowLeft, Bookmark, Captions, ChevronDown, Cloud, EllipsisVertical, FileText, Lock, Pause, Play } from 'lucide-react-native';
 import { PlayerLaunchRequest } from '../../types';
 import { SpriteCue } from '../../utils/spriteParser';
 import { formatCleanTitle, formatDuration } from '../../utils/format';
@@ -32,10 +32,13 @@ interface PlayerHudOverlayProps {
   selectedAudioTrack: number;
   speed: number;
   bookmarkCount?: number;
+  transcriptOpen?: boolean;
+  canOpenTranscript?: boolean;
   activeSubtitleText: string | null;
   onClose: () => void;
   onMinimize?: (currentPositionSec: number) => void;
   onOpenBookmarks?: () => void;
+  onToggleTranscript?: () => void;
   onLock: () => void;
   onOpenMore: () => void;
   onTogglePlayPause: () => void;
@@ -66,10 +69,13 @@ export const PlayerHudOverlay: React.FC<PlayerHudOverlayProps> = ({
   selectedAudioTrack,
   speed,
   bookmarkCount = 0,
+  transcriptOpen = false,
+  canOpenTranscript = false,
   activeSubtitleText,
   onClose,
   onMinimize,
   onOpenBookmarks,
+  onToggleTranscript,
   onLock,
   onOpenMore,
   onTogglePlayPause,
@@ -159,6 +165,17 @@ export const PlayerHudOverlay: React.FC<PlayerHudOverlayProps> = ({
           </View>
 
           <View style={styles.bottomRight}>
+            {canOpenTranscript && onToggleTranscript ? (
+              <TouchableOpacity
+                onPress={onToggleTranscript}
+                style={[styles.chipBtn, transcriptOpen && styles.chipBtnAccent]}
+                accessibilityLabel="Toggle interactive transcript"
+              >
+                <FileText size={13.5} color={transcriptOpen ? '#86efac' : '#fafafa'} />
+                <Text style={styles.chipText}>Transcript</Text>
+              </TouchableOpacity>
+            ) : null}
+
             {canOpenTrackMenu && (
               <TouchableOpacity
                 onPress={onOpenAudioMenu}

@@ -25,6 +25,7 @@ export interface VideoItem {
   last_position_seconds?: number;
   watched?: boolean;
   is_favorite?: boolean;
+  is_hidden?: boolean;
   folder_path?: string;
   poster_url?: string | null;
   resolution_tag?: string | null;
@@ -227,12 +228,43 @@ export interface BrowserTab {
   progress?: number;
 }
 
+export interface SubtitleSourceRef {
+  sourceType: 'drive' | 'vault' | 'local';
+  sourceId: string;
+  accountId?: string;
+}
+
+export interface SubtitleTrackInfo {
+  track_id: string;
+  source_type: string;
+  source_id: string;
+  language: string;
+  task: string;
+  label: string;
+  gpu_tier: string;
+  engine: string;
+  fallback_reason?: string;
+  cue_count: number;
+  duration_seconds?: number;
+  vtt_url: string;
+  srt_url: string;
+  json_url: string;
+  created_at?: string;
+}
+
+export interface TranscriptCue {
+  start_ms: number;
+  end_ms: number;
+  text: string;
+}
+
 export interface PlayerLaunchRequest {
   uri: string;
   title: string;
   subtitle?: string;
   videoId?: string;
   driveProgressKey?: string;
+  subtitleSource?: SubtitleSourceRef;
   resumeSeconds?: number;
   posterUrl?: string | null;
   width?: number | null;

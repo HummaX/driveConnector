@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Activity,
+  Captions,
   Download,
   Gauge,
   HardDriveDownload,
@@ -11,6 +12,7 @@ import {
 } from 'lucide-react';
 import { api } from '../../api/client';
 import { formatBytes, formatDuration } from '../../utils/format';
+import { GeneratedSubtitleTrack, GenerateSubtitlesModal } from '../GenerateSubtitlesModal';
 import {
   DriveBrowserItem,
   DriveStreamTelemetry,
@@ -46,6 +48,9 @@ export const DriveMediaPlayerModal: React.FC<DriveMediaPlayerModalProps> = ({
   const [resumePos, setResumePos] = useState<number>(0);
   const [resumedBanner, setResumedBanner] = useState<string | null>(null);
   const [speed, setSpeed] = useState<number>(1);
+  const [subTracks, setSubTracks] = useState<GeneratedSubtitleTrack[]>([]);
+  const [activeSubId, setActiveSubId] = useState<string>('');
+  const [subModalOpen, setSubModalOpen] = useState(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const lastSavedRef = useRef<number>(0);
 
@@ -75,6 +80,20 @@ export const DriveMediaPlayerModal: React.FC<DriveMediaPlayerModalProps> = ({
     // Parallel: prewarm head+EOF blocks in RAM + fetch signed URLs + look up saved resume position
     if (isDriveVideo(item)) {
       api.prewarmDriveFile(accountId, item.id).catch(() => {});
+      api
+        .listSubtitles('drive', item.id)
+        .then((res) => {
+          if (!alive) return;
+          const list = res.tracks || [];
+          setSubTracks(list);
+          setActiveSubId(list[0]?.track_id || '');
+        })
+        .catch(() => {
+          if (alive) {
+            setSubTracks([]);
+            setActiveSubId('');
+          }
+        });
       api
         .getContinueWatching()
         .then((cw) => {
@@ -223,6 +242,36 @@ export const DriveMediaPlayerModal: React.FC<DriveMediaPlayerModalProps> = ({
           {isVid && (
             <button
               type="button"
+              onClick={() => setSubModalOpen(true)}
+              title="Generate or manage GPU subtitles"
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-semibold transition ${
+                activeSubId
+                  ? 'bg-green-300/20 border-green-300/40 text-green-200'
+                  : 'bg-white/10 hover:bg-white/15 border-white/15 text-white'
+              }`}
+            >
+              <Captions className="w-3.5 h-3.5 text-green-300" />
+              <span className="hidden sm:inline">{subTracks.length > 0 ? `CC (${subTracks.length})` : 'Subtitles'}</span>
+            </button>
+          )}
+          {isVid && subTracks.length > 0 && (
+            <select
+              value={activeSubId}
+              onChange={(e) => setActiveSubId(e.target.value)}
+              aria-label="Select subtitle track"
+              className="hidden md:block px-2 py-1.5 rounded-xl bg-white/10 border border-white/15 text-[11px] font-mono text-white focus:outline-none"
+            >
+              <option value="" className="bg-[#121416]">CC Off</option>
+              {subTracks.map((tr) => (
+                <option key={tr.track_id} value={tr.track_id} className="bg-[#121416]">
+                  {tr.label}
+                </option>
+              ))}
+            </select>
+          )}
+          {isVid && (
+            <button
+              type="button"
               onClick={cycleSpeed}
               title="Change playback speed"
               className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-mono font-bold text-green-200 transition"
@@ -322,8 +371,19 @@ export const DriveMediaPlayerModal: React.FC<DriveMediaPlayerModalProps> = ({
             }}
             onTimeUpdate={() => persistProgress(false)}
             onPause={() => persistProgress(true)}
+            crossOrigin="use-credentials"
             className="max-w-full max-h-[calc(100vh-5.5rem)] rounded-2xl bg-black shadow-2xl border border-white/10"
-          />
+          >
+            {activeSubId && subTracks.find((t) => t.track_id === activeSubId)?.vtt_url && (
+              <track
+                key={activeSubId}
+                kind="subtitles"
+                label={subTracks.find((t) => t.track_id === activeSubId)?.label || 'Subtitles'}
+                src={subTracks.find((t) => t.track_id === activeSubId)?.vtt_url}
+                default
+              />
+            )}
+          </video>
         ) : isImg ? (
           <img
             src={urls.stream_url}
@@ -349,6 +409,19 @@ export const DriveMediaPlayerModal: React.FC<DriveMediaPlayerModalProps> = ({
           </div>
         )}
       </div>
+
+      <GenerateSubtitlesModal
+        isOpen={subModalOpen}
+        sourceType="drive"
+        sourceId={item.id}
+        accountId={accountId}
+        title={item.name}
+        onClose={() => setSubModalOpen(false)}
+        onTrackReady={(next) => {
+          setSubTracks(next);
+          if (next.length > 0 && !activeSubId) setActiveSubId(next[0].track_id);
+        }}
+      />
     </div>
   );
 };

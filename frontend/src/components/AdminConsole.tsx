@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   Activity,
+  Cpu,
   Film,
   HardDrive,
   LayoutDashboard,
@@ -10,6 +11,7 @@ import {
 } from 'lucide-react';
 import { Theme } from '../hooks/useTheme';
 import { formatBytes, formatUptime } from '../utils/format';
+import { AdminAiSection } from './admin/AdminAiSection';
 import { AdminAnalyticsSection } from './admin/AdminAnalyticsSection';
 import { AdminHeader } from './admin/AdminHeader';
 import { AdminKpiCards } from './admin/AdminKpiCards';
@@ -21,7 +23,7 @@ import { AdminUsersSection } from './admin/AdminUsersSection';
 import { AdminVpnCard } from './admin/AdminVpnCard';
 import { useAdminData } from './admin/useAdminData';
 
-type AdminSectionId = 'overview' | 'users' | 'media' | 'transfers' | 'sessions';
+type AdminSectionId = 'overview' | 'ai' | 'users' | 'media' | 'transfers' | 'sessions';
 
 interface AdminConsoleProps {
   theme: Theme;
@@ -58,6 +60,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
     pulse?: boolean;
   }> = [
     { id: 'overview', label: 'Overview', desc: 'Health, VPN & storage', Icon: LayoutDashboard },
+    { id: 'ai', label: 'AI Compute', desc: 'Colab GPUs & OAuth', Icon: Cpu },
     { id: 'users', label: 'Users & Access', desc: 'Roles & permissions', Icon: Users, badge: data.users.length },
     {
       id: 'media',
@@ -270,6 +273,10 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                 <AdminAnalyticsSection analytics={data.analytics} onRefresh={data.loadAnalytics} />
               )}
             </div>
+          )}
+
+          {section === 'ai' && (
+            <AdminAiSection onNotify={onNotify} onRequestConfirm={onRequestConfirm} />
           )}
 
           {section === 'users' && (

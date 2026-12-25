@@ -15,3 +15,6 @@ dnspython>=2.6.1
 certifi>=2024.2.2
 redis>=5.0.0
 h2>=4.1.0
+cryptography>=42.0.0
+keyrings.alt>=5.0.0
+google-colab-cli>=0.1.0

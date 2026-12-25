@@ -29,6 +29,7 @@ import { usePlayerGestures } from './player/usePlayerGestures';
 import { PlayerServerFetchOverlay } from './player/PlayerServerFetchOverlay';
 import { PlayerHudOverlay } from './player/PlayerHudOverlay';
 import { PlayerBookmarksOverlay, useVideoBookmarks } from './player/PlayerBookmarksOverlay';
+import { PlayerTranscriptPanel } from './player/PlayerTranscriptPanel';
 
 export type { CinemaVideoPlayerProps };
 
@@ -79,6 +80,8 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
   const [audioMenuOpen, setAudioMenuOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const [transcriptOpen, setTranscriptOpen] = useState(false);
+  const [aiCaptionsEnabled, setAiCaptionsEnabled] = useState(true);
   const bookmarks = useVideoBookmarks(request);
   const [bookmarkSnapTime, setBookmarkSnapTime] = useState(0);
   const resumeAfterBookmarksRef = useRef(false);
@@ -179,6 +182,7 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
     pendingSeekRef.current = resumeAt > 0 ? resumeAt : null;
     setAudioMenuOpen(false); setSelectedAudioTrack(-1); setSelectedSubtitleTrack(null);
     setSubtitleCues([]); setLoadingSubtitle(false); setHelpOpen(false); setMoreMenuOpen(false);
+    setTranscriptOpen(false); setAiCaptionsEnabled(true);
     setNextDismissed(false); setNextCountdown(5);
     playStartRef.current = Date.now(); startupReportedRef.current = false;
   }, [request]);
@@ -236,7 +240,11 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
   const effectiveAudioTracks = serverSyncedTracks?.audio?.length ? serverSyncedTracks.audio : request.audioTracks || [];
   const effectiveSubtitleTracks = serverSyncedTracks?.subs?.length ? serverSyncedTracks.subs : request.subtitleTracks || [];
   const aspect = ASPECT_OPTIONS[aspectIdx];
+  const resolvedSubtitleSource =
+    request.subtitleSource ||
+    (request.videoId ? { sourceType: 'local' as const, sourceId: request.videoId } : null);
   const canOpenTrackMenu = !request.isLocalFile && Boolean(request.videoId || effectiveAudioTracks.length > 0 || effectiveSubtitleTracks.length > 0);
+  const portraitSplit = !isLandscape && transcriptOpen;
   const effectiveBufferedSec = hlsSessionId ? streamOffsetSec + bufferedTime : bufferedTime;
   const bufferedAheadSec = Math.max(0, bufferedTime - currentTime);
   const loadedPct = displayDuration > 0 ? Math.min(100, Math.max(0, Math.round((effectiveBufferedSec / displayDuration) * 100))) : 0;
@@ -244,51 +252,97 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
   const driveSpeedStr = formatSpeed(effectiveSpeedBps);
   const drivePillText = fetchStats.fetching && driveSpeedStr ? `Drive · ${driveSpeedStr}` : bufferedAheadSec >= 1 ? `Drive · ${Math.round(bufferedAheadSec)}s` : 'Google Drive';
 
+  const handleSyncAiCues = useCallback(
+    (rawCues: Array<{ start_ms: number; end_ms: number; text: string }>, enabled: boolean) => {
+      if (!enabled || rawCues.length === 0) {
+        if (selectedSubtitleTrack === null) setSubtitleCues([]);
+        return;
+      }
+      setSubtitleCues(
+        rawCues.map((c) => ({
+          start: c.start_ms / 1000,
+          end: c.end_ms / 1000,
+          text: c.text,
+        }))
+      );
+    },
+    [selectedSubtitleTrack]
+  );
+
   return (
     <Modal visible animationType="fade" presentationStyle="fullScreen" statusBarTranslucent onRequestClose={gestures.handleRequestClose}>
       <StatusBar hidden />
       <View style={styles.root}>
-        <VideoView player={player} style={StyleSheet.absoluteFill} contentFit={aspect.key} nativeControls={false} allowsPictureInPicture={false} />
-        {dimOverlayOpacity > 0 && <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: '#000000', opacity: dimOverlayOpacity }]} />}
-        <View style={StyleSheet.absoluteFill} {...gestures.panResponder.panHandlers} />
+        <View style={portraitSplit ? { width: '100%', aspectRatio: 16 / 9, backgroundColor: '#000', overflow: 'hidden' } : StyleSheet.absoluteFill}>
+          <VideoView player={player} style={StyleSheet.absoluteFill} contentFit={aspect.key} nativeControls={false} allowsPictureInPicture={false} />
+          {dimOverlayOpacity > 0 && <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: '#000000', opacity: dimOverlayOpacity }]} />}
+          <View style={StyleSheet.absoluteFill} {...gestures.panResponder.panHandlers} />
 
-        <PlayerServerFetchOverlay
-          request={request} serverFetch={serverFetch} hudBanner={hudBanner} isBuffering={isBuffering}
-          switchingAudio={switchingAudio}
-          driveTelemetryText={formatDriveFetchTelemetry({ speedBps: effectiveSpeedBps, bufferedAheadSec, cachedBytes: fetchStats.cachedBytes, activeWorkers: fetchStats.activeWorkers })}
-          bufferedAheadSec={bufferedAheadSec} boost2x={boost2x} skipRipple={skipRipple}
-          showCornerTelemetry={!serverFetch.active && !locked && (hudVisible || isBuffering) && (Boolean(driveSpeedStr) || loadedPct > 0)}
-          hudVisible={hudVisible} locked={locked} driveSpeedStr={driveSpeedStr} loadedPct={loadedPct}
-          onClose={onClose} onRetryFetch={() => setFetchAttempt((n) => n + 1)}
-          onStreamDirectly={(uri) => { setDirectFallback(true); setServerFetch(EMPTY_SERVER_FETCH); setIsBuffering(true); setResolvedUri(uri); }}
-          onUnlock={() => { setLocked(false); gestures.wakeHud(); }}
-        />
+          <PlayerServerFetchOverlay
+            request={request} serverFetch={serverFetch} hudBanner={hudBanner} isBuffering={isBuffering}
+            switchingAudio={switchingAudio}
+            driveTelemetryText={formatDriveFetchTelemetry({ speedBps: effectiveSpeedBps, bufferedAheadSec, cachedBytes: fetchStats.cachedBytes, activeWorkers: fetchStats.activeWorkers })}
+            bufferedAheadSec={bufferedAheadSec} boost2x={boost2x} skipRipple={skipRipple}
+            showCornerTelemetry={!serverFetch.active && !locked && (hudVisible || isBuffering) && (Boolean(driveSpeedStr) || loadedPct > 0)}
+            hudVisible={hudVisible} locked={locked} driveSpeedStr={driveSpeedStr} loadedPct={loadedPct}
+            onClose={onClose} onRetryFetch={() => setFetchAttempt((n) => n + 1)}
+            onStreamDirectly={(uri) => { setDirectFallback(true); setServerFetch(EMPTY_SERVER_FETCH); setIsBuffering(true); setResolvedUri(uri); }}
+            onUnlock={() => { setLocked(false); gestures.wakeHud(); }}
+          />
 
-        <PlayerHudOverlay
-          request={request} hudOpacity={hudOpacity} locked={locked} hudVisible={hudVisible} isLandscape={isLandscape} isPlaying={isPlaying}
-          displayTime={displayTime} displayDuration={displayDuration} effectiveBufferedSec={effectiveBufferedSec}
-          loadedPct={loadedPct} drivePillText={drivePillText} spriteCues={spriteCues} spriteHeaders={spriteHeaders}
-          canOpenTrackMenu={canOpenTrackMenu} loadingSubtitle={loadingSubtitle} selectedSubtitleTrack={selectedSubtitleTrack}
-          selectedAudioTrack={selectedAudioTrack} speed={SPEED_OPTIONS[speedIdx]} bookmarkCount={bookmarks.items.length} activeSubtitleText={tracksSprites.activeSubtitleText}
-          onClose={onClose} onMinimize={onMinimize ? () => onMinimize(Math.floor(displayTimeRef.current || 0)) : undefined}
-          onOpenBookmarks={() => {
-            setAudioMenuOpen(false);
-            setHelpOpen(false);
-            setMoreMenuOpen(false);
-            setBookmarkSnapTime(displayTimeRef.current || 0);
-            resumeAfterBookmarksRef.current = isPlaying;
-            if (isPlaying) {
-              try { player.pause(); } catch {}
-            }
-            bookmarks.setOpen(true);
-            setHudVisible(true);
+          <PlayerHudOverlay
+            request={request} hudOpacity={hudOpacity} locked={locked} hudVisible={hudVisible} isLandscape={isLandscape} isPlaying={isPlaying}
+            displayTime={displayTime} displayDuration={displayDuration} effectiveBufferedSec={effectiveBufferedSec}
+            loadedPct={loadedPct} drivePillText={drivePillText} spriteCues={spriteCues} spriteHeaders={spriteHeaders}
+            canOpenTrackMenu={canOpenTrackMenu} loadingSubtitle={loadingSubtitle} selectedSubtitleTrack={selectedSubtitleTrack}
+            selectedAudioTrack={selectedAudioTrack} speed={SPEED_OPTIONS[speedIdx]} bookmarkCount={bookmarks.items.length}
+            transcriptOpen={transcriptOpen} canOpenTranscript={Boolean(resolvedSubtitleSource)}
+            activeSubtitleText={tracksSprites.activeSubtitleText}
+            onClose={onClose} onMinimize={onMinimize ? () => onMinimize(Math.floor(displayTimeRef.current || 0)) : undefined}
+            onOpenBookmarks={() => {
+              setAudioMenuOpen(false);
+              setHelpOpen(false);
+              setMoreMenuOpen(false);
+              setBookmarkSnapTime(displayTimeRef.current || 0);
+              resumeAfterBookmarksRef.current = isPlaying;
+              if (isPlaying) {
+                try { player.pause(); } catch {}
+              }
+              bookmarks.setOpen(true);
+              setHudVisible(true);
+            }}
+            onToggleTranscript={() => {
+              setAudioMenuOpen(false);
+              setHelpOpen(false);
+              setMoreMenuOpen(false);
+              setTranscriptOpen((v) => !v);
+            }}
+            onLock={() => setLocked(true)}
+            onOpenMore={() => { setAudioMenuOpen(false); setHelpOpen(false); setMoreMenuOpen(true); setHudVisible(true); }}
+            onTogglePlayPause={() => { try { isPlaying ? player.pause() : player.play(); } catch {} gestures.wakeHud(); }}
+            onOpenAudioMenu={() => { setHelpOpen(false); setMoreMenuOpen(false); setAudioMenuOpen(true); setHudVisible(true); }}
+            onCycleSpeed={() => { const nextIdx = (speedIdx + 1) % SPEED_OPTIONS.length; setSpeedIdx(nextIdx); try { player.playbackRate = SPEED_OPTIONS[nextIdx]; } catch {} gestures.wakeHud(); }}
+            onScrubStart={gestures.handleScrubStart} onScrubEnd={gestures.handleScrubEnd} onScrubCancel={gestures.handleScrubCancel}
+          />
+        </View>
+
+        <PlayerTranscriptPanel
+          visible={transcriptOpen}
+          isLandscape={isLandscape}
+          title={request.title}
+          source={resolvedSubtitleSource}
+          currentTimeSec={displayTime}
+          captionsEnabled={aiCaptionsEnabled}
+          onToggleCaptions={setAiCaptionsEnabled}
+          onSyncCuesToPlayer={handleSyncAiCues}
+          onSeekToMs={(ms) => {
+            gestures.handleScrubEnd(ms / 1000);
           }}
-          onLock={() => setLocked(true)}
-          onOpenMore={() => { setAudioMenuOpen(false); setHelpOpen(false); setMoreMenuOpen(true); setHudVisible(true); }}
-          onTogglePlayPause={() => { try { isPlaying ? player.pause() : player.play(); } catch {} gestures.wakeHud(); }}
-          onOpenAudioMenu={() => { setHelpOpen(false); setMoreMenuOpen(false); setAudioMenuOpen(true); setHudVisible(true); }}
-          onCycleSpeed={() => { const nextIdx = (speedIdx + 1) % SPEED_OPTIONS.length; setSpeedIdx(nextIdx); try { player.playbackRate = SPEED_OPTIONS[nextIdx]; } catch {} gestures.wakeHud(); }}
-          onScrubStart={gestures.handleScrubStart} onScrubEnd={gestures.handleScrubEnd} onScrubCancel={gestures.handleScrubCancel}
+          onClose={() => setTranscriptOpen(false)}
+          onFlashBanner={(msg) => {
+            flashBanner('audio', msg);
+            clearBannerSoon(1400);
+          }}
         />
 
         {moreMenuOpen && (

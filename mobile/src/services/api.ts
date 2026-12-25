@@ -323,6 +323,64 @@ export const api = {
     );
   },
 
+  // GPU Subtitles & Interactive Transcript APIs
+  async generateSubtitles(payload: {
+    source_type: 'drive' | 'vault' | 'local';
+    source_id: string;
+    account_id?: string;
+    title?: string;
+    language: string;
+    task: 'transcribe' | 'translate';
+    engine?: 'auto' | 'parakeet' | 'whisperx';
+  }): Promise<{ status: string; job: any }> {
+    return request('/api/subtitles/generate', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async listSubtitles(
+    sourceType: 'drive' | 'vault' | 'local',
+    sourceId: string
+  ): Promise<{
+    tracks: Array<{
+      track_id: string;
+      source_type: string;
+      source_id: string;
+      language: string;
+      task: string;
+      label: string;
+      gpu_tier: string;
+      engine: string;
+      cue_count: number;
+      vtt_url: string;
+      srt_url: string;
+      json_url: string;
+      created_at?: string;
+    }>;
+    active_job: any | null;
+  }> {
+    return request(`/api/subtitles/${encodeURIComponent(sourceType)}/${encodeURIComponent(sourceId)}`);
+  },
+
+  async getSubtitleCuesJson(trackId: string): Promise<{
+    track_id: string;
+    language?: string;
+    gpu_tier?: string;
+    engine?: string;
+    cues: Array<{ start_ms: number; end_ms: number; text: string }>;
+  }> {
+    return request(`/api/subtitles/${encodeURIComponent(trackId)}/content?format=json`);
+  },
+
+  async deleteSubtitleTrack(trackId: string): Promise<void> {
+    await request(`/api/subtitles/${encodeURIComponent(trackId)}`, { method: 'DELETE' });
+  },
+
+  async cancelSubtitleJob(jobId: string): Promise<void> {
+    await request(`/api/subtitles/jobs/${encodeURIComponent(jobId)}/cancel`, { method: 'POST' });
+  },
+
   async createDriveFolder(
     accountId: string,
     name: string,

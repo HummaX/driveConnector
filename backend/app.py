@@ -58,6 +58,9 @@ from backend.routes.media import (
 )
 from backend.routes.playlists import router as playlists_router
 from backend.routes.discover import recover_torrent_transfers_on_startup, router as discover_router
+from backend.routes.subtitles import admin_ai_router, subtitles_router
+from backend.colab_ai_accounts import hydrate_all_profiles_on_boot
+from backend.subtitle_queue import sweep_orphaned_colab_sessions
 from backend.routes.sync import (
     _purge_disconnected_drive_videos,
     files_media_router as sync_files_media_router,
@@ -167,6 +170,14 @@ def create_app(
                 await drive_catalog.load_drive_config_from_db()
             except Exception as e:
                 logger.info(f"Drive config restore notice: {e}")
+
+            try:
+                hydrated_ai = await hydrate_all_profiles_on_boot(app.state.repository)
+                if hydrated_ai:
+                    logger.info("Hydrated %d Colab AI account profile(s) from MongoDB", hydrated_ai)
+                asyncio.create_task(sweep_orphaned_colab_sessions(app.state.repository))
+            except Exception as e:
+                logger.info(f"Colab AI startup restore notice: {e}")
 
             # 1) Re-attach active qBittorrent transfers FIRST so recovery/reconcile do not delete them
             try:
@@ -505,6 +516,8 @@ def create_app(
     app.include_router(sync_oauth_callback_router)
     app.include_router(sync_files_media_router)
     app.include_router(discover_router)
+    app.include_router(admin_ai_router)
+    app.include_router(subtitles_router)
 
     _poster_gen_locks: dict[str, asyncio.Lock] = {}
 

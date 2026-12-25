@@ -953,6 +953,130 @@ export const api = {
     });
   },
 
+  // -------------------- Admin Colab AI Accounts & GPU Settings --------------------
+  async getAdminAiStatus(): Promise<{
+    colab_installed: boolean;
+    colab_version: string;
+    ffmpeg_installed: boolean;
+    ffmpeg_version: string;
+    keyring_alt_installed: boolean;
+    ready: boolean;
+    gpu_ladder: string[];
+  }> {
+    return await request('/api/admin/ai-accounts/status');
+  },
+
+  async getAdminAiAccounts(): Promise<{
+    accounts: Array<{
+      account_id: string;
+      email: string;
+      label: string;
+      plan?: string;
+      is_active: boolean;
+      token_status: 'connected' | 'reauth_required' | string;
+      cached_compute_units: number | null;
+      ineligible_gpus: string[];
+      last_checked_at?: string;
+      created_at?: string;
+    }>;
+    gpu_preference: string;
+    active_account_id: string;
+    auto_fallback: boolean;
+    gpu_ladder: string[];
+  }> {
+    return await request('/api/admin/ai-accounts');
+  },
+
+  async startAdminAiOauth(): Promise<{ session_id: string; auth_url: string; expires_in: number }> {
+    return await request('/api/admin/ai-accounts/oauth/start', { method: 'POST' });
+  },
+
+  async completeAdminAiOauth(payload: {
+    session_id: string;
+    auth_code: string;
+    label?: string;
+  }): Promise<{ account: any }> {
+    return await request('/api/admin/ai-accounts/oauth/complete', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async refreshAdminAiAccount(accountId: string): Promise<{ account: any }> {
+    return await request(`/api/admin/ai-accounts/${encodeURIComponent(accountId)}/refresh`, {
+      method: 'POST',
+    });
+  },
+
+  async updateAdminAiSettings(payload: {
+    gpu_preference?: string;
+    active_account_id?: string;
+    auto_fallback?: boolean;
+  }): Promise<any> {
+    return await request('/api/admin/ai-accounts/settings', {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async deleteAdminAiAccount(accountId: string): Promise<{ deleted: boolean }> {
+    return await request(`/api/admin/ai-accounts/${encodeURIComponent(accountId)}`, {
+      method: 'DELETE',
+    });
+  },
+
+  // -------------------- GPU Subtitles & Interactive Transcripts --------------------
+  async generateSubtitles(payload: {
+    source_type: 'drive' | 'vault' | 'local';
+    source_id: string;
+    account_id?: string;
+    title?: string;
+    language: string;
+    task: 'transcribe' | 'translate';
+    engine?: 'auto' | 'parakeet' | 'whisperx';
+  }): Promise<{ status: string; job: any }> {
+    return await request('/api/subtitles/generate', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async listSubtitles(
+    sourceType: 'drive' | 'vault' | 'local',
+    sourceId: string
+  ): Promise<{
+    tracks: Array<{
+      track_id: string;
+      source_type: string;
+      source_id: string;
+      language: string;
+      task: string;
+      label: string;
+      gpu_tier: string;
+      engine: string;
+      fallback_reason?: string;
+      cue_count: number;
+      duration_seconds?: number;
+      vtt_url: string;
+      srt_url: string;
+      json_url: string;
+      created_at?: string;
+    }>;
+    active_job: any | null;
+  }> {
+    return await request(
+      `/api/subtitles/${encodeURIComponent(sourceType)}/${encodeURIComponent(sourceId)}`
+    );
+  },
+
+  async deleteSubtitleTrack(trackId: string): Promise<{ deleted: boolean }> {
+    return await request(`/api/subtitles/${encodeURIComponent(trackId)}`, { method: 'DELETE' });
+  },
+
+  async cancelSubtitleJob(jobId: string): Promise<{ cancelled: boolean }> {
+    return await request(`/api/subtitles/jobs/${encodeURIComponent(jobId)}/cancel`, { method: 'POST' });
+  },
+
   // -------------------- Playlists --------------------
   async getPlaylists(): Promise<PlaylistItem[]> {
     const res = await request<{ playlists: PlaylistItem[] }>('/api/playlists');

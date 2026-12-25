@@ -1,5 +1,6 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
+  Captions,
   Cloud,
   CloudUpload,
   Download,
@@ -25,6 +26,7 @@ import {
 } from '../utils/format';
 import { findSimilarVideos, isPlayableVideo } from '../utils/libraryGrouping';
 import { inferNetworkFromTitle, PlatformBadge } from './PlatformBadge';
+import { GenerateSubtitlesModal } from './GenerateSubtitlesModal';
 
 interface MediaDetailModalProps {
   video: VideoItem | null;
@@ -58,7 +60,9 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({
   onDownloadLocal,
   onUploadToDrive,
   onDelete,
+  onNotify,
 }) => {
+  const [subModalOpen, setSubModalOpen] = useState(false);
   useEffect(() => {
     if (!video) return;
     const onKey = (e: KeyboardEvent) => {
@@ -232,6 +236,17 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({
                   <Download className="w-3.5 h-3.5" />
                   <span>Download</span>
                 </button>
+
+                {isLocalReady && (
+                  <button
+                    type="button"
+                    onClick={() => setSubModalOpen(true)}
+                    className="inline-flex items-center gap-1.5 min-h-[42px] px-4 py-2 rounded-xl bg-green-300/15 hover:bg-green-300/25 text-green-200 border border-green-300/35 text-xs font-semibold transition"
+                  >
+                    <Captions className="w-3.5 h-3.5" />
+                    <span>Subtitles</span>
+                  </button>
+                )}
               </>
             )}
 
@@ -354,6 +369,15 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({
           )}
         </div>
       </div>
+
+      <GenerateSubtitlesModal
+        isOpen={subModalOpen}
+        sourceType={video.is_hidden ? 'vault' : 'local'}
+        sourceId={video.video_id}
+        title={displayTitle}
+        onClose={() => setSubModalOpen(false)}
+        onNotify={onNotify}
+      />
     </div>
   );
 };

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowLeft,
   ArrowUpDown,
+  Captions,
   Check,
   ChevronRight,
   Cloud,
@@ -56,6 +57,7 @@ import { DriveInspectorDrawer } from './DriveInspectorDrawer';
 import { DriveStorageInsights } from './DriveStorageInsights';
 import { DriveMoveModal } from './DriveMoveModal';
 import { DriveMediaPlayerModal } from './DriveMediaPlayerModal';
+import { GenerateSubtitlesModal } from '../GenerateSubtitlesModal';
 
 interface DriveWorkspaceProps {
   canVault?: boolean;
@@ -129,6 +131,7 @@ export const DriveWorkspace: React.FC<DriveWorkspaceProps> = ({
   const [moveTargets, setMoveTargets] = useState<{ accountId: string; items: DriveBrowserItem[] } | null>(null);
   const [playTarget, setPlayTarget] = useState<{ accountId: string; item: DriveBrowserItem } | null>(null);
   const [inspectTarget, setInspectTarget] = useState<{ accountId: string; item: DriveBrowserItem } | null>(null);
+  const [subtitleTarget, setSubtitleTarget] = useState<{ accountId: string; item: DriveBrowserItem } | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
@@ -1581,6 +1584,19 @@ export const DriveWorkspace: React.FC<DriveWorkspaceProps> = ({
                       <Download className="w-3.5 h-3.5 text-zinc-400" />
                       <span>Download</span>
                     </button>
+                    {isDriveVideo(it) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setContextMenu(null);
+                          setSubtitleTarget({ accountId: aid, item: it });
+                        }}
+                        className="w-full px-3.5 py-2 flex items-center gap-2.5 text-left text-green-200 hover:bg-white/[0.06]"
+                      >
+                        <Captions className="w-3.5 h-3.5 text-green-300" />
+                        <span>Generate Subtitles (GPU)</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => {
@@ -1753,6 +1769,19 @@ export const DriveWorkspace: React.FC<DriveWorkspaceProps> = ({
         onImportToServer={handleImportToServer}
         onClose={() => setPlayTarget(null)}
       />
+
+      {/* GPU Subtitle Generator Modal */}
+      {subtitleTarget && (
+        <GenerateSubtitlesModal
+          isOpen
+          sourceType="drive"
+          sourceId={subtitleTarget.item.id}
+          accountId={subtitleTarget.accountId}
+          title={subtitleTarget.item.name}
+          onClose={() => setSubtitleTarget(null)}
+          onNotify={onNotify}
+        />
+      )}
     </div>
   );
 };

@@ -18,6 +18,7 @@ import * as Haptics from 'expo-haptics';
 import {
   ArrowLeft,
   ArrowUpDown,
+  Captions,
   Check,
   ChevronRight,
   Cloud,
@@ -71,6 +72,7 @@ import { driveStyles as styles } from '../components/drive/driveStyles';
 import { DriveMoveSheet } from '../components/drive/DriveMoveSheet';
 import { DriveDetailsSheet } from '../components/drive/DriveDetailsSheet';
 import { DriveInsightsModal } from '../components/drive/DriveInsightsModal';
+import { GenerateSubtitlesSheet } from '../components/GenerateSubtitlesSheet';
 
 interface DriveScreenProps {
   isActive: boolean;
@@ -115,6 +117,7 @@ export const DriveScreen: React.FC<DriveScreenProps> = ({
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set());
   const [actionItem, setActionItem] = useState<DriveBrowserItem | null>(null);
   const [detailsTarget, setDetailsTarget] = useState<{ accountId: string; item: DriveBrowserItem } | null>(null);
+  const [subtitleTarget, setSubtitleTarget] = useState<{ accountId: string; item: DriveBrowserItem } | null>(null);
   const [insightsOpen, setInsightsOpen] = useState(false);
   const [newFolderOpen, setNewFolderOpen] = useState(false);
   const [newFolderName, setNewFolderName] = useState('');
@@ -279,6 +282,7 @@ export const DriveScreen: React.FC<DriveScreenProps> = ({
           title: item.name,
           subtitle: `Google Drive · ${formatBytes(item.size)}`,
           driveProgressKey: cwKey,
+          subtitleSource: { sourceType: 'drive', sourceId: item.id, accountId: aid },
           posterUrl: posterUri,
           width: item.width,
           height: item.height,
@@ -1045,6 +1049,21 @@ export const DriveScreen: React.FC<DriveScreenProps> = ({
                     <Text style={styles.sheetBtnText}>Details &amp; Link Sharing</Text>
                   </TouchableOpacity>
 
+                  {isDriveVideo(actionItem) && (
+                    <TouchableOpacity
+                      onPress={() => {
+                        const target = actionItem;
+                        const aid = getItemAccountId(target, accountId);
+                        setActionItem(null);
+                        setSubtitleTarget({ accountId: aid, item: target });
+                      }}
+                      style={styles.sheetBtn}
+                    >
+                      <Captions size={16} color="#86efac" />
+                      <Text style={styles.sheetBtnText}>Generate Subtitles (GPU)</Text>
+                    </TouchableOpacity>
+                  )}
+
                   <TouchableOpacity
                     onPress={() => {
                       const target = actionItem;
@@ -1271,6 +1290,19 @@ export const DriveScreen: React.FC<DriveScreenProps> = ({
         onTrashItem={(it) => handleTrashItemImmediate(it, false)}
         onNotify={onNotify}
       />
+
+      {/* GPU Subtitle Generator Sheet */}
+      {subtitleTarget && (
+        <GenerateSubtitlesSheet
+          visible
+          sourceType="drive"
+          sourceId={subtitleTarget.item.id}
+          accountId={subtitleTarget.accountId}
+          title={subtitleTarget.item.name}
+          onClose={() => setSubtitleTarget(null)}
+          onNotify={onNotify}
+        />
+      )}
     </View>
   );
 };
