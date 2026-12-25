@@ -191,7 +191,7 @@ export const AdminAiSection: React.FC<AdminAiSectionProps> = ({ onNotify, onRequ
           <div
             className={`w-10 h-10 rounded-xl flex items-center justify-center border shrink-0 ${
               cliStatus?.ready
-                ? 'bg-green-300/15 border-green-300/35 text-green-300'
+                ? 'bg-violet-400/15 border-violet-400/35 text-violet-300'
                 : 'bg-amber-400/15 border-amber-300/35 text-amber-300'
             }`}
           >
@@ -247,7 +247,7 @@ export const AdminAiSection: React.FC<AdminAiSectionProps> = ({ onNotify, onRequ
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h3 className="text-sm font-bold text-white flex items-center gap-2">
-              <Cpu className="w-4 h-4 text-green-300" />
+              <Cpu className="w-4 h-4 text-violet-300" />
               <span>Colab GPU Tier &amp; Fallback Ladder</span>
             </h3>
             <p className="text-xs text-zinc-400 mt-0.5">
@@ -277,20 +277,20 @@ export const AdminAiSection: React.FC<AdminAiSectionProps> = ({ onNotify, onRequ
                 onClick={() => handleUpdateSettings({ gpu_preference: g.id })}
                 className={`p-3.5 rounded-xl border text-left transition ${
                   active
-                    ? 'bg-green-300/15 border-green-300/45 text-white'
+                    ? 'bg-violet-400/15 border-violet-400/45 text-white'
                     : 'bg-[#090a0b]/70 border-white/10 text-zinc-300 hover:border-white/25'
                 }`}
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-bold flex items-center gap-1.5">
                     {g.id === 'auto_best' ? (
-                      <Sparkles className="w-3.5 h-3.5 text-green-300" />
+                      <Sparkles className="w-3.5 h-3.5 text-violet-300" />
                     ) : (
-                      <Zap className="w-3.5 h-3.5 text-green-300" />
+                      <Zap className="w-3.5 h-3.5 text-violet-300" />
                     )}
                     <span>{g.label}</span>
                   </span>
-                  {active && <Check className="w-4 h-4 text-green-300 shrink-0" />}
+                  {active && <Check className="w-4 h-4 text-violet-300 shrink-0" />}
                 </div>
                 <p className="text-[11px] font-mono text-zinc-400 mt-1">{g.desc}</p>
               </button>
@@ -314,18 +314,18 @@ export const AdminAiSection: React.FC<AdminAiSectionProps> = ({ onNotify, onRequ
             className="p-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-zinc-300"
             title="Reload accounts"
           >
-            <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin text-green-300' : ''}`} />
+            <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin text-violet-300' : ''}`} />
           </button>
         </div>
 
         {loading && accounts.length === 0 ? (
           <div className="py-10 flex items-center justify-center gap-2 text-xs text-zinc-400">
-            <Loader2 className="w-4 h-4 animate-spin text-green-300" />
+            <Loader2 className="w-4 h-4 animate-spin text-violet-300" />
             <span>Loading connected accounts...</span>
           </div>
         ) : accounts.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-white/15 bg-white/[0.02] p-8 text-center space-y-3">
-            <KeyRound className="w-7 h-7 mx-auto text-green-300" />
+            <KeyRound className="w-7 h-7 mx-auto text-violet-300" />
             <p className="text-sm font-semibold text-white">No Google AI Accounts Linked</p>
             <p className="text-xs text-zinc-400 max-w-md mx-auto">
               Link a Google Colab account once from this browser—no SSH required—to unlock GPU-accelerated Parakeet v3 and WhisperX large-v3 subtitles.
@@ -343,7 +343,7 @@ export const AdminAiSection: React.FC<AdminAiSectionProps> = ({ onNotify, onRequ
                   key={acct.account_id}
                   className={`rounded-2xl p-4 border space-y-3 transition ${
                     acct.is_active
-                      ? 'bg-green-300/[0.07] border-green-300/40'
+                      ? 'bg-violet-300/[0.07] border-violet-400/40'
                       : 'bg-[#090a0b]/80 border-white/10'
                   }`}
                 >
@@ -352,7 +352,7 @@ export const AdminAiSection: React.FC<AdminAiSectionProps> = ({ onNotify, onRequ
                       <div className="flex flex-wrap items-center gap-1.5">
                         <p className="text-sm font-bold text-white truncate">{acct.email || acct.label}</p>
                         {acct.is_active && (
-                          <span className="px-2 py-0.5 rounded-full bg-green-300/20 border border-green-300/40 text-[10px] font-bold text-green-200">
+                          <span className="px-2 py-0.5 rounded-full bg-violet-400/20 border border-violet-400/40 text-[10px] font-bold text-violet-200">
                             Active for AI Generation
                           </span>
                         )}
@@ -375,7 +375,7 @@ export const AdminAiSection: React.FC<AdminAiSectionProps> = ({ onNotify, onRequ
 
                   <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-black/40 border border-white/[0.07] text-xs">
                     <span className="text-zinc-400">Compute Units</span>
-                    <span className="font-mono font-bold text-green-200">
+                    <span className="font-mono font-bold text-violet-200">
                       {acct.cached_compute_units !== null && acct.cached_compute_units !== undefined
                         ? `${acct.cached_compute_units} CU`
                         : 'Click Refresh'}
@@ -394,7 +394,7 @@ export const AdminAiSection: React.FC<AdminAiSectionProps> = ({ onNotify, onRequ
                         type="button"
                         disabled={savingSettings}
                         onClick={() => handleUpdateSettings({ active_account_id: acct.account_id })}
-                        className="px-3 py-1.5 rounded-xl bg-green-300/15 hover:bg-green-300/25 border border-green-300/35 text-xs font-bold text-green-200 transition"
+                        className="px-3 py-1.5 rounded-xl bg-violet-400/15 hover:bg-violet-300/25 border border-violet-400/35 text-xs font-bold text-violet-200 transition"
                       >
                         Set Active
                       </button>
@@ -434,10 +434,10 @@ export const AdminAiSection: React.FC<AdminAiSectionProps> = ({ onNotify, onRequ
             if (e.target === e.currentTarget && !oauthBusy) setOauthOpen(false);
           }}
         >
-          <div className="w-full max-w-md rounded-3xl bg-[#121416] border border-green-300/30 shadow-2xl p-6 space-y-5">
+          <div className="w-full max-w-md rounded-3xl bg-[#121416] border border-violet-400/30 shadow-2xl p-6 space-y-5">
             <div className="flex items-center justify-between">
               <div>
-                <p className="text-[10px] font-mono uppercase tracking-[0.2em] text-green-300">
+                <p className="text-[10px] font-mono uppercase tracking-[0.2em] text-violet-300">
                   Step {oauthStep} of 3
                 </p>
                 <h3 className="text-base font-bold text-white mt-0.5">Connect Google AI Account</h3>
@@ -454,7 +454,7 @@ export const AdminAiSection: React.FC<AdminAiSectionProps> = ({ onNotify, onRequ
             {oauthStep === 1 && (
               <div className="space-y-4">
                 <p className="text-xs text-zinc-300 leading-relaxed">
-                  Lumio will launch an isolated headless <code className="text-green-300">google-colab-cli</code> OAuth session. Sign in with the Google account that holds your Colab Pro / Pro+ compute units.
+                  Lumio will launch an isolated headless <code className="text-violet-300">google-colab-cli</code> OAuth session. Sign in with the Google account that holds your Colab Pro / Pro+ compute units.
                 </p>
                 <button
                   type="button"
@@ -476,7 +476,7 @@ export const AdminAiSection: React.FC<AdminAiSectionProps> = ({ onNotify, onRequ
                     href={oauthUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-green-300/15 text-green-200 text-[11px] font-bold shrink-0"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-violet-400/15 text-violet-200 text-[11px] font-bold shrink-0"
                   >
                     <ExternalLink className="w-3 h-3" />
                     <span>Open</span>
@@ -490,7 +490,7 @@ export const AdminAiSection: React.FC<AdminAiSectionProps> = ({ onNotify, onRequ
                     value={oauthCode}
                     onChange={(e) => setOauthCode(e.target.value)}
                     placeholder="Paste code from Google sign-in page..."
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#090a0b] border border-white/15 text-xs font-mono text-white focus:outline-none focus:border-green-300/60"
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#090a0b] border border-white/15 text-xs font-mono text-white focus:outline-none focus:border-violet-400/60"
                   />
                 </div>
                 <div className="space-y-1.5">
@@ -500,7 +500,7 @@ export const AdminAiSection: React.FC<AdminAiSectionProps> = ({ onNotify, onRequ
                     value={oauthLabel}
                     onChange={(e) => setOauthLabel(e.target.value)}
                     placeholder="e.g. Personal Pro+ Account"
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#090a0b] border border-white/15 text-xs text-white focus:outline-none focus:border-green-300/60"
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#090a0b] border border-white/15 text-xs text-white focus:outline-none focus:border-violet-400/60"
                   />
                 </div>
                 <button
@@ -517,10 +517,10 @@ export const AdminAiSection: React.FC<AdminAiSectionProps> = ({ onNotify, onRequ
 
             {oauthStep === 3 && oauthVerified && (
               <div className="space-y-4 text-center">
-                <CheckCircle2 className="w-10 h-10 mx-auto text-green-300" />
+                <CheckCircle2 className="w-10 h-10 mx-auto text-violet-300" />
                 <div>
                   <p className="text-sm font-bold text-white">{oauthVerified.email || oauthVerified.label}</p>
-                  <p className="text-xs font-mono text-green-300 mt-1">
+                  <p className="text-xs font-mono text-violet-300 mt-1">
                     {oauthVerified.cached_compute_units != null
                       ? `${oauthVerified.cached_compute_units} Compute Units available`
                       : 'Verified & encrypted in MongoDB'}

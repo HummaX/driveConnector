@@ -68,8 +68,8 @@ export const rgFeedStyles = StyleSheet.create({
     justifyContent: 'center',
   },
   topIconBtnActive: {
-    backgroundColor: 'rgba(134, 239, 172, 0.2)',
-    borderColor: 'rgba(134, 239, 172, 0.5)',
+    backgroundColor: 'rgba(229,231,235, 0.2)',
+    borderColor: 'rgba(229,231,235, 0.5)',
   },
   topRightPills: {
     flexDirection: 'row',
@@ -144,8 +144,8 @@ export const rgFeedStyles = StyleSheet.create({
     borderColor: 'rgba(251, 113, 133, 0.62)',
   },
   railCircleActive: {
-    backgroundColor: 'rgba(134, 239, 172, 0.22)',
-    borderColor: 'rgba(134, 239, 172, 0.52)',
+    backgroundColor: 'rgba(229,231,235, 0.22)',
+    borderColor: 'rgba(229,231,235, 0.52)',
   },
   railCircleCloud: {
     backgroundColor: 'rgba(52, 211, 153, 0.22)',

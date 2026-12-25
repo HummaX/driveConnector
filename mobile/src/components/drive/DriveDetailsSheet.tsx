@@ -112,17 +112,17 @@ export const DriveDetailsSheet: React.FC<DriveDetailsSheetProps> = ({
             <View style={local.box}>
               <View style={local.rowBetween}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                  <Link2 size={15} color="#86efac" />
+                  <Link2 size={15} color="#60a5fa" />
                   <Text style={local.sectionHead}>LINK SHARING</Text>
                 </View>
-                {loading && <ActivityIndicator size="small" color="#86efac" />}
+                {loading && <ActivityIndicator size="small" color="#60a5fa" />}
               </View>
 
               {sharing ? (
                 <>
                   <View style={local.toggleRow}>
                     {sharing.anyone_access ? (
-                      <Globe size={16} color="#4ade80" />
+                      <Globe size={16} color="#38bdf8" />
                     ) : (
                       <Shield size={16} color="#94a3b8" />
                     )}
@@ -185,7 +185,7 @@ export const DriveDetailsSheet: React.FC<DriveDetailsSheetProps> = ({
                   }}
                   style={styles.sheetBtn}
                 >
-                  <HardDriveDownload size={16} color="#86efac" />
+                  <HardDriveDownload size={16} color="#60a5fa" />
                   <Text style={styles.sheetBtnText}>Save to Server Library</Text>
                 </TouchableOpacity>
                 {canVault && isDriveVideo(active) && (
@@ -231,7 +231,7 @@ export const DriveDetailsSheet: React.FC<DriveDetailsSheetProps> = ({
               {active.account_email ? (
                 <View style={local.metaRow}>
                   <Text style={local.metaKey}>Account</Text>
-                  <Text numberOfLines={1} style={[local.metaVal, { color: '#86efac' }]}>{active.account_email}</Text>
+                  <Text numberOfLines={1} style={[local.metaVal, { color: '#60a5fa' }]}>{active.account_email}</Text>
                 </View>
               ) : null}
             </View>
@@ -252,7 +252,7 @@ const local = StyleSheet.create({
     gap: 10,
   },
   rowBetween: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  sectionHead: { color: '#86efac', fontSize: 10, fontWeight: '800', letterSpacing: 1 },
+  sectionHead: { color: '#60a5fa', fontSize: 10, fontWeight: '800', letterSpacing: 1 },
   toggleRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   rowTitle: { color: '#f8fafc', fontSize: 13, fontWeight: '700' },
   rowSub: { color: '#94a3b8', fontSize: 11 },
@@ -265,7 +265,7 @@ const local = StyleSheet.create({
     borderWidth: 1,
     borderColor: 'rgba(255,255,255,0.12)',
   },
-  roleChipActive: { backgroundColor: '#86efac', borderColor: '#86efac' },
+  roleChipActive: { backgroundColor: '#60a5fa', borderColor: '#60a5fa' },
   roleChipText: { color: '#d4d4d8', fontSize: 11.5, fontWeight: '700' },
   metaRow: { flexDirection: 'row', justifyContent: 'space-between', gap: 12 },
   metaKey: { color: '#94a3b8', fontSize: 12 },

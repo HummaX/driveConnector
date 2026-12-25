@@ -127,7 +127,7 @@ export const GenerateSubtitlesSheet: React.FC<GenerateSubtitlesSheetProps> = ({
           <View style={s.headRow}>
             <View style={{ flex: 1 }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-                <Sparkles size={12} color="#86efac" />
+                <Sparkles size={12} color="#a78bfa" />
                 <Text style={s.eyebrow}>PRIVATE COLAB GPU SUBTITLES</Text>
               </View>
               <Text numberOfLines={1} style={s.title}>{title}</Text>
@@ -142,7 +142,7 @@ export const GenerateSubtitlesSheet: React.FC<GenerateSubtitlesSheetProps> = ({
               <View style={s.progressBox}>
                 <View style={s.rowBetween}>
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, flex: 1 }}>
-                    <ActivityIndicator size="small" color="#86efac" />
+                    <ActivityIndicator size="small" color="#a78bfa" />
                     <Text numberOfLines={1} style={s.progressStage}>
                       {liveJob.stage || 'Running on Colab GPU...'}
                     </Text>
@@ -237,7 +237,7 @@ export const GenerateSubtitlesSheet: React.FC<GenerateSubtitlesSheetProps> = ({
                     <View style={{ flex: 1 }}>
                       <Text numberOfLines={1} style={s.savedTitle}>{tr.label}</Text>
                       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 2 }}>
-                        <Cpu size={11} color="#86efac" />
+                        <Cpu size={11} color="#a78bfa" />
                         <Text style={s.metaText}>
                           {tr.gpu_tier} · {tr.engine} · {tr.cue_count} cues
                         </Text>
@@ -273,33 +273,33 @@ const s = StyleSheet.create({
     borderTopLeftRadius: 26,
     borderTopRightRadius: 26,
     borderTopWidth: 1,
-    borderColor: 'rgba(134,239,172,0.28)',
+    borderColor: 'rgba(167,139,250,0.28)',
     padding: 18,
     gap: 12,
   },
   handle: { width: 38, height: 4, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.32)', alignSelf: 'center' },
   headRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  eyebrow: { color: '#86efac', fontSize: 10, fontWeight: '800', letterSpacing: 1 },
+  eyebrow: { color: '#a78bfa', fontSize: 10, fontWeight: '800', letterSpacing: 1 },
   title: { color: '#f8fafc', fontSize: 15, fontWeight: '800', marginTop: 2 },
   closeBtn: { width: 34, height: 34, borderRadius: 17, backgroundColor: 'rgba(255,255,255,0.08)', alignItems: 'center', justifyContent: 'center' },
   label: { color: '#94a3b8', fontSize: 10, fontWeight: '800', letterSpacing: 0.9 },
   chip: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 999, backgroundColor: '#1a1d20', borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)' },
-  chipActive: { backgroundColor: 'rgba(134,239,172,0.18)', borderColor: '#86efac' },
+  chipActive: { backgroundColor: 'rgba(167,139,250,0.18)', borderColor: '#a78bfa' },
   chipText: { color: '#cbd5e1', fontSize: 12, fontWeight: '600' },
-  chipTextActive: { color: '#dcfce7', fontWeight: '800' },
+  chipTextActive: { color: '#f5f3ff', fontWeight: '800' },
   btnRow: { flexDirection: 'row', gap: 8 },
   segBtn: { flex: 1, alignItems: 'center', paddingVertical: 10, borderRadius: 12, backgroundColor: '#090a0b', borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)' },
-  segBtnActive: { backgroundColor: 'rgba(134,239,172,0.16)', borderColor: '#86efac' },
+  segBtnActive: { backgroundColor: 'rgba(167,139,250,0.16)', borderColor: '#a78bfa' },
   segText: { color: '#94a3b8', fontSize: 12, fontWeight: '700' },
-  segTextActive: { color: '#dcfce7', fontWeight: '800' },
-  primaryBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: '#86efac', paddingVertical: 12, borderRadius: 14 },
+  segTextActive: { color: '#f5f3ff', fontWeight: '800' },
+  primaryBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: '#a78bfa', paddingVertical: 12, borderRadius: 14 },
   primaryText: { color: '#090a0b', fontSize: 13, fontWeight: '800' },
-  progressBox: { padding: 12, borderRadius: 14, backgroundColor: 'rgba(134,239,172,0.09)', borderWidth: 1, borderColor: 'rgba(134,239,172,0.32)', gap: 7 },
+  progressBox: { padding: 12, borderRadius: 14, backgroundColor: 'rgba(167,139,250,0.09)', borderWidth: 1, borderColor: 'rgba(167,139,250,0.32)', gap: 7 },
   rowBetween: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
-  progressStage: { color: '#dcfce7', fontSize: 12, fontWeight: '700', flex: 1 },
+  progressStage: { color: '#f5f3ff', fontSize: 12, fontWeight: '700', flex: 1 },
   progressPct: { color: '#ffffff', fontSize: 12, fontWeight: '800' },
   track: { height: 5, borderRadius: 3, backgroundColor: 'rgba(255,255,255,0.12)', overflow: 'hidden' },
-  fill: { height: '100%', backgroundColor: '#86efac' },
+  fill: { height: '100%', backgroundColor: '#a78bfa' },
   metaText: { color: '#94a3b8', fontSize: 11 },
   savedRow: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 10, borderRadius: 12, backgroundColor: '#090a0b', borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)' },
   savedTitle: { color: '#f8fafc', fontSize: 12.5, fontWeight: '700' },

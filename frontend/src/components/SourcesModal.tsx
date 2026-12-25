@@ -74,7 +74,7 @@ export const SourcesModal: React.FC<SourcesModalProps> = ({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="dc-modal-panel w-full max-w-md rounded-2xl bg-[#121416]/95 backdrop-blur-2xl border border-green-300/25 shadow-2xl overflow-hidden max-h-[92dvh] flex flex-col">
+      <div className="dc-modal-panel w-full max-w-md rounded-2xl bg-[#121416]/95 backdrop-blur-2xl border border-white/15 shadow-2xl overflow-hidden max-h-[92dvh] flex flex-col">
         <div className="px-4 sm:px-5 py-3.5 sm:py-4 border-b border-white/10 flex items-center justify-between">
           <div className="flex items-center gap-2">
             {activeTab === 'upload' ? <Upload className="w-4 h-4 text-accent" /> : <Link2 className="w-4 h-4 text-accent" />}

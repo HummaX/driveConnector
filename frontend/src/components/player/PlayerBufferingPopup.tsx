@@ -166,7 +166,7 @@ export const PlayerBufferingPopup: React.FC<PlayerBufferingPopupProps> = ({
       aria-live="polite"
       className="pointer-events-none absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-20 px-4 w-full max-w-[330px]"
     >
-      <div className="dc-buffer-card relative overflow-hidden rounded-2xl bg-[#121416]/[0.90] backdrop-blur-2xl border border-green-300/20 px-4 py-3.5 shadow-[0_24px_60px_-15px_rgba(0,0,0,0.85)]">
+      <div className="dc-buffer-card relative overflow-hidden rounded-2xl bg-[#121416]/[0.90] backdrop-blur-2xl border border-white/12 px-4 py-3.5 shadow-[0_24px_60px_-15px_rgba(0,0,0,0.85)]">
         <div className={`absolute top-0 inset-x-0 h-[1px] bg-gradient-to-r ${accentBarClass}`} />
 
         <div className="flex items-center gap-3">

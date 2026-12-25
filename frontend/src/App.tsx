@@ -83,29 +83,29 @@ const DiscoverSection = lazy(() =>
 function renderShelfIcon(shelfId: string): React.ReactNode {
   if (shelfId === 'continue') {
     return (
-      <span className="w-7 h-7 rounded-xl bg-green-300/15 border border-green-300/35 flex items-center justify-center shrink-0">
-        <Play className="w-3.5 h-3.5 text-green-300 fill-current" />
+      <span className="w-7 h-7 rounded-xl bg-white/10 border border-white/22 flex items-center justify-center shrink-0">
+        <Play className="w-3.5 h-3.5 text-sky-400 fill-current" />
       </span>
     );
   }
   if (shelfId === 'recent') {
     return (
-      <span className="w-7 h-7 rounded-xl bg-green-400/15 border border-green-300/30 flex items-center justify-center shrink-0">
-        <Clock className="w-3.5 h-3.5 text-green-300" />
+      <span className="w-7 h-7 rounded-xl bg-sky-400/15 border border-white/18 flex items-center justify-center shrink-0">
+        <Clock className="w-3.5 h-3.5 text-sky-400" />
       </span>
     );
   }
   if (shelfId === 'shows' || shelfId === 'library') {
     return (
       <span className="w-7 h-7 rounded-xl bg-emerald-400/15 border border-orange-400/30 flex items-center justify-center shrink-0">
-        <Tv className="w-3.5 h-3.5 text-green-200" />
+        <Tv className="w-3.5 h-3.5 text-zinc-100" />
       </span>
     );
   }
   if (shelfId === 'movies') {
     return (
-      <span className="w-7 h-7 rounded-xl bg-green-300/15 border border-green-300/30 flex items-center justify-center shrink-0">
-        <Film className="w-3.5 h-3.5 text-green-300" />
+      <span className="w-7 h-7 rounded-xl bg-white/10 border border-white/18 flex items-center justify-center shrink-0">
+        <Film className="w-3.5 h-3.5 text-sky-400" />
       </span>
     );
   }
@@ -124,8 +124,8 @@ function renderShelfIcon(shelfId: string): React.ReactNode {
     );
   }
   return (
-    <span className="w-7 h-7 rounded-xl bg-green-300/15 border border-green-300/30 flex items-center justify-center shrink-0">
-      <Sparkles className="w-3.5 h-3.5 text-green-300" />
+    <span className="w-7 h-7 rounded-xl bg-white/10 border border-white/18 flex items-center justify-center shrink-0">
+      <Sparkles className="w-3.5 h-3.5 text-sky-400" />
     </span>
   );
 }
@@ -1501,8 +1501,8 @@ const AppContent: React.FC<AppContentProps> = ({
   return (
     <div className="min-h-screen flex flex-col pb-28 md:pb-12">
       {draggingFiles && (
-        <div className="dc-on-dark fixed inset-0 z-[75] bg-[#090a0b]/[0.9] backdrop-blur-xl border-4 border-dashed border-green-300/60 flex flex-col items-center justify-center gap-3 pointer-events-none">
-          <div className="w-16 h-16 rounded-2xl bg-green-300/15 border border-green-300/35 flex items-center justify-center text-green-200 shadow-lg shadow-green-950/30">
+        <div className="dc-on-dark fixed inset-0 z-[75] bg-[#090a0b]/[0.9] backdrop-blur-xl border-4 border-dashed border-white/35 flex flex-col items-center justify-center gap-3 pointer-events-none">
+          <div className="w-16 h-16 rounded-2xl bg-white/10 border border-white/22 flex items-center justify-center text-zinc-100 shadow-lg shadow-green-950/30">
             <UploadCloud className="w-8 h-8" />
           </div>
           <p className="font-display text-xl font-bold text-white">Drop videos to add to your Catalog</p>
@@ -1616,7 +1616,7 @@ const AppContent: React.FC<AppContentProps> = ({
                 </button>
               </section>
             ) : smartShelves.length === 0 ? (
-              <section className="dc-bento-card rounded-3xl border border-dashed border-green-300/25 p-10 text-center space-y-2.5">
+              <section className="dc-bento-card rounded-3xl border border-dashed border-white/15 p-10 text-center space-y-2.5">
                 <p className="font-display text-lg font-bold text-white">Your screening room is ready</p>
                 <p className="text-xs text-zinc-400 max-w-md mx-auto">
                   Upload a film, paste a direct link, explore new releases, or manage your cloud library inside Google Drive.
@@ -1642,7 +1642,7 @@ const AppContent: React.FC<AppContentProps> = ({
                           className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-xs font-semibold text-zinc-200 hover:text-white transition"
                         >
                           <span>Full Catalog</span>
-                          <ArrowRight className="w-3.5 h-3.5 text-green-300" />
+                          <ArrowRight className="w-3.5 h-3.5 text-sky-400" />
                         </button>
                       )}
                     </div>
@@ -1657,7 +1657,7 @@ const AppContent: React.FC<AppContentProps> = ({
                               onClick={() => setInspectedSeriesKey(entry.series.key)}
                               className="group text-left space-y-2 focus:outline-none"
                             >
-                              <div className="relative aspect-[2/3] w-full rounded-[20px] bg-[#121416] overflow-hidden border border-white/10 group-hover:border-green-300/50 shadow-lg flex items-center justify-center transition">
+                              <div className="relative aspect-[2/3] w-full rounded-[20px] bg-[#121416] overflow-hidden border border-white/10 group-hover:border-white/30 shadow-lg flex items-center justify-center transition">
                                 {entry.series.posterUrl ? (
                                   <img
                                     src={entry.series.posterUrl}
@@ -1668,7 +1668,7 @@ const AppContent: React.FC<AppContentProps> = ({
                                 ) : (
                                   <Film className="w-8 h-8 text-zinc-600" />
                                 )}
-                                <span className="dc-poster-overlay-pill absolute top-2.5 left-2.5 px-2.5 py-0.5 rounded-full bg-green-300/90 text-[10px] font-bold uppercase text-[#090a0b] backdrop-blur-md">
+                                <span className="dc-poster-overlay-pill absolute top-2.5 left-2.5 px-2.5 py-0.5 rounded-full bg-zinc-200/90 text-[10px] font-bold uppercase text-[#090a0b] backdrop-blur-md">
                                   Series · {entry.series.totalCount} {entry.series.totalCount === 1 ? 'Ep' : 'Eps'}
                                 </span>
                                 {(entry.series.network ||
@@ -1855,7 +1855,7 @@ const AppContent: React.FC<AppContentProps> = ({
 
       {/* Bulk Floating Action Bar */}
       {selectedIds.size > 0 && (
-        <div className="dc-drawer-spring dc-surface fixed bottom-20 sm:bottom-5 left-1/2 -translate-x-1/2 z-40 px-4 py-2.5 rounded-2xl bg-[#121416]/95 backdrop-blur-2xl border border-green-300/30 shadow-2xl flex items-center gap-1.5 whitespace-nowrap max-w-[calc(100vw-1.5rem)] overflow-x-auto no-scrollbar text-xs">
+        <div className="dc-drawer-spring dc-surface fixed bottom-20 sm:bottom-5 left-1/2 -translate-x-1/2 z-40 px-4 py-2.5 rounded-2xl bg-[#121416]/95 backdrop-blur-2xl border border-white/18 shadow-2xl flex items-center gap-1.5 whitespace-nowrap max-w-[calc(100vw-1.5rem)] overflow-x-auto no-scrollbar text-xs">
           <span className="font-semibold text-white mr-1 shrink-0">{selectedIds.size} selected</span>
           <button
             type="button"

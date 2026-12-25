@@ -601,8 +601,8 @@ export const DriveWorkspace: React.FC<DriveWorkspaceProps> = ({
   }, [playTarget, inspectTarget, moveTargets, renameItem, newFolderOpen, activeView, sortedItems, accountId, isUnified, selectedItemsList]);
 
   const renderFileIcon = (item: DriveBrowserItem, sizeClass = 'w-8 h-8') => {
-    if (item.is_folder) return <Folder className={`${sizeClass} text-green-300 fill-green-300/20`} />;
-    if (isDriveVideo(item)) return <Film className={`${sizeClass} text-green-300`} />;
+    if (item.is_folder) return <Folder className={`${sizeClass} text-sky-300 fill-green-300/20`} />;
+    if (isDriveVideo(item)) return <Film className={`${sizeClass} text-sky-300`} />;
     if (isDriveImage(item)) return <ImageIcon className={`${sizeClass} text-emerald-300`} />;
     if (isDriveAudio(item)) return <FileAudio className={`${sizeClass} text-violet-300`} />;
     return <File className={`${sizeClass} text-zinc-400`} />;
@@ -630,9 +630,9 @@ export const DriveWorkspace: React.FC<DriveWorkspaceProps> = ({
     >
       {/* Full-Canvas Drag-and-Drop Upload Overlay */}
       {externalDragOver && (
-        <div className="fixed inset-0 z-[90] bg-[#090a0b]/90 backdrop-blur-xl border-4 border-dashed border-green-300/70 flex flex-col items-center justify-center gap-3 pointer-events-none">
-          <div className="w-16 h-16 rounded-2xl bg-green-300/15 border border-green-300/40 flex items-center justify-center">
-            <Upload className="w-8 h-8 text-green-300" />
+        <div className="fixed inset-0 z-[90] bg-[#090a0b]/90 backdrop-blur-xl border-4 border-dashed border-sky-400/70 flex flex-col items-center justify-center gap-3 pointer-events-none">
+          <div className="w-16 h-16 rounded-2xl bg-sky-400/15 border border-white/25 flex items-center justify-center">
+            <Upload className="w-8 h-8 text-sky-300" />
           </div>
           <p className="font-display text-xl font-bold text-white">Drop files to upload to {activeFolder.name}</p>
           <p className="text-xs text-zinc-400">Uploaded straight into your Google Drive folder</p>
@@ -651,8 +651,8 @@ export const DriveWorkspace: React.FC<DriveWorkspaceProps> = ({
             >
               <ArrowLeft className="w-4 h-4" />
             </button>
-            <div className="w-9 h-9 rounded-xl bg-green-300/15 border border-green-300/35 flex items-center justify-center shrink-0">
-              <Cloud className="w-4 h-4 text-green-300" />
+            <div className="w-9 h-9 rounded-xl bg-sky-400/15 border border-white/22 flex items-center justify-center shrink-0">
+              <Cloud className="w-4 h-4 text-sky-300" />
             </div>
             <div className="min-w-0">
               <h1 className="font-display text-base sm:text-lg font-bold tracking-tight text-white truncate">
@@ -691,7 +691,7 @@ export const DriveWorkspace: React.FC<DriveWorkspaceProps> = ({
               onClick={onOpenDriveSettings}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-semibold text-zinc-200 transition"
             >
-              <Settings2 className="w-3.5 h-3.5 text-green-300" />
+              <Settings2 className="w-3.5 h-3.5 text-sky-300" />
               <span className="hidden sm:inline">Accounts &amp; Transfer</span>
             </button>
             <button
@@ -703,7 +703,7 @@ export const DriveWorkspace: React.FC<DriveWorkspaceProps> = ({
               className="p-2 rounded-full bg-white/5 hover:bg-white/10 border border-white/10 text-zinc-200 transition"
               aria-label="Refresh Drive"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${loadingItems ? 'animate-spin text-green-300' : ''}`} />
+              <RefreshCw className={`w-3.5 h-3.5 ${loadingItems ? 'animate-spin text-sky-300' : ''}`} />
             </button>
           </div>
         </div>
@@ -712,13 +712,13 @@ export const DriveWorkspace: React.FC<DriveWorkspaceProps> = ({
       <main className="flex-1 max-w-[1480px] w-full mx-auto px-3 sm:px-6 py-5">
         {loadingAccounts ? (
           <div className="py-20 flex items-center justify-center gap-2 text-sm text-zinc-400">
-            <Loader2 className="w-5 h-5 animate-spin text-green-300" />
+            <Loader2 className="w-5 h-5 animate-spin text-sky-300" />
             <span>Connecting to Google Drive...</span>
           </div>
         ) : accounts.length === 0 ? (
           <div className="dc-bento-card max-w-lg mx-auto my-12 rounded-3xl p-8 text-center space-y-4">
-            <div className="w-14 h-14 mx-auto rounded-2xl bg-green-300/15 border border-green-300/35 flex items-center justify-center">
-              <Cloud className="w-7 h-7 text-green-300" />
+            <div className="w-14 h-14 mx-auto rounded-2xl bg-sky-400/15 border border-white/22 flex items-center justify-center">
+              <Cloud className="w-7 h-7 text-sky-300" />
             </div>
             <h2 className="font-display text-2xl font-bold text-white">Link Your Google Drive</h2>
             <p className="text-xs text-zinc-400 leading-relaxed">
@@ -762,7 +762,7 @@ export const DriveWorkspace: React.FC<DriveWorkspaceProps> = ({
                     onClick={() => switchView(v)}
                     className={`px-3 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap border transition ${
                       activeView === v
-                        ? 'bg-green-300/15 border-green-300/40 text-green-200'
+                        ? 'bg-sky-400/15 border-white/25 text-sky-200'
                         : 'bg-white/[0.04] border-white/10 text-zinc-400'
                     }`}
                   >
@@ -812,9 +812,9 @@ export const DriveWorkspace: React.FC<DriveWorkspaceProps> = ({
                             }}
                             className={`px-2.5 py-1.5 rounded-full whitespace-nowrap transition ${
                               dropTargetId === c.id
-                                ? 'bg-green-300/30 border border-green-300 text-white font-bold'
+                                ? 'bg-sky-400/30 border border-sky-400 text-white font-bold'
                                 : idx === crumbs.length - 1
-                                ? 'bg-green-300/15 border border-green-300/35 text-green-200 font-bold'
+                                ? 'bg-sky-400/15 border border-white/22 text-sky-200 font-bold'
                                 : 'text-zinc-400 hover:text-white hover:bg-white/5'
                             }`}
                           >
@@ -833,7 +833,7 @@ export const DriveWorkspace: React.FC<DriveWorkspaceProps> = ({
                               setNewFolderName('');
                               setNewFolderOpen(true);
                             }}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-green-300/15 border border-green-300/30 text-xs font-semibold text-green-200"
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-sky-400/15 border border-white/18 text-xs font-semibold text-sky-200"
                           >
                             <FolderPlus className="w-3.5 h-3.5" />
                             <span>Folder</span>
@@ -884,7 +884,7 @@ export const DriveWorkspace: React.FC<DriveWorkspaceProps> = ({
                               ? 'Search across ALL connected Google Drives... (/)'
                               : `Search ${DRIVE_VIEW_LABELS[activeView]}... (/)`
                           }
-                          className="dc-surface w-full pl-10 pr-9 py-2 rounded-xl bg-white/5 border border-white/10 text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-green-300/50"
+                          className="dc-surface w-full pl-10 pr-9 py-2 rounded-xl bg-white/5 border border-white/10 text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-sky-400/45"
                         />
                         {search && (
                           <button
@@ -903,7 +903,7 @@ export const DriveWorkspace: React.FC<DriveWorkspaceProps> = ({
                           onClick={() => setFiltersOpen((v) => !v)}
                           className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold transition ${
                             filtersOpen || activeFiltersCount > 0
-                              ? 'bg-green-300/15 border-green-300/40 text-green-200'
+                              ? 'bg-sky-400/15 border-white/25 text-sky-200'
                               : 'bg-white/5 border-white/10 text-zinc-300 hover:text-white'
                           }`}
                         >
@@ -912,7 +912,7 @@ export const DriveWorkspace: React.FC<DriveWorkspaceProps> = ({
                         </button>
 
                         <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-white/5 border border-white/10 text-xs text-zinc-300">
-                          <ArrowUpDown className="w-3.5 h-3.5 text-green-300 shrink-0" />
+                          <ArrowUpDown className="w-3.5 h-3.5 text-sky-300 shrink-0" />
                           <select
                             value={sortBy}
                             onChange={(e) => setSortBy(e.target.value as DriveSortOption)}
@@ -933,7 +933,7 @@ export const DriveWorkspace: React.FC<DriveWorkspaceProps> = ({
                             onClick={() => setViewMode('grid')}
                             aria-label="Grid view"
                             className={`p-1.5 rounded-lg transition ${
-                              viewMode === 'grid' ? 'bg-green-300/20 text-green-200' : 'text-zinc-400 hover:text-white'
+                              viewMode === 'grid' ? 'bg-sky-400/18 text-sky-200' : 'text-zinc-400 hover:text-white'
                             }`}
                           >
                             <LayoutGrid className="w-3.5 h-3.5" />
@@ -943,7 +943,7 @@ export const DriveWorkspace: React.FC<DriveWorkspaceProps> = ({
                             onClick={() => setViewMode('list')}
                             aria-label="List view"
                             className={`p-1.5 rounded-lg transition ${
-                              viewMode === 'list' ? 'bg-green-300/20 text-green-200' : 'text-zinc-400 hover:text-white'
+                              viewMode === 'list' ? 'bg-sky-400/18 text-sky-200' : 'text-zinc-400 hover:text-white'
                             }`}
                           >
                             <List className="w-3.5 h-3.5" />
@@ -1014,7 +1014,7 @@ export const DriveWorkspace: React.FC<DriveWorkspaceProps> = ({
                               setModifiedDays(0);
                               setOwnerFilter('all');
                             }}
-                            className="ml-auto text-xs font-semibold text-green-300 hover:underline"
+                            className="ml-auto text-xs font-semibold text-sky-300 hover:underline"
                           >
                             Reset Filters
                           </button>
@@ -1094,10 +1094,10 @@ export const DriveWorkspace: React.FC<DriveWorkspaceProps> = ({
                             }}
                             className={`group relative rounded-2xl bg-[#121416]/90 hover:bg-[#1a1d20] border overflow-hidden flex flex-col transition ${
                               isDropTarget
-                                ? 'border-green-300 ring-2 ring-green-300/40 scale-[1.02]'
+                                ? 'border-sky-400 ring-2 ring-sky-400/40 scale-[1.02]'
                                 : selected
-                                ? 'border-green-300/70 ring-1 ring-green-300/35'
-                                : 'border-white/10 hover:border-green-300/35'
+                                ? 'border-sky-400/70 ring-1 ring-sky-400/35'
+                                : 'border-white/10 hover:border-white/22'
                             }`}
                           >
                             {/* Selection Checkbox */}
@@ -1110,7 +1110,7 @@ export const DriveWorkspace: React.FC<DriveWorkspaceProps> = ({
                               aria-label={`Select ${item.name}`}
                               className={`absolute top-2 left-2 z-10 w-6 h-6 rounded-lg border flex items-center justify-center transition ${
                                 selected
-                                  ? 'bg-green-300 border-green-200 text-zinc-950'
+                                  ? 'bg-sky-400 border-green-200 text-zinc-950'
                                   : 'bg-black/65 border-white/25 text-transparent opacity-0 group-hover:opacity-100'
                               }`}
                             >
@@ -1166,7 +1166,7 @@ export const DriveWorkspace: React.FC<DriveWorkspaceProps> = ({
                               )}
                               {isDriveVideo(item) && activeView !== 'trash' && (
                                 <span className="absolute inset-0 flex items-center justify-center bg-black/25 opacity-0 group-hover:opacity-100 transition">
-                                  <span className="w-10 h-10 rounded-full bg-green-300/90 text-zinc-950 flex items-center justify-center shadow-lg">
+                                  <span className="w-10 h-10 rounded-full bg-sky-400/90 text-zinc-950 flex items-center justify-center shadow-lg">
                                     <Play className="w-4 h-4 fill-current ml-0.5" />
                                   </span>
                                 </span>
@@ -1177,7 +1177,7 @@ export const DriveWorkspace: React.FC<DriveWorkspaceProps> = ({
                                 </span>
                               )}
                               {isUnified && item.account_email && (
-                                <span className="absolute bottom-1.5 left-1.5 max-w-[65%] truncate px-1.5 py-0.5 rounded bg-black/80 border border-white/15 text-[9px] font-mono text-green-200">
+                                <span className="absolute bottom-1.5 left-1.5 max-w-[65%] truncate px-1.5 py-0.5 rounded bg-black/80 border border-white/15 text-[9px] font-mono text-sky-200">
                                   {item.account_email.split('@')[0]}
                                 </span>
                               )}
@@ -1255,9 +1255,9 @@ export const DriveWorkspace: React.FC<DriveWorkspaceProps> = ({
                             }}
                             className={`px-3.5 py-2.5 flex items-center justify-between gap-3 transition ${
                               dropTargetId === item.id
-                                ? 'bg-green-300/15'
+                                ? 'bg-sky-400/15'
                                 : selected
-                                ? 'bg-green-300/[0.08]'
+                                ? 'bg-sky-400/[0.08]'
                                 : 'hover:bg-white/[0.03]'
                             }`}
                           >
@@ -1268,8 +1268,8 @@ export const DriveWorkspace: React.FC<DriveWorkspaceProps> = ({
                                 aria-label={`Select ${item.name}`}
                                 className={`w-5 h-5 rounded-md border flex items-center justify-center shrink-0 transition ${
                                   selected
-                                    ? 'bg-green-300 border-green-200 text-zinc-950'
-                                    : 'border-white/20 text-transparent hover:border-green-300/50'
+                                    ? 'bg-sky-400 border-green-200 text-zinc-950'
+                                    : 'border-white/20 text-transparent hover:border-sky-400/45'
                                 }`}
                               >
                                 <Check className="w-3 h-3 stroke-[3]" />
@@ -1313,7 +1313,7 @@ export const DriveWorkspace: React.FC<DriveWorkspaceProps> = ({
                                   <button
                                     type="button"
                                     onClick={() => handleRestore(item)}
-                                    className="px-2.5 py-1 rounded-lg bg-green-300/15 hover:bg-green-300/25 text-[11px] font-semibold text-green-200"
+                                    className="px-2.5 py-1 rounded-lg bg-sky-400/15 hover:bg-sky-400/25 text-[11px] font-semibold text-sky-200"
                                   >
                                     Restore
                                   </button>
@@ -1392,14 +1392,14 @@ export const DriveWorkspace: React.FC<DriveWorkspaceProps> = ({
 
       {/* Multi-Select Floating Batch Action Bar */}
       {selectedItemsList.length > 0 && (
-        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-40 px-4 py-2.5 rounded-2xl bg-[#121416]/95 backdrop-blur-2xl border border-green-300/35 shadow-2xl flex items-center gap-1.5 max-w-[calc(100vw-1.5rem)] overflow-x-auto no-scrollbar text-xs">
-          <span className="font-bold text-green-200 mr-1.5 shrink-0">{selectedItemsList.length} selected</span>
+        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-40 px-4 py-2.5 rounded-2xl bg-[#121416]/95 backdrop-blur-2xl border border-white/22 shadow-2xl flex items-center gap-1.5 max-w-[calc(100vw-1.5rem)] overflow-x-auto no-scrollbar text-xs">
+          <span className="font-bold text-sky-200 mr-1.5 shrink-0">{selectedItemsList.length} selected</span>
           {activeView === 'trash' ? (
             <>
               <button
                 type="button"
                 onClick={() => runBatchByAccount('restore', selectedItemsList)}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-green-300/15 hover:bg-green-300/25 text-green-200 font-semibold shrink-0"
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-sky-400/15 hover:bg-sky-400/25 text-sky-200 font-semibold shrink-0"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
                 <span>Restore</span>
@@ -1429,7 +1429,7 @@ export const DriveWorkspace: React.FC<DriveWorkspaceProps> = ({
                   onClick={() => setMoveTargets({ accountId, items: selectedItemsList })}
                   className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-zinc-100 shrink-0"
                 >
-                  <FolderInput className="w-3.5 h-3.5 text-green-300" />
+                  <FolderInput className="w-3.5 h-3.5 text-sky-300" />
                   <span>Move</span>
                 </button>
               )}
@@ -1439,7 +1439,7 @@ export const DriveWorkspace: React.FC<DriveWorkspaceProps> = ({
                   onClick={() => runBatchByAccount('copy', selectedItemsList)}
                   className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-zinc-100 shrink-0"
                 >
-                  <Copy className="w-3.5 h-3.5 text-green-300" />
+                  <Copy className="w-3.5 h-3.5 text-sky-300" />
                   <span>Duplicate</span>
                 </button>
               )}
@@ -1468,7 +1468,7 @@ export const DriveWorkspace: React.FC<DriveWorkspaceProps> = ({
         <div
           style={{ left: Math.max(12, contextMenu.x), top: Math.max(12, contextMenu.y) }}
           onClick={(e) => e.stopPropagation()}
-          className="fixed z-[88] w-52 rounded-2xl bg-[#121416]/98 backdrop-blur-2xl border border-green-300/25 shadow-2xl py-1.5 text-xs"
+          className="fixed z-[88] w-52 rounded-2xl bg-[#121416]/98 backdrop-blur-2xl border border-white/15 shadow-2xl py-1.5 text-xs"
         >
           {(() => {
             const it = contextMenu.item;
@@ -1482,7 +1482,7 @@ export const DriveWorkspace: React.FC<DriveWorkspaceProps> = ({
                     setContextMenu(null);
                     handleRestore(it);
                   }}
-                  className="w-full px-3.5 py-2 flex items-center gap-2.5 text-left text-green-200 hover:bg-white/[0.06]"
+                  className="w-full px-3.5 py-2 flex items-center gap-2.5 text-left text-sky-200 hover:bg-white/[0.06]"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
                   <span>Restore from Trash</span>
@@ -1510,7 +1510,7 @@ export const DriveWorkspace: React.FC<DriveWorkspaceProps> = ({
                     }}
                     className="w-full px-3.5 py-2 flex items-center gap-2.5 text-left text-white font-semibold hover:bg-white/[0.06]"
                   >
-                    <Play className="w-3.5 h-3.5 text-green-300" />
+                    <Play className="w-3.5 h-3.5 text-sky-300" />
                     <span>Stream / Preview</span>
                   </button>
                 )}
@@ -1522,7 +1522,7 @@ export const DriveWorkspace: React.FC<DriveWorkspaceProps> = ({
                   }}
                   className="w-full px-3.5 py-2 flex items-center gap-2.5 text-left text-zinc-200 hover:bg-white/[0.06]"
                 >
-                  <Info className="w-3.5 h-3.5 text-green-300" />
+                  <Info className="w-3.5 h-3.5 text-sky-300" />
                   <span>Details &amp; Sharing</span>
                 </button>
                 <button
@@ -1591,9 +1591,9 @@ export const DriveWorkspace: React.FC<DriveWorkspaceProps> = ({
                           setContextMenu(null);
                           setSubtitleTarget({ accountId: aid, item: it });
                         }}
-                        className="w-full px-3.5 py-2 flex items-center gap-2.5 text-left text-green-200 hover:bg-white/[0.06]"
+                        className="w-full px-3.5 py-2 flex items-center gap-2.5 text-left text-sky-200 hover:bg-white/[0.06]"
                       >
-                        <Captions className="w-3.5 h-3.5 text-green-300" />
+                        <Captions className="w-3.5 h-3.5 text-sky-300" />
                         <span>Generate Subtitles (GPU)</span>
                       </button>
                     )}
@@ -1603,7 +1603,7 @@ export const DriveWorkspace: React.FC<DriveWorkspaceProps> = ({
                         setContextMenu(null);
                         handleImportToServer(it, false);
                       }}
-                      className="w-full px-3.5 py-2 flex items-center gap-2.5 text-left text-green-200 hover:bg-white/[0.06]"
+                      className="w-full px-3.5 py-2 flex items-center gap-2.5 text-left text-sky-200 hover:bg-white/[0.06]"
                     >
                       <HardDriveDownload className="w-3.5 h-3.5" />
                       <span>Save to Server Library</span>
@@ -1651,7 +1651,7 @@ export const DriveWorkspace: React.FC<DriveWorkspaceProps> = ({
             if (e.target === e.currentTarget) setNewFolderOpen(false);
           }}
         >
-          <div className="w-full max-w-sm rounded-2xl bg-[#121416] border border-green-300/25 p-5 space-y-4">
+          <div className="w-full max-w-sm rounded-2xl bg-[#121416] border border-white/15 p-5 space-y-4">
             <h3 className="text-sm font-bold text-white">New Folder in {activeFolder.name}</h3>
             <input
               autoFocus
@@ -1663,7 +1663,7 @@ export const DriveWorkspace: React.FC<DriveWorkspaceProps> = ({
                 if (e.key === 'Escape') setNewFolderOpen(false);
               }}
               placeholder="Folder name"
-              className="w-full px-3.5 py-2 rounded-xl bg-[#090a0b] border border-white/15 text-sm text-white focus:outline-none focus:border-green-300/60"
+              className="w-full px-3.5 py-2 rounded-xl bg-[#090a0b] border border-white/15 text-sm text-white focus:outline-none focus:border-sky-400/55"
             />
             <div className="flex justify-end gap-2">
               <button
@@ -1695,7 +1695,7 @@ export const DriveWorkspace: React.FC<DriveWorkspaceProps> = ({
             if (e.target === e.currentTarget) setRenameItem(null);
           }}
         >
-          <div className="w-full max-w-sm rounded-2xl bg-[#121416] border border-green-300/25 p-5 space-y-4">
+          <div className="w-full max-w-sm rounded-2xl bg-[#121416] border border-white/15 p-5 space-y-4">
             <h3 className="text-sm font-bold text-white">Rename Item</h3>
             <input
               autoFocus
@@ -1706,7 +1706,7 @@ export const DriveWorkspace: React.FC<DriveWorkspaceProps> = ({
                 if (e.key === 'Enter') handleConfirmRename();
                 if (e.key === 'Escape') setRenameItem(null);
               }}
-              className="w-full px-3.5 py-2 rounded-xl bg-[#090a0b] border border-white/15 text-sm text-white focus:outline-none focus:border-green-300/60"
+              className="w-full px-3.5 py-2 rounded-xl bg-[#090a0b] border border-white/15 text-sm text-white focus:outline-none focus:border-sky-400/55"
             />
             <div className="flex justify-end gap-2">
               <button

@@ -156,7 +156,7 @@ export const DriveMoveSheet: React.FC<DriveMoveSheetProps> = ({
 
           <ScrollView style={{ maxHeight: 260 }} contentContainerStyle={{ gap: 7, paddingVertical: 4 }}>
             {loading ? (
-              <ActivityIndicator color="#86efac" style={{ paddingVertical: 28 }} />
+              <ActivityIndicator color="#60a5fa" style={{ paddingVertical: 28 }} />
             ) : folders.length === 0 ? (
               <Text style={[styles.emptySub, { paddingVertical: 22 }]}>
                 No subfolders inside {activeFolder.name}

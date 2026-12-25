@@ -233,9 +233,9 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
               e.stopPropagation();
               setAiSubModalOpen(true);
             }}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/75 hover:bg-black/90 border border-green-300/35 text-xs font-semibold text-green-200 backdrop-blur-md transition"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/75 hover:bg-black/90 border border-white/22 text-xs font-semibold text-zinc-100 backdrop-blur-md transition"
           >
-            <Captions className="w-3.5 h-3.5 text-green-300" />
+            <Captions className="w-3.5 h-3.5 text-sky-400" />
             <span>{aiTracks.length > 0 ? `AI CC (${aiTracks.length})` : 'Generate CC'}</span>
           </button>
           {aiTracks.length > 0 && (
@@ -247,7 +247,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
               }}
               className={`px-2.5 py-1.5 rounded-full text-[11px] font-mono font-bold border backdrop-blur-md transition ${
                 activeAiTrackId
-                  ? 'bg-green-300/20 border-green-300/50 text-green-200'
+                  ? 'bg-white/12 border-white/30 text-zinc-100'
                   : 'bg-black/75 border-white/15 text-zinc-400'
               }`}
             >

@@ -56,17 +56,19 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
     label: string;
     desc: string;
     Icon: typeof LayoutDashboard;
+    iconColor: string;
     badge?: number;
     pulse?: boolean;
   }> = [
-    { id: 'overview', label: 'Overview', desc: 'Health, VPN & storage', Icon: LayoutDashboard },
-    { id: 'ai', label: 'AI Compute', desc: 'Colab GPUs & OAuth', Icon: Cpu },
-    { id: 'users', label: 'Users & Access', desc: 'Roles & permissions', Icon: Users, badge: data.users.length },
+    { id: 'overview', label: 'Overview', desc: 'Health, VPN & storage', Icon: LayoutDashboard, iconColor: 'text-sky-400' },
+    { id: 'ai', label: 'AI Compute', desc: 'Colab GPUs & OAuth', Icon: Cpu, iconColor: 'text-violet-400' },
+    { id: 'users', label: 'Users & Access', desc: 'Roles & permissions', Icon: Users, iconColor: 'text-amber-400', badge: data.users.length },
     {
       id: 'media',
       label: 'Media Catalog',
       desc: 'All server titles',
       Icon: Film,
+      iconColor: 'text-rose-400',
       badge: data.mediaTotal || data.media.length,
     },
     {
@@ -74,6 +76,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
       label: 'Live Transfers',
       desc: 'Downloads & uploads',
       Icon: Activity,
+      iconColor: 'text-cyan-400',
       badge: activeTransferCount,
       pulse: activeTransferCount > 0,
     },
@@ -82,6 +85,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
       label: 'Devices & Logs',
       desc: 'Active sessions',
       Icon: MonitorSmartphone,
+      iconColor: 'text-indigo-400',
       badge: data.deviceSessions.length,
     },
   ];
@@ -117,16 +121,16 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                 onClick={() => setSection(item.id)}
                 className={`shrink-0 inline-flex items-center gap-2 px-3.5 py-2 rounded-full text-xs font-semibold border transition ${
                   active
-                    ? 'bg-green-300/15 border-green-300/45 text-green-200'
-                    : 'bg-[#121416] border-white/[0.08] text-zinc-400 hover:text-white'
+                    ? 'bg-white/12 border-white/25 text-white'
+                    : 'bg-[#131519] border-white/[0.08] text-zinc-400 hover:text-white'
                 }`}
               >
-                <Icon className="w-3.5 h-3.5" />
+                <Icon className={`w-3.5 h-3.5 ${item.iconColor}`} />
                 <span>{item.label}</span>
                 {typeof item.badge === 'number' && item.badge > 0 && (
                   <span
                     className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono font-bold ${
-                      active ? 'bg-green-300 text-[#06140c]' : 'bg-white/10 text-zinc-200'
+                      active ? 'bg-zinc-100 text-[#090a0c]' : 'bg-white/10 text-zinc-200'
                     }`}
                   >
                     {item.badge}
@@ -151,19 +155,19 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                   key={item.id}
                   type="button"
                   onClick={() => setSection(item.id)}
-                  className={`w-full px-3 py-2.5 rounded-xl flex items-center justify-between gap-2.5 text-left border transition ${
+                  className={`group w-full px-3 py-2.5 rounded-xl flex items-center justify-between gap-2.5 text-left border transition ${
                     active
-                      ? 'bg-green-300/12 border-green-300/35 text-white'
+                      ? 'bg-white/10 border-white/25 text-white'
                       : 'border-transparent text-zinc-400 hover:text-white hover:bg-white/[0.04]'
                   }`}
                 >
                   <span className="flex items-center gap-2.5 min-w-0">
                     <span
                       className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
-                        active ? 'bg-green-300/20 text-green-300' : 'bg-white/[0.04] text-zinc-400'
-                      }`}
+                        active ? 'bg-white/12' : 'bg-white/[0.04]'
+                      } ${item.iconColor}`}
                     >
-                      <Icon className="w-4 h-4" />
+                      <Icon className="w-4 h-4 dc-icon-pop" />
                     </span>
                     <span className="min-w-0">
                       <span className="block text-xs font-semibold truncate">{item.label}</span>
@@ -174,9 +178,9 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                     <span
                       className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-bold shrink-0 ${
                         item.pulse
-                          ? 'bg-green-300 text-[#06140c] animate-pulse'
+                          ? 'bg-sky-400 text-[#090a0c] animate-pulse'
                           : active
-                          ? 'bg-green-300/20 text-green-200 border border-green-300/35'
+                          ? 'bg-white/15 text-zinc-100 border border-white/25'
                           : 'bg-white/[0.06] text-zinc-400'
                       }`}
                     >
@@ -235,8 +239,8 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
         <main className="flex-1 min-w-0 w-full space-y-5">
           <div className="flex flex-wrap items-end justify-between gap-3 pb-1 border-b border-white/[0.07]">
             <div>
-              <p className="text-[10px] font-mono uppercase tracking-[0.2em] text-green-300/90">
-                Operations / {activeMeta.label}
+              <p className="text-[10px] font-mono uppercase tracking-[0.2em] text-zinc-400">
+                Operations / <span className={activeMeta.iconColor}>{activeMeta.label}</span>
               </p>
               <h1 className="font-display text-2xl sm:text-3xl font-bold text-white tracking-tight mt-0.5">
                 {activeMeta.label}

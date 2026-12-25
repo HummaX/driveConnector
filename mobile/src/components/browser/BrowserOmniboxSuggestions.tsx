@@ -67,7 +67,7 @@ export const BrowserOmniboxSuggestions: React.FC<BrowserOmniboxSuggestionsProps>
           ) : item.kind === 'history' ? (
             <Clock size={13} color="#71717a" />
           ) : (
-            <Compass size={13} color="#86efac" />
+            <Compass size={13} color="#e5e7eb" />
           )}
         </TouchableOpacity>
       ))}
@@ -79,7 +79,7 @@ const styles = StyleSheet.create({
   wrap: {
     backgroundColor: '#121416',
     borderBottomWidth: 1,
-    borderBottomColor: 'rgba(134,239,172,0.14)',
+    borderBottomColor: 'rgba(229,231,235,0.14)',
     paddingHorizontal: 10,
     paddingVertical: 6,
     gap: 2,

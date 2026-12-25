@@ -599,7 +599,7 @@ export const VaultVideosModal: React.FC<VaultVideosModalProps> = ({
                   style={styles.sheetBtn}
                   activeOpacity={0.84}
                 >
-                  <Download size={16} color="#86efac" />
+                  <Download size={16} color="#e5e7eb" />
                   <Text style={styles.sheetBtnText}>Save Offline to Phone</Text>
                 </TouchableOpacity>
 
@@ -610,7 +610,7 @@ export const VaultVideosModal: React.FC<VaultVideosModalProps> = ({
                     style={styles.sheetBtn}
                     activeOpacity={0.84}
                   >
-                    <CloudUpload size={16} color="#bbf7d0" />
+                    <CloudUpload size={16} color="#f3f4f6" />
                     <Text style={styles.sheetBtnText}>
                       {uploadingDriveId === actionItem.video_id
                         ? 'Starting Google Drive Upload...'
@@ -868,7 +868,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 6.5,
     paddingVertical: 2.5,
     borderRadius: 7,
-    backgroundColor: 'rgba(134, 239, 172, 0.88)',
+    backgroundColor: 'rgba(229,231,235, 0.88)',
   },
   statusBadgeText: {
     color: '#090a0b',

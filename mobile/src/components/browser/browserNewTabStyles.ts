@@ -23,7 +23,7 @@ export const ntpStyles = StyleSheet.create({
     borderRadius: 20,
     backgroundColor: '#121416',
     borderWidth: 1,
-    borderColor: 'rgba(134,239,172,0.22)',
+    borderColor: 'rgba(229,231,235,0.22)',
     gap: 4,
   },
   ntpBentoTop: {
@@ -58,7 +58,7 @@ export const ntpStyles = StyleSheet.create({
     borderRadius: 999,
     backgroundColor: '#121416',
     borderWidth: 1,
-    borderColor: 'rgba(134,239,172,0.26)',
+    borderColor: 'rgba(229,231,235,0.26)',
   },
   shieldSlimPillPrivate: {
     backgroundColor: '#130e2e',
@@ -105,11 +105,11 @@ export const ntpStyles = StyleSheet.create({
   },
   dialAddTile: {
     borderStyle: 'dashed',
-    borderColor: 'rgba(134,239,172,0.38)',
-    backgroundColor: 'rgba(134,239,172,0.06)',
+    borderColor: 'rgba(229,231,235,0.38)',
+    backgroundColor: 'rgba(229,231,235,0.06)',
   },
   dialAddAvatar: {
-    backgroundColor: 'rgba(134,239,172,0.16)',
+    backgroundColor: 'rgba(229,231,235,0.16)',
   },
   dialRemoveBtn: {
     position: 'absolute',
@@ -174,8 +174,8 @@ export const ntpStyles = StyleSheet.create({
     borderColor: 'rgba(255,255,255,0.16)',
   },
   folderPillActive: {
-    backgroundColor: 'rgba(134,239,172,0.18)',
-    borderColor: 'rgba(134,239,172,0.52)',
+    backgroundColor: 'rgba(229,231,235,0.18)',
+    borderColor: 'rgba(229,231,235,0.52)',
   },
   folderPillText: {
     color: '#94a3b8',

@@ -143,11 +143,11 @@ export const DriveInspectorDrawer: React.FC<DriveInspectorDrawerProps> = ({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="dc-modal-panel w-full max-w-md bg-[#121416] border-l border-green-300/20 shadow-2xl h-full flex flex-col overflow-hidden">
+      <div className="dc-modal-panel w-full max-w-md bg-[#121416] border-l border-white/12 shadow-2xl h-full flex flex-col overflow-hidden">
         {/* Header */}
         <div className="px-5 py-4 border-b border-white/10 flex items-center justify-between gap-3">
           <div className="min-w-0">
-            <p className="text-[10px] font-mono uppercase tracking-[0.18em] text-green-300">Inspector &amp; Sharing</p>
+            <p className="text-[10px] font-mono uppercase tracking-[0.18em] text-sky-300">Inspector &amp; Sharing</p>
             <h2 className="text-sm font-bold text-white truncate mt-0.5">{active.name}</h2>
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
@@ -180,9 +180,9 @@ export const DriveInspectorDrawer: React.FC<DriveInspectorDrawerProps> = ({
             {active.thumbnail_url ? (
               <img src={active.thumbnail_url} alt={active.name} className="w-full h-full object-cover" />
             ) : active.is_folder ? (
-              <Folder className="w-12 h-12 text-green-300" />
+              <Folder className="w-12 h-12 text-sky-300" />
             ) : isDriveVideo(active) ? (
-              <Film className="w-12 h-12 text-green-300" />
+              <Film className="w-12 h-12 text-sky-300" />
             ) : isDriveImage(active) ? (
               <ImageIcon className="w-12 h-12 text-emerald-300" />
             ) : isDriveAudio(active) ? (
@@ -210,7 +210,7 @@ export const DriveInspectorDrawer: React.FC<DriveInspectorDrawerProps> = ({
                 onClick={() => onDownload(active)}
                 className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-xs font-semibold text-zinc-100 transition"
               >
-                <Download className="w-3.5 h-3.5 text-green-300" />
+                <Download className="w-3.5 h-3.5 text-sky-300" />
                 <span>Download</span>
               </button>
               <button
@@ -218,7 +218,7 @@ export const DriveInspectorDrawer: React.FC<DriveInspectorDrawerProps> = ({
                 onClick={() => onImportToServer(active, false)}
                 className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-xs font-semibold text-zinc-100 transition"
               >
-                <HardDriveDownload className="w-3.5 h-3.5 text-green-300" />
+                <HardDriveDownload className="w-3.5 h-3.5 text-sky-300" />
                 <span>Save to Server</span>
               </button>
               {canVault && isDriveVideo(active) && (
@@ -238,10 +238,10 @@ export const DriveInspectorDrawer: React.FC<DriveInspectorDrawerProps> = ({
           <div className="rounded-2xl bg-white/[0.03] border border-white/10 p-4 space-y-3">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <Link2 className="w-4 h-4 text-green-300" />
+                <Link2 className="w-4 h-4 text-sky-300" />
                 <h3 className="text-xs font-bold uppercase tracking-wider text-zinc-200">Link Sharing</h3>
               </div>
-              {loading && <Loader2 className="w-3.5 h-3.5 animate-spin text-green-300" />}
+              {loading && <Loader2 className="w-3.5 h-3.5 animate-spin text-sky-300" />}
             </div>
 
             {sharing ? (
@@ -249,7 +249,7 @@ export const DriveInspectorDrawer: React.FC<DriveInspectorDrawerProps> = ({
                 <div className="flex items-center justify-between gap-3 p-2.5 rounded-xl bg-[#090a0b]/80 border border-white/10">
                   <div className="flex items-center gap-2 min-w-0">
                     {sharing.anyone_access ? (
-                      <Globe className="w-4 h-4 text-green-300 shrink-0" />
+                      <Globe className="w-4 h-4 text-sky-300 shrink-0" />
                     ) : (
                       <Shield className="w-4 h-4 text-zinc-400 shrink-0" />
                     )}
@@ -270,7 +270,7 @@ export const DriveInspectorDrawer: React.FC<DriveInspectorDrawerProps> = ({
                     onClick={() => handleToggleAnyoneLink(!sharing.anyone_access, sharing.anyone_role || 'reader')}
                     className={`px-3 py-1.5 rounded-lg text-[11px] font-bold border transition disabled:opacity-50 ${
                       sharing.anyone_access
-                        ? 'bg-green-300/20 border-green-300/40 text-green-200'
+                        ? 'bg-sky-400/18 border-white/25 text-sky-200'
                         : 'bg-white/5 border-white/15 text-zinc-200 hover:bg-white/10'
                     }`}
                   >
@@ -288,7 +288,7 @@ export const DriveInspectorDrawer: React.FC<DriveInspectorDrawerProps> = ({
                         onClick={() => handleToggleAnyoneLink(true, r)}
                         className={`flex-1 py-1.5 rounded-lg text-[11px] font-semibold capitalize border transition ${
                           sharing.anyone_role === r
-                            ? 'bg-green-300/20 border-green-300/40 text-green-200'
+                            ? 'bg-sky-400/18 border-white/25 text-sky-200'
                             : 'bg-white/[0.04] border-white/10 text-zinc-400 hover:text-white'
                         }`}
                       >
@@ -304,7 +304,7 @@ export const DriveInspectorDrawer: React.FC<DriveInspectorDrawerProps> = ({
                     onClick={copyShareLink}
                     className="flex-1 inline-flex items-center justify-center gap-1.5 py-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-xs font-semibold text-white transition"
                   >
-                    {copiedLink ? <Check className="w-3.5 h-3.5 text-green-300" /> : <Copy className="w-3.5 h-3.5 text-green-300" />}
+                    {copiedLink ? <Check className="w-3.5 h-3.5 text-sky-300" /> : <Copy className="w-3.5 h-3.5 text-sky-300" />}
                     <span>{copiedLink ? 'Copied!' : 'Copy Google Drive Link'}</span>
                   </button>
                   {sharing.web_view_link && (
@@ -399,7 +399,7 @@ export const DriveInspectorDrawer: React.FC<DriveInspectorDrawerProps> = ({
               {active.account_email && (
                 <div className="flex justify-between gap-3">
                   <dt className="text-zinc-500">Account</dt>
-                  <dd className="text-green-300 font-mono truncate text-right">{active.account_email}</dd>
+                  <dd className="text-sky-300 font-mono truncate text-right">{active.account_email}</dd>
                 </div>
               )}
               {active.md5_checksum && (

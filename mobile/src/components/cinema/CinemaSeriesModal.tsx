@@ -113,7 +113,7 @@ export const CinemaSeriesModal: React.FC<CinemaSeriesModalProps> = ({
                             <Text style={{ color: '#fda4af', fontSize: 9, fontWeight: '700' }}>FAILED</Text>
                           </View>
                         )}
-                        {watched && <Check size={14} color="#4ade80" />}
+                        {watched && <Check size={14} color="#38bdf8" />}
                       </View>
                       {pct > 0 && (
                         <View style={mStyles.epProgressTrack}>

@@ -26,7 +26,7 @@ interface DriveInsightsModalProps {
 }
 
 const CAT_COLORS: Record<string, string> = {
-  videos: '#86efac',
+  videos: '#60a5fa',
   images: '#34d399',
   audio: '#a78bfa',
   documents: '#38bdf8',
@@ -81,7 +81,7 @@ export const DriveInsightsModal: React.FC<DriveInsightsModalProps> = ({
               <Text style={styles.sheetSub}>Large files, quotas &amp; exact duplicate finder</Text>
             </View>
             <TouchableOpacity onPress={load} style={styles.iconBtn}>
-              <RefreshCw size={15} color="#86efac" />
+              <RefreshCw size={15} color="#60a5fa" />
             </TouchableOpacity>
             <TouchableOpacity onPress={onClose} style={styles.iconBtn}>
               <X size={16} color="#cbd5e1" />
@@ -90,7 +90,7 @@ export const DriveInsightsModal: React.FC<DriveInsightsModalProps> = ({
 
           {loading && !data ? (
             <View style={{ paddingVertical: 40, alignItems: 'center', gap: 10 }}>
-              <ActivityIndicator size="large" color="#86efac" />
+              <ActivityIndicator size="large" color="#60a5fa" />
               <Text style={styles.sheetSub}>Scanning connected Drives...</Text>
             </View>
           ) : data && cq ? (
@@ -99,7 +99,7 @@ export const DriveInsightsModal: React.FC<DriveInsightsModalProps> = ({
               <View style={local.kpiGrid}>
                 <View style={local.kpiCard}>
                   <View style={local.kpiTop}>
-                    <HardDrive size={14} color="#86efac" />
+                    <HardDrive size={14} color="#60a5fa" />
                     <Text style={local.kpiLabel}>USED</Text>
                   </View>
                   <Text style={local.kpiVal}>{formatBytes(cq.usage_bytes)}</Text>
@@ -172,7 +172,7 @@ export const DriveInsightsModal: React.FC<DriveInsightsModalProps> = ({
                 <View style={{ gap: 8 }}>
                   {data.largest_files.slice(0, 20).map((f) => (
                     <View key={`${f.account_id}-${f.id}`} style={local.itemRow}>
-                      <Film size={16} color="#86efac" />
+                      <Film size={16} color="#60a5fa" />
                       <View style={{ flex: 1 }}>
                         <Text numberOfLines={1} style={local.itemName}>{f.name}</Text>
                         <Text numberOfLines={1} style={local.itemMeta}>
@@ -188,7 +188,7 @@ export const DriveInsightsModal: React.FC<DriveInsightsModalProps> = ({
                           }}
                           style={local.smallBtn}
                         >
-                          <Play size={13} color="#86efac" />
+                          <Play size={13} color="#60a5fa" />
                         </TouchableOpacity>
                       )}
                       <TouchableOpacity
@@ -269,7 +269,7 @@ const local = StyleSheet.create({
     borderColor: 'rgba(255,255,255,0.1)',
     gap: 8,
   },
-  sectionHead: { color: '#86efac', fontSize: 10, fontWeight: '800', letterSpacing: 1 },
+  sectionHead: { color: '#60a5fa', fontSize: 10, fontWeight: '800', letterSpacing: 1 },
   barTrack: {
     height: 8,
     borderRadius: 4,
@@ -289,7 +289,7 @@ const local = StyleSheet.create({
     borderWidth: 1,
     borderColor: 'rgba(255,255,255,0.1)',
   },
-  tabBtnActive: { backgroundColor: '#86efac', borderColor: '#86efac' },
+  tabBtnActive: { backgroundColor: '#60a5fa', borderColor: '#60a5fa' },
   tabText: { color: '#cbd5e1', fontSize: 12, fontWeight: '700' },
   tabTextActive: { color: '#090a0b', fontWeight: '800' },
   itemRow: {

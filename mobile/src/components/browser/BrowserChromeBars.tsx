@@ -93,7 +93,7 @@ export const BrowserTopBar: React.FC<BrowserTopBarProps> = ({
           {activeTab?.isPrivate ? (
             <EyeOff size={15} color="#c084fc" />
           ) : isNtp ? (
-            <Search size={15} color="#bbf7d0" />
+            <Search size={15} color="#f3f4f6" />
           ) : isHttps ? (
             <Lock size={14} color="#34d399" />
           ) : (
@@ -161,7 +161,7 @@ export const BrowserTopBar: React.FC<BrowserTopBarProps> = ({
         accessibilityLabel="Ad Shield"
       >
         {activeTab?.adblockEnabled ? (
-          <Shield size={18} color="#86efac" fill="rgba(134,239,172,0.22)" />
+          <Shield size={18} color="#e5e7eb" fill="rgba(229,231,235,0.22)" />
         ) : (
           <ShieldOff size={18} color="#71717a" />
         )}

@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { StatusBar } from 'expo-status-bar';
 import * as Haptics from 'expo-haptics';
-import { AppState, AppStateStatus, Image, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Animated, AppState, AppStateStatus, Image, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ArrowDownToLine, Cloud, Compass, Flame, Globe, House, Play, X } from 'lucide-react-native';
@@ -164,12 +164,20 @@ export default function App() {
   isLockedRef.current = isLocked;
   const localPrivacyDirtyRef = useRef(false);
   const pendingNotificationVideoRef = useRef<{ videoId: string; title?: string } | null>(null);
+  const tabPopAnim = useRef(new Animated.Value(1)).current;
 
   const switchTab = useCallback((tab: AppTab) => {
     Haptics.selectionAsync().catch(() => {});
+    tabPopAnim.setValue(0.88);
+    Animated.spring(tabPopAnim, {
+      toValue: 1,
+      friction: 6,
+      tension: 190,
+      useNativeDriver: true,
+    }).start();
     setActiveTab(tab);
     setVisitedTabs((prev) => (prev[tab] ? prev : { ...prev, [tab]: true }));
-  }, []);
+  }, [tabPopAnim]);
 
   const notify = useCallback((msg: string) => {
     setToast(msg);
@@ -749,7 +757,7 @@ export default function App() {
                     />
                   ) : (
                     <View style={styles.miniPosterFallback}>
-                      <Play size={14} color="#86efac" fill="#86efac" />
+                      <Play size={14} color="#38bdf8" fill="#38bdf8" />
                     </View>
                   )}
                   <View style={{ flex: 1 }}>
@@ -801,17 +809,19 @@ export default function App() {
                   activeOpacity={0.8}
                   accessibilityLabel="Home"
                 >
-                  <House
-                    size={19}
-                    color={activeTab === 'cinema' ? '#86efac' : '#64748b'}
-                    fill={activeTab === 'cinema' ? 'rgba(134,239,172,0.22)' : 'none'}
-                    strokeWidth={activeTab === 'cinema' ? 2.25 : 1.8}
-                  />
-                  {activeTab === 'cinema' && (
-                    <Text numberOfLines={1} maxFontSizeMultiplier={1.1} style={[styles.tabLabel, styles.tabLabelHome]}>
-                      Home
-                    </Text>
-                  )}
+                  <Animated.View style={[styles.tabInner, activeTab === 'cinema' && { transform: [{ scale: tabPopAnim }] }]}>
+                    <House
+                      size={19}
+                      color={activeTab === 'cinema' ? '#38bdf8' : '#71717a'}
+                      fill={activeTab === 'cinema' ? 'rgba(56,189,248,0.22)' : 'none'}
+                      strokeWidth={activeTab === 'cinema' ? 2.25 : 1.8}
+                    />
+                    {activeTab === 'cinema' && (
+                      <Text numberOfLines={1} maxFontSizeMultiplier={1.1} style={[styles.tabLabel, styles.tabLabelHome]}>
+                        Home
+                      </Text>
+                    )}
+                  </Animated.View>
                 </TouchableOpacity>
                 )}
                 {canDiscover && (
@@ -821,17 +831,19 @@ export default function App() {
                   activeOpacity={0.8}
                   accessibilityLabel="Discover"
                 >
-                  <Compass
-                    size={19}
-                    color={activeTab === 'discover' ? '#818cf8' : '#64748b'}
-                    fill={activeTab === 'discover' ? 'rgba(129,140,248,0.22)' : 'none'}
-                    strokeWidth={activeTab === 'discover' ? 2.25 : 1.8}
-                  />
-                  {activeTab === 'discover' && (
-                    <Text numberOfLines={1} maxFontSizeMultiplier={1.05} style={[styles.tabLabel, styles.tabLabelDiscover]}>
-                      Explore
-                    </Text>
-                  )}
+                  <Animated.View style={[styles.tabInner, activeTab === 'discover' && { transform: [{ scale: tabPopAnim }] }]}>
+                    <Compass
+                      size={19}
+                      color={activeTab === 'discover' ? '#818cf8' : '#71717a'}
+                      fill={activeTab === 'discover' ? 'rgba(129,140,248,0.22)' : 'none'}
+                      strokeWidth={activeTab === 'discover' ? 2.25 : 1.8}
+                    />
+                    {activeTab === 'discover' && (
+                      <Text numberOfLines={1} maxFontSizeMultiplier={1.05} style={[styles.tabLabel, styles.tabLabelDiscover]}>
+                        Explore
+                      </Text>
+                    )}
+                  </Animated.View>
                 </TouchableOpacity>
                 )}
                 {canDrive && (
@@ -841,17 +853,19 @@ export default function App() {
                   activeOpacity={0.8}
                   accessibilityLabel="Google Drive"
                 >
-                  <Cloud
-                    size={19}
-                    color={activeTab === 'drive' ? '#86efac' : '#64748b'}
-                    fill={activeTab === 'drive' ? 'rgba(134,239,172,0.22)' : 'none'}
-                    strokeWidth={activeTab === 'drive' ? 2.25 : 1.8}
-                  />
-                  {activeTab === 'drive' && (
-                    <Text numberOfLines={1} maxFontSizeMultiplier={1.1} style={[styles.tabLabel, styles.tabLabelDrive]}>
-                      Drive
-                    </Text>
-                  )}
+                  <Animated.View style={[styles.tabInner, activeTab === 'drive' && { transform: [{ scale: tabPopAnim }] }]}>
+                    <Cloud
+                      size={19}
+                      color={activeTab === 'drive' ? '#60a5fa' : '#71717a'}
+                      fill={activeTab === 'drive' ? 'rgba(96,165,250,0.22)' : 'none'}
+                      strokeWidth={activeTab === 'drive' ? 2.25 : 1.8}
+                    />
+                    {activeTab === 'drive' && (
+                      <Text numberOfLines={1} maxFontSizeMultiplier={1.1} style={[styles.tabLabel, styles.tabLabelDrive]}>
+                        Drive
+                      </Text>
+                    )}
+                  </Animated.View>
                 </TouchableOpacity>
                 )}
                 {canRg && (
@@ -861,17 +875,19 @@ export default function App() {
                   activeOpacity={0.8}
                   accessibilityLabel="RG"
                 >
-                  <Flame
-                    size={19}
-                    color={activeTab === 'rg' ? '#fb7185' : '#64748b'}
-                    fill={activeTab === 'rg' ? 'rgba(251,113,133,0.26)' : 'none'}
-                    strokeWidth={activeTab === 'rg' ? 2.25 : 1.8}
-                  />
-                  {activeTab === 'rg' && (
-                    <Text numberOfLines={1} maxFontSizeMultiplier={1.1} style={[styles.tabLabel, styles.tabLabelRg]}>
-                      RG
-                    </Text>
-                  )}
+                  <Animated.View style={[styles.tabInner, activeTab === 'rg' && { transform: [{ scale: tabPopAnim }] }]}>
+                    <Flame
+                      size={19}
+                      color={activeTab === 'rg' ? '#fb7185' : '#71717a'}
+                      fill={activeTab === 'rg' ? 'rgba(251,113,133,0.26)' : 'none'}
+                      strokeWidth={activeTab === 'rg' ? 2.25 : 1.8}
+                    />
+                    {activeTab === 'rg' && (
+                      <Text numberOfLines={1} maxFontSizeMultiplier={1.1} style={[styles.tabLabel, styles.tabLabelRg]}>
+                        RG
+                      </Text>
+                    )}
+                  </Animated.View>
                 </TouchableOpacity>
                 )}
                 {canBrowser && (
@@ -881,17 +897,19 @@ export default function App() {
                   activeOpacity={0.8}
                   accessibilityLabel="Browser"
                 >
-                  <Globe
-                    size={19}
-                    color={activeTab === 'browser' ? '#4ade80' : '#64748b'}
-                    fill={activeTab === 'browser' ? 'rgba(74,222,128,0.22)' : 'none'}
-                    strokeWidth={activeTab === 'browser' ? 2.25 : 1.8}
-                  />
-                  {activeTab === 'browser' && (
-                    <Text numberOfLines={1} maxFontSizeMultiplier={1.1} style={[styles.tabLabel, styles.tabLabelBrowser]}>
-                      Web
-                    </Text>
-                  )}
+                  <Animated.View style={[styles.tabInner, activeTab === 'browser' && { transform: [{ scale: tabPopAnim }] }]}>
+                    <Globe
+                      size={19}
+                      color={activeTab === 'browser' ? '#22d3ee' : '#71717a'}
+                      fill={activeTab === 'browser' ? 'rgba(34,211,238,0.22)' : 'none'}
+                      strokeWidth={activeTab === 'browser' ? 2.25 : 1.8}
+                    />
+                    {activeTab === 'browser' && (
+                      <Text numberOfLines={1} maxFontSizeMultiplier={1.1} style={[styles.tabLabel, styles.tabLabelBrowser]}>
+                        Web
+                      </Text>
+                    )}
+                  </Animated.View>
                 </TouchableOpacity>
                 )}
                 {canDownloads && (
@@ -901,19 +919,21 @@ export default function App() {
                   activeOpacity={0.8}
                   accessibilityLabel="Downloads"
                 >
-                  <View style={{ position: 'relative' }}>
-                    <ArrowDownToLine
-                      size={19}
-                      color={activeTab === 'downloads' ? '#34d399' : '#64748b'}
-                      strokeWidth={activeTab === 'downloads' ? 2.25 : 1.8}
-                    />
-                    <DownloadsTabBadge enabled={Boolean(user)} />
-                  </View>
-                  {activeTab === 'downloads' && (
-                    <Text numberOfLines={1} maxFontSizeMultiplier={1.1} style={[styles.tabLabel, styles.tabLabelDownloads]}>
-                      Queue
-                    </Text>
-                  )}
+                  <Animated.View style={[styles.tabInner, activeTab === 'downloads' && { transform: [{ scale: tabPopAnim }] }]}>
+                    <View style={{ position: 'relative' }}>
+                      <ArrowDownToLine
+                        size={19}
+                        color={activeTab === 'downloads' ? '#fbbf24' : '#71717a'}
+                        strokeWidth={activeTab === 'downloads' ? 2.25 : 1.8}
+                      />
+                      <DownloadsTabBadge enabled={Boolean(user)} />
+                    </View>
+                    {activeTab === 'downloads' && (
+                      <Text numberOfLines={1} maxFontSizeMultiplier={1.1} style={[styles.tabLabel, styles.tabLabelDownloads]}>
+                        Queue
+                      </Text>
+                    )}
+                  </Animated.View>
                 </TouchableOpacity>
                 )}
               </View>
@@ -1034,10 +1054,10 @@ export default function App() {
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: '#090a0b' },
+  root: { flex: 1, backgroundColor: '#090a0c' },
   content: { flex: 1 },
   tabBarOuter: {
-    backgroundColor: '#090a0b',
+    backgroundColor: '#090a0c',
     paddingHorizontal: 10,
     paddingTop: 6,
     paddingBottom: 10,
@@ -1046,10 +1066,10 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: '#121416',
+    backgroundColor: '#131519',
     borderRadius: 999,
     borderWidth: 1,
-    borderColor: 'rgba(134,239,172,0.24)',
+    borderColor: 'rgba(229,231,235,0.18)',
     paddingVertical: 5,
     paddingHorizontal: 5,
     gap: 3,
@@ -1064,26 +1084,31 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 5,
     height: 42,
     paddingHorizontal: 6,
     borderRadius: 999,
     borderWidth: 1,
     borderColor: 'transparent',
   },
-  tabWrapHome: { flex: 1.45, backgroundColor: 'rgba(134,239,172,0.16)', borderColor: 'rgba(134,239,172,0.4)' },
-  tabWrapDiscover: { flex: 1.55, backgroundColor: 'rgba(99,102,241,0.18)', borderColor: 'rgba(129,140,248,0.42)' },
-  tabWrapDrive: { flex: 1.45, backgroundColor: 'rgba(134,239,172,0.16)', borderColor: 'rgba(134,239,172,0.42)' },
+  tabInner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+  },
+  tabWrapHome: { flex: 1.45, backgroundColor: 'rgba(56,189,248,0.16)', borderColor: 'rgba(56,189,248,0.4)' },
+  tabWrapDiscover: { flex: 1.55, backgroundColor: 'rgba(129,140,248,0.18)', borderColor: 'rgba(129,140,248,0.42)' },
+  tabWrapDrive: { flex: 1.45, backgroundColor: 'rgba(96,165,250,0.16)', borderColor: 'rgba(96,165,250,0.42)' },
   tabWrapRg: { flex: 1.32, backgroundColor: 'rgba(244,63,94,0.16)', borderColor: 'rgba(251,113,133,0.4)' },
-  tabWrapBrowser: { flex: 1.38, backgroundColor: 'rgba(74,222,128,0.16)', borderColor: 'rgba(74,222,128,0.42)' },
-  tabWrapDownloads: { flex: 1.48, backgroundColor: 'rgba(52,211,153,0.16)', borderColor: 'rgba(52,211,153,0.4)' },
-  tabLabel: { fontSize: 11, color: '#64748b', fontFamily: FONTS.bold, letterSpacing: 0.05 },
-  tabLabelHome: { color: '#dcfce7', fontFamily: FONTS.extrabold },
+  tabWrapBrowser: { flex: 1.38, backgroundColor: 'rgba(34,211,238,0.16)', borderColor: 'rgba(34,211,238,0.42)' },
+  tabWrapDownloads: { flex: 1.48, backgroundColor: 'rgba(251,191,36,0.16)', borderColor: 'rgba(251,191,36,0.4)' },
+  tabLabel: { fontSize: 11, color: '#71717a', fontFamily: FONTS.bold, letterSpacing: 0.05 },
+  tabLabelHome: { color: '#e0f2fe', fontFamily: FONTS.extrabold },
   tabLabelDiscover: { color: '#c7d2fe', fontFamily: FONTS.extrabold },
-  tabLabelDrive: { color: '#bbf7d0', fontFamily: FONTS.extrabold },
+  tabLabelDrive: { color: '#dbeafe', fontFamily: FONTS.extrabold },
   tabLabelRg: { color: '#fecdd3', fontFamily: FONTS.extrabold },
-  tabLabelBrowser: { color: '#dcfce7', fontFamily: FONTS.extrabold },
-  tabLabelDownloads: { color: '#a7f3d0', fontFamily: FONTS.extrabold },
+  tabLabelBrowser: { color: '#cffafe', fontFamily: FONTS.extrabold },
+  tabLabelDownloads: { color: '#fef3c7', fontFamily: FONTS.extrabold },
   badge: {
     position: 'absolute',
     top: -6,
@@ -1091,21 +1116,21 @@ const styles = StyleSheet.create({
     minWidth: 16,
     height: 16,
     borderRadius: 8,
-    backgroundColor: '#4ade80',
+    backgroundColor: '#e5e7eb',
     borderWidth: 1.5,
-    borderColor: '#121416',
+    borderColor: '#131519',
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 3,
   },
-  badgeText: { color: '#090a0b', fontSize: 9.5, fontFamily: FONTS.extrabold, ...TABULAR_NUMS },
+  badgeText: { color: '#090a0c', fontSize: 9.5, fontFamily: FONTS.extrabold, ...TABULAR_NUMS },
   toast: {
     position: 'absolute',
     bottom: 92,
     alignSelf: 'center',
-    backgroundColor: '#16191c',
+    backgroundColor: '#16191f',
     borderWidth: 1,
-    borderColor: 'rgba(134,239,172,0.34)',
+    borderColor: 'rgba(229,231,235,0.28)',
     borderRadius: 999,
     paddingHorizontal: 16,
     paddingVertical: 9,
@@ -1118,9 +1143,9 @@ const styles = StyleSheet.create({
     top: 10,
     left: 14,
     right: 14,
-    backgroundColor: '#16191c',
+    backgroundColor: '#16191f',
     borderWidth: 1,
-    borderColor: 'rgba(134,239,172,0.38)',
+    borderColor: 'rgba(229,231,235,0.26)',
     borderRadius: 16,
     paddingLeft: 14,
     paddingRight: 10,
@@ -1139,25 +1164,25 @@ const styles = StyleSheet.create({
   readyDismissBtn: {
     padding: 4,
   },
-  readyBannerEyebrow: { color: '#4ade80', fontSize: 10, fontFamily: FONTS.extrabold, letterSpacing: 0.6 },
+  readyBannerEyebrow: { color: '#38bdf8', fontSize: 10, fontFamily: FONTS.extrabold, letterSpacing: 0.6 },
   readyBannerTitle: { color: '#f8fafc', fontSize: 13, fontFamily: FONTS.bold },
   readyWatchBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    backgroundColor: '#86efac',
+    backgroundColor: '#e5e7eb',
     paddingHorizontal: 11,
     paddingVertical: 7,
     borderRadius: 10,
   },
-  readyWatchText: { color: '#090a0b', fontSize: 11, fontFamily: FONTS.extrabold },
+  readyWatchText: { color: '#090a0c', fontSize: 11, fontFamily: FONTS.extrabold },
   miniPlayerBar: {
     marginHorizontal: 12,
     marginBottom: 4,
-    backgroundColor: '#16191c',
+    backgroundColor: '#16191f',
     borderRadius: 16,
     borderWidth: 1,
-    borderColor: 'rgba(134,239,172,0.36)',
+    borderColor: 'rgba(229,231,235,0.26)',
     paddingHorizontal: 10,
     paddingVertical: 7,
     flexDirection: 'row',
@@ -1174,13 +1199,13 @@ const styles = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: 9,
-    backgroundColor: '#090a0b',
+    backgroundColor: '#090a0c',
   },
   miniPosterFallback: {
     width: 36,
     height: 36,
     borderRadius: 9,
-    backgroundColor: 'rgba(134,239,172,0.16)',
+    backgroundColor: 'rgba(56,189,248,0.16)',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1190,7 +1215,7 @@ const styles = StyleSheet.create({
     width: 28,
     height: 28,
     borderRadius: 14,
-    backgroundColor: '#86efac',
+    backgroundColor: '#e5e7eb',
     alignItems: 'center',
     justifyContent: 'center',
     paddingLeft: 1,

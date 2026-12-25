@@ -26,7 +26,7 @@ export const AdminHeader: React.FC<AdminHeaderProps> = ({
         }}
         className="group flex items-center gap-3 focus:outline-none min-w-0"
       >
-        <div className="w-9 h-9 rounded-xl bg-green-300/12 border border-green-300/35 flex items-center justify-center shrink-0">
+        <div className="w-9 h-9 rounded-xl bg-white/10 border border-white/22 flex items-center justify-center shrink-0">
           <BrandLogo className="w-5 h-5" />
         </div>
         <div className="min-w-0">
@@ -34,7 +34,7 @@ export const AdminHeader: React.FC<AdminHeaderProps> = ({
             <span className="font-display text-base sm:text-lg font-bold tracking-tight text-white truncate">
               Lumio
             </span>
-            <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-green-300/15 text-green-300 border border-green-300/35 font-mono shrink-0">
+            <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-white/10 text-sky-400 border border-white/22 font-mono shrink-0">
               Admin
             </span>
           </div>
@@ -59,7 +59,7 @@ export const AdminHeader: React.FC<AdminHeaderProps> = ({
           type="button"
           onClick={onRefresh}
           aria-label="Sync telemetry"
-          className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full text-xs font-semibold bg-green-300/12 hover:bg-green-300/20 text-green-200 border border-green-300/35 transition"
+          className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full text-xs font-semibold bg-white/10 hover:bg-white/12 text-zinc-100 border border-white/22 transition"
         >
           <RefreshCw className="w-3.5 h-3.5" />
           <span className="hidden sm:inline">Sync</span>
@@ -70,7 +70,7 @@ export const AdminHeader: React.FC<AdminHeaderProps> = ({
           aria-label="Toggle theme"
           className="inline-flex items-center gap-1.5 h-9 px-3 rounded-full bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-xs font-medium text-zinc-200 transition"
         >
-          {theme === 'dark' ? <Sun className="w-3.5 h-3.5 text-green-300" /> : <Moon className="w-3.5 h-3.5 text-green-700" />}
+          {theme === 'dark' ? <Sun className="w-3.5 h-3.5 text-sky-400" /> : <Moon className="w-3.5 h-3.5 text-indigo-500" />}
           <span className="hidden sm:inline">{theme === 'dark' ? 'Light' : 'Dark'}</span>
         </button>
       </div>

@@ -71,7 +71,7 @@ export const MoreOptionsOverlay: React.FC<MoreOptionsOverlayProps> = ({
                   active && styles.qualityRowActive,
                 ]}
               >
-                <Maximize2 size={13} color={active ? '#86efac' : '#94a3b8'} />
+                <Maximize2 size={13} color={active ? '#e5e7eb' : '#94a3b8'} />
                 <Text style={[styles.qualityLabel, active && styles.qualityLabelActive]}>
                   {opt.label}
                 </Text>
@@ -102,7 +102,7 @@ export const MoreOptionsOverlay: React.FC<MoreOptionsOverlayProps> = ({
 
         {onUseWebsitePlayer && (
           <TouchableOpacity onPress={onUseWebsitePlayer} style={styles.qualityRow}>
-            <Play size={16} color="#bbf7d0" />
+            <Play size={16} color="#f3f4f6" />
             <View style={{ flex: 1 }}>
               <Text style={styles.qualityLabel}>Use Website Player</Text>
               <Text style={styles.qualityDesc}>Switch back to this page&apos;s built-in player</Text>
@@ -171,7 +171,7 @@ export const AudioSubtitlesOverlay: React.FC<AudioSubtitlesOverlayProps> = ({
     <View style={[styles.overlayCard, { maxHeight: '82%' }]}>
       <View style={styles.overlayHeader}>
         <View style={styles.overlayTitleRow}>
-          <Captions size={17} color="#86efac" />
+          <Captions size={17} color="#e5e7eb" />
           <Text style={styles.overlayTitle}>Audio &amp; Subtitles</Text>
         </View>
         <TouchableOpacity onPress={onClose} style={styles.overlayClose}>
@@ -192,7 +192,7 @@ export const AudioSubtitlesOverlay: React.FC<AudioSubtitlesOverlayProps> = ({
               </Text>
               <Text style={styles.qualityDesc}>Primary stream audio</Text>
             </View>
-            {selectedAudioTrack === -1 ? <Check size={16} color="#86efac" /> : null}
+            {selectedAudioTrack === -1 ? <Check size={16} color="#e5e7eb" /> : null}
           </TouchableOpacity>
           {audioTracks.map((trk, i) => {
             const active = selectedAudioTrack === trk.index;
@@ -214,7 +214,7 @@ export const AudioSubtitlesOverlay: React.FC<AudioSubtitlesOverlayProps> = ({
                   <Text style={[styles.qualityLabel, active && styles.qualityLabelActive]}>{title}</Text>
                   {desc ? <Text style={styles.qualityDesc}>{desc}</Text> : null}
                 </View>
-                {active ? <Check size={16} color="#86efac" /> : null}
+                {active ? <Check size={16} color="#e5e7eb" /> : null}
               </TouchableOpacity>
             );
           })}
@@ -231,7 +231,7 @@ export const AudioSubtitlesOverlay: React.FC<AudioSubtitlesOverlayProps> = ({
                 Off
               </Text>
             </View>
-            {selectedSubtitleTrack === null ? <Check size={16} color="#86efac" /> : null}
+            {selectedSubtitleTrack === null ? <Check size={16} color="#e5e7eb" /> : null}
           </TouchableOpacity>
           {subtitleTracks.length === 0 ? (
             <Text style={styles.qualityDesc}>No embedded subtitle tracks detected for this video.</Text>
@@ -249,7 +249,7 @@ export const AudioSubtitlesOverlay: React.FC<AudioSubtitlesOverlayProps> = ({
                     <Text style={[styles.qualityLabel, active && styles.qualityLabelActive]}>{title}</Text>
                     {sub.language ? <Text style={styles.qualityDesc}>{sub.language.toUpperCase()}</Text> : null}
                   </View>
-                  {active ? <Check size={16} color="#86efac" /> : null}
+                  {active ? <Check size={16} color="#e5e7eb" /> : null}
                 </TouchableOpacity>
               );
             })
@@ -320,7 +320,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#121416',
     borderRadius: 22,
     borderWidth: 1,
-    borderColor: 'rgba(134,239,172,0.24)',
+    borderColor: 'rgba(229,231,235,0.24)',
     padding: 16,
     gap: 12,
   },
@@ -357,8 +357,8 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(255,255,255,0.14)',
   },
   qualityRowActive: {
-    backgroundColor: 'rgba(134,239,172,0.16)',
-    borderColor: 'rgba(134,239,172,0.45)',
+    backgroundColor: 'rgba(229,231,235,0.16)',
+    borderColor: 'rgba(229,231,235,0.45)',
   },
   qualityLabel: {
     color: '#e4e4e7',
@@ -391,12 +391,12 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(11,17,36,0.95)',
     borderRadius: 18,
     borderWidth: 1,
-    borderColor: 'rgba(134,239,172,0.32)',
+    borderColor: 'rgba(229,231,235,0.32)',
     padding: 12,
     gap: 10,
   },
   nextEyebrow: {
-    color: '#86efac',
+    color: '#e5e7eb',
     fontSize: 10,
     fontWeight: '800',
     textTransform: 'uppercase',
@@ -412,7 +412,7 @@ const styles = StyleSheet.create({
     flex: 1,
     height: 34,
     borderRadius: 10,
-    backgroundColor: '#86efac',
+    backgroundColor: '#e5e7eb',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',

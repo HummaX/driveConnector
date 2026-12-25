@@ -30,7 +30,7 @@ export const ToastContainer: React.FC<{
               t.type === 'error'
                 ? 'border-rose-400/40 bg-[#121416]/95 text-rose-100'
                 : t.type === 'success'
-                ? 'border-green-300/40 bg-[#121416]/95 text-green-50'
+                ? 'border-white/25 bg-[#121416]/95 text-green-50'
                 : 'border-white/10 bg-[#121416]/95 text-zinc-100'
             }`}
           >
@@ -108,7 +108,7 @@ export const ConfirmModal: React.FC<{
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 10, scale: 0.97 }}
             transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-            className="dc-modal-panel w-full max-w-md rounded-2xl bg-[#121416]/95 backdrop-blur-2xl border border-green-300/25 shadow-2xl overflow-hidden"
+            className="dc-modal-panel w-full max-w-md rounded-2xl bg-[#121416]/95 backdrop-blur-2xl border border-white/15 shadow-2xl overflow-hidden"
           >
             <div className="px-5 py-4 border-b border-white/10 flex items-center gap-2.5">
               <AlertTriangle className="w-4 h-4 text-white shrink-0" />
@@ -194,7 +194,7 @@ export const PlaylistModal: React.FC<{
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 10, scale: 0.97 }}
             transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-            className="dc-modal-panel w-full max-w-sm rounded-2xl bg-[#121416]/95 backdrop-blur-2xl border border-green-300/25 shadow-2xl overflow-hidden"
+            className="dc-modal-panel w-full max-w-sm rounded-2xl bg-[#121416]/95 backdrop-blur-2xl border border-white/15 shadow-2xl overflow-hidden"
           >
             <div className="px-5 py-4 border-b border-white/10 flex items-center justify-between">
               <div className="flex items-center gap-2">
@@ -398,7 +398,7 @@ export const CommandPalette: React.FC<{
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -10, scale: 0.97 }}
             transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-            className="dc-modal-panel w-full max-w-lg rounded-2xl bg-[#121416]/95 backdrop-blur-2xl border border-green-300/25 shadow-2xl overflow-hidden"
+            className="dc-modal-panel w-full max-w-lg rounded-2xl bg-[#121416]/95 backdrop-blur-2xl border border-white/15 shadow-2xl overflow-hidden"
           >
             <div className="px-4 py-3 border-b border-white/10 flex items-center gap-2.5">
               <Command className="w-4 h-4 text-accent" />
@@ -459,7 +459,7 @@ export const CommandPalette: React.FC<{
                             isFailed
                               ? 'text-rose-300 font-bold'
                               : !playable
-                              ? 'text-green-300 font-bold'
+                              ? 'text-sky-400 font-bold'
                               : 'text-neutral-400'
                           }`}
                         >
@@ -507,7 +507,7 @@ export const CommandPalette: React.FC<{
                               className="w-5 h-7 rounded object-cover shrink-0"
                             />
                           ) : (
-                            <Compass className="w-4 h-4 text-green-300 shrink-0" />
+                            <Compass className="w-4 h-4 text-sky-400 shrink-0" />
                           )}
                           <span className="truncate font-medium">{c.name}</span>
                         </span>

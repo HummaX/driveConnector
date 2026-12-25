@@ -111,7 +111,7 @@ export const PlayerHudOverlay: React.FC<PlayerHudOverlayProps> = ({
             </Text>
             {request.isCloudStream && (
               <View style={styles.driveHudPill}>
-                <Cloud size={11} color="#86efac" />
+                <Cloud size={11} color="#e5e7eb" />
                 <Text style={styles.driveHudPillText}>{drivePillText}</Text>
               </View>
             )}
@@ -126,7 +126,7 @@ export const PlayerHudOverlay: React.FC<PlayerHudOverlayProps> = ({
         <View style={styles.topActions}>
           {onOpenBookmarks ? (
             <TouchableOpacity onPress={onOpenBookmarks} style={styles.iconPill} accessibilityLabel="Video bookmarks">
-              <Bookmark size={17} color={bookmarkCount > 0 ? '#86efac' : '#f8fafc'} fill={bookmarkCount > 0 ? 'rgba(134,239,172,0.35)' : 'none'} />
+              <Bookmark size={17} color={bookmarkCount > 0 ? '#e5e7eb' : '#f8fafc'} fill={bookmarkCount > 0 ? 'rgba(229,231,235,0.35)' : 'none'} />
             </TouchableOpacity>
           ) : null}
           <TouchableOpacity onPress={onLock} style={styles.iconPill} accessibilityLabel="Lock screen">
@@ -171,7 +171,7 @@ export const PlayerHudOverlay: React.FC<PlayerHudOverlayProps> = ({
                 style={[styles.chipBtn, transcriptOpen && styles.chipBtnAccent]}
                 accessibilityLabel="Toggle interactive transcript"
               >
-                <FileText size={13.5} color={transcriptOpen ? '#86efac' : '#fafafa'} />
+                <FileText size={13.5} color={transcriptOpen ? '#e5e7eb' : '#fafafa'} />
                 <Text style={styles.chipText}>Transcript</Text>
               </TouchableOpacity>
             ) : null}

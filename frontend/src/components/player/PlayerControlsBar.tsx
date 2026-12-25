@@ -171,7 +171,7 @@ export const PlayerControlsBar: React.FC<PlayerControlsBarProps> = ({
         className="relative h-2 rounded-full bg-[#1a1d20]/80 cursor-pointer overflow-hidden hover:h-2.5 transition-all touch-none"
       >
         <div
-          className="absolute inset-y-0 left-0 bg-green-300/30 pointer-events-none"
+          className="absolute inset-y-0 left-0 bg-zinc-200/30 pointer-events-none"
           style={{ width: `${bufferedPct}%` }}
         />
         <div className="relative z-10 h-full bg-gradient-to-r from-green-300 via-sky-400 to-indigo-400 pointer-events-none" style={{ width: `${effectivePct}%` }} />
@@ -240,7 +240,7 @@ export const PlayerControlsBar: React.FC<PlayerControlsBarProps> = ({
           onClick={() => setSettingsOpen((o) => !o)}
           className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full transition text-[11px] font-mono ${
             settingsOpen || hasNonDefaultTrack
-              ? 'bg-green-300/20 text-green-100 border border-green-300/40'
+              ? 'bg-white/12 text-zinc-100 border border-white/25'
               : 'hover:bg-white/15 text-slate-200'
           }`}
         >

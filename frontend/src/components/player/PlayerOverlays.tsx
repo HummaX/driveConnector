@@ -92,7 +92,7 @@ export const PlayerOverlays: React.FC<PlayerOverlaysProps> = ({
     )}
 
     {showNextCard && nextEpisode && (
-      <div className="absolute bottom-24 right-4 sm:right-8 z-30 w-72 sm:w-80 p-4 rounded-2xl bg-[#121416]/95 backdrop-blur-2xl border border-green-300/25 shadow-2xl space-y-3">
+      <div className="absolute bottom-24 right-4 sm:right-8 z-30 w-72 sm:w-80 p-4 rounded-2xl bg-[#121416]/95 backdrop-blur-2xl border border-white/15 shadow-2xl space-y-3">
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
             <p className="text-[10px] font-bold uppercase tracking-wider text-neutral-400">

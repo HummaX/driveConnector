@@ -351,7 +351,7 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = React.memo(({
       <View style={styles.header}>
         <View style={{ flex: 1 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-            <Compass size={13} color="#86efac" />
+            <Compass size={13} color="#818cf8" />
             <Text style={styles.eyebrow}>GLOBAL CATALOG</Text>
           </View>
           <Text style={styles.title}>Explore Cinema</Text>
@@ -360,7 +360,7 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = React.memo(({
 
       <View style={styles.searchRow}>
         <View style={styles.searchBox}>
-          <Search size={15} color="#86efac" />
+          <Search size={15} color="#818cf8" />
           <TextInput
             value={searchInput}
             onChangeText={setSearchInput}
@@ -425,8 +425,8 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = React.memo(({
             <RefreshControl
               refreshing={refreshing}
               onRefresh={() => loadCatalog(true)}
-              tintColor="#86efac"
-              colors={['#86efac']}
+              tintColor="#818cf8"
+              colors={['#818cf8']}
               progressBackgroundColor="#121416"
             />
           }
@@ -526,7 +526,7 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = React.memo(({
                     }}
                     style={styles.inLibPill}
                   >
-                    <Check size={12} color="#4ade80" />
+                    <Check size={12} color="#a5b4fc" />
                     <Text style={styles.inLibText}>In Library</Text>
                     {onPlayLibraryVideo && (
                       <View style={styles.inLibPlayChip}>
@@ -677,7 +677,7 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = React.memo(({
               )}
 
               {loadingStreams ? (
-                <ActivityIndicator size="large" color="#86efac" style={{ marginVertical: 24 }} />
+                <ActivityIndicator size="large" color="#818cf8" style={{ marginVertical: 24 }} />
               ) : (
                 <FlatList
                   data={filteredStreams}
@@ -786,9 +786,9 @@ const styles = StyleSheet.create({
     paddingTop: 12,
     paddingBottom: 6,
   },
-  eyebrow: { color: '#86efac', fontSize: 9.5, fontFamily: FONTS.extrabold, letterSpacing: 1.6 },
+  eyebrow: { color: '#818cf8', fontSize: 9.5, fontFamily: FONTS.extrabold, letterSpacing: 1.6 },
   title: { color: '#f8fafc', fontSize: 24, fontFamily: FONTS.extrabold, letterSpacing: -0.6, marginTop: 2 },
-  toggleActive: { backgroundColor: '#86efac' },
+  toggleActive: { backgroundColor: '#818cf8' },
   toggleText: { color: '#94a3b8', fontSize: 12, fontFamily: FONTS.semibold },
   toggleTextActive: { color: '#090a0b', fontSize: 12, fontFamily: FONTS.extrabold },
   searchRow: { paddingHorizontal: 16, paddingTop: 6, paddingBottom: 10 },
@@ -800,7 +800,7 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     backgroundColor: '#121416',
     borderWidth: 1,
-    borderColor: 'rgba(134,239,172,0.24)',
+    borderColor: 'rgba(129,140,248,0.24)',
     paddingLeft: 16,
     paddingRight: 5,
   },
@@ -809,7 +809,7 @@ const styles = StyleSheet.create({
     height: 38,
     paddingHorizontal: 16,
     borderRadius: 999,
-    backgroundColor: '#86efac',
+    backgroundColor: '#818cf8',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -838,7 +838,7 @@ const styles = StyleSheet.create({
     borderRadius: 999,
   },
   typeChipActive: {
-    backgroundColor: '#86efac',
+    backgroundColor: '#818cf8',
   },
   typeChipText: { color: '#94a3b8', fontSize: 12, fontWeight: '600' },
   typeChipTextActive: { color: '#090a0b', fontWeight: '800' },
@@ -851,7 +851,7 @@ const styles = StyleSheet.create({
     borderRadius: 20,
     backgroundColor: '#121416',
     borderWidth: 1,
-    borderColor: 'rgba(134,239,172,0.2)',
+    borderColor: 'rgba(129,140,248,0.2)',
     alignItems: 'center',
     gap: 10,
   },
@@ -886,7 +886,7 @@ const styles = StyleSheet.create({
     borderTopLeftRadius: 26,
     borderTopRightRadius: 26,
     borderTopWidth: 1,
-    borderColor: 'rgba(134,239,172,0.25)',
+    borderColor: 'rgba(129,140,248,0.25)',
     padding: 18,
     maxHeight: '85%',
     gap: 12,
@@ -899,11 +899,11 @@ const styles = StyleSheet.create({
     gap: 10,
     padding: 12,
     borderRadius: 16,
-    backgroundColor: 'rgba(134,239,172,0.1)',
+    backgroundColor: 'rgba(129,140,248,0.1)',
     borderWidth: 1,
-    borderColor: 'rgba(134,239,172,0.34)',
+    borderColor: 'rgba(129,140,248,0.34)',
   },
-  smartEyebrow: { color: '#dcfce7', fontSize: 10, fontWeight: '800' },
+  smartEyebrow: { color: '#eef2ff', fontSize: 10, fontWeight: '800' },
   smartBtn: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -911,7 +911,7 @@ const styles = StyleSheet.create({
     height: 38,
     paddingHorizontal: 14,
     borderRadius: 11,
-    backgroundColor: '#86efac',
+    backgroundColor: '#818cf8',
   },
   filterChip: {
     paddingHorizontal: 12,
@@ -946,7 +946,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: 'rgba(34,197,94,0.35)',
   },
-  seedText: { color: '#4ade80', fontSize: 10, fontWeight: '700' },
+  seedText: { color: '#a5b4fc', fontSize: 10, fontWeight: '700' },
   leechBadge: {
     paddingHorizontal: 7,
     paddingVertical: 2,
@@ -967,7 +967,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 8,
     borderRadius: 10,
-    backgroundColor: '#86efac',
+    backgroundColor: '#818cf8',
   },
   metaActionsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, alignItems: 'center' },
   inLibPill: {
@@ -981,7 +981,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: 'rgba(34,197,94,0.35)',
   },
-  inLibText: { color: '#4ade80', fontSize: 11, fontWeight: '700' },
+  inLibText: { color: '#a5b4fc', fontSize: 11, fontWeight: '700' },
   inLibPlayChip: {
     flexDirection: 'row',
     alignItems: 'center',

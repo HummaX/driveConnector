@@ -58,7 +58,7 @@ export const BrowserNewTabPage: React.FC<BrowserNewTabPageProps> = ({
         style={[styles.ntpBentoCard, tab.isPrivate && styles.shieldSlimPillPrivate]}
       >
         <View style={styles.ntpBentoTop}>
-          {tab.isPrivate ? <EyeOff size={15} color="#c084fc" /> : <ShieldCheck size={15} color="#86efac" />}
+          {tab.isPrivate ? <EyeOff size={15} color="#c084fc" /> : <ShieldCheck size={15} color="#e5e7eb" />}
           <Text style={styles.ntpBentoEyebrow}>{tab.isPrivate ? 'PRIVATE' : 'AD SHIELD'}</Text>
         </View>
         <Text style={styles.ntpBentoValue}>{lifetimeBlocked.toLocaleString()}</Text>
@@ -145,9 +145,9 @@ export const BrowserNewTabPage: React.FC<BrowserNewTabPageProps> = ({
       <View style={styles.dialTileWrap}>
         <TouchableOpacity style={[styles.dialTile, styles.dialAddTile]} onPress={onOpenAddDial} activeOpacity={0.8}>
           <View style={[styles.dialAvatar, styles.dialAddAvatar]}>
-            <Plus size={20} color="#86efac" />
+            <Plus size={20} color="#e5e7eb" />
           </View>
-          <Text style={[styles.dialLabel, { color: '#dcfce7' }]} numberOfLines={1}>Add Site</Text>
+          <Text style={[styles.dialLabel, { color: '#f9fafb' }]} numberOfLines={1}>Add Site</Text>
         </TouchableOpacity>
       </View>
     </View>

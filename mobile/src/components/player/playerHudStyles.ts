@@ -21,7 +21,7 @@ export const hudStyles = StyleSheet.create({
   },
   boostPill: {
     flexDirection: 'row', alignItems: 'center', gap: 7,
-    backgroundColor: 'rgba(11,17,36,0.88)', borderWidth: 1, borderColor: 'rgba(134,239,172,0.75)',
+    backgroundColor: 'rgba(11,17,36,0.88)', borderWidth: 1, borderColor: 'rgba(229,231,235,0.75)',
     paddingHorizontal: 16, paddingVertical: 8, borderRadius: 999,
   },
   boostText: { color: '#e0f2fe', fontSize: 13, fontWeight: '800', letterSpacing: 0.2 },
@@ -60,7 +60,7 @@ export const hudStyles = StyleSheet.create({
   driveFetchCard: {
     backgroundColor: 'rgba(11,17,36,0.94)',
     borderWidth: 1,
-    borderColor: 'rgba(134,239,172,0.42)',
+    borderColor: 'rgba(229,231,235,0.42)',
     borderRadius: 18,
     paddingHorizontal: 18,
     paddingVertical: 13,
@@ -80,7 +80,7 @@ export const hudStyles = StyleSheet.create({
     fontWeight: '800',
   },
   driveFetchMeta: {
-    color: '#bbf7d0',
+    color: '#f3f4f6',
     fontSize: 11,
     fontWeight: '600',
   },
@@ -94,7 +94,7 @@ export const hudStyles = StyleSheet.create({
   driveFetchFill: {
     height: '100%',
     borderRadius: 2,
-    backgroundColor: '#4ade80',
+    backgroundColor: '#38bdf8',
   },
   driveHudPill: {
     flexDirection: 'row',
@@ -103,12 +103,12 @@ export const hudStyles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 2.5,
     borderRadius: 999,
-    backgroundColor: 'rgba(134,239,172,0.18)',
+    backgroundColor: 'rgba(229,231,235,0.18)',
     borderWidth: 1,
-    borderColor: 'rgba(134,239,172,0.45)',
+    borderColor: 'rgba(229,231,235,0.45)',
   },
   driveHudPillText: {
-    color: '#dcfce7',
+    color: '#f9fafb',
     fontSize: 10,
     fontWeight: '700',
   },
@@ -122,7 +122,7 @@ export const hudStyles = StyleSheet.create({
   levelFill: {
     height: '100%',
     borderRadius: 2,
-    backgroundColor: '#86efac',
+    backgroundColor: '#e5e7eb',
   },
   topBar: {
     position: 'absolute',
@@ -156,13 +156,13 @@ export const hudStyles = StyleSheet.create({
     borderRadius: 999,
     backgroundColor: 'rgba(11,17,36,0.86)',
     borderWidth: 1,
-    borderColor: 'rgba(134,239,172,0.4)',
+    borderColor: 'rgba(229,231,235,0.4)',
   },
   cornerTelemetryDot: {
     width: 6,
     height: 6,
     borderRadius: 3,
-    backgroundColor: '#4ade80',
+    backgroundColor: '#38bdf8',
   },
   cornerTelemetryText: {
     color: '#e4e4e7',
@@ -212,8 +212,8 @@ export const hudStyles = StyleSheet.create({
     borderColor: 'rgba(255,255,255,0.24)',
   },
   chipBtnAccent: {
-    backgroundColor: 'rgba(134,239,172,0.28)',
-    borderColor: 'rgba(134,239,172,0.62)',
+    backgroundColor: 'rgba(229,231,235,0.28)',
+    borderColor: 'rgba(229,231,235,0.62)',
   },
   chipText: {
     color: '#fafafa',

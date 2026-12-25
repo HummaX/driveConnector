@@ -81,7 +81,7 @@ export const TabsAndLibraryModals: React.FC<TabsAndLibraryModalsProps> = ({
             </TouchableOpacity>
             <TouchableOpacity
               onPress={() => onOpenNewTab(NEWTAB_URL, false)}
-              style={[styles.tabCreatePill, { backgroundColor: '#86efac', borderColor: '#bbf7d0' }]}
+              style={[styles.tabCreatePill, { backgroundColor: '#e5e7eb', borderColor: '#f3f4f6' }]}
             >
               <Plus size={13} color="#040b18" />
               <Text style={{ color: '#040b18', fontSize: 11.5, fontWeight: '800' }}>New</Text>
@@ -112,7 +112,7 @@ export const TabsAndLibraryModals: React.FC<TabsAndLibraryModalsProps> = ({
                   {item.isPrivate ? (
                     <EyeOff size={14} color="#c084fc" />
                   ) : isNewTabUrl(item.url) ? (
-                    <Plus size={14} color="#86efac" />
+                    <Plus size={14} color="#e5e7eb" />
                   ) : (
                     <FaviconBadge url={item.url} size={20} radius={6} />
                   )}

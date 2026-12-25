@@ -57,7 +57,7 @@ export const ActiveDevicesModal: React.FC<ActiveDevicesModalProps> = ({
         role="dialog"
         aria-modal="true"
         aria-label="Devices and Playback"
-        className="dc-modal-panel w-full max-w-md rounded-3xl bg-[#121416]/95 backdrop-blur-2xl border border-green-300/25 shadow-2xl overflow-hidden flex flex-col max-h-[88dvh]"
+        className="dc-modal-panel w-full max-w-md rounded-3xl bg-[#121416]/95 backdrop-blur-2xl border border-white/15 shadow-2xl overflow-hidden flex flex-col max-h-[88dvh]"
       >
         <div className="px-5 py-4 border-b border-white/10 flex items-center justify-between">
           <div className="flex items-center gap-2">
@@ -141,7 +141,7 @@ export const ActiveDevicesModal: React.FC<ActiveDevicesModalProps> = ({
                       <div className="flex items-center gap-1.5">
                         <p className="font-semibold text-white truncate">{d.device_label}</p>
                         {d.is_current && (
-                          <span className="px-1.5 py-0.5 rounded bg-green-500/20 text-green-300 text-[9px] font-semibold shrink-0">
+                          <span className="px-1.5 py-0.5 rounded bg-green-500/20 text-sky-400 text-[9px] font-semibold shrink-0">
                             This Device
                           </span>
                         )}

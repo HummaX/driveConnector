@@ -335,7 +335,7 @@ const styles = StyleSheet.create({
   fill: {
     width: '100%',
     height: '100%',
-    backgroundColor: '#4ade80',
+    backgroundColor: '#38bdf8',
     borderRadius: 3,
   },
   thumb: {
@@ -345,7 +345,7 @@ const styles = StyleSheet.create({
     height: 12,
     borderRadius: 6,
     backgroundColor: '#f4f6f8',
-    shadowColor: '#4ade80',
+    shadowColor: '#38bdf8',
     shadowOpacity: 0.65,
     shadowRadius: 5,
     elevation: 4,
@@ -360,7 +360,7 @@ const styles = StyleSheet.create({
   tooltipInner: {
     backgroundColor: 'rgba(11,17,36,0.95)',
     borderWidth: 1,
-    borderColor: 'rgba(134,239,172,0.45)',
+    borderColor: 'rgba(229,231,235,0.45)',
     paddingHorizontal: 7,
     paddingVertical: 3,
     borderRadius: 7,
@@ -383,7 +383,7 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     backgroundColor: '#090a0b',
     borderWidth: 1.5,
-    borderColor: 'rgba(134,239,172,0.8)',
+    borderColor: 'rgba(229,231,235,0.8)',
     shadowColor: '#020617',
     shadowOpacity: 0.65,
     shadowRadius: 10,

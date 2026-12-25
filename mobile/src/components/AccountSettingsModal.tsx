@@ -450,8 +450,8 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
             <View style={styles.groupCard}>
               <View style={styles.storageTop}>
                 <View style={styles.storageTitleRow}>
-                  <View style={[styles.iconBox, { backgroundColor: 'rgba(134,239,172,0.15)' }]}>
-                    <HardDrive size={15} color="#86efac" />
+                  <View style={[styles.iconBox, { backgroundColor: 'rgba(229,231,235,0.15)' }]}>
+                    <HardDrive size={15} color="#e5e7eb" />
                   </View>
                   <View style={{ flex: 1 }}>
                     <Text style={styles.rowTitle}>
@@ -495,7 +495,7 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
                 {storageUsage && totalStorage > 0 && (
                   <View style={styles.segmentTrack}>
                     {dlPct > 0 && (
-                      <View style={[styles.segmentFill, { width: `${dlPct}%`, backgroundColor: '#4ade80' }]} />
+                      <View style={[styles.segmentFill, { width: `${dlPct}%`, backgroundColor: '#38bdf8' }]} />
                     )}
                     {cachePct > 0 && (
                       <View style={[styles.segmentFill, { width: `${cachePct}%`, backgroundColor: '#f59e0b' }]} />
@@ -506,7 +506,7 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
                 {storageUsage && (
                   <View style={styles.legendCol}>
                     <View style={styles.legendRow}>
-                      <View style={[styles.legendDot, { backgroundColor: '#4ade80' }]} />
+                      <View style={[styles.legendDot, { backgroundColor: '#38bdf8' }]} />
                       <Text style={styles.legendLabel}>
                         Offline Downloads ({storageUsage.downloadsCount})
                       </Text>
@@ -533,8 +533,8 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
                 }}
                 style={styles.rowItem}
               >
-                <View style={[styles.iconBox, { backgroundColor: 'rgba(134,239,172,0.14)' }]}>
-                  <Globe size={15} color="#bbf7d0" />
+                <View style={[styles.iconBox, { backgroundColor: 'rgba(229,231,235,0.14)' }]}>
+                  <Globe size={15} color="#f3f4f6" />
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.rowTitle}>Login on Computer</Text>
@@ -554,7 +554,7 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
                   </Text>
                   <View style={styles.codeCenter}>
                     {loading ? (
-                      <ActivityIndicator size="large" color="#86efac" />
+                      <ActivityIndicator size="large" color="#e5e7eb" />
                     ) : errorMsg ? (
                       <Text style={styles.errText}>{errorMsg}</Text>
                     ) : (
@@ -605,7 +605,7 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
               {devicesOpen && (
                 <View style={styles.expandPanel}>
                   {devicesLoading ? (
-                    <ActivityIndicator size="small" color="#86efac" />
+                    <ActivityIndicator size="small" color="#e5e7eb" />
                   ) : devices.length === 0 ? (
                     <Text style={styles.codeHint}>No active device sessions reported yet.</Text>
                   ) : (
@@ -657,7 +657,7 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
             <View style={styles.groupCard}>
               <View style={styles.infoRow}>
                 <View style={styles.infoLeft}>
-                  <GitBranch size={13} color="#86efac" />
+                  <GitBranch size={13} color="#e5e7eb" />
                   <View>
                     <Text style={styles.infoLabel}>Version</Text>
                     <Text style={styles.rowSub}>
@@ -728,7 +728,7 @@ const styles = StyleSheet.create({
     borderTopLeftRadius: 28,
     borderTopRightRadius: 28,
     borderTopWidth: 1,
-    borderColor: 'rgba(134,239,172,0.26)',
+    borderColor: 'rgba(229,231,235,0.26)',
     paddingTop: 10,
   },
   grabHandle: {
@@ -776,16 +776,16 @@ const styles = StyleSheet.create({
     backgroundColor: '#1a1d20',
     borderRadius: 18,
     borderWidth: 1,
-    borderColor: 'rgba(134,239,172,0.32)',
+    borderColor: 'rgba(229,231,235,0.32)',
     padding: 14,
   },
   avatarCircle: {
     width: 46,
     height: 46,
     borderRadius: 23,
-    backgroundColor: 'rgba(134,239,172,0.2)',
+    backgroundColor: 'rgba(229,231,235,0.2)',
     borderWidth: 1,
-    borderColor: 'rgba(134,239,172,0.48)',
+    borderColor: 'rgba(229,231,235,0.48)',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -809,12 +809,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 2,
     borderRadius: 999,
-    backgroundColor: 'rgba(134,239,172,0.18)',
+    backgroundColor: 'rgba(229,231,235,0.18)',
     borderWidth: 1,
-    borderColor: 'rgba(134,239,172,0.4)',
+    borderColor: 'rgba(229,231,235,0.4)',
   },
   roleBadgeText: {
-    color: '#dcfce7',
+    color: '#f9fafb',
     fontSize: 10,
     fontWeight: '800',
   },
@@ -882,7 +882,7 @@ const styles = StyleSheet.create({
     padding: 14,
     gap: 10,
     borderTopWidth: 1,
-    borderTopColor: 'rgba(134,239,172,0.12)',
+    borderTopColor: 'rgba(229,231,235,0.12)',
   },
   vaultUrlRow: {
     flexDirection: 'row',
@@ -1010,7 +1010,7 @@ const styles = StyleSheet.create({
   whiteBtn: {
     height: 39,
     borderRadius: 12,
-    backgroundColor: '#86efac',
+    backgroundColor: '#e5e7eb',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',

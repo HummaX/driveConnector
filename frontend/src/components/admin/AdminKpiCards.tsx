@@ -20,7 +20,7 @@ export const AdminKpiCards: React.FC<AdminKpiCardsProps> = ({ health, healthLoad
       <section className="dc-bento-card rounded-2xl p-4 space-y-3">
         <div className="flex items-center justify-between text-[10.5px] font-mono uppercase tracking-wider text-zinc-400">
           <span className="inline-flex items-center gap-1.5">
-            <Database className="w-3.5 h-3.5 text-green-300" />
+            <Database className="w-3.5 h-3.5 text-sky-400" />
             Service &amp; DB
           </span>
           <span className="px-2 py-0.5 rounded-full bg-white/[0.05] border border-white/10 text-zinc-200">
@@ -43,14 +43,14 @@ export const AdminKpiCards: React.FC<AdminKpiCardsProps> = ({ health, healthLoad
         </div>
         <div className="flex items-center justify-between text-[11px] font-mono text-zinc-400 pt-2 border-t border-white/[0.07]">
           <span>Up {healthLoaded ? formatUptime(health?.uptime_seconds) : '—'}</span>
-          <span className="text-green-300">{healthLoaded ? `${Number(health?.media_count || 0)} items` : '—'}</span>
+          <span className="text-zinc-200">{healthLoaded ? `${Number(health?.media_count || 0)} items` : '—'}</span>
         </div>
       </section>
 
       <section className="dc-bento-card rounded-2xl p-4 space-y-3">
         <div className="flex items-center justify-between text-[10.5px] font-mono uppercase tracking-wider text-zinc-400">
           <span>CPU Usage</span>
-          <Cpu className="w-3.5 h-3.5 text-green-300" />
+          <Cpu className="w-3.5 h-3.5 text-violet-400" />
         </div>
         <p className="font-display text-2xl font-bold font-mono text-white">
           {healthLoaded ? `${cpuPct.toFixed(1)}%` : '—'}
@@ -66,7 +66,7 @@ export const AdminKpiCards: React.FC<AdminKpiCardsProps> = ({ health, healthLoad
       <section className="dc-bento-card rounded-2xl p-4 space-y-3">
         <div className="flex items-center justify-between text-[10.5px] font-mono uppercase tracking-wider text-zinc-400">
           <span>Memory</span>
-          <MemoryStick className="w-3.5 h-3.5 text-green-300" />
+          <MemoryStick className="w-3.5 h-3.5 text-cyan-400" />
         </div>
         <p className="font-display text-2xl font-bold font-mono text-white">
           {healthLoaded ? `${health?.system?.ram_used_gb || 0} / ${health?.system?.ram_total_gb || 0} GB` : '—'}
@@ -82,7 +82,7 @@ export const AdminKpiCards: React.FC<AdminKpiCardsProps> = ({ health, healthLoad
       <section className="dc-bento-card rounded-2xl p-4 space-y-3">
         <div className="flex items-center justify-between text-[10.5px] font-mono uppercase tracking-wider text-zinc-400">
           <span>Storage Free</span>
-          <HardDrive className="w-3.5 h-3.5 text-green-300" />
+          <HardDrive className="w-3.5 h-3.5 text-amber-400" />
         </div>
         <p className="font-display text-2xl font-bold font-mono text-white">
           {healthLoaded ? `${formatBytes(diskFree)}` : '—'}

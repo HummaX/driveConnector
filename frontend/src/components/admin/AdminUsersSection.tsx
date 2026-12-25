@@ -113,7 +113,7 @@ export const AdminUsersSection: React.FC<AdminUsersSectionProps> = ({
         {FEATURE_LIST.filter((f) => resolveUserPermissions(u)[f.key]).map((f) => (
           <span
             key={f.key}
-            className="px-2 py-0.5 rounded-md bg-green-300/12 border border-green-300/25 font-mono text-[9.5px] text-green-200"
+            className="px-2 py-0.5 rounded-md bg-white/10 border border-white/15 font-mono text-[9.5px] text-zinc-100"
           >
             {f.label}
           </span>
@@ -153,7 +153,7 @@ export const AdminUsersSection: React.FC<AdminUsersSectionProps> = ({
                         setPermsDraft(resolveUserPermissions(u));
                       }
                     }}
-                    className="px-2.5 py-1 rounded-lg text-[10px] font-mono bg-green-300/12 hover:bg-green-300/22 text-green-200 border border-green-300/30 flex items-center gap-1 transition"
+                    className="px-2.5 py-1 rounded-lg text-[10px] font-mono bg-white/10 hover:bg-zinc-200/22 text-zinc-100 border border-white/18 flex items-center gap-1 transition"
                   >
                     <SlidersHorizontal className="w-3 h-3" />
                     Access

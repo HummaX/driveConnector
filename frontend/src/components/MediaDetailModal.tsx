@@ -121,9 +121,9 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="dc-modal-panel w-full sm:max-w-xl rounded-t-3xl sm:rounded-none sm:rounded-l-3xl bg-[#121416]/98 backdrop-blur-2xl border-t sm:border-t-0 sm:border-l border-green-300/25 shadow-2xl overflow-hidden max-h-[92dvh] sm:max-h-none sm:h-full flex flex-col">
+      <div className="dc-modal-panel w-full sm:max-w-xl rounded-t-3xl sm:rounded-none sm:rounded-l-3xl bg-[#121416]/98 backdrop-blur-2xl border-t sm:border-t-0 sm:border-l border-white/15 shadow-2xl overflow-hidden max-h-[92dvh] sm:max-h-none sm:h-full flex flex-col">
         {/* Atmospheric Banner */}
-        <div className="dc-on-dark relative p-5 sm:p-6 bg-[#111315] border-b border-green-300/15 flex items-end gap-4 sm:gap-5 overflow-hidden">
+        <div className="dc-on-dark relative p-5 sm:p-6 bg-[#111315] border-b border-zinc-300/15 flex items-end gap-4 sm:gap-5 overflow-hidden">
           {video.poster_url && (
             <div
               className="absolute inset-0 bg-cover bg-center opacity-25 blur-xl scale-110 pointer-events-none"
@@ -241,7 +241,7 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({
                   <button
                     type="button"
                     onClick={() => setSubModalOpen(true)}
-                    className="inline-flex items-center gap-1.5 min-h-[42px] px-4 py-2 rounded-xl bg-green-300/15 hover:bg-green-300/25 text-green-200 border border-green-300/35 text-xs font-semibold transition"
+                    className="inline-flex items-center gap-1.5 min-h-[42px] px-4 py-2 rounded-xl bg-white/10 hover:bg-zinc-200/25 text-zinc-100 border border-white/22 text-xs font-semibold transition"
                   >
                     <Captions className="w-3.5 h-3.5" />
                     <span>Subtitles</span>

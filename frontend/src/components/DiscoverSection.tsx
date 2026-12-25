@@ -375,7 +375,7 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
       {/* Editorial Discovery Search Banner */}
       <div className="dc-bento-card rounded-3xl p-5 sm:p-7 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
         <div className="space-y-1.5 min-w-0">
-          <div className="inline-flex items-center gap-2 text-[10px] font-mono uppercase tracking-[0.2em] text-green-300">
+          <div className="inline-flex items-center gap-2 text-[10px] font-mono uppercase tracking-[0.2em] text-sky-400">
             <Compass className="w-3.5 h-3.5" />
             <span>Global Catalog</span>
           </div>
@@ -392,7 +392,7 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
             e.preventDefault();
             applySearch(searchInput.trim());
           }}
-          className="flex items-center gap-2 w-full lg:w-[440px] shrink-0 p-1.5 rounded-full bg-[#0d0f11] border border-green-300/20 focus-within:border-green-300/60 transition"
+          className="flex items-center gap-2 w-full lg:w-[440px] shrink-0 p-1.5 rounded-full bg-[#0d0f11] border border-white/12 focus-within:border-white/35 transition"
         >
           <div className="relative flex-1 min-w-0">
             <input
@@ -470,7 +470,7 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
               style={{ animationDelay: `${Math.min(idx, 10) * 20}ms` }}
               className="explore-card dc-card-enter group text-left flex flex-col select-none"
             >
-              <div className="relative aspect-[2/3] w-full rounded-2xl bg-[#121416] overflow-hidden border border-white/10 group-hover:border-green-300/55 shadow-lg transition">
+              <div className="relative aspect-[2/3] w-full rounded-2xl bg-[#121416] overflow-hidden border border-white/10 group-hover:border-zinc-300/55 shadow-lg transition">
                 {item.poster && !brokenPosters[`${item.type}-${item.id}`] ? (
                   <img
                     src={item.poster}
@@ -491,7 +491,7 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
                   className={`dc-poster-overlay-pill absolute top-2.5 left-2.5 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wide border backdrop-blur-md ${
                     item.type === 'series'
                       ? 'bg-indigo-500/85 text-white border-indigo-300/40'
-                      : 'bg-green-400/85 text-slate-950 border-green-200/50'
+                      : 'bg-sky-400/85 text-slate-950 border-green-200/50'
                   }`}
                 >
                   {item.type === 'series' ? 'Series' : 'Movie'}
@@ -527,7 +527,7 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
             }
           }}
         >
-          <div className="dc-modal-panel w-full sm:max-w-2xl rounded-t-3xl sm:rounded-none sm:rounded-l-3xl bg-[#121416]/98 backdrop-blur-2xl border-t sm:border-t-0 sm:border-l border-green-300/20 shadow-2xl overflow-hidden max-h-[92dvh] sm:max-h-none sm:h-full flex flex-col">
+          <div className="dc-modal-panel w-full sm:max-w-2xl rounded-t-3xl sm:rounded-none sm:rounded-l-3xl bg-[#121416]/98 backdrop-blur-2xl border-t sm:border-t-0 sm:border-l border-white/12 shadow-2xl overflow-hidden max-h-[92dvh] sm:max-h-none sm:h-full flex flex-col">
             <div className="px-5 py-4 border-b border-white/10 flex items-start justify-between gap-3">
               <div className="flex items-center gap-3.5 min-w-0">
                 {selectedTitle.poster && !brokenPosters[`modal-${selectedTitle.id}`] && (
@@ -694,9 +694,9 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
                         type="button"
                         disabled={seasonPackLoading}
                         onClick={handleDownloadSeasonPack}
-                        className="w-full py-2.5 px-4 rounded-xl bg-green-400/15 hover:bg-green-400/25 border border-green-300/35 text-green-100 font-semibold flex items-center justify-center gap-2 transition disabled:opacity-50"
+                        className="w-full py-2.5 px-4 rounded-xl bg-sky-400/15 hover:bg-sky-400/25 border border-white/22 text-zinc-100 font-semibold flex items-center justify-center gap-2 transition disabled:opacity-50"
                       >
-                        <Download className="w-3.5 h-3.5 text-green-300" />
+                        <Download className="w-3.5 h-3.5 text-sky-400" />
                         <span>
                           {seasonPackLoading
                             ? `Queuing Season ${selectedSeason}...`
@@ -708,7 +708,7 @@ export const DiscoverSection: React.FC<DiscoverSectionProps> = ({
 
                   {/* 1-Click Smart Download Hero Card */}
                   {!loadingStreams && bestStream && (
-                    <div className="p-3.5 rounded-2xl bg-gradient-to-r from-green-400/10 via-sky-500/10 to-indigo-500/10 border border-green-300/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="p-3.5 rounded-2xl bg-gradient-to-r from-green-400/10 via-sky-500/10 to-indigo-500/10 border border-white/18 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                       <div className="min-w-0 space-y-1">
                         <span className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-neutral-300">
                           <Sparkles className="w-3 h-3" />

@@ -207,7 +207,7 @@ const styles = StyleSheet.create({
     width: 140,
     height: 140,
     borderRadius: 70,
-    backgroundColor: 'rgba(74, 222, 128, 0.16)',
+    backgroundColor: 'rgba(56,189,248, 0.16)',
   },
   pulseRing: {
     position: 'absolute',
@@ -215,7 +215,7 @@ const styles = StyleSheet.create({
     height: 100,
     borderRadius: 30,
     borderWidth: 1.5,
-    borderColor: 'rgba(134, 239, 172, 0.55)',
+    borderColor: 'rgba(229,231,235, 0.55)',
   },
   logoCard: {
     width: 88,
@@ -223,10 +223,10 @@ const styles = StyleSheet.create({
     borderRadius: 26,
     backgroundColor: '#0c1328',
     borderWidth: 1.2,
-    borderColor: 'rgba(134, 239, 172, 0.42)',
+    borderColor: 'rgba(229,231,235, 0.42)',
     alignItems: 'center',
     justifyContent: 'center',
-    shadowColor: '#4ade80',
+    shadowColor: '#38bdf8',
     shadowOpacity: 0.38,
     shadowRadius: 20,
     shadowOffset: { width: 0, height: 8 },
@@ -261,6 +261,6 @@ const styles = StyleSheet.create({
     width: '100%',
     height: '100%',
     borderRadius: 999,
-    backgroundColor: '#86efac',
+    backgroundColor: '#e5e7eb',
   },
 });

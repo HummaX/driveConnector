@@ -1,15 +1,18 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  CheckCircle2,
   Clapperboard,
   Cloud,
   Download,
   Film,
   Folder,
+  Heart,
   LayoutGrid,
   List,
   Play,
   Plus,
   Search,
+  Sparkles,
   Trash2,
   Tv,
   Upload,
@@ -70,10 +73,10 @@ interface MediaLibraryProps {
   onScanLocal: () => void;
 }
 
-const FILTER_PILLS: Array<{ value: FilterType; label: string }> = [
-  { value: 'all', label: 'All' },
-  { value: 'LOCAL_READY', label: 'Ready' },
-  { value: 'favorites', label: 'Favorites' },
+const FILTER_PILLS: Array<{ value: FilterType; label: string; Icon: typeof Sparkles; color: string }> = [
+  { value: 'all', label: 'All', Icon: Sparkles, color: 'text-sky-400' },
+  { value: 'LOCAL_READY', label: 'Ready', Icon: CheckCircle2, color: 'text-emerald-400' },
+  { value: 'favorites', label: 'Favorites', Icon: Heart, color: 'text-rose-400' },
 ];
 
 export const MediaLibrary: React.FC<MediaLibraryProps> = ({
@@ -286,8 +289,8 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           {/* Left: Title, count & active folder breadcrumb */}
           <div className="flex flex-wrap items-center gap-2.5 min-w-0">
-            <div className="w-9 h-9 rounded-2xl bg-green-300/15 border border-green-300/30 flex items-center justify-center shrink-0">
-              <Clapperboard className="w-4 h-4 text-green-300" />
+            <div className="w-9 h-9 rounded-2xl bg-amber-400/15 border border-amber-300/30 flex items-center justify-center shrink-0">
+              <Clapperboard className="w-4 h-4 text-amber-400" />
             </div>
             <div className="min-w-0">
               <div className="flex items-center gap-2">
@@ -333,13 +336,13 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
           {/* Right: Inline Search + Sort + View Mode + Select + Playlist */}
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative flex-1 sm:flex-initial sm:w-56 min-w-[160px]">
-              <Search className="w-3.5 h-3.5 text-green-300/75 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Search className="w-3.5 h-3.5 text-sky-400/80 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => onSearchChange(e.target.value)}
                 placeholder="Filter collection..."
-                className="w-full h-9 sm:h-8 pl-9 pr-8 rounded-xl bg-[#0d0f11] border border-white/10 text-sm sm:text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-green-300/60"
+                className="w-full h-9 sm:h-8 pl-9 pr-8 rounded-xl bg-[#0d0f11] border border-white/10 text-sm sm:text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-white/35"
               />
               {searchQuery && (
                 <button
@@ -357,7 +360,7 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
               aria-label="Sort media"
               value={sortBy}
               onChange={(e) => onSortChange(e.target.value as SortType)}
-              className="h-9 sm:h-8 px-2.5 rounded-xl bg-white/5 border border-white/10 text-xs text-zinc-200 focus:outline-none focus:border-green-300/50"
+              className="h-9 sm:h-8 px-2.5 rounded-xl bg-white/5 border border-white/10 text-xs text-zinc-200 focus:outline-none focus:border-white/35"
             >
               <option value="newest" className="bg-[#121416] text-white">Newest</option>
               <option value="oldest" className="bg-[#121416] text-white">Oldest</option>
@@ -432,18 +435,20 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
           <div className="grid grid-cols-3 sm:inline-flex items-center gap-1 w-full sm:w-auto bg-[#0d0f11]/80 p-1 rounded-xl border border-white/[0.06]">
             {FILTER_PILLS.map((pill) => {
               const active = statusFilter === pill.value;
+              const PillIcon = pill.Icon;
               return (
                 <button
                   key={pill.value}
                   type="button"
                   onClick={() => onFilterChange(pill.value)}
-                  className={`whitespace-nowrap px-3 py-1.5 rounded-lg text-xs text-center transition ${
+                  className={`group whitespace-nowrap inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs text-center transition ${
                     active
                       ? 'btn-cinema font-semibold shadow-sm'
                       : 'font-medium text-zinc-400 hover:text-white hover:bg-white/[0.05]'
                   }`}
                 >
-                  {pill.label}
+                  <PillIcon className={`w-3.5 h-3.5 dc-icon-pop ${active ? 'text-[#090a0c]' : pill.color}`} />
+                  <span>{pill.label}</span>
                 </button>
               );
             })}
@@ -578,7 +583,7 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
                 onClick={onOpenDrive}
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-medium bg-white/5 hover:bg-white/10 text-zinc-200 border border-white/10 transition"
               >
-                <Cloud className="w-3.5 h-3.5 text-green-300" />
+                <Cloud className="w-3.5 h-3.5 text-sky-400" />
                 <span>Open Google Drive</span>
               </button>
             )}
@@ -704,7 +709,7 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
             if (e.target === e.currentTarget) setActiveSeriesKey(null);
           }}
         >
-          <div className="dc-modal-panel w-full sm:max-w-xl rounded-t-3xl sm:rounded-none sm:rounded-l-3xl bg-[#121416]/98 backdrop-blur-2xl border-t sm:border-t-0 sm:border-l border-green-300/25 shadow-2xl overflow-hidden max-h-[92dvh] sm:max-h-none sm:h-full flex flex-col">
+          <div className="dc-modal-panel w-full sm:max-w-xl rounded-t-3xl sm:rounded-none sm:rounded-l-3xl bg-[#121416]/98 backdrop-blur-2xl border-t sm:border-t-0 sm:border-l border-white/15 shadow-2xl overflow-hidden max-h-[92dvh] sm:max-h-none sm:h-full flex flex-col">
             <div className="px-4 sm:px-5 py-3.5 border-b border-white/10 flex items-center justify-between gap-3">
               <div className="min-w-0">
                 <h2 className="text-base font-bold text-white truncate flex items-center gap-2">
@@ -791,7 +796,7 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
                             </span>
                           )}
                           {isPending && (
-                            <span className="px-1.5 py-0.5 rounded bg-green-400/20 text-green-300 border border-green-300/35 text-[10px] font-mono font-bold uppercase shrink-0">
+                            <span className="px-1.5 py-0.5 rounded bg-sky-400/20 text-sky-400 border border-white/22 text-[10px] font-mono font-bold uppercase shrink-0">
                               {ep.status === 'PROCESSING' ? 'PROCESSING' : 'DOWNLOADING'}
                             </span>
                           )}

@@ -178,7 +178,7 @@ const local = StyleSheet.create({
   importInput: {
     backgroundColor: '#060a18',
     borderWidth: 1,
-    borderColor: 'rgba(134,239,172,0.22)',
+    borderColor: 'rgba(229,231,235,0.22)',
     borderRadius: 10,
     color: '#f8fafc',
     fontSize: 12,
@@ -187,7 +187,7 @@ const local = StyleSheet.create({
     textAlignVertical: 'top',
   },
   importApplyBtn: {
-    backgroundColor: '#86efac',
+    backgroundColor: '#e5e7eb',
     borderRadius: 10,
     paddingVertical: 10,
     alignItems: 'center',

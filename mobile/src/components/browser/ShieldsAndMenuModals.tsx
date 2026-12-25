@@ -131,7 +131,7 @@ export const ShieldsAndMenuModals: React.FC<ShieldsAndMenuModalsProps> = ({
 
           {activeTab && !isNewTabUrl(activeTab.url) && browserPrefs.useAppPlayer !== false && (
             <View style={styles.shieldToggleRow}>
-              <Play size={15} color="#bbf7d0" />
+              <Play size={15} color="#f3f4f6" />
               <View style={{ flex: 1 }}>
                 <Text style={styles.shieldToggleText} numberOfLines={1}>
                   App Player on {getHostLabel(activeTab.url)}
@@ -166,7 +166,7 @@ export const ShieldsAndMenuModals: React.FC<ShieldsAndMenuModalsProps> = ({
           </View>
 
           <View style={styles.shieldToggleRow}>
-            <VolumeX size={17} color="#bbf7d0" />
+            <VolumeX size={17} color="#f3f4f6" />
             <View style={{ flex: 1 }}>
               <Text style={styles.shieldToggleText}>Auto-mute on load</Text>
               <Text style={styles.shieldToggleSub}>Start videos muted when opening pages</Text>
@@ -240,7 +240,7 @@ export const ShieldsAndMenuModals: React.FC<ShieldsAndMenuModalsProps> = ({
             <Text style={mStyles.menuRowText}>Bookmarks ({bookmarkCount})</Text>
           </TouchableOpacity>
           <TouchableOpacity style={mStyles.menuRow} onPress={() => { onCloseMenu(); onOpenHistory(); }}>
-            <History size={18} color="#86efac" />
+            <History size={18} color="#e5e7eb" />
             <Text style={mStyles.menuRowText}>History ({historyCount})</Text>
           </TouchableOpacity>
           <TouchableOpacity style={mStyles.menuRow} onPress={() => { onCloseMenu(); onOpenFind(); }}>

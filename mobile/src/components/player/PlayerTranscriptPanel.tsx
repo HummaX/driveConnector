@@ -355,7 +355,7 @@ export const PlayerTranscriptPanel: React.FC<PlayerTranscriptPanelProps> = ({
       {/* Header Bar */}
       <View style={s.header}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, flex: 1 }}>
-          <FileText size={15} color="#86efac" />
+          <FileText size={15} color="#a78bfa" />
           <View style={{ flex: 1 }}>
             <Text style={s.headerTitle}>Transcript</Text>
             {activeTrack ? (
@@ -366,7 +366,7 @@ export const PlayerTranscriptPanel: React.FC<PlayerTranscriptPanelProps> = ({
                 <Text numberOfLines={1} style={s.headerSub}>
                   {activeTrack.label} · {activeTrack.gpu_tier}
                 </Text>
-                {tracks.length > 1 && <ChevronDown size={11} color="#86efac" />}
+                {tracks.length > 1 && <ChevronDown size={11} color="#a78bfa" />}
               </TouchableOpacity>
             ) : null}
           </View>
@@ -380,7 +380,7 @@ export const PlayerTranscriptPanel: React.FC<PlayerTranscriptPanelProps> = ({
                 style={[s.iconBtn, captionsEnabled && s.iconBtnActive]}
                 accessibilityLabel="Toggle video captions"
               >
-                <Captions size={15} color={captionsEnabled ? '#86efac' : '#cbd5e1'} />
+                <Captions size={15} color={captionsEnabled ? '#a78bfa' : '#cbd5e1'} />
               </TouchableOpacity>
               <TouchableOpacity
                 onPress={() => {
@@ -391,7 +391,7 @@ export const PlayerTranscriptPanel: React.FC<PlayerTranscriptPanelProps> = ({
                 style={[s.iconBtn, searchOpen && s.iconBtnActive]}
                 accessibilityLabel="Search transcript"
               >
-                <Search size={15} color={searchOpen ? '#86efac' : '#cbd5e1'} />
+                <Search size={15} color={searchOpen ? '#a78bfa' : '#cbd5e1'} />
               </TouchableOpacity>
               <TouchableOpacity
                 onPress={() => setMenuOpen((v) => !v)}
@@ -423,7 +423,7 @@ export const PlayerTranscriptPanel: React.FC<PlayerTranscriptPanelProps> = ({
                 }}
                 style={[s.dropdownRow, cur && s.dropdownRowActive]}
               >
-                <Text style={[s.dropdownText, cur && { color: '#86efac', fontWeight: '800' }]}>
+                <Text style={[s.dropdownText, cur && { color: '#a78bfa', fontWeight: '800' }]}>
                   {tr.label} ({tr.gpu_tier})
                 </Text>
               </TouchableOpacity>
@@ -442,11 +442,11 @@ export const PlayerTranscriptPanel: React.FC<PlayerTranscriptPanelProps> = ({
             }}
             style={s.dropdownRow}
           >
-            <Clock size={14} color="#86efac" />
+            <Clock size={14} color="#a78bfa" />
             <Text style={s.dropdownText}>{showTimestamps ? 'Hide Timestamps' : 'Show Timestamps'}</Text>
           </TouchableOpacity>
           <TouchableOpacity onPress={handleCopyFullTranscript} style={s.dropdownRow}>
-            <Copy size={14} color="#86efac" />
+            <Copy size={14} color="#a78bfa" />
             <Text style={s.dropdownText}>Copy / Share Full Transcript</Text>
           </TouchableOpacity>
         </View>
@@ -455,7 +455,7 @@ export const PlayerTranscriptPanel: React.FC<PlayerTranscriptPanelProps> = ({
       {/* In-Transcript Search Bar with Match Count & Prev/Next Arrows */}
       {searchOpen && cues.length > 0 && (
         <View style={s.searchBar}>
-          <Search size={13} color="#86efac" />
+          <Search size={13} color="#a78bfa" />
           <TextInput
             value={searchQuery}
             onChangeText={setSearchQuery}
@@ -485,14 +485,14 @@ export const PlayerTranscriptPanel: React.FC<PlayerTranscriptPanelProps> = ({
       {/* Body: Loading / Empty + 1-Tap Generate / Virtualized 60fps Cue List */}
       {loading && cues.length === 0 ? (
         <View style={s.centerBox}>
-          <ActivityIndicator size="small" color="#86efac" />
+          <ActivityIndicator size="small" color="#a78bfa" />
           <Text style={s.emptySub}>Loading transcript...</Text>
         </View>
       ) : cues.length === 0 ? (
         <View style={s.centerBox}>
           {liveJobSnapshot ? (
             <>
-              <ActivityIndicator size="small" color="#86efac" />
+              <ActivityIndicator size="small" color="#a78bfa" />
               <Text style={s.emptyTitle}>
                 {liveJobSnapshot.stage || 'Transcribing on Colab GPU...'}
               </Text>
@@ -504,7 +504,7 @@ export const PlayerTranscriptPanel: React.FC<PlayerTranscriptPanelProps> = ({
             </>
           ) : (
             <>
-              <Sparkles size={24} color="#86efac" />
+              <Sparkles size={24} color="#a78bfa" />
               <Text style={s.emptyTitle}>No transcript yet</Text>
               <Text style={s.emptySub}>
                 Generate a synced transcript privately on your Google Colab GPU.
@@ -594,7 +594,7 @@ const s = StyleSheet.create({
     flex: 1,
     backgroundColor: '#0e1012',
     borderTopWidth: 1,
-    borderTopColor: 'rgba(134,239,172,0.28)',
+    borderTopColor: 'rgba(167,139,250,0.28)',
   },
   landscapeDrawer: {
     position: 'absolute',
@@ -604,7 +604,7 @@ const s = StyleSheet.create({
     width: 325,
     backgroundColor: 'rgba(12,14,16,0.93)',
     borderLeftWidth: 1,
-    borderLeftColor: 'rgba(134,239,172,0.32)',
+    borderLeftColor: 'rgba(167,139,250,0.32)',
     zIndex: 40,
   },
   header: {
@@ -618,7 +618,7 @@ const s = StyleSheet.create({
     gap: 8,
   },
   headerTitle: { color: '#f8fafc', fontSize: 13.5, fontWeight: '800' },
-  headerSub: { color: '#86efac', fontSize: 10.5, fontWeight: '600' },
+  headerSub: { color: '#a78bfa', fontSize: 10.5, fontWeight: '600' },
   headerActions: { flexDirection: 'row', alignItems: 'center', gap: 5 },
   iconBtn: {
     width: 30,
@@ -629,9 +629,9 @@ const s = StyleSheet.create({
     justifyContent: 'center',
   },
   iconBtnActive: {
-    backgroundColor: 'rgba(134,239,172,0.2)',
+    backgroundColor: 'rgba(167,139,250,0.2)',
     borderWidth: 1,
-    borderColor: 'rgba(134,239,172,0.45)',
+    borderColor: 'rgba(167,139,250,0.45)',
   },
   dropdown: {
     backgroundColor: '#16191d',
@@ -649,7 +649,7 @@ const s = StyleSheet.create({
     paddingHorizontal: 6,
     borderRadius: 8,
   },
-  dropdownRowActive: { backgroundColor: 'rgba(134,239,172,0.12)' },
+  dropdownRowActive: { backgroundColor: 'rgba(167,139,250,0.12)' },
   dropdownText: { color: '#e4e4e7', fontSize: 12.5, fontWeight: '600' },
   searchBar: {
     flexDirection: 'row',
@@ -662,10 +662,10 @@ const s = StyleSheet.create({
     borderRadius: 11,
     backgroundColor: '#171a1e',
     borderWidth: 1,
-    borderColor: 'rgba(134,239,172,0.32)',
+    borderColor: 'rgba(167,139,250,0.32)',
   },
   searchInput: { flex: 1, color: '#ffffff', fontSize: 12.5, paddingVertical: 0 },
-  matchCount: { color: '#86efac', fontSize: 10.5, fontWeight: '700' },
+  matchCount: { color: '#a78bfa', fontSize: 10.5, fontWeight: '700' },
   jumpBtn: { padding: 4, borderRadius: 6, backgroundColor: 'rgba(255,255,255,0.08)' },
   centerBox: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, gap: 8 },
   emptyTitle: { color: '#f8fafc', fontSize: 14, fontWeight: '800', textAlign: 'center' },
@@ -675,7 +675,7 @@ const s = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    backgroundColor: '#86efac',
+    backgroundColor: '#a78bfa',
     paddingHorizontal: 16,
     paddingVertical: 10,
     borderRadius: 999,
@@ -690,9 +690,9 @@ const s = StyleSheet.create({
     borderRadius: 12,
   },
   cueRowActive: {
-    backgroundColor: 'rgba(134,239,172,0.14)',
+    backgroundColor: 'rgba(167,139,250,0.14)',
     borderWidth: 1,
-    borderColor: 'rgba(134,239,172,0.35)',
+    borderColor: 'rgba(167,139,250,0.35)',
   },
   cueRowMatch: {
     backgroundColor: 'rgba(251,191,36,0.14)',
@@ -705,8 +705,8 @@ const s = StyleSheet.create({
     minWidth: 46,
     alignItems: 'center',
   },
-  tsPillActive: { backgroundColor: '#86efac' },
-  tsText: { color: '#86efac', fontSize: 10.5, fontWeight: '700' },
+  tsPillActive: { backgroundColor: '#a78bfa' },
+  tsText: { color: '#a78bfa', fontSize: 10.5, fontWeight: '700' },
   tsTextActive: { color: '#090a0b', fontWeight: '800' },
   cueText: { color: '#d4d4d8', fontSize: 13, lineHeight: 19 },
   cueTextActive: { color: '#ffffff', fontWeight: '700' },
@@ -718,7 +718,7 @@ const s = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 8,
     borderRadius: 999,
-    backgroundColor: '#86efac',
+    backgroundColor: '#a78bfa',
     elevation: 6,
   },
   syncPillText: { color: '#090a0b', fontSize: 11.5, fontWeight: '800' },

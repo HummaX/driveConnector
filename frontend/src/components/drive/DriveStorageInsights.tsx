@@ -27,7 +27,7 @@ interface DriveStorageInsightsProps {
 }
 
 const CAT_COLORS: Record<string, string> = {
-  videos: 'bg-green-300',
+  videos: 'bg-sky-400',
   images: 'bg-emerald-400',
   audio: 'bg-violet-400',
   documents: 'bg-sky-400',
@@ -68,7 +68,7 @@ export const DriveStorageInsights: React.FC<DriveStorageInsightsProps> = ({
   if (loading && !data) {
     return (
       <div className="py-20 flex flex-col items-center justify-center gap-3 text-xs text-zinc-400">
-        <Loader2 className="w-6 h-6 animate-spin text-green-300" />
+        <Loader2 className="w-6 h-6 animate-spin text-sky-300" />
         <span>Scanning connected Google Drives for large files &amp; exact duplicates...</span>
       </div>
     );
@@ -86,7 +86,7 @@ export const DriveStorageInsights: React.FC<DriveStorageInsightsProps> = ({
         <div className="dc-bento-card rounded-3xl p-4 space-y-2">
           <div className="flex items-center justify-between">
             <span className="text-[11px] font-mono uppercase tracking-wider text-zinc-400">Combined Usage</span>
-            <HardDrive className="w-4 h-4 text-green-300" />
+            <HardDrive className="w-4 h-4 text-sky-300" />
           </div>
           <p className="font-display text-2xl font-extrabold text-white">
             {formatBytes(cq.usage_bytes)}
@@ -95,7 +95,7 @@ export const DriveStorageInsights: React.FC<DriveStorageInsightsProps> = ({
             of {formatBytes(cq.limit_bytes)} · {formatBytes(cq.free_bytes)} free ({cq.percent_used}%)
           </p>
           <div className="h-1.5 rounded-full bg-white/10 overflow-hidden">
-            <div className="h-full bg-green-300 rounded-full" style={{ width: `${Math.min(100, cq.percent_used)}%` }} />
+            <div className="h-full bg-sky-400 rounded-full" style={{ width: `${Math.min(100, cq.percent_used)}%` }} />
           </div>
         </div>
 
@@ -115,7 +115,7 @@ export const DriveStorageInsights: React.FC<DriveStorageInsightsProps> = ({
         <div className="dc-bento-card rounded-3xl p-4 space-y-2">
           <div className="flex items-center justify-between">
             <span className="text-[11px] font-mono uppercase tracking-wider text-zinc-400">In Trash</span>
-            <Sparkles className="w-4 h-4 text-green-300" />
+            <Sparkles className="w-4 h-4 text-sky-300" />
           </div>
           <p className="font-display text-2xl font-extrabold text-white">
             {formatBytes(cq.usage_in_trash_bytes)}
@@ -128,7 +128,7 @@ export const DriveStorageInsights: React.FC<DriveStorageInsightsProps> = ({
               type="button"
               onClick={load}
               disabled={loading}
-              className="inline-flex items-center gap-1 text-[11px] font-mono text-green-300 hover:underline"
+              className="inline-flex items-center gap-1 text-[11px] font-mono text-sky-300 hover:underline"
             >
               <RefreshCw className={`w-3 h-3 ${loading ? 'animate-spin' : ''}`} />
               <span>Rescan</span>
@@ -172,13 +172,13 @@ export const DriveStorageInsights: React.FC<DriveStorageInsightsProps> = ({
             <div key={acct.account_id} className="rounded-2xl bg-[#121416] border border-white/10 p-3.5 space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <p className="text-xs font-semibold text-white truncate">{acct.email || acct.display_name}</p>
-                <span className="text-[10px] font-mono text-green-300 shrink-0">
+                <span className="text-[10px] font-mono text-sky-300 shrink-0">
                   {acct.quota.percent_used}%
                 </span>
               </div>
               <div className="h-1.5 rounded-full bg-white/10 overflow-hidden">
                 <div
-                  className={`h-full rounded-full ${acct.quota.percent_used >= 90 ? 'bg-rose-400' : 'bg-green-300'}`}
+                  className={`h-full rounded-full ${acct.quota.percent_used >= 90 ? 'bg-rose-400' : 'bg-sky-400'}`}
                   style={{ width: `${Math.min(100, acct.quota.percent_used)}%` }}
                 />
               </div>
@@ -230,7 +230,7 @@ export const DriveStorageInsights: React.FC<DriveStorageInsightsProps> = ({
                         {item.thumbnail_url ? (
                           <img src={item.thumbnail_url} alt={item.name} className="w-full h-full object-cover" />
                         ) : (
-                          <Film className="w-4 h-4 text-green-300" />
+                          <Film className="w-4 h-4 text-sky-300" />
                         )}
                       </div>
                       <div className="min-w-0">
@@ -246,7 +246,7 @@ export const DriveStorageInsights: React.FC<DriveStorageInsightsProps> = ({
                         <button
                           type="button"
                           onClick={() => onPlayItem(item)}
-                          className="p-2 rounded-lg bg-green-300/15 hover:bg-green-300/25 text-green-300 transition"
+                          className="p-2 rounded-lg bg-sky-400/15 hover:bg-sky-400/25 text-sky-300 transition"
                           title="Play"
                         >
                           <Play className="w-3.5 h-3.5 fill-current" />
@@ -294,7 +294,7 @@ export const DriveStorageInsights: React.FC<DriveStorageInsightsProps> = ({
                           <span
                             className={`px-2 py-0.5 rounded-full text-[9px] font-mono font-bold ${
                               idx === 0
-                                ? 'bg-green-300/15 text-green-300 border border-green-300/30'
+                                ? 'bg-sky-400/15 text-sky-300 border border-white/18'
                                 : 'bg-amber-300/15 text-amber-200 border border-amber-300/30'
                             }`}
                           >

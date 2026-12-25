@@ -67,7 +67,7 @@ export const VideoCardItem = React.memo(
     const dur = Number(item.duration_seconds || 0);
     const pct = dur > 0 ? Math.min(100, Math.round((pos / dur) * 100)) : 0;
     const isCloud = item.status === 'REMOTE_ONLY';
-    const dotColor = isOffline ? '#34d399' : isCloud ? '#86efac' : '#4ade80';
+    const dotColor = isOffline ? '#34d399' : isCloud ? '#e5e7eb' : '#38bdf8';
     const topTag = isOffline ? 'OFFLINE' : item.resolution_tag || null;
     return (
       <TouchableOpacity
@@ -142,7 +142,7 @@ export const CinemaHeroCard = React.memo(
         {/* Top-Left Minimal Spotlight Tag */}
         <View style={mStyles.heroTopRow}>
           <View style={mStyles.heroPill}>
-            <Sparkles size={10} color="#86efac" />
+            <Sparkles size={10} color="#e5e7eb" />
             <Text style={styles.heroEyebrow}>NOW FEATURING</Text>
           </View>
           <Text style={mStyles.heroMetaPill}>

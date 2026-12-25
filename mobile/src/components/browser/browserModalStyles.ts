@@ -11,7 +11,7 @@ export const modalStyles = StyleSheet.create({
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
     borderTopWidth: 1,
-    borderColor: 'rgba(134,239,172,0.25)',
+    borderColor: 'rgba(229,231,235,0.25)',
     padding: 18,
     gap: 14,
   },
@@ -20,7 +20,7 @@ export const modalStyles = StyleSheet.create({
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
     borderTopWidth: 1,
-    borderColor: 'rgba(134,239,172,0.25)',
+    borderColor: 'rgba(229,231,235,0.25)',
     padding: 16,
     gap: 12,
   },
@@ -42,7 +42,7 @@ export const modalStyles = StyleSheet.create({
   shieldsMetricBox: {
     backgroundColor: '#1a1d20',
     borderWidth: 1,
-    borderColor: 'rgba(134,239,172,0.22)',
+    borderColor: 'rgba(229,231,235,0.22)',
     borderRadius: 14,
     padding: 14,
     flexDirection: 'row',
@@ -50,7 +50,7 @@ export const modalStyles = StyleSheet.create({
     gap: 14,
   },
   shieldsMetricNum: {
-    color: '#86efac',
+    color: '#e5e7eb',
     fontSize: 28,
     fontWeight: '900',
   },
@@ -92,7 +92,7 @@ export const modalStyles = StyleSheet.create({
     backgroundColor: '#060a18',
     borderRadius: 11,
     borderWidth: 1,
-    borderColor: 'rgba(134,239,172,0.22)',
+    borderColor: 'rgba(229,231,235,0.22)',
     color: '#f8fafc',
     paddingHorizontal: 12,
     paddingVertical: 10,
@@ -118,7 +118,7 @@ export const modalStyles = StyleSheet.create({
   dialSaveBtn: {
     height: 43,
     borderRadius: 13,
-    backgroundColor: '#86efac',
+    backgroundColor: '#e5e7eb',
     alignItems: 'center',
     justifyContent: 'center',
     marginTop: 4,
@@ -144,7 +144,7 @@ export const modalStyles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 14,
     borderBottomWidth: 1,
-    borderBottomColor: 'rgba(134,239,172,0.14)',
+    borderBottomColor: 'rgba(229,231,235,0.14)',
     backgroundColor: '#121416',
   },
   modalTitle: {
@@ -176,7 +176,7 @@ export const modalStyles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   tabCardActive: {
-    borderColor: '#86efac',
+    borderColor: '#e5e7eb',
   },
   tabCardPrivate: {
     backgroundColor: '#161133',

@@ -222,8 +222,8 @@ export const DriveMediaPlayerModal: React.FC<DriveMediaPlayerModalProps> = ({
           <div className="flex items-center gap-2 min-w-0">
             <h2 className="text-sm font-bold text-white truncate">{item.name}</h2>
             {isVid && telemetry && (telemetry.cached_bytes > 0 || telemetry.speed_mbs > 0) && (
-              <span className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-green-300/15 border border-green-300/30 text-[10px] font-mono text-green-200 shrink-0">
-                <Activity className="w-3 h-3 text-green-300" />
+              <span className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-sky-400/15 border border-white/18 text-[10px] font-mono text-sky-200 shrink-0">
+                <Activity className="w-3 h-3 text-sky-300" />
                 <span>
                   {telemetry.speed_mbs > 0 ? `${telemetry.speed_mbs.toFixed(1)} MB/s` : 'Cached'}
                   {telemetry.cached_bytes > 0 ? ` · ${formatBytes(telemetry.cached_bytes)} RAM` : ''}
@@ -246,11 +246,11 @@ export const DriveMediaPlayerModal: React.FC<DriveMediaPlayerModalProps> = ({
               title="Generate or manage GPU subtitles"
               className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-semibold transition ${
                 activeSubId
-                  ? 'bg-green-300/20 border-green-300/40 text-green-200'
+                  ? 'bg-sky-400/18 border-white/25 text-sky-200'
                   : 'bg-white/10 hover:bg-white/15 border-white/15 text-white'
               }`}
             >
-              <Captions className="w-3.5 h-3.5 text-green-300" />
+              <Captions className="w-3.5 h-3.5 text-sky-300" />
               <span className="hidden sm:inline">{subTracks.length > 0 ? `CC (${subTracks.length})` : 'Subtitles'}</span>
             </button>
           )}
@@ -274,9 +274,9 @@ export const DriveMediaPlayerModal: React.FC<DriveMediaPlayerModalProps> = ({
               type="button"
               onClick={cycleSpeed}
               title="Change playback speed"
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-mono font-bold text-green-200 transition"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-mono font-bold text-sky-200 transition"
             >
-              <Gauge className="w-3.5 h-3.5 text-green-300" />
+              <Gauge className="w-3.5 h-3.5 text-sky-300" />
               <span>{speed}×</span>
             </button>
           )}
@@ -287,7 +287,7 @@ export const DriveMediaPlayerModal: React.FC<DriveMediaPlayerModalProps> = ({
               title="Save to Lumio Server Library"
               className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-semibold text-white transition"
             >
-              <HardDriveDownload className="w-3.5 h-3.5 text-green-300" />
+              <HardDriveDownload className="w-3.5 h-3.5 text-sky-300" />
               <span>Save to Server</span>
             </button>
           )}
@@ -308,7 +308,7 @@ export const DriveMediaPlayerModal: React.FC<DriveMediaPlayerModalProps> = ({
               download={item.name}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-semibold text-white transition"
             >
-              <Download className="w-3.5 h-3.5 text-green-300" />
+              <Download className="w-3.5 h-3.5 text-sky-300" />
               <span className="hidden sm:inline">Download</span>
             </a>
           )}
@@ -325,7 +325,7 @@ export const DriveMediaPlayerModal: React.FC<DriveMediaPlayerModalProps> = ({
 
       <div className="relative flex-1 flex items-center justify-center p-4 overflow-hidden">
         {resumedBanner && (
-          <div className="absolute top-6 left-1/2 -translate-x-1/2 z-20 inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#121416]/95 border border-green-300/35 text-xs text-green-200 shadow-xl">
+          <div className="absolute top-6 left-1/2 -translate-x-1/2 z-20 inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#121416]/95 border border-white/22 text-xs text-sky-200 shadow-xl">
             <span>{resumedBanner}</span>
             <button
               type="button"
@@ -348,7 +348,7 @@ export const DriveMediaPlayerModal: React.FC<DriveMediaPlayerModalProps> = ({
           </div>
         ) : !urls ? (
           <div className="flex items-center gap-2.5 text-xs font-mono text-zinc-300">
-            <Loader2 className="w-5 h-5 animate-spin text-green-300" />
+            <Loader2 className="w-5 h-5 animate-spin text-sky-300" />
             <span>Prewarming Google Drive stream (4× parallel prefetch)...</span>
           </div>
         ) : isVid ? (

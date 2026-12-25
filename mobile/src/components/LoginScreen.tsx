@@ -18,7 +18,7 @@ import { FONTS } from '../theme/typography';
 import { BrandLogo } from './BrandLogo';
 import { LinearFade } from './ui/LinearFade';
 
-const LOGIN_FADE_COLORS = ['rgba(134,239,172,0.2)', 'rgba(34,197,94,0.1)', 'rgba(9,10,11,0)'] as const;
+const LOGIN_FADE_COLORS = ['rgba(229,231,235,0.2)', 'rgba(34,197,94,0.1)', 'rgba(9,10,11,0)'] as const;
 const LOGIN_FADE_STYLE = { bottom: undefined, height: 340 } as const;
 
 interface LoginScreenProps {
@@ -89,7 +89,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess }) => {
           <View style={styles.field}>
             <Text style={styles.label}>Username</Text>
             <View style={[styles.inputRow, focusedField === 'username' && styles.inputRowFocused]}>
-              <User size={15} color={focusedField === 'username' ? '#86efac' : '#64748b'} />
+              <User size={15} color={focusedField === 'username' ? '#e5e7eb' : '#64748b'} />
               <TextInput
                 value={username}
                 onChangeText={setUsername}
@@ -111,7 +111,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess }) => {
           <View style={styles.field}>
             <Text style={styles.label}>Password</Text>
             <View style={[styles.inputRow, focusedField === 'password' && styles.inputRowFocused]}>
-              <Lock size={15} color={focusedField === 'password' ? '#86efac' : '#64748b'} />
+              <Lock size={15} color={focusedField === 'password' ? '#e5e7eb' : '#64748b'} />
               <TextInput
                 ref={passwordInputRef}
                 value={password}
@@ -175,7 +175,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess }) => {
             <View style={styles.field}>
               <Text style={styles.label}>Server URL</Text>
               <View style={[styles.inputRow, focusedField === 'server' && styles.inputRowFocused]}>
-                <Globe size={15} color={focusedField === 'server' ? '#86efac' : '#64748b'} />
+                <Globe size={15} color={focusedField === 'server' ? '#e5e7eb' : '#64748b'} />
                 <TextInput
                   value={serverInput}
                   onChangeText={setServerInput}
@@ -216,13 +216,13 @@ const styles = StyleSheet.create({
     width: 48,
     height: 48,
     borderRadius: 16,
-    backgroundColor: 'rgba(74,222,128,0.14)',
+    backgroundColor: 'rgba(56,189,248,0.14)',
     borderWidth: 1,
-    borderColor: 'rgba(134,239,172,0.42)',
+    borderColor: 'rgba(229,231,235,0.42)',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  brandEyebrow: { color: '#86efac', fontSize: 10, fontFamily: FONTS.extrabold, letterSpacing: 1.8 },
+  brandEyebrow: { color: '#e5e7eb', fontSize: 10, fontFamily: FONTS.extrabold, letterSpacing: 1.8 },
   brandName: { color: '#cbd5e1', fontSize: 13, fontFamily: FONTS.semibold, marginTop: 1 },
   title: { color: '#f8fafc', fontSize: 32, fontFamily: FONTS.extrabold, letterSpacing: -0.9 },
   subtitle: { color: '#94a3b8', fontSize: 13.5, fontFamily: FONTS.regular, lineHeight: 20 },
@@ -240,7 +240,7 @@ const styles = StyleSheet.create({
     height: 54,
   },
   inputRowFocused: {
-    borderColor: '#86efac',
+    borderColor: '#e5e7eb',
     backgroundColor: '#0e1730',
   },
   input: { flex: 1, color: '#f8fafc', fontSize: 14.5, fontFamily: FONTS.medium },
@@ -255,7 +255,7 @@ const styles = StyleSheet.create({
   submitBtn: {
     height: 54,
     borderRadius: 999,
-    backgroundColor: '#86efac',
+    backgroundColor: '#e5e7eb',
     alignItems: 'center',
     justifyContent: 'center',
     marginTop: 6,

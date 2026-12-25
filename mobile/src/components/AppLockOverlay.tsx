@@ -200,7 +200,7 @@ export const AppLockOverlay: React.FC<AppLockOverlayProps> = ({
           <BrandLogo size={38} />
         </View>
         <View style={styles.titleRow}>
-          <Lock size={14} color="#86efac" />
+          <Lock size={14} color="#e5e7eb" />
           <Text style={styles.title}>{title}</Text>
         </View>
         <Text style={styles.subtitle}>{subtitle}</Text>
@@ -257,7 +257,7 @@ export const AppLockOverlay: React.FC<AppLockOverlayProps> = ({
               !(mode === 'unlock' && bioAvailable && biometricEnabled) && { opacity: 0.2 },
             ]}
           >
-            <Fingerprint size={24} color="#86efac" />
+            <Fingerprint size={24} color="#e5e7eb" />
           </TouchableOpacity>
 
           <TouchableOpacity
@@ -312,7 +312,7 @@ const styles = StyleSheet.create({
     borderRadius: 20,
     backgroundColor: '#121416',
     borderWidth: 1,
-    borderColor: 'rgba(134,239,172,0.42)',
+    borderColor: 'rgba(229,231,235,0.42)',
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 4,
@@ -345,8 +345,8 @@ const styles = StyleSheet.create({
     backgroundColor: 'transparent',
   },
   dotFilled: {
-    backgroundColor: '#4ade80',
-    borderColor: '#bbf7d0',
+    backgroundColor: '#38bdf8',
+    borderColor: '#f3f4f6',
   },
   dotError: {
     borderColor: '#fb7185',
@@ -374,7 +374,7 @@ const styles = StyleSheet.create({
     borderRadius: 35,
     backgroundColor: '#121416',
     borderWidth: 1,
-    borderColor: 'rgba(134,239,172,0.2)',
+    borderColor: 'rgba(229,231,235,0.2)',
     alignItems: 'center',
     justifyContent: 'center',
   },

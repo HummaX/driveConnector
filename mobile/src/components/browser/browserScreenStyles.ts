@@ -13,7 +13,7 @@ export const browserStyles = StyleSheet.create({
     paddingVertical: 8,
     backgroundColor: '#0d0f11',
     borderBottomWidth: 1,
-    borderBottomColor: 'rgba(134,239,172,0.12)',
+    borderBottomColor: 'rgba(229,231,235,0.12)',
   },
   omniboxRowPrivate: {
     backgroundColor: '#0d0b22',
@@ -30,7 +30,7 @@ export const browserStyles = StyleSheet.create({
     borderColor: 'rgba(255,255,255,0.18)',
   },
   omniboxPillFocused: {
-    borderColor: 'rgba(134,239,172,0.55)',
+    borderColor: 'rgba(229,231,235,0.55)',
     backgroundColor: '#101a38',
   },
   omniboxPillPrivate: {
@@ -60,8 +60,8 @@ export const browserStyles = StyleSheet.create({
     borderWidth: 1,
   },
   shieldsBtnOn: {
-    backgroundColor: 'rgba(74,222,128,0.15)',
-    borderColor: 'rgba(134,239,172,0.42)',
+    backgroundColor: 'rgba(56,189,248,0.15)',
+    borderColor: 'rgba(229,231,235,0.42)',
   },
   shieldsBtnOff: {
     backgroundColor: '#16191c',
@@ -74,7 +74,7 @@ export const browserStyles = StyleSheet.create({
     minWidth: 16,
     height: 15,
     borderRadius: 8,
-    backgroundColor: '#86efac',
+    backgroundColor: '#e5e7eb',
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 3,
@@ -90,7 +90,7 @@ export const browserStyles = StyleSheet.create({
   },
   progressFill: {
     height: '100%',
-    backgroundColor: '#4ade80',
+    backgroundColor: '#38bdf8',
   },
   findBar: {
     flexDirection: 'row',
@@ -100,7 +100,7 @@ export const browserStyles = StyleSheet.create({
     paddingVertical: 6,
     backgroundColor: '#16191c',
     borderBottomWidth: 1,
-    borderBottomColor: 'rgba(134,239,172,0.16)',
+    borderBottomColor: 'rgba(229,231,235,0.16)',
   },
   findInput: {
     flex: 1,
@@ -142,7 +142,7 @@ export const browserStyles = StyleSheet.create({
     maxHeight: 42,
     backgroundColor: '#0d0f11',
     borderBottomWidth: 1,
-    borderBottomColor: 'rgba(134,239,172,0.1)',
+    borderBottomColor: 'rgba(229,231,235,0.1)',
   },
   focusChipRow: {
     flexDirection: 'row',
@@ -160,8 +160,8 @@ export const browserStyles = StyleSheet.create({
     borderColor: 'rgba(255,255,255,0.16)',
   },
   enginePillActive: {
-    backgroundColor: 'rgba(134,239,172,0.2)',
-    borderColor: 'rgba(134,239,172,0.55)',
+    backgroundColor: 'rgba(229,231,235,0.2)',
+    borderColor: 'rgba(229,231,235,0.55)',
   },
   enginePillText: {
     color: '#94a3b8',
@@ -190,7 +190,7 @@ export const browserStyles = StyleSheet.create({
     right: 78,
     bottom: 20,
     backgroundColor: '#0d1630',
-    borderColor: 'rgba(134,239,172,0.45)',
+    borderColor: 'rgba(229,231,235,0.45)',
     borderWidth: 1,
     borderRadius: 14,
     paddingHorizontal: 10,
@@ -207,13 +207,13 @@ export const browserStyles = StyleSheet.create({
     fontWeight: '600',
   },
   redirectOpenBtn: {
-    backgroundColor: 'rgba(134,239,172,0.22)',
+    backgroundColor: 'rgba(229,231,235,0.22)',
     paddingHorizontal: 9,
     paddingVertical: 4,
     borderRadius: 7,
   },
   redirectOpenText: {
-    color: '#dcfce7',
+    color: '#f9fafb',
     fontSize: 11,
     fontWeight: '800',
   },
@@ -268,7 +268,7 @@ export const browserStyles = StyleSheet.create({
   },
   errorPageBtn: {
     marginTop: 6,
-    backgroundColor: '#86efac',
+    backgroundColor: '#e5e7eb',
     paddingHorizontal: 20,
     paddingVertical: 10,
     borderRadius: 12,

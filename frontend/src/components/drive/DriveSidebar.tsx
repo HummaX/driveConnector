@@ -28,14 +28,14 @@ interface DriveSidebarProps {
   onOpenSettings: () => void;
 }
 
-const NAV_ITEMS: Array<{ id: DriveViewMode; label: string; Icon: React.ComponentType<{ className?: string }> }> = [
-  { id: 'my_drive', label: 'My Drive', Icon: HardDrive },
-  { id: 'recent', label: 'Recent', Icon: Clock },
-  { id: 'starred', label: 'Starred', Icon: Star },
-  { id: 'shared_with_me', label: 'Shared with Me', Icon: Users },
-  { id: 'shared_drives', label: 'Shared Drives', Icon: FolderKanban },
-  { id: 'trash', label: 'Trash', Icon: Trash2 },
-  { id: 'insights', label: 'Storage Insights', Icon: PieChart },
+const NAV_ITEMS: Array<{ id: DriveViewMode; label: string; Icon: React.ComponentType<{ className?: string }>; iconColor: string }> = [
+  { id: 'my_drive', label: 'My Drive', Icon: HardDrive, iconColor: 'text-sky-400' },
+  { id: 'recent', label: 'Recent', Icon: Clock, iconColor: 'text-cyan-400' },
+  { id: 'starred', label: 'Starred', Icon: Star, iconColor: 'text-amber-400' },
+  { id: 'shared_with_me', label: 'Shared with Me', Icon: Users, iconColor: 'text-indigo-400' },
+  { id: 'shared_drives', label: 'Shared Drives', Icon: FolderKanban, iconColor: 'text-blue-400' },
+  { id: 'trash', label: 'Trash', Icon: Trash2, iconColor: 'text-rose-400' },
+  { id: 'insights', label: 'Storage Insights', Icon: PieChart, iconColor: 'text-violet-400' },
 ];
 
 export const DriveSidebar: React.FC<DriveSidebarProps> = ({
@@ -76,27 +76,27 @@ export const DriveSidebar: React.FC<DriveSidebarProps> = ({
           title={isUnified ? 'Pick a specific account to create a folder' : 'Create new folder (N)'}
           className="w-full h-9 px-3.5 rounded-2xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 inline-flex items-center justify-center gap-2 text-xs font-semibold text-zinc-100 transition disabled:opacity-45"
         >
-          <FolderPlus className="w-3.5 h-3.5 text-green-300" />
+          <FolderPlus className="w-3.5 h-3.5 text-amber-400 dc-icon-pop" />
           <span>New Folder</span>
         </button>
       </div>
 
       {/* Core Google Drive Views */}
       <nav aria-label="Drive sections" className="pt-2 border-t border-white/[0.08] space-y-0.5">
-        {NAV_ITEMS.map(({ id, label, Icon }) => {
+        {NAV_ITEMS.map(({ id, label, Icon, iconColor }) => {
           const active = activeView === id;
           return (
             <button
               key={id}
               type="button"
               onClick={() => onSelectView(id)}
-              className={`w-full px-3 py-2 rounded-xl text-left text-xs font-semibold flex items-center gap-2.5 border transition ${
+              className={`group w-full px-3 py-2 rounded-xl text-left text-xs font-semibold flex items-center gap-2.5 border transition ${
                 active
-                  ? 'bg-green-300/15 border-green-300/35 text-green-200'
+                  ? 'bg-white/12 border-white/25 text-white'
                   : 'border-transparent text-zinc-400 hover:text-white hover:bg-white/[0.05]'
               }`}
             >
-              <Icon className={`w-3.5 h-3.5 shrink-0 ${active ? 'text-green-300' : 'text-zinc-500'}`} />
+              <Icon className={`w-3.5 h-3.5 shrink-0 dc-icon-pop ${iconColor}`} />
               <span className="truncate">{label}</span>
             </button>
           );
@@ -110,7 +110,7 @@ export const DriveSidebar: React.FC<DriveSidebarProps> = ({
           <button
             type="button"
             onClick={onOpenSettings}
-            className="text-[10px] font-mono text-green-300 hover:underline"
+            className="text-[10px] font-mono text-sky-400 hover:underline"
           >
             + Manage
           </button>
@@ -120,13 +120,13 @@ export const DriveSidebar: React.FC<DriveSidebarProps> = ({
           <button
             type="button"
             onClick={() => onSelectAccount('all')}
-            className={`w-full px-3 py-2 rounded-xl text-left text-xs flex items-center gap-2 border transition ${
+            className={`group w-full px-3 py-2 rounded-xl text-left text-xs flex items-center gap-2 border transition ${
               isUnified
-                ? 'bg-green-300/15 border-green-300/40 text-green-200 font-bold'
+                ? 'bg-white/12 border-white/25 text-white font-bold'
                 : 'border-transparent text-zinc-300 hover:text-white hover:bg-white/[0.05]'
             }`}
           >
-            <Layers className="w-3.5 h-3.5 text-green-300 shrink-0" />
+            <Layers className="w-3.5 h-3.5 text-indigo-400 dc-icon-pop shrink-0" />
             <span className="truncate">All Accounts ({accounts.length})</span>
           </button>
         )}
@@ -140,7 +140,7 @@ export const DriveSidebar: React.FC<DriveSidebarProps> = ({
               onClick={() => onSelectAccount(a.account_id)}
               className={`w-full px-3 py-2 rounded-xl text-left text-xs border transition space-y-1 ${
                 active
-                  ? 'bg-white/[0.08] border-green-300/35 text-white font-semibold'
+                  ? 'bg-white/[0.08] border-white/25 text-white font-semibold'
                   : 'border-transparent text-zinc-400 hover:text-white hover:bg-white/[0.04]'
               }`}
             >
@@ -150,7 +150,7 @@ export const DriveSidebar: React.FC<DriveSidebarProps> = ({
                   <div className="flex-1 h-1 rounded-full bg-white/10 overflow-hidden">
                     <div
                       className={`h-full rounded-full ${
-                        a.quota.percent_used >= 90 ? 'bg-rose-400' : 'bg-green-300'
+                        a.quota.percent_used >= 90 ? 'bg-rose-400' : 'bg-sky-400'
                       }`}
                       style={{ width: `${Math.min(100, a.quota.percent_used)}%` }}
                     />
@@ -168,17 +168,17 @@ export const DriveSidebar: React.FC<DriveSidebarProps> = ({
         <button
           type="button"
           onClick={() => onSelectView('insights')}
-          className="mt-auto p-3 rounded-2xl bg-[#0d0f11]/90 border border-white/10 hover:border-green-300/35 text-left space-y-2 transition"
+          className="mt-auto p-3 rounded-2xl bg-[#0d0f11]/90 border border-white/10 hover:border-white/25 text-left space-y-2 transition"
         >
           <div className="flex items-center justify-between text-[11px]">
             <span className="font-semibold text-zinc-200">
               {isUnified ? 'Combined Storage' : 'Storage'}
             </span>
-            <span className="font-mono text-green-300">{pct.toFixed(0)}%</span>
+            <span className="font-mono text-sky-400">{pct.toFixed(0)}%</span>
           </div>
           <div className="h-1.5 rounded-full bg-white/10 overflow-hidden">
             <div
-              className={`h-full rounded-full transition-all ${pct >= 90 ? 'bg-rose-400' : 'bg-green-300'}`}
+              className={`h-full rounded-full transition-all ${pct >= 90 ? 'bg-rose-400' : 'bg-accent-fill'}`}
               style={{ width: `${pct}%` }}
             />
           </div>

@@ -486,8 +486,8 @@ export const DriveScreen: React.FC<DriveScreenProps> = ({
   };
 
   const renderIcon = (item: DriveBrowserItem, size = 26) => {
-    if (item.is_folder) return <Folder size={size} color="#86efac" fill="rgba(134,239,172,0.18)" />;
-    if (isDriveVideo(item)) return <Film size={size} color="#86efac" />;
+    if (item.is_folder) return <Folder size={size} color="#60a5fa" fill="rgba(96,165,250,0.18)" />;
+    if (isDriveVideo(item)) return <Film size={size} color="#60a5fa" />;
     if (isDriveImage(item)) return <ImageIcon size={size} color="#34d399" />;
     return <File size={size} color="#94a3b8" />;
   };
@@ -507,7 +507,7 @@ export const DriveScreen: React.FC<DriveScreenProps> = ({
               </TouchableOpacity>
             ) : (
               <View style={styles.emblem}>
-                <Cloud size={17} color="#86efac" />
+                <Cloud size={17} color="#60a5fa" />
               </View>
             )}
             <View style={{ flex: 1 }}>
@@ -533,7 +533,7 @@ export const DriveScreen: React.FC<DriveScreenProps> = ({
                   style={[styles.iconBtn, (searchOpen || search.length > 0) && styles.iconBtnActive]}
                   accessibilityLabel="Search Drive"
                 >
-                  <Search size={15} color={searchOpen || search ? '#86efac' : '#cbd5e1'} />
+                  <Search size={15} color={searchOpen || search ? '#60a5fa' : '#cbd5e1'} />
                 </TouchableOpacity>
 
                 <TouchableOpacity
@@ -541,7 +541,7 @@ export const DriveScreen: React.FC<DriveScreenProps> = ({
                   style={styles.iconBtn}
                   accessibilityLabel="Storage Insights and Duplicate Finder"
                 >
-                  <PieChart size={15} color="#86efac" />
+                  <PieChart size={15} color="#60a5fa" />
                 </TouchableOpacity>
 
                 {!isUnified && activeView !== 'trash' && (
@@ -553,7 +553,7 @@ export const DriveScreen: React.FC<DriveScreenProps> = ({
                     style={styles.iconBtn}
                     accessibilityLabel="New folder"
                   >
-                    <FolderPlus size={15} color="#86efac" />
+                    <FolderPlus size={15} color="#60a5fa" />
                   </TouchableOpacity>
                 )}
 
@@ -585,7 +585,7 @@ export const DriveScreen: React.FC<DriveScreenProps> = ({
                 }}
                 style={[styles.accountChip, isUnified && styles.accountChipActive, { flexDirection: 'row', alignItems: 'center', gap: 5 }]}
               >
-                <Layers size={11} color={isUnified ? '#86efac' : '#94a3b8'} />
+                <Layers size={11} color={isUnified ? '#60a5fa' : '#94a3b8'} />
                 <Text style={[styles.accountChipText, isUnified && styles.accountChipTextActive]}>
                   All ({accounts.length})
                 </Text>
@@ -612,9 +612,9 @@ export const DriveScreen: React.FC<DriveScreenProps> = ({
             {displayQuota && displayQuota.limit_bytes > 0 && (
               <TouchableOpacity
                 onPress={() => setInsightsOpen(true)}
-                style={[styles.accountChip, { borderColor: 'rgba(134,239,172,0.28)' }]}
+                style={[styles.accountChip, { borderColor: 'rgba(96,165,250,0.28)' }]}
               >
-                <Text style={[styles.accountChipText, { color: '#86efac' }]}>
+                <Text style={[styles.accountChipText, { color: '#60a5fa' }]}>
                   {formatBytes(displayQuota.usage_bytes)} / {formatBytes(displayQuota.limit_bytes)} ({displayQuota.percent_used}%)
                 </Text>
               </TouchableOpacity>
@@ -656,7 +656,7 @@ export const DriveScreen: React.FC<DriveScreenProps> = ({
         {(searchOpen || search.length > 0) && (
           <View style={{ gap: 8 }}>
             <View style={styles.searchBox}>
-              <Search size={14} color="#86efac" />
+              <Search size={14} color="#60a5fa" />
               <TextInput
                 ref={searchRef}
                 value={search}
@@ -719,7 +719,7 @@ export const DriveScreen: React.FC<DriveScreenProps> = ({
             </ScrollView>
 
             <TouchableOpacity onPress={() => setSortSheetOpen(true)} style={styles.sortPill}>
-              <ArrowUpDown size={12} color="#86efac" />
+              <ArrowUpDown size={12} color="#60a5fa" />
               <Text style={styles.sortPillText}>
                 {DRIVE_SORT_OPTIONS.find((s) => s.id === sortBy)?.label || 'Sort'}
               </Text>
@@ -745,12 +745,12 @@ export const DriveScreen: React.FC<DriveScreenProps> = ({
       {/* Main Content */}
       {loadingAccounts ? (
         <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 10 }}>
-          <ActivityIndicator size="large" color="#86efac" />
+          <ActivityIndicator size="large" color="#60a5fa" />
           <Text style={styles.emptySub}>Connecting to Google Drive...</Text>
         </View>
       ) : accounts.length === 0 ? (
         <View style={styles.emptyCard}>
-          <Cloud size={34} color="#86efac" />
+          <Cloud size={34} color="#60a5fa" />
           <Text style={styles.emptyTitle}>No Google Drive Connected</Text>
           <Text style={styles.emptySub}>
             Connect your Google Drive account from the Lumio web app to browse folders, stream videos directly, and manage files here.
@@ -762,7 +762,7 @@ export const DriveScreen: React.FC<DriveScreenProps> = ({
         </View>
       ) : loadingItems && sortedItems.length === 0 ? (
         <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 10 }}>
-          <ActivityIndicator size="large" color="#86efac" />
+          <ActivityIndicator size="large" color="#60a5fa" />
           <Text style={styles.emptySub}>Loading {activeFolder.name}...</Text>
         </View>
       ) : (
@@ -782,7 +782,7 @@ export const DriveScreen: React.FC<DriveScreenProps> = ({
           ListFooterComponent={
             loadingMore ? (
               <View style={{ paddingVertical: 14, alignItems: 'center' }}>
-                <ActivityIndicator size="small" color="#86efac" />
+                <ActivityIndicator size="small" color="#60a5fa" />
               </View>
             ) : null
           }
@@ -790,8 +790,8 @@ export const DriveScreen: React.FC<DriveScreenProps> = ({
             <RefreshControl
               refreshing={refreshing}
               onRefresh={() => loadFolder({ isRefresh: true })}
-              tintColor="#86efac"
-              colors={['#86efac']}
+              tintColor="#60a5fa"
+              colors={['#60a5fa']}
               progressBackgroundColor="#121416"
             />
           }
@@ -942,7 +942,7 @@ export const DriveScreen: React.FC<DriveScreenProps> = ({
           {activeView === 'trash' ? (
             <>
               <TouchableOpacity onPress={() => runBatch('restore')} style={local.batchBtn}>
-                <RotateCcw size={14} color="#86efac" />
+                <RotateCcw size={14} color="#60a5fa" />
                 <Text style={local.batchBtnText}>Restore</Text>
               </TouchableOpacity>
               <TouchableOpacity onPress={() => runBatch('delete', true)} style={local.batchBtn}>
@@ -961,13 +961,13 @@ export const DriveScreen: React.FC<DriveScreenProps> = ({
                   onPress={() => setMoveTargets({ accountId, items: selectedItems })}
                   style={local.batchBtn}
                 >
-                  <FolderInput size={14} color="#86efac" />
+                  <FolderInput size={14} color="#60a5fa" />
                   <Text style={local.batchBtnText}>Move</Text>
                 </TouchableOpacity>
               )}
               {selectedItems.some((x) => !x.is_folder) && (
                 <TouchableOpacity onPress={() => runBatch('copy')} style={local.batchBtn}>
-                  <Copy size={14} color="#86efac" />
+                  <Copy size={14} color="#60a5fa" />
                   <Text style={local.batchBtnText}>Copy</Text>
                 </TouchableOpacity>
               )}
@@ -1005,7 +1005,7 @@ export const DriveScreen: React.FC<DriveScreenProps> = ({
                     }}
                     style={styles.sheetBtn}
                   >
-                    <RotateCcw size={16} color="#86efac" />
+                    <RotateCcw size={16} color="#60a5fa" />
                     <Text style={styles.sheetBtnText}>Restore from Trash</Text>
                   </TouchableOpacity>
                   <TouchableOpacity
@@ -1030,7 +1030,7 @@ export const DriveScreen: React.FC<DriveScreenProps> = ({
                     }}
                     style={styles.sheetBtn}
                   >
-                    <Play size={16} color="#86efac" />
+                    <Play size={16} color="#60a5fa" />
                     <Text style={styles.sheetBtnText}>
                       {actionItem.is_folder ? 'Open Folder' : isDriveVideo(actionItem) ? 'Stream Video' : 'Open / Download'}
                     </Text>
@@ -1045,7 +1045,7 @@ export const DriveScreen: React.FC<DriveScreenProps> = ({
                     }}
                     style={styles.sheetBtn}
                   >
-                    <Info size={16} color="#86efac" />
+                    <Info size={16} color="#60a5fa" />
                     <Text style={styles.sheetBtnText}>Details &amp; Link Sharing</Text>
                   </TouchableOpacity>
 
@@ -1059,7 +1059,7 @@ export const DriveScreen: React.FC<DriveScreenProps> = ({
                       }}
                       style={styles.sheetBtn}
                     >
-                      <Captions size={16} color="#86efac" />
+                      <Captions size={16} color="#60a5fa" />
                       <Text style={styles.sheetBtnText}>Generate Subtitles (GPU)</Text>
                     </TouchableOpacity>
                   )}
@@ -1136,7 +1136,7 @@ export const DriveScreen: React.FC<DriveScreenProps> = ({
                         }}
                         style={styles.sheetBtn}
                       >
-                        <HardDriveDownload size={16} color="#86efac" />
+                        <HardDriveDownload size={16} color="#60a5fa" />
                         <Text style={styles.sheetBtnText}>Save to Server Library</Text>
                       </TouchableOpacity>
 
@@ -1191,7 +1191,7 @@ export const DriveScreen: React.FC<DriveScreenProps> = ({
                 style={[styles.sheetBtn, sortBy === opt.id && styles.accountChipActive]}
               >
                 <Text style={[styles.sheetBtnText, { flex: 1 }]}>{opt.label}</Text>
-                {sortBy === opt.id && <Check size={16} color="#86efac" />}
+                {sortBy === opt.id && <Check size={16} color="#60a5fa" />}
               </TouchableOpacity>
             ))}
           </View>
@@ -1317,11 +1317,11 @@ const local = StyleSheet.create({
     borderColor: 'rgba(255,255,255,0.09)',
   },
   viewPillActive: {
-    backgroundColor: 'rgba(134,239,172,0.16)',
-    borderColor: 'rgba(134,239,172,0.45)',
+    backgroundColor: 'rgba(96,165,250,0.16)',
+    borderColor: 'rgba(96,165,250,0.45)',
   },
   viewPillText: { color: '#94a3b8', fontSize: 11.5, fontWeight: '700' },
-  viewPillTextActive: { color: '#dcfce7', fontWeight: '800' },
+  viewPillTextActive: { color: '#e0f2fe', fontWeight: '800' },
   trashBanner: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1345,12 +1345,12 @@ const local = StyleSheet.create({
   },
   emptyTrashText: { color: '#ffe4e6', fontSize: 11, fontWeight: '800' },
   selectedCard: {
-    borderColor: '#86efac',
-    backgroundColor: 'rgba(134,239,172,0.1)',
+    borderColor: '#60a5fa',
+    backgroundColor: 'rgba(96,165,250,0.1)',
   },
   checkOverlay: {
     ...StyleSheet.absoluteFillObject,
-    backgroundColor: 'rgba(134,239,172,0.88)',
+    backgroundColor: 'rgba(96,165,250,0.88)',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1361,7 +1361,7 @@ const local = StyleSheet.create({
     width: 22,
     height: 22,
     borderRadius: 11,
-    backgroundColor: '#86efac',
+    backgroundColor: '#60a5fa',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1386,7 +1386,7 @@ const local = StyleSheet.create({
     borderRadius: 6,
     backgroundColor: 'rgba(9,10,11,0.82)',
   },
-  acctBadgeText: { color: '#86efac', fontSize: 9.5, fontWeight: '700' },
+  acctBadgeText: { color: '#60a5fa', fontSize: 9.5, fontWeight: '700' },
   batchBar: {
     position: 'absolute',
     bottom: 14,
@@ -1400,7 +1400,7 @@ const local = StyleSheet.create({
     borderRadius: 18,
     backgroundColor: '#121416',
     borderWidth: 1,
-    borderColor: 'rgba(134,239,172,0.4)',
+    borderColor: 'rgba(96,165,250,0.4)',
     elevation: 10,
   },
   batchBtn: {
