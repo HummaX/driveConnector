@@ -11,6 +11,8 @@ import ctypes
 import gc
 import glob
 import importlib
+import importlib.metadata
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -208,8 +210,8 @@ def preload_nvidia_cuda_libs() -> None:
                 pass
 
 
-def split_audio_on_silence(audio_path: Path, target_chunk_sec: float = 780.0) -> List[Tuple[Path, float]]:
-    """Split 40-60+ min FLAC into ~13-min chunks near low-energy silence valleys with exact offsets."""
+def split_audio_on_silence(audio_path: Path, target_chunk_sec: float = 180.0) -> List[Tuple[Path, float]]:
+    """Split long FLAC audio into silence-aligned chunks near low-energy valleys with exact offsets."""
     import numpy as np
     import soundfile as sf
 
@@ -217,7 +219,9 @@ def split_audio_on_silence(audio_path: Path, target_chunk_sec: float = 780.0) ->
     sr = int(info.samplerate)
     total_frames = int(info.frames)
     total_sec = total_frames / float(sr) if sr > 0 else 0.0
-    if total_sec <= target_chunk_sec + 120.0:
+    margin_sec = min(30.0, max(10.0, target_chunk_sec * 0.2))
+    min_chunk_sec = max(30.0, target_chunk_sec * 0.5)
+    if total_sec <= target_chunk_sec + margin_sec:
         return [(audio_path, 0.0)]
 
     data, sr = sf.read(str(audio_path), dtype="float32", always_2d=False)
@@ -226,9 +230,11 @@ def split_audio_on_silence(audio_path: Path, target_chunk_sec: float = 780.0) ->
 
     chunks: List[Tuple[Path, float]] = []
     start_sample = 0
-    window_samples = int(sr * 0.25)  # 250 ms energy window
-    search_margin = int(sr * 90.0)   # search +/- 90s around target split for quietest valley
+    window_samples = max(1, int(sr * 0.25))  # 250 ms energy window
+    search_margin = int(sr * margin_sec)     # search +/- margin around target split for quietest valley
     step_samples = int(sr * target_chunk_sec)
+    min_chunk_samples = int(sr * min_chunk_sec)
+    tail_guard_samples = int(sr * min(20.0, margin_sec))
     tmp_dir = Path(tempfile.mkdtemp(prefix="lumio_chunks_"))
 
     idx = 0
@@ -237,19 +243,20 @@ def split_audio_on_silence(audio_path: Path, target_chunk_sec: float = 780.0) ->
             end_sample = len(data)
         else:
             ideal = start_sample + step_samples
-            lo = max(start_sample + int(sr * 300), ideal - search_margin)
-            hi = min(len(data) - int(sr * 30), ideal + search_margin)
+            lo = max(start_sample + min_chunk_samples, ideal - search_margin)
+            hi = min(len(data) - tail_guard_samples, ideal + search_margin)
             best_pos = ideal
             best_energy = float("inf")
-            for pos in range(lo, hi, window_samples):
-                seg = data[pos : pos + window_samples]
-                if len(seg) == 0:
-                    continue
-                rms = float(np.sqrt(np.mean(seg * seg)))
-                if rms < best_energy:
-                    best_energy = rms
-                    best_pos = pos + window_samples // 2
-            end_sample = best_pos
+            if hi > lo:
+                for pos in range(lo, hi, window_samples):
+                    seg = data[pos : pos + window_samples]
+                    if len(seg) == 0:
+                        continue
+                    rms = float(np.sqrt(np.mean(seg * seg)))
+                    if rms < best_energy:
+                        best_energy = rms
+                        best_pos = pos + window_samples // 2
+            end_sample = max(start_sample + window_samples, best_pos)
 
         chunk_file = tmp_dir / f"chunk_{idx:03d}.flac"
         sf.write(str(chunk_file), data[start_sample:end_sample], sr, format="FLAC")
@@ -458,85 +465,302 @@ def _tokens_to_words(tokens: List[Any], timestamps: List[Any], offset_sec: float
     return words
 
 
-def run_parakeet_v3(audio_path: Path, gpu: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], str]:
-    """Primary English ASR using NVIDIA Parakeet TDT 0.6B v3 via fast onnx-asr[gpu,hub] + Silero VAD."""
+COHERE_MODEL_ID = "CohereLabs/cohere-transcribe-2.0"
+COHERE_ENGINE_LABEL = "Cohere Transcribe 2.0"
+
+
+def _parse_semver_tuple(ver_str: str) -> Tuple[int, int, int]:
+    nums = [int(m) for m in re.findall(r"\d+", ver_str or "")[:3]]
+    while len(nums) < 3:
+        nums.append(0)
+    return (nums[0], nums[1], nums[2])
+
+
+def _cohere_deps_ready() -> bool:
+    """Check installed package metadata without importing transformers prematurely."""
+    try:
+        tf_ver = importlib.metadata.version("transformers")
+        if _parse_semver_tuple(tf_ver) < (5, 27, 0):
+            return False
+        importlib.metadata.version("accelerate")
+        importlib.metadata.version("soundfile")
+        importlib.metadata.version("hf_transfer")
+        return True
+    except Exception:
+        return False
+
+
+def _sync_hf_transfer_env() -> None:
+    """Prevent huggingface_hub from raising if hf_transfer is unavailable."""
+    if importlib.util.find_spec("hf_transfer") is not None:
+        os.environ["HF_HUB_ENABLE_HF_TRANSFER"] = "1"
+    else:
+        os.environ["HF_HUB_ENABLE_HF_TRANSFER"] = "0"
+
+
+def _ensure_cohere_deps(gpu: Dict[str, Any]) -> None:
+    if _cohere_deps_ready():
+        return
+    with StageHeartbeat(
+        "Installing Cohere Transcribe 2.0 runtime (uv)...",
+        18,
+        gpu=gpu["gpu_tier"],
+        engine=COHERE_ENGINE_LABEL,
+    ):
+        try:
+            run_pip(["transformers[torch,audio]>=5.27.0", "accelerate", "hf_transfer", "soundfile"])
+        except Exception:
+            run_pip(
+                [
+                    "transformers[torch,audio] @ git+https://github.com/huggingface/transformers.git",
+                    "accelerate",
+                    "hf_transfer",
+                    "soundfile",
+                ]
+            )
+
+
+def _extract_cohere_words(timestamp_results: Any, offset_sec: float) -> List[Dict[str, Any]]:
+    """Normalize word-level timestamps from Cohere processor.align_word_timestamps()."""
+    if not timestamp_results:
+        return []
+
+    raw_items: List[Dict[str, Any]] = []
+    if isinstance(timestamp_results, dict):
+        chunks = timestamp_results.get("chunks") or timestamp_results.get("words")
+        if isinstance(chunks, list):
+            raw_items.extend([c for c in chunks if isinstance(c, dict)])
+        elif "text" in timestamp_results or "word" in timestamp_results:
+            raw_items.append(timestamp_results)
+    elif isinstance(timestamp_results, list):
+        for entry in timestamp_results:
+            if not isinstance(entry, dict):
+                continue
+            chunks = entry.get("chunks") or entry.get("words")
+            if isinstance(chunks, list):
+                raw_items.extend([c for c in chunks if isinstance(c, dict)])
+            elif "text" in entry or "word" in entry:
+                raw_items.append(entry)
+
+    words: List[Dict[str, Any]] = []
+    last_end = offset_sec
+    for item in raw_items:
+        token = str(item.get("text") or item.get("word") or "").strip()
+        if not token:
+            continue
+        start_raw: Optional[float] = None
+        end_raw: Optional[float] = None
+        ts = item.get("timestamp")
+        if isinstance(ts, (list, tuple)) and len(ts) >= 1:
+            if ts[0] is not None:
+                start_raw = float(ts[0])
+            if len(ts) >= 2 and ts[1] is not None:
+                end_raw = float(ts[1])
+        else:
+            if item.get("start") is not None:
+                start_raw = float(item["start"])
+            if item.get("end") is not None:
+                end_raw = float(item["end"])
+
+        start_s = (start_raw + offset_sec) if start_raw is not None else last_end
+        end_s = (end_raw + offset_sec) if end_raw is not None else (start_s + 0.25)
+        if end_s < start_s:
+            end_s = start_s + 0.15
+        words.append({"word": token, "start": round(start_s, 3), "end": round(end_s, 3)})
+        last_end = end_s
+    return words
+
+
+def _build_cohere_inputs(processor: Any, chunk_path: Path, lang_code: str, model: Any) -> Any:
     import soundfile as sf
     import torch
 
+    def _call(audio_arg: Any, extra_sr: Optional[int] = None) -> Any:
+        kwargs: Dict[str, Any] = {"language": lang_code}
+        if extra_sr is not None:
+            kwargs["sampling_rate"] = extra_sr
+        try:
+            return processor.apply_transcription_request(audio_arg, transcript_mode="clean", **kwargs)
+        except TypeError:
+            return processor.apply_transcription_request(audio_arg, **kwargs)
+
+    try:
+        raw_inputs = _call(str(chunk_path))
+    except Exception:
+        waveform, sr = sf.read(str(chunk_path), dtype="float32", always_2d=False)
+        if getattr(waveform, "ndim", 1) > 1:
+            waveform = waveform.mean(axis=1)
+        raw_inputs = _call(waveform, extra_sr=int(sr))
+
+    try:
+        return raw_inputs.to(model.device, dtype=model.dtype)
+    except Exception:
+        moved: Dict[str, Any] = {}
+        for k, v in dict(raw_inputs).items():
+            if isinstance(v, torch.Tensor):
+                if v.is_floating_point():
+                    moved[k] = v.to(device=model.device, dtype=model.dtype)
+                else:
+                    moved[k] = v.to(device=model.device)
+            else:
+                moved[k] = v
+        return moved
+
+
+def _decode_cohere_text(processor: Any, outputs: Any, audio_chunk_index: Any) -> Tuple[Any, str]:
+    seq = getattr(outputs, "sequences", outputs)
+    if isinstance(seq, tuple) and seq:
+        seq = seq[0]
+    decoded: Any = None
+    if audio_chunk_index is not None:
+        try:
+            decoded = processor.decode(seq, skip_special_tokens=True, audio_chunk_index=audio_chunk_index)
+        except TypeError:
+            decoded = None
+    if decoded is None:
+        try:
+            decoded = processor.decode(seq, skip_special_tokens=True)
+        except Exception:
+            decoded = processor.batch_decode(seq, skip_special_tokens=True)
+
+    if isinstance(decoded, str):
+        return decoded, decoded.strip()
+    if isinstance(decoded, list):
+        parts = [str(x or "").strip() for x in decoded if str(x or "").strip()]
+        return decoded, " ".join(parts).strip()
+    return str(decoded or ""), str(decoded or "").strip()
+
+
+def run_cohere_transcribe_2(
+    audio_path: Path,
+    gpu: Dict[str, Any],
+    *,
+    language: str = "en",
+) -> Tuple[List[Dict[str, Any]], str]:
+    """Primary ASR using CohereLabs/cohere-transcribe-2.0 (2B open-weight Apache 2.0) with 10 ms word timestamps."""
+    import torch
+
+    lang_code = "en" if (not language or language == "auto") else language
     cache = _get_cache()
-    cache_key = "parakeet_v3_onnx"
+    cache_key = "cohere_transcribe_2_0"
     _evict_other_engines(cache_key)
 
     if cache_key not in cache:
-        try:
-            import onnx_asr  # type: ignore
-            import onnxruntime  # type: ignore
-        except ImportError:
-            with StageHeartbeat("Installing fast ONNX Parakeet runtime (uv)...", 18, gpu=gpu["gpu_tier"], engine="Parakeet v3"):
-                # Skip redundant 600 MB CUDA wheels first — Colab ships CUDA 12 + cuDNN 9 preinstalled
-                run_pip(["onnx-asr[gpu,hub]", "hf_transfer", "soundfile"])
-            import onnx_asr  # type: ignore
+        _ensure_cohere_deps(gpu)
+        _sync_hf_transfer_env()
+        from transformers import AutoModelForSpeechSeq2Seq, AutoProcessor  # type: ignore
 
-        preload_nvidia_cuda_libs()
-        providers = (
-            ["CUDAExecutionProvider", "CPUExecutionProvider"]
-            if torch.cuda.is_available()
-            else ["CPUExecutionProvider"]
-        )
-        with StageHeartbeat("Loading Parakeet v3 int8 (~640 MB, hf_transfer)...", 32, gpu=gpu["gpu_tier"], engine="Parakeet v3"):
-            vad = onnx_asr.load_vad("silero")
+        if gpu["torch_dtype"] == "bfloat16":
+            torch_dtype = torch.bfloat16
+        elif gpu["torch_dtype"] == "float16":
+            torch_dtype = torch.float16
+        else:
+            torch_dtype = torch.float32
+
+        with StageHeartbeat(
+            f"Loading Cohere Transcribe 2.0 ({gpu['torch_dtype']}, hf_transfer)...",
+            30,
+            gpu=gpu["gpu_tier"],
+            engine=COHERE_ENGINE_LABEL,
+        ):
+            processor = AutoProcessor.from_pretrained(COHERE_MODEL_ID)
             try:
-                base_model = onnx_asr.load_model("nemo-parakeet-tdt-0.6b-v3", quantization="int8", providers=providers)
-            except Exception as load_exc:
-                err_low = str(load_exc).lower()
-                if any(k in err_low for k in ("cublas", "cudnn", "cuda", "libnv", ".so")):
-                    run_pip(["nvidia-cublas-cu12", "nvidia-cudnn-cu12==9.*"])
-                    preload_nvidia_cuda_libs()
-                    base_model = onnx_asr.load_model("nemo-parakeet-tdt-0.6b-v3", quantization="int8", providers=providers)
-                else:
-                    # Fallback to default precision/providers if int8 unavailable
-                    base_model = onnx_asr.load_model("nemo-parakeet-tdt-0.6b-v3")
-            pipeline = base_model.with_vad(vad)
-        cache[cache_key] = pipeline
+                model = AutoModelForSpeechSeq2Seq.from_pretrained(
+                    COHERE_MODEL_ID,
+                    dtype=torch_dtype,
+                    device_map="auto" if torch.cuda.is_available() else None,
+                )
+            except TypeError:
+                model = AutoModelForSpeechSeq2Seq.from_pretrained(
+                    COHERE_MODEL_ID,
+                    torch_dtype=torch_dtype,
+                    device_map="auto" if torch.cuda.is_available() else None,
+                )
+            except Exception:
+                model = AutoModelForSpeechSeq2Seq.from_pretrained(
+                    COHERE_MODEL_ID,
+                    torch_dtype=torch_dtype,
+                )
+                if torch.cuda.is_available():
+                    model = model.to("cuda")
+            model.eval()
+        cache[cache_key] = (processor, model)
 
-    pipeline = cache[cache_key]
-    chunks = split_audio_on_silence(audio_path, target_chunk_sec=780.0)
+    import soundfile as sf
+
+    processor, model = cache[cache_key]
+    chunks = split_audio_on_silence(audio_path, target_chunk_sec=180.0)
+    tmp_chunk_dir = chunks[0][0].parent if (chunks and chunks[0][0] != audio_path) else None
     all_cues: List[Dict[str, Any]] = []
 
-    for idx, (chunk_path, offset_sec) in enumerate(chunks):
-        pct = 40.0 + (idx / max(1, len(chunks))) * 50.0
-        with StageHeartbeat(
-            f"Transcribing on {gpu['gpu_tier']} via Parakeet v3 ({idx + 1}/{len(chunks)})",
-            pct,
-            gpu=gpu["gpu_tier"],
-            engine="Parakeet v3",
-        ):
-            waveform, sr = sf.read(str(chunk_path), dtype="float32", always_2d=False)
-            if getattr(waveform, "ndim", 1) > 1:
-                waveform = waveform.mean(axis=1)
-            segments = list(pipeline.recognize(waveform, sample_rate=int(sr)))
+    try:
+        for idx, (chunk_path, offset_sec) in enumerate(chunks):
+            pct = 38.0 + (idx / max(1, len(chunks))) * 54.0
+            with StageHeartbeat(
+                f"Transcribing on {gpu['gpu_tier']} via {COHERE_ENGINE_LABEL} ({idx + 1}/{len(chunks)})",
+                pct,
+                gpu=gpu["gpu_tier"],
+                engine=COHERE_ENGINE_LABEL,
+            ):
+                chunk_info = sf.info(str(chunk_path))
+                chunk_dur_sec = (
+                    float(chunk_info.frames) / float(chunk_info.samplerate)
+                    if chunk_info.samplerate > 0
+                    else 180.0
+                )
+                inputs = _build_cohere_inputs(processor, chunk_path, lang_code, model)
+                audio_chunk_index = inputs.get("audio_chunk_index") if hasattr(inputs, "get") else None
+                attention_mask = inputs.get("attention_mask") if hasattr(inputs, "get") else None
 
-        for seg in segments:
-            raw_seg_start = float(getattr(seg, "start", 0.0) or 0.0)
-            seg_start = raw_seg_start + offset_sec
-            seg_end = float(getattr(seg, "end", raw_seg_start + 1.0) or (raw_seg_start + 1.0)) + offset_sec
-            raw_text = getattr(seg, "text", "")
-            seg_text = str(getattr(raw_text, "text", raw_text) or "").strip()
-            if not seg_text:
-                continue
-            seg_tokens = getattr(seg, "tokens", None) or getattr(raw_text, "tokens", None)
-            seg_ts = getattr(seg, "timestamps", None) or getattr(raw_text, "timestamps", None)
-            if isinstance(seg_tokens, list) and isinstance(seg_ts, list) and seg_tokens and seg_ts:
-                first_ts = float(seg_ts[0])
-                token_offset = seg_start if (raw_seg_start > 1.0 and first_ts < (raw_seg_start - 0.5)) else offset_sec
-                words = _tokens_to_words(seg_tokens, seg_ts, token_offset)
-                if words:
-                    all_cues.extend(group_words_into_cues(words))
-                    continue
-            all_cues.extend(_split_long_segment_into_cues(seg_start, seg_end, seg_text))
+                with torch.inference_mode():
+                    try:
+                        outputs = model.generate(**inputs, return_alignment_logits=True)
+                    except TypeError:
+                        gen_inputs = {k: v for k, v in dict(inputs).items() if k != "audio_chunk_index"}
+                        try:
+                            outputs = model.generate(**gen_inputs, return_alignment_logits=True)
+                        except TypeError:
+                            outputs = model.generate(**gen_inputs)
+
+                decoded_for_align, plain_text = _decode_cohere_text(processor, outputs, audio_chunk_index)
+                alignment_logits = getattr(outputs, "alignment_logits", None)
+
+                chunk_words: List[Dict[str, Any]] = []
+                if alignment_logits is not None and hasattr(processor, "align_word_timestamps") and plain_text:
+                    for cand_texts in (
+                        decoded_for_align,
+                        [plain_text] if isinstance(decoded_for_align, str) else plain_text,
+                    ):
+                        try:
+                            align_kwargs: Dict[str, Any] = {
+                                "texts": cand_texts,
+                                "alignment_logits": alignment_logits,
+                                "attention_mask": attention_mask,
+                                "language": lang_code,
+                            }
+                            if audio_chunk_index is not None:
+                                align_kwargs["audio_chunk_index"] = audio_chunk_index
+                            ts_results = processor.align_word_timestamps(**align_kwargs)
+                            chunk_words = _extract_cohere_words(ts_results, offset_sec)
+                            if chunk_words:
+                                break
+                        except Exception:
+                            chunk_words = []
+
+                if chunk_words:
+                    all_cues.extend(group_words_into_cues(chunk_words))
+                elif plain_text:
+                    all_cues.extend(_split_long_segment_into_cues(offset_sec, offset_sec + chunk_dur_sec, plain_text))
+
+                del inputs, outputs
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()
+    finally:
+        if tmp_chunk_dir is not None and tmp_chunk_dir.exists():
+            shutil.rmtree(tmp_chunk_dir, ignore_errors=True)
 
     cues = clean_hallucinated_cues(all_cues)
-    return cues, "en"
+    return cues, lang_code
 
 
 def run_whisperx(
@@ -561,6 +785,7 @@ def run_whisperx(
                 run_pip(["faster-whisper", "hf_transfer", "soundfile"])
             from faster_whisper import WhisperModel  # type: ignore
 
+        _sync_hf_transfer_env()
         preload_nvidia_cuda_libs()
         with StageHeartbeat(
             f"Loading Whisper large-v3 ({gpu['compute_type']}, batch {gpu['batch_size']})...",
@@ -692,28 +917,27 @@ def main() -> None:
     gpu = detect_gpu_profile()
     emit(f"Initialized {gpu['gpu_tier']} ({gpu['vram_gb']} GB, {gpu['compute_type']})", 10, gpu=gpu["gpu_tier"])
 
-    use_parakeet = (
+    use_cohere = (
         task == "transcribe"
         and engine_pref != "whisperx"
-        and (language == "en" or engine_pref == "parakeet")
     )
 
     cues: List[Dict[str, Any]] = []
     detected_lang = language if language != "auto" else "en"
-    engine_used = "Parakeet v3" if use_parakeet else "WhisperX large-v3"
+    engine_used = COHERE_ENGINE_LABEL if use_cohere else "Whisper large-v3"
     fallback_reason = ""
 
-    if use_parakeet:
+    if use_cohere:
         try:
-            cues, detected_lang = run_parakeet_v3(audio_path, gpu)
+            cues, detected_lang = run_cohere_transcribe_2(audio_path, gpu, language=detected_lang)
             if not cues:
-                raise RuntimeError("Parakeet returned 0 subtitle cues")
+                raise RuntimeError("Cohere Transcribe 2.0 returned 0 subtitle cues")
         except Exception as exc:
             err_brief = f"{type(exc).__name__}: {str(exc)[:140]}"
-            fallback_reason = f"Parakeet fallback ({err_brief})"
+            fallback_reason = f"Cohere fallback ({err_brief})"
             engine_used = "Whisper large-v3"
             emit(
-                f"Parakeet notice ({err_brief}) — falling back to Whisper large-v3 on {gpu['gpu_tier']}...",
+                f"Cohere notice ({err_brief}) — falling back to Whisper large-v3 on {gpu['gpu_tier']}...",
                 42,
                 gpu=gpu["gpu_tier"],
                 engine=engine_used,

@@ -353,7 +353,7 @@ export const AdminAiSection: React.FC<AdminAiSectionProps> = ({ onNotify, onRequ
             <KeyRound className="w-7 h-7 mx-auto text-violet-300" />
             <p className="text-sm font-semibold text-white">No Google AI Accounts Linked</p>
             <p className="text-xs text-zinc-400 max-w-md mx-auto">
-              Link a Google Colab account once from this browser—no SSH required—to unlock GPU-accelerated Parakeet v3 and WhisperX large-v3 subtitles.
+              Link a Google Colab account once from this browser—no SSH required—to unlock GPU-accelerated Cohere Transcribe 2.0 and Whisper large-v3 subtitles.
             </p>
             <button type="button" onClick={openConnectModal} className="btn-cinema px-5 py-2 rounded-xl text-xs font-bold">
               Connect Google AI Account

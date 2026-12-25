@@ -922,7 +922,7 @@ class SubtitleQueueManager:
                         shutil.copy2(local_vtt_tmp, final_vtt)
 
                         actual_gpu = str(meta.get("gpu_tier") or assigned_gpu or "GPU")
-                        actual_engine = str(meta.get("engine") or "Parakeet v3")
+                        actual_engine = str(meta.get("engine") or "Cohere Transcribe 2.0")
                         actual_lang = str(meta.get("language") or job["language"] or "en")
                         cue_count = int(meta.get("cue_count") or len(parse_subtitles_to_cues(final_vtt.read_text(encoding="utf-8"))))
 
@@ -1022,7 +1022,7 @@ class SubtitleQueueManager:
                                 "account_id": active_cand.get("account_id", "") if active_cand else "",
                                 "account_email": active_cand.get("email", "") if active_cand else "",
                                 "gpu_tier": gpu_used,
-                                "engine": job_final_engine or job.get("engine") or "Parakeet v3",
+                                "engine": job_final_engine or job.get("engine") or "Cohere Transcribe 2.0",
                                 "video_duration_seconds": round(job_duration_sec, 1),
                                 "runtime_seconds": elapsed_gpu_sec,
                                 "cu_estimated": cu_est,

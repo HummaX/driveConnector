@@ -99,7 +99,7 @@ class GenerateSubtitleRequest(BaseModel):
     title: Optional[str] = ""
     language: str = "en"            # "en", "auto", or ISO code ("ja", "es", etc.)
     task: str = "transcribe"        # "transcribe" | "translate"
-    engine: str = "auto"            # "auto" | "parakeet" | "whisperx"
+    engine: str = "auto"            # "auto" | "cohere" | "parakeet" | "whisperx"
     force: bool = False             # if False, return existing track when files exist on disk
 
 

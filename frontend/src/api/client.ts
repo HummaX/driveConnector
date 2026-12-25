@@ -1063,7 +1063,7 @@ export const api = {
     title?: string;
     language: string;
     task: 'transcribe' | 'translate';
-    engine?: 'auto' | 'parakeet' | 'whisperx';
+    engine?: 'auto' | 'cohere' | 'parakeet' | 'whisperx';
     force?: boolean;
   }): Promise<{ status: string; already_exists?: boolean; track?: any; job: any | null }> {
     return await request('/api/subtitles/generate', {
