@@ -7,6 +7,7 @@ interface DriveMoveModalProps {
   isOpen: boolean;
   accountId: string;
   item: DriveBrowserItem | null;
+  items?: DriveBrowserItem[];
   currentFolderId: string;
   onClose: () => void;
   onMoved: (targetName: string) => void;
@@ -17,11 +18,14 @@ export const DriveMoveModal: React.FC<DriveMoveModalProps> = ({
   isOpen,
   accountId,
   item,
+  items,
   currentFolderId,
   onClose,
   onMoved,
   onNotify,
 }) => {
+  const targets = items && items.length > 0 ? items : item ? [item] : [];
+  const targetIds = new Set(targets.map((t) => t.id));
   const [crumbs, setCrumbs] = useState<DriveBreadcrumb[]>([{ id: 'root', name: 'My Drive' }]);
   const [folders, setFolders] = useState<DriveBrowserItem[]>([]);
   const [loading, setLoading] = useState(false);
@@ -36,9 +40,9 @@ export const DriveMoveModal: React.FC<DriveMoveModalProps> = ({
       if (!accountId) return;
       setLoading(true);
       try {
-        const res = await api.browseDriveAccount(accountId, folderId, '', '', true);
+        const res = await api.browseDriveAccount(accountId, folderId, '', '', true, { view: 'my_drive', fileType: 'folders' });
         const onlyFolders = (res.items || []).filter(
-          (f) => f.is_folder && f.id !== item?.id
+          (f) => f.is_folder && !targetIds.has(f.id)
         );
         setFolders(onlyFolders);
       } catch (err) {
@@ -47,18 +51,19 @@ export const DriveMoveModal: React.FC<DriveMoveModalProps> = ({
         setLoading(false);
       }
     },
-    [accountId, item?.id, onNotify]
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [accountId, targets.length, onNotify]
   );
 
   useEffect(() => {
-    if (!isOpen || !item) return;
+    if (!isOpen || targets.length === 0) return;
     setCrumbs([{ id: 'root', name: 'My Drive' }]);
     setCreating(false);
     setNewFolderName('');
     loadFolders('root');
-  }, [isOpen, item, loadFolders]);
+  }, [isOpen, targets.length, loadFolders]);
 
-  if (!isOpen || !item) return null;
+  if (!isOpen || targets.length === 0) return null;
 
   const enterFolder = (folder: DriveBrowserItem) => {
     setCrumbs((prev) => [...prev, { id: folder.id, name: folder.name }]);
@@ -88,7 +93,16 @@ export const DriveMoveModal: React.FC<DriveMoveModalProps> = ({
   const handleConfirmMove = async () => {
     setMoving(true);
     try {
-      await api.moveDriveFile(accountId, item.id, activeFolder.id, currentFolderId);
+      if (targets.length === 1) {
+        await api.moveDriveFile(accountId, targets[0].id, activeFolder.id, currentFolderId);
+      } else {
+        await api.batchDriveAction(accountId, {
+          action: 'move',
+          fileIds: targets.map((t) => t.id),
+          targetFolderId: activeFolder.id,
+          sourceFolderId: currentFolderId,
+        });
+      }
       onMoved(activeFolder.name);
       onClose();
     } catch (err) {
@@ -115,7 +129,9 @@ export const DriveMoveModal: React.FC<DriveMoveModalProps> = ({
               <FolderInput className="w-4 h-4 text-green-300" />
             </div>
             <div className="min-w-0">
-              <h3 className="text-sm font-bold text-white truncate">Move &ldquo;{item.name}&rdquo;</h3>
+              <h3 className="text-sm font-bold text-white truncate">
+                {targets.length === 1 ? `Move “${targets[0].name}”` : `Move ${targets.length} Items`}
+              </h3>
               <p className="text-[11px] text-slate-400">Pick destination folder</p>
             </div>
           </div>

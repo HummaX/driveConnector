@@ -1,4 +1,4 @@
-import { DriveBrowserItem } from '../../types';
+import { DriveBrowserItem, DriveViewMode } from '../../types';
 
 export type DriveSortMode =
   | 'name_asc'
@@ -17,6 +17,23 @@ export const DRIVE_SORT_OPTIONS: Array<{ id: DriveSortMode; label: string }> = [
   { id: 'smallest', label: 'Smallest' },
 ];
 
+export const DRIVE_VIEW_TABS: Array<{ id: DriveViewMode; label: string }> = [
+  { id: 'my_drive', label: 'My Drive' },
+  { id: 'recent', label: 'Recent' },
+  { id: 'starred', label: 'Starred' },
+  { id: 'shared_with_me', label: 'Shared' },
+  { id: 'shared_drives', label: 'Drives' },
+  { id: 'trash', label: 'Trash' },
+];
+
+export const DRIVE_FILTER_TYPES: Array<{ id: string; label: string }> = [
+  { id: 'all', label: 'All' },
+  { id: 'videos', label: 'Videos' },
+  { id: 'images', label: 'Photos' },
+  { id: 'folders', label: 'Folders' },
+  { id: 'documents', label: 'Docs' },
+];
+
 export function isDriveVideo(item: DriveBrowserItem): boolean {
   if (item.is_folder) return false;
   if ((item.mime_type || '').toLowerCase().startsWith('video/')) return true;
@@ -27,6 +44,16 @@ export function isDriveImage(item: DriveBrowserItem): boolean {
   if (item.is_folder) return false;
   if ((item.mime_type || '').toLowerCase().startsWith('image/')) return true;
   return /\.(jpe?g|png|webp|gif|bmp|avif)$/i.test(item.name || '');
+}
+
+export function isDriveAudio(item: DriveBrowserItem): boolean {
+  if (item.is_folder) return false;
+  if ((item.mime_type || '').toLowerCase().startsWith('audio/')) return true;
+  return /\.(mp3|m4a|aac|flac|wav|ogg)$/i.test(item.name || '');
+}
+
+export function getItemAccountId(item: DriveBrowserItem, fallbackAccountId: string): string {
+  return (item.account_id || fallbackAccountId || 'primary').trim() || 'primary';
 }
 
 export function sortDriveItems(

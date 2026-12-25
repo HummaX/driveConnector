@@ -685,6 +685,7 @@ export default function App() {
                 <View style={activeTab === 'drive' ? { flex: 1 } : { display: 'none' }}>
                   <DriveScreen
                     isActive={activeTab === 'drive' && !isLocked && !pinSetupOpen && !playerRequest && !vaultOpen}
+                    canVault={canVault}
                     onLaunchPlayer={launchPlayerClean}
                     onStartDownload={handleStartPhoneDownload}
                     onOpenBrowserUrl={handleOpenBrowserUrl}

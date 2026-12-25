@@ -210,6 +210,7 @@ async def stream_copy_file(
     chunk_size: int = DEFAULT_CHUNK_SIZE,
     progress_cb: Optional[Callable[[int, int], None]] = None,
     cancel_event: Optional[asyncio.Event] = None,
+    pause_event: Optional[asyncio.Event] = None,
     max_retries: int = 4,
     retry_base_delay: float = 1.5,
 ) -> Dict[str, Any]:
@@ -290,6 +291,8 @@ async def stream_copy_file(
         async for piece in src_provider.read_range(src_file_id, start_off, end_off):
             if cancel_event and cancel_event.is_set():
                 raise asyncio.CancelledError("Transfer cancelled by user.")
+            if pause_event is not None:
+                await pause_event.wait()
             buf.extend(piece)
         return bytes(buf)
 
@@ -301,6 +304,8 @@ async def stream_copy_file(
         while offset < size_int:
             if cancel_event and cancel_event.is_set():
                 raise asyncio.CancelledError("Transfer cancelled by user.")
+            if pause_event is not None:
+                await pause_event.wait()
 
             req_end = min(size_int - 1, offset + eff_chunk - 1)
             if prefetch_task is not None and prefetch_offset == offset:
@@ -387,6 +392,8 @@ class DriveTransferManager:
         self._jobs: Dict[str, Dict[str, Any]] = {}
         self._tasks: Dict[str, asyncio.Task[None]] = {}
         self._cancel_events: Dict[str, asyncio.Event] = {}
+        self._pause_events: Dict[str, asyncio.Event] = {}
+        self._retry_specs: Dict[str, Dict[str, Any]] = {}
         self._max_concurrent_files = max(1, int(max_concurrent_files))
 
     def _publish_to_app(self, app: Any, job: Dict[str, Any]) -> None:
@@ -414,10 +421,52 @@ class DriveTransferManager:
         rows.sort(key=lambda r: float(r.get("created_at") or 0), reverse=True)
         return rows[:50]
 
+    def pause_job(self, transfer_id: str, username: str, app: Any = None) -> Dict[str, Any]:
+        job = self._jobs.get(transfer_id)
+        if not job or (username and job.get("owner_username") != username):
+            raise KeyError("Drive transfer job not found.")
+        pev = self._pause_events.get(transfer_id)
+        if pev is not None:
+            pev.clear()
+        if job.get("status") == "DOWNLOADING":
+            job["status"] = "PAUSED"
+            job["stage"] = "Paused"
+            job["speed_bytes_sec"] = 0
+            job["speed_mbs"] = 0.0
+            if app is not None:
+                self._publish_to_app(app, job)
+        return dict(job)
+
+    def resume_job(self, transfer_id: str, username: str, app: Any = None) -> Dict[str, Any]:
+        job = self._jobs.get(transfer_id)
+        if not job or (username and job.get("owner_username") != username):
+            raise KeyError("Drive transfer job not found.")
+        pev = self._pause_events.get(transfer_id)
+        if pev is not None:
+            pev.set()
+        if job.get("status") == "PAUSED":
+            job["status"] = "DOWNLOADING"
+            job["stage"] = f"Resuming {job.get('current_file') or 'transfer'}..."
+            if app is not None:
+                self._publish_to_app(app, job)
+        return dict(job)
+
+    def get_retry_spec(self, transfer_id: str, username: str) -> Dict[str, Any]:
+        job = self._jobs.get(transfer_id)
+        if not job or (username and job.get("owner_username") != username):
+            raise KeyError("Drive transfer job not found.")
+        spec = self._retry_specs.get(transfer_id)
+        if not spec:
+            raise ValueError("Retry metadata unavailable for this job.")
+        return dict(spec)
+
     def cancel_job(self, transfer_id: str, username: str) -> Dict[str, Any]:
         job = self._jobs.get(transfer_id)
         if not job or (username and job.get("owner_username") != username):
             raise KeyError("Drive transfer job not found.")
+        pev = self._pause_events.get(transfer_id)
+        if pev is not None:
+            pev.set()
         ev = self._cancel_events.get(transfer_id)
         if ev is not None:
             ev.set()
@@ -442,6 +491,8 @@ class DriveTransferManager:
         items: List[Dict[str, Any]],
         dest_folder_id: str = "root",
         mode: str = "copy",
+        source_account_id: str = "",
+        dest_account_id: str = "",
     ) -> Dict[str, Any]:
         clean_mode = "move" if str(mode).lower() == "move" else "copy"
         transfer_id = f"d2d-{uuid.uuid4().hex[:12]}"
@@ -479,7 +530,18 @@ class DriveTransferManager:
         }
         self._jobs[transfer_id] = job
         cancel_ev = asyncio.Event()
+        pause_ev = asyncio.Event()
+        pause_ev.set()  # Unpaused by default
         self._cancel_events[transfer_id] = cancel_ev
+        self._pause_events[transfer_id] = pause_ev
+        if source_account_id and dest_account_id:
+            self._retry_specs[transfer_id] = {
+                "source_account_id": source_account_id,
+                "dest_account_id": dest_account_id,
+                "items": [dict(it) for it in items],
+                "dest_folder_id": dest_folder_id or "root",
+                "mode": clean_mode,
+            }
         self._publish_to_app(app, job)
 
         task = asyncio.create_task(
@@ -492,6 +554,7 @@ class DriveTransferManager:
                 dest_folder_id=dest_folder_id or "root",
                 mode=clean_mode,
                 cancel_event=cancel_ev,
+                pause_event=pause_ev,
             )
         )
         self._tasks[transfer_id] = task
@@ -555,6 +618,7 @@ class DriveTransferManager:
         dest_folder_id: str,
         mode: str,
         cancel_event: asyncio.Event,
+        pause_event: Optional[asyncio.Event] = None,
     ) -> None:
         started_at = time.monotonic()
         try:
@@ -620,6 +684,8 @@ class DriveTransferManager:
                 async with sem:
                     if cancel_event.is_set():
                         raise asyncio.CancelledError()
+                    if pause_event is not None:
+                        await pause_event.wait()
                     job["current_file"] = fname
                     job["stage"] = f"Streaming {fname} ({completed_files + 1}/{len(file_entries)})"
                     _publish_metrics(force=True)
@@ -638,6 +704,7 @@ class DriveTransferManager:
                         target_parent,
                         progress_cb=_on_chunk_progress,
                         cancel_event=cancel_event,
+                        pause_event=pause_event,
                     )
 
                     if mode == "move":

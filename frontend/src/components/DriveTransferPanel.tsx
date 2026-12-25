@@ -7,8 +7,11 @@ import {
   Folder,
   FolderPlus,
   Loader2,
+  Pause,
+  Play,
   Plus,
   RefreshCw,
+  RotateCcw,
   Search,
   Square,
   Trash2,
@@ -921,15 +924,47 @@ export const DriveTransferPanel: React.FC<{
           <div className="space-y-2 max-h-52 overflow-y-auto pr-1">
             {jobs.map((j) => {
               const running = ['DOWNLOADING', 'QUEUED', 'PROCESSING', 'UPLOADING'].includes(j.status);
+              const paused = j.status === 'PAUSED';
+              const failedOrCancelled = j.status === 'FAILED' || j.status === 'CANCELLED';
               return (
                 <div key={j.transfer_id} className="p-3 rounded-xl bg-black/35 border border-white/10 space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-semibold text-white truncate">{j.title}</span>
-                    <div className="flex items-center gap-1.5 shrink-0">
+                    <div className="flex items-center gap-1 shrink-0">
                       <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white/10 text-white">
                         {j.status === 'LOCAL_READY' ? 'DONE' : j.status}
                       </span>
                       {running && (
+                        <button
+                          type="button"
+                          onClick={() => api.pauseDriveTransfer(j.transfer_id).then(loadJobs).catch(() => {})}
+                          className="p-1 rounded-md hover:bg-white/15 text-neutral-300 hover:text-white"
+                          title="Pause transfer"
+                        >
+                          <Pause className="w-3 h-3" />
+                        </button>
+                      )}
+                      {paused && (
+                        <button
+                          type="button"
+                          onClick={() => api.resumeDriveTransfer(j.transfer_id).then(loadJobs).catch(() => {})}
+                          className="p-1 rounded-md hover:bg-green-300/20 text-green-300"
+                          title="Resume transfer"
+                        >
+                          <Play className="w-3 h-3 fill-current" />
+                        </button>
+                      )}
+                      {failedOrCancelled && (
+                        <button
+                          type="button"
+                          onClick={() => api.retryDriveTransfer(j.transfer_id).then(loadJobs).catch(() => {})}
+                          className="p-1 rounded-md hover:bg-green-300/20 text-green-300"
+                          title="Retry transfer"
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                        </button>
+                      )}
+                      {(running || paused) && (
                         <button
                           type="button"
                           onClick={() => api.cancelDriveTransfer(j.transfer_id).then(loadJobs).catch(() => {})}

@@ -232,6 +232,7 @@ export interface PlayerLaunchRequest {
   title: string;
   subtitle?: string;
   videoId?: string;
+  driveProgressKey?: string;
   resumeSeconds?: number;
   posterUrl?: string | null;
   width?: number | null;
@@ -285,11 +286,29 @@ export interface SeasonPackResult {
 
 export type AppTab = 'cinema' | 'discover' | 'drive' | 'rg' | 'browser' | 'downloads';
 
+export type DriveViewMode =
+  | 'my_drive'
+  | 'recent'
+  | 'starred'
+  | 'shared_with_me'
+  | 'shared_drives'
+  | 'trash';
+
+export interface DriveQuota {
+  limit_bytes: number;
+  usage_bytes: number;
+  usage_in_drive_bytes?: number;
+  usage_in_trash_bytes: number;
+  free_bytes: number;
+  percent_used: number;
+}
+
 export interface DriveAccountSummary {
   account_id: string;
   email: string;
   display_name: string;
   is_primary?: boolean;
+  quota?: DriveQuota | null;
 }
 
 export interface DriveBrowserItem {
@@ -297,15 +316,68 @@ export interface DriveBrowserItem {
   name: string;
   mime_type: string;
   is_folder: boolean;
+  is_shared_drive?: boolean;
   is_workspace_doc?: boolean;
   size: number;
+  created_time?: string | null;
   modified_time?: string | null;
+  viewed_time?: string | null;
   parents?: string[];
+  starred?: boolean;
+  trashed?: boolean;
+  shared?: boolean;
+  web_view_link?: string | null;
   has_thumbnail?: boolean;
   thumbnail_url?: string | null;
+  md5_checksum?: string | null;
+  owner_name?: string;
+  owner_email?: string;
   width?: number | null;
   height?: number | null;
   duration_ms?: number | null;
+  account_id?: string;
+  account_email?: string;
+  account_label?: string;
+}
+
+export interface DriveSharingInfo {
+  file_id: string;
+  web_view_link: string;
+  anyone_access: boolean;
+  anyone_role: 'reader' | 'commenter' | 'writer' | null;
+  anyone_permission_id: string | null;
+  permissions: Array<{
+    id: string;
+    type: string;
+    role: string;
+    email: string;
+    display_name: string;
+  }>;
+}
+
+export interface DriveStorageInsightsData {
+  combined_quota: DriveQuota;
+  accounts: Array<{
+    account_id: string;
+    email: string;
+    display_name: string;
+    is_primary?: boolean;
+    scanned_files: number;
+    quota: DriveQuota;
+  }>;
+  scanned_files_total: number;
+  categories: Array<{ category: string; bytes: number; count: number }>;
+  largest_files: DriveBrowserItem[];
+  duplicate_groups: Array<{
+    signature: string;
+    name: string;
+    mime_type: string;
+    unit_size_bytes: number;
+    count: number;
+    reclaimable_bytes: number;
+    items: DriveBrowserItem[];
+  }>;
+  duplicate_reclaimable_bytes: number;
 }
 
 export interface UserPermissions {

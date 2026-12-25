@@ -19,6 +19,7 @@ interface DriveMoveSheetProps {
   visible: boolean;
   accountId: string;
   item: DriveBrowserItem | null;
+  items?: DriveBrowserItem[];
   currentFolderId: string;
   onClose: () => void;
   onMoved: (targetName: string) => void;
@@ -29,11 +30,14 @@ export const DriveMoveSheet: React.FC<DriveMoveSheetProps> = ({
   visible,
   accountId,
   item,
+  items,
   currentFolderId,
   onClose,
   onMoved,
   onNotify,
 }) => {
+  const targets = items && items.length > 0 ? items : item ? [item] : [];
+  const targetIds = new Set(targets.map((t) => t.id));
   const [crumbs, setCrumbs] = useState<Array<{ id: string; name: string }>>([
     { id: 'root', name: 'My Drive' },
   ]);
@@ -50,26 +54,31 @@ export const DriveMoveSheet: React.FC<DriveMoveSheetProps> = ({
       if (!accountId) return;
       setLoading(true);
       try {
-        const res = await api.browseDriveAccount(accountId, folderId, '');
-        setFolders((res.items || []).filter((f) => f.is_folder && f.id !== item?.id));
+        const res = await api.browseDriveAccount(accountId, folderId, '', {
+          view: 'my_drive',
+          fileType: 'folders',
+          fetchAll: true,
+        });
+        setFolders((res.items || []).filter((f) => f.is_folder && !targetIds.has(f.id)));
       } catch (err) {
         onNotify(err instanceof Error ? err.message : 'Failed to load folders');
       } finally {
         setLoading(false);
       }
     },
-    [accountId, item?.id, onNotify]
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [accountId, targets.length, onNotify]
   );
 
   useEffect(() => {
-    if (!visible || !item) return;
+    if (!visible || targets.length === 0) return;
     setCrumbs([{ id: 'root', name: 'My Drive' }]);
     setCreating(false);
     setNewName('');
     loadFolders('root');
-  }, [visible, item, loadFolders]);
+  }, [visible, targets.length, loadFolders]);
 
-  if (!visible || !item) return null;
+  if (!visible || targets.length === 0) return null;
 
   const handleCreate = async () => {
     const clean = newName.trim();
@@ -88,7 +97,16 @@ export const DriveMoveSheet: React.FC<DriveMoveSheetProps> = ({
   const handleMove = async () => {
     setMoving(true);
     try {
-      await api.moveDriveFile(accountId, item.id, activeFolder.id, currentFolderId);
+      if (targets.length === 1) {
+        await api.moveDriveFile(accountId, targets[0].id, activeFolder.id, currentFolderId);
+      } else {
+        await api.batchDriveAction(accountId, {
+          action: 'move',
+          fileIds: targets.map((t) => t.id),
+          targetFolderId: activeFolder.id,
+          sourceFolderId: currentFolderId,
+        });
+      }
       onMoved(activeFolder.name);
       onClose();
     } catch (err) {
@@ -107,7 +125,7 @@ export const DriveMoveSheet: React.FC<DriveMoveSheetProps> = ({
           <View style={styles.headerRow}>
             <View style={{ flex: 1 }}>
               <Text numberOfLines={1} style={styles.sheetTitle}>
-                Move &ldquo;{item.name}&rdquo;
+                {targets.length === 1 ? `Move "${targets[0].name}"` : `Move ${targets.length} Items`}
               </Text>
               <Text style={styles.sheetSub}>Select destination folder</Text>
             </View>

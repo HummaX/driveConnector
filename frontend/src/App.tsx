@@ -1463,6 +1463,7 @@ const AppContent: React.FC<AppContentProps> = ({
       <>
         <Suspense fallback={<div className="min-h-screen" />}>
           <DriveWorkspace
+            canVault={canVault}
             onBackToHome={() => navigateTo('/')}
             onOpenDriveSettings={() => setIsDriveOpen(true)}
             onNotify={showToast}

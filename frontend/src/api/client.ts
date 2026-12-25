@@ -569,8 +569,19 @@ export const api = {
     folderId: string = 'root',
     search: string = '',
     pageToken: string = '',
-    fetchAll: boolean = true
+    fetchAll: boolean = true,
+    opts?: {
+      view?: string;
+      fileType?: string;
+      minSize?: number;
+      modifiedDays?: number;
+      owner?: string;
+      starredOnly?: boolean;
+      pageSize?: number;
+    }
   ): Promise<{
+    account_id?: string;
+    view?: string;
     folder_id: string;
     search: string;
     next_page_token?: string | null;
@@ -580,23 +591,203 @@ export const api = {
       name: string;
       mime_type: string;
       is_folder: boolean;
+      is_shared_drive?: boolean;
       is_workspace_doc?: boolean;
       size: number;
+      created_time?: string | null;
       modified_time?: string | null;
+      viewed_time?: string | null;
       parents?: string[];
+      starred?: boolean;
+      trashed?: boolean;
+      shared?: boolean;
+      web_view_link?: string | null;
       has_thumbnail?: boolean;
       thumbnail_url?: string | null;
+      md5_checksum?: string | null;
+      description?: string;
+      owner_name?: string;
+      owner_email?: string;
+      owners?: Array<{ display_name: string; email: string; photo_url?: string | null }>;
+      can_edit?: boolean;
+      can_trash?: boolean;
+      can_delete?: boolean;
+      can_share?: boolean;
+      can_copy?: boolean;
       width?: number | null;
       height?: number | null;
       duration_ms?: number | null;
+      account_id?: string;
+      account_email?: string;
+      account_label?: string;
     }>;
   }> {
     const params = new URLSearchParams();
     params.set('folder_id', folderId || 'root');
+    if (opts?.view) params.set('view', opts.view);
     if (search.trim()) params.set('search', search.trim());
+    if (opts?.fileType && opts.fileType !== 'all') params.set('file_type', opts.fileType);
+    if (opts?.minSize && opts.minSize > 0) params.set('min_size', String(opts.minSize));
+    if (opts?.modifiedDays && opts.modifiedDays > 0) params.set('modified_days', String(opts.modifiedDays));
+    if (opts?.owner && opts.owner !== 'all') params.set('owner', opts.owner);
+    if (opts?.starredOnly) params.set('starred_only', 'true');
+    if (opts?.pageSize) params.set('page_size', String(opts.pageSize));
     if (pageToken) params.set('page_token', pageToken);
     params.set('fetch_all', fetchAll ? 'true' : 'false');
     return await request(`/api/sync/accounts/${encodeURIComponent(accountId)}/browse?${params.toString()}`);
+  },
+
+  async getDriveAccountQuotas(force: boolean = false): Promise<{
+    accounts: Array<{
+      account_id: string;
+      label: string;
+      email: string;
+      display_name: string;
+      is_primary: boolean;
+      quota: {
+        limit_bytes: number;
+        usage_bytes: number;
+        usage_in_drive_bytes: number;
+        usage_in_trash_bytes: number;
+        free_bytes: number;
+        percent_used: number;
+      };
+    }>;
+    combined_quota: {
+      limit_bytes: number;
+      usage_bytes: number;
+      usage_in_trash_bytes: number;
+      free_bytes: number;
+      percent_used: number;
+    };
+  }> {
+    return await request(`/api/sync/accounts/quotas${force ? '?force=true' : ''}`);
+  },
+
+  async getDriveStorageInsights(accountId: string = 'all'): Promise<any> {
+    return await request(`/api/sync/storage/insights?account_id=${encodeURIComponent(accountId || 'all')}`);
+  },
+
+  async getDriveFileDetails(accountId: string, fileId: string): Promise<any> {
+    return await request(
+      `/api/sync/accounts/${encodeURIComponent(accountId)}/files/${encodeURIComponent(fileId)}/details`
+    );
+  },
+
+  async starDriveFile(accountId: string, fileId: string, starred: boolean): Promise<{ id: string; starred: boolean }> {
+    return await request(
+      `/api/sync/accounts/${encodeURIComponent(accountId)}/files/${encodeURIComponent(fileId)}/star`,
+      { method: 'PATCH', body: JSON.stringify({ starred }) }
+    );
+  },
+
+  async copyDriveFile(
+    accountId: string,
+    fileId: string,
+    opts?: { name?: string; targetFolderId?: string }
+  ): Promise<any> {
+    return await request(
+      `/api/sync/accounts/${encodeURIComponent(accountId)}/files/${encodeURIComponent(fileId)}/copy`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          name: opts?.name || undefined,
+          target_folder_id: opts?.targetFolderId || undefined,
+        }),
+      }
+    );
+  },
+
+  async restoreDriveFile(accountId: string, fileId: string): Promise<{ restored: boolean; id: string }> {
+    return await request(
+      `/api/sync/accounts/${encodeURIComponent(accountId)}/files/${encodeURIComponent(fileId)}/restore`,
+      { method: 'POST' }
+    );
+  },
+
+  async emptyDriveTrash(accountId: string): Promise<{ emptied: boolean }> {
+    return await request(`/api/sync/accounts/${encodeURIComponent(accountId)}/trash`, {
+      method: 'DELETE',
+    });
+  },
+
+  async batchDriveAction(
+    accountId: string,
+    payload: {
+      action: 'star' | 'unstar' | 'trash' | 'restore' | 'delete' | 'move' | 'copy';
+      fileIds: string[];
+      targetFolderId?: string;
+      sourceFolderId?: string;
+      permanent?: boolean;
+    }
+  ): Promise<{ action: string; processed: number; succeeded_ids: string[]; failed: Array<{ id: string; error: string }> }> {
+    return await request(`/api/sync/accounts/${encodeURIComponent(accountId)}/batch`, {
+      method: 'POST',
+      body: JSON.stringify({
+        action: payload.action,
+        file_ids: payload.fileIds,
+        target_folder_id: payload.targetFolderId,
+        source_folder_id: payload.sourceFolderId,
+        permanent: Boolean(payload.permanent),
+      }),
+    });
+  },
+
+  async getDriveFileSharing(accountId: string, fileId: string): Promise<any> {
+    return await request(
+      `/api/sync/accounts/${encodeURIComponent(accountId)}/files/${encodeURIComponent(fileId)}/sharing`
+    );
+  },
+
+  async updateDriveFileSharing(
+    accountId: string,
+    fileId: string,
+    enabled: boolean,
+    role: 'reader' | 'commenter' | 'writer' = 'reader'
+  ): Promise<any> {
+    return await request(
+      `/api/sync/accounts/${encodeURIComponent(accountId)}/files/${encodeURIComponent(fileId)}/sharing`,
+      { method: 'POST', body: JSON.stringify({ enabled, role }) }
+    );
+  },
+
+  async deleteDriveFilePermission(accountId: string, fileId: string, permissionId: string): Promise<any> {
+    return await request(
+      `/api/sync/accounts/${encodeURIComponent(accountId)}/files/${encodeURIComponent(fileId)}/sharing/${encodeURIComponent(permissionId)}`,
+      { method: 'DELETE' }
+    );
+  },
+
+  async prewarmDriveFile(accountId: string, fileId: string): Promise<{ warmed_bytes: number; ready: boolean }> {
+    return await request(
+      `/api/sync/accounts/${encodeURIComponent(accountId)}/files/${encodeURIComponent(fileId)}/prewarm`,
+      { method: 'POST' }
+    );
+  },
+
+  async getDriveFileTelemetry(accountId: string, fileId: string): Promise<{
+    fetching: boolean;
+    speed_bytes_sec: number;
+    speed_mbs: number;
+    cached_bytes: number;
+    total_bytes: number;
+    active_workers: number;
+  }> {
+    return await request(
+      `/api/sync/accounts/${encodeURIComponent(accountId)}/files/${encodeURIComponent(fileId)}/telemetry`
+    );
+  },
+
+  async pauseDriveTransfer(transferId: string): Promise<{ paused: boolean }> {
+    return await request(`/api/sync/transfer/${encodeURIComponent(transferId)}/pause`, { method: 'POST' });
+  },
+
+  async resumeDriveTransfer(transferId: string): Promise<{ resumed: boolean }> {
+    return await request(`/api/sync/transfer/${encodeURIComponent(transferId)}/resume`, { method: 'POST' });
+  },
+
+  async retryDriveTransfer(transferId: string): Promise<{ transfer: Record<string, unknown> }> {
+    return await request(`/api/sync/transfer/${encodeURIComponent(transferId)}/retry`, { method: 'POST' });
   },
 
   async createDriveAccountFolder(

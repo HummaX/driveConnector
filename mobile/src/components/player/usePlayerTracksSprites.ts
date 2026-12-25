@@ -81,13 +81,28 @@ export function usePlayerTracksSprites(p: UsePlayerTracksSpritesParams) {
   }, [p.request?.videoId, p.request?.isLocalFile, p.serverFetchActive]);
 
   useEffect(() => {
-    if (!p.request?.videoId) return;
-    const vidId = p.request.videoId;
+    const vidId = p.request?.videoId;
+    const driveKey = p.request?.driveProgressKey;
+    if (!vidId && !driveKey) return;
+    const title = p.request?.title || 'Google Drive Video';
+    const posterUrl = p.request?.posterUrl || null;
     const saveCur = () => {
       const t = p.displayTimeRef.current;
       const d = p.displayDurationRef.current;
       if (t > 3) {
-        api.saveProgress(vidId, { positionSeconds: t, durationSeconds: d || undefined }).catch(() => {});
+        if (vidId) {
+          api.saveProgress(vidId, { positionSeconds: t, durationSeconds: d || undefined }).catch(() => {});
+        } else if (driveKey) {
+          api
+            .saveContinueWatching({
+              item_id: driveKey,
+              title,
+              position_seconds: Math.floor(t),
+              duration_seconds: d ? Math.floor(d) : undefined,
+              poster_url: posterUrl,
+            })
+            .catch(() => {});
+        }
       }
     };
     const iv = setInterval(saveCur, 10000);
@@ -95,7 +110,7 @@ export function usePlayerTracksSprites(p: UsePlayerTracksSpritesParams) {
       clearInterval(iv);
       saveCur();
     };
-  }, [p.request?.videoId]);
+  }, [p.request?.videoId, p.request?.driveProgressKey, p.request?.title, p.request?.posterUrl]);
 
   const showNextEpisodeCard = Boolean(
     p.request?.nextEpisode &&
