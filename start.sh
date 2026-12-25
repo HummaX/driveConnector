@@ -6,8 +6,10 @@ REPO_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 cd "${REPO_ROOT}"
 
 SUDO=""
+SUDO_ENV=""
 if [ "$(id -u)" -ne 0 ]; then
   SUDO="sudo"
+  SUDO_ENV="sudo -E"
 fi
 
 # 1. Install Docker + Compose plugin if missing
@@ -276,7 +278,7 @@ export APP_GIT_COMMIT="${APP_GIT_COMMIT:-$(git rev-parse --short HEAD 2>/dev/nul
 export APP_LAST_UPDATED="${APP_LAST_UPDATED:-$(git log -1 --format=%cI 2>/dev/null || date -u +%Y-%m-%dT%H:%M:%SZ)}"
 # Start Gluetun BEFORE backend/workers when WireGuard config is present so the internal HTTP proxy (gluetun:8888) is ready
 if [ -s "${REPO_ROOT}/gluetun/wireguard/wg0.conf" ] || grep -qE '^WIREGUARD_PRIVATE_KEY=.+' "${REPO_ROOT}/.env" 2>/dev/null; then
-  $SUDO -E docker compose up -d gluetun || true
+  $SUDO_ENV docker compose up -d gluetun || true
   sleep 2
 fi
 if [ -n "${DOMAIN}" ] && [ "${DOMAIN}" != ":80" ]; then
@@ -284,9 +286,9 @@ if [ -n "${DOMAIN}" ] && [ "${DOMAIN}" != ":80" ]; then
   $SUDO mkdir -p "${STORAGE_DIR}/caddy/data" "${STORAGE_DIR}/caddy/config"
   $SUDO docker compose stop nginx >/dev/null 2>&1 || true
   $SUDO docker compose rm -f nginx >/dev/null 2>&1 || true
-  $SUDO -E DOMAIN="${DOMAIN}" docker compose --profile caddy up -d --build mongodb redis backend redis-worker go-streamer caddy
+  $SUDO_ENV DOMAIN="${DOMAIN}" docker compose --profile caddy up -d --build mongodb redis backend redis-worker go-streamer caddy
 else
-  $SUDO -E docker compose up -d --build mongodb redis backend redis-worker go-streamer nginx
+  $SUDO_ENV docker compose up -d --build mongodb redis backend redis-worker go-streamer nginx
 fi
 # Remove legacy standalone containers unless optional/legacy profile is explicitly active
 $SUDO docker compose rm -sf stremio media-worker >/dev/null 2>&1 || true
