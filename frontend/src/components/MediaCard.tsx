@@ -85,8 +85,8 @@ export const MediaCard: React.FC<MediaCardProps> = React.memo(({
     return (
       <div
         style={{ animationDelay: `${delayMs}ms` }}
-        className={`dc-card-enter flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3 rounded-2xl bg-[#141210]/90 hover:bg-[#1c1916] border ${
-          selected ? 'border-amber-400' : 'border-white/[0.08] hover:border-amber-400/35'
+        className={`dc-card-enter flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3 rounded-2xl bg-[#121416]/90 hover:bg-[#1a1d20] border ${
+          selected ? 'border-green-300' : 'border-white/[0.08] hover:border-green-300/35'
         } transition`}
       >
         <div className="flex items-center gap-3 min-w-0 flex-1">
@@ -95,7 +95,7 @@ export const MediaCard: React.FC<MediaCardProps> = React.memo(({
               type="checkbox"
               checked={selected}
               onChange={() => onToggleSelect(video.video_id)}
-              className="w-4 h-4 accent-amber-400 shrink-0"
+              className="w-4 h-4 accent-green-300 shrink-0"
             />
           )}
 
@@ -118,7 +118,7 @@ export const MediaCard: React.FC<MediaCardProps> = React.memo(({
             }}
             className="flex items-center gap-3 min-w-0 flex-1 cursor-pointer"
           >
-            <div className="relative w-24 aspect-video rounded-xl bg-[#0a0908] overflow-hidden shrink-0 flex items-center justify-center border border-white/10">
+            <div className="relative w-24 aspect-video rounded-xl bg-[#090a0b] overflow-hidden shrink-0 flex items-center justify-center border border-white/10">
               {video.poster_url ? (
                 <img
                   src={video.poster_url}
@@ -128,7 +128,7 @@ export const MediaCard: React.FC<MediaCardProps> = React.memo(({
                   className="w-full h-full object-cover"
                 />
               ) : (
-                <Film className="w-5 h-5 text-stone-600" />
+                <Film className="w-5 h-5 text-zinc-600" />
               )}
               {pct > 0 && (
                 <div className="absolute bottom-0 inset-x-0 h-1 bg-white/15">
@@ -141,12 +141,12 @@ export const MediaCard: React.FC<MediaCardProps> = React.memo(({
               <h3 title={video.title} className="font-display text-sm font-bold text-white truncate">
                 {displayTitle}
               </h3>
-              <div className="flex flex-wrap items-center gap-1.5 text-xs sm:text-[11px] text-stone-400 font-mono mt-1">
+              <div className="flex flex-wrap items-center gap-1.5 text-xs sm:text-[11px] text-zinc-400 font-mono mt-1">
                 <span
                   className={`px-1.5 py-0.5 rounded-md border text-[10px] font-bold uppercase ${
                     isSeriesItem
-                      ? 'bg-amber-400/15 text-amber-200 border-amber-400/35'
-                      : 'bg-white/[0.06] text-stone-200 border-white/15'
+                      ? 'bg-green-300/15 text-green-200 border-green-300/35'
+                      : 'bg-white/[0.06] text-zinc-200 border-white/15'
                   }`}
                 >
                   {isSeriesItem ? 'Series' : 'Film'}
@@ -156,14 +156,14 @@ export const MediaCard: React.FC<MediaCardProps> = React.memo(({
                   className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[10px] ${
                     isFailed
                       ? 'bg-rose-500/20 text-rose-300 border-rose-400/35 font-bold'
-                      : 'bg-white/[0.05] text-stone-300 border-white/15'
+                      : 'bg-white/[0.05] text-zinc-300 border-white/15'
                   }`}
                 >
                   {fromCloud && <Cloud className="w-3 h-3 shrink-0" />}
                   <span>{badgeLabel}</span>
                 </span>
                 {resTag && (
-                  <span className="px-1.5 py-0.5 rounded-md border text-[10px] font-bold bg-amber-400/10 text-amber-200 border-amber-400/25">
+                  <span className="px-1.5 py-0.5 rounded-md border text-[10px] font-bold bg-green-300/10 text-green-200 border-green-300/25">
                     {resTag}
                   </span>
                 )}
@@ -173,11 +173,11 @@ export const MediaCard: React.FC<MediaCardProps> = React.memo(({
                   </span>
                 )}
                 {video.release_year && <span>{video.release_year}</span>}
-                {video.imdb_rating && <span className="text-amber-300">★ {video.imdb_rating}</span>}
+                {video.imdb_rating && <span className="text-green-300">★ {video.imdb_rating}</span>}
                 <span>{formatBytes(video.file_size_bytes)}</span>
                 {dur && <span className="whitespace-nowrap">{dur}</span>}
                 {isAdmin && video.owner_username && video.owner_username !== 'admin' && (
-                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[10px] bg-white/5 text-stone-200 border-white/15">
+                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[10px] bg-white/5 text-zinc-200 border-white/15">
                     <User className="w-2.5 h-2.5" />
                     <span>@{video.owner_username}</span>
                   </span>
@@ -194,7 +194,7 @@ export const MediaCard: React.FC<MediaCardProps> = React.memo(({
               title="Details"
               aria-label="Inspect details"
               onClick={() => onInspect(video)}
-              className="min-h-[38px] sm:min-h-0 p-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-stone-300"
+              className="min-h-[38px] sm:min-h-0 p-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-zinc-300"
             >
               <Info className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
             </button>
@@ -205,7 +205,7 @@ export const MediaCard: React.FC<MediaCardProps> = React.memo(({
             aria-label="Toggle favorite"
             onClick={() => onToggleFlag(video.video_id, 'is_favorite', !video.is_favorite)}
             className={`min-h-[38px] sm:min-h-0 p-2 rounded-xl bg-white/5 hover:bg-white/10 border ${
-              video.is_favorite ? 'text-rose-300 border-rose-400/40' : 'text-stone-400 border-white/10'
+              video.is_favorite ? 'text-rose-300 border-rose-400/40' : 'text-zinc-400 border-white/10'
             }`}
           >
             <Heart className={`w-4 h-4 sm:w-3.5 sm:h-3.5 ${video.is_favorite ? 'fill-current' : ''}`} />
@@ -226,7 +226,7 @@ export const MediaCard: React.FC<MediaCardProps> = React.memo(({
                 onClick={() => onDownloadDevice(video)}
                 title="Save to this device"
                 aria-label="Download to device"
-                className="min-h-[38px] sm:min-h-0 p-2 rounded-xl bg-white/5 hover:bg-white/10 text-stone-300 hover:text-white border border-white/10"
+                className="min-h-[38px] sm:min-h-0 p-2 rounded-xl bg-white/5 hover:bg-white/10 text-zinc-300 hover:text-white border border-white/10"
               >
                 <Download className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
               </button>
@@ -239,7 +239,7 @@ export const MediaCard: React.FC<MediaCardProps> = React.memo(({
               onClick={() => onDownloadLocal(video.video_id)}
               title="Cache copy on server"
               aria-label="Save copy to server"
-              className="min-h-[38px] sm:min-h-0 p-2 rounded-xl bg-white/5 hover:bg-white/10 text-stone-300 border border-white/10"
+              className="min-h-[38px] sm:min-h-0 p-2 rounded-xl bg-white/5 hover:bg-white/10 text-zinc-300 border border-white/10"
             >
               <HardDriveDownload className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
             </button>
@@ -298,13 +298,13 @@ export const MediaCard: React.FC<MediaCardProps> = React.memo(({
           else onPlay(video);
         }
       }}
-      className="cinema-card dc-card-enter dc-on-dark group relative aspect-[2/3] w-full rounded-[20px] bg-[#141210] overflow-hidden border cursor-pointer select-none shadow-lg"
+      className="cinema-card dc-card-enter dc-on-dark group relative aspect-[2/3] w-full rounded-[20px] bg-[#121416] overflow-hidden border cursor-pointer select-none shadow-lg"
     >
       <div
         className={`absolute inset-0 rounded-[20px] border pointer-events-none z-30 transition ${
           selected
-            ? 'border-amber-400 ring-2 ring-amber-400/40'
-            : 'border-white/[0.09] group-hover:border-amber-400/50'
+            ? 'border-green-300 ring-2 ring-green-300/40'
+            : 'border-white/[0.09] group-hover:border-green-300/50'
         }`}
       />
 
@@ -317,16 +317,16 @@ export const MediaCard: React.FC<MediaCardProps> = React.memo(({
           className="card-poster w-full h-full object-cover"
         />
       ) : (
-        <div className="w-full h-full p-5 text-center flex flex-col items-center justify-center gap-2.5 bg-gradient-to-b from-[#1a1714] to-[#0e0c0a]">
-          <Film className="w-9 h-9 text-stone-600 shrink-0" />
-          <span className="px-1 text-xs font-display font-bold text-stone-300 line-clamp-3 break-words leading-snug">
+        <div className="w-full h-full p-5 text-center flex flex-col items-center justify-center gap-2.5 bg-gradient-to-b from-[#16191c] to-[#0d0f11]">
+          <Film className="w-9 h-9 text-zinc-600 shrink-0" />
+          <span className="px-1 text-xs font-display font-bold text-zinc-300 line-clamp-3 break-words leading-snug">
             {displayTitle}
           </span>
         </div>
       )}
 
       {/* Rich Editorial Bottom Scrim */}
-      <div className="absolute inset-x-0 bottom-0 h-3/5 bg-gradient-to-t from-[#0a0908] via-[#0a0908]/72 to-transparent pointer-events-none" />
+      <div className="absolute inset-x-0 bottom-0 h-3/5 bg-gradient-to-t from-[#090a0b] via-[#090a0b]/72 to-transparent pointer-events-none" />
 
       {/* Top Left Quality / Episode Chip */}
       {(resTag || epTag || isFailed) && !bulkMode && (
@@ -334,7 +334,7 @@ export const MediaCard: React.FC<MediaCardProps> = React.memo(({
           className={`dc-poster-overlay-pill absolute top-2.5 left-2.5 z-10 px-2 py-0.5 rounded-full border text-[10px] font-mono font-bold tracking-wider backdrop-blur-md ${
             isFailed
               ? 'bg-rose-500/85 text-white border-rose-300/40'
-              : 'bg-black/70 text-amber-200 border-amber-300/25'
+              : 'bg-black/70 text-green-200 border-green-300/25'
           }`}
         >
           {isFailed ? 'FAILED' : epTag || resTag}
@@ -348,7 +348,7 @@ export const MediaCard: React.FC<MediaCardProps> = React.memo(({
           checked={selected}
           onClick={(e) => e.stopPropagation()}
           onChange={() => onToggleSelect(video.video_id)}
-          className="absolute top-3 right-3 z-20 w-4 h-4 accent-amber-400"
+          className="absolute top-3 right-3 z-20 w-4 h-4 accent-green-300"
         />
       ) : video.is_favorite ? (
         <span className="dc-poster-overlay-pill absolute top-2.5 right-2.5 z-10 w-7 h-7 rounded-full bg-black/70 border border-rose-400/40 flex items-center justify-center text-rose-300 backdrop-blur-md">
@@ -383,10 +383,10 @@ export const MediaCard: React.FC<MediaCardProps> = React.memo(({
         <h3 title={video.title} className="font-display text-sm font-bold text-white leading-snug line-clamp-2">
           {displayTitle}
         </h3>
-        <div className="flex items-center justify-between gap-1.5 text-[10.5px] font-mono text-stone-300/85">
+        <div className="flex items-center justify-between gap-1.5 text-[10.5px] font-mono text-zinc-300/85">
           <span className="truncate">{metaLine || (isSeriesItem ? 'Series' : 'Film')}</span>
           {isAdmin && video.owner_username && video.owner_username !== 'admin' && (
-            <span className="text-[10px] text-amber-200/80 shrink-0">@{video.owner_username}</span>
+            <span className="text-[10px] text-green-200/80 shrink-0">@{video.owner_username}</span>
           )}
         </div>
       </div>

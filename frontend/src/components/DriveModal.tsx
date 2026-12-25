@@ -306,7 +306,7 @@ export const DriveModal: React.FC<DriveModalProps> = ({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className={`dc-modal-panel w-full ${activeTab === 'transfer' ? 'max-w-4xl' : 'max-w-md'} rounded-2xl bg-[#141210]/95 backdrop-blur-2xl border border-amber-400/25 shadow-2xl overflow-hidden max-h-[92dvh] flex flex-col transition-all`}>
+      <div className={`dc-modal-panel w-full ${activeTab === 'transfer' ? 'max-w-4xl' : 'max-w-md'} rounded-2xl bg-[#121416]/95 backdrop-blur-2xl border border-green-300/25 shadow-2xl overflow-hidden max-h-[92dvh] flex flex-col transition-all`}>
         <div className="px-4 sm:px-5 py-3.5 sm:py-4 border-b border-white/10 flex flex-wrap items-center justify-between gap-2 sm:gap-3">
           <div className="flex items-center gap-2">
             <Cloud className="w-4 h-4 text-accent" />
@@ -393,7 +393,7 @@ export const DriveModal: React.FC<DriveModalProps> = ({
                 </div>
               ) : (
                 <div className="space-y-2.5">
-                  <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-400/25 text-[11px] text-amber-200 leading-relaxed">
+                  <div className="p-3 rounded-xl bg-green-400/10 border border-green-300/25 text-[11px] text-green-200 leading-relaxed">
                     Google OAuth 2.0 is not configured on this server yet. Save your OAuth Client JSON once below to enable 1-click Sign in with Google.
                   </div>
                   <button

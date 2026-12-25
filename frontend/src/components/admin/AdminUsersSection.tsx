@@ -109,16 +109,16 @@ export const AdminUsersSection: React.FC<AdminUsersSectionProps> = ({
                   <p className="font-mono text-[10px] text-neutral-400 mt-0.5">
                     Videos: {Number(u.video_count || 0)} · Created: {formatShortTimestamp(u.created_at)}
                   </p>
-                  <div className="flex flex-wrap gap-1 mt-1.5">
-                    {FEATURE_LIST.filter((f) => resolveUserPermissions(u)[f.key]).map((f) => (
-                      <span
-                        key={f.key}
-                        className="px-1.5 py-0.5 rounded bg-violet-500/15 border border-violet-400/25 font-mono text-[9px] text-violet-200"
-                      >
-                        {f.label}
-                      </span>
-                    ))}
-                  </div>
+      <div className="flex flex-wrap gap-1 mt-1.5">
+        {FEATURE_LIST.filter((f) => resolveUserPermissions(u)[f.key]).map((f) => (
+          <span
+            key={f.key}
+            className="px-2 py-0.5 rounded-md bg-green-300/12 border border-green-300/25 font-mono text-[9.5px] text-green-200"
+          >
+            {f.label}
+          </span>
+        ))}
+      </div>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
@@ -153,7 +153,7 @@ export const AdminUsersSection: React.FC<AdminUsersSectionProps> = ({
                         setPermsDraft(resolveUserPermissions(u));
                       }
                     }}
-                    className="px-2.5 py-1 rounded-lg text-[10px] font-mono bg-violet-500/15 hover:bg-violet-500/25 text-violet-200 border border-violet-400/30 flex items-center gap-1 transition"
+                    className="px-2.5 py-1 rounded-lg text-[10px] font-mono bg-green-300/12 hover:bg-green-300/22 text-green-200 border border-green-300/30 flex items-center gap-1 transition"
                   >
                     <SlidersHorizontal className="w-3 h-3" />
                     Access

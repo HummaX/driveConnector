@@ -9,7 +9,7 @@ interface AppSplashIntroProps {
 
 const MIN_INTRO_MS = 950;
 
-/** Smooth native-driven startup reveal matching the native #0a0908 splash background. */
+/** Smooth native-driven startup reveal matching the native #090a0b splash background. */
 export const AppSplashIntro: React.FC<AppSplashIntroProps> = ({ ready, onFinish }) => {
   const [exiting, setExiting] = useState(false);
   const minElapsedRef = useRef(false);
@@ -187,7 +187,7 @@ const styles = StyleSheet.create({
     ...StyleSheet.absoluteFillObject,
     zIndex: 999,
     elevation: 24,
-    backgroundColor: '#0a0908',
+    backgroundColor: '#090a0b',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -207,7 +207,7 @@ const styles = StyleSheet.create({
     width: 140,
     height: 140,
     borderRadius: 70,
-    backgroundColor: 'rgba(248, 198, 104, 0.16)',
+    backgroundColor: 'rgba(74, 222, 128, 0.16)',
   },
   pulseRing: {
     position: 'absolute',
@@ -215,7 +215,7 @@ const styles = StyleSheet.create({
     height: 100,
     borderRadius: 30,
     borderWidth: 1.5,
-    borderColor: 'rgba(245, 180, 75, 0.55)',
+    borderColor: 'rgba(134, 239, 172, 0.55)',
   },
   logoCard: {
     width: 88,
@@ -223,10 +223,10 @@ const styles = StyleSheet.create({
     borderRadius: 26,
     backgroundColor: '#0c1328',
     borderWidth: 1.2,
-    borderColor: 'rgba(245, 180, 75, 0.42)',
+    borderColor: 'rgba(134, 239, 172, 0.42)',
     alignItems: 'center',
     justifyContent: 'center',
-    shadowColor: '#f8c668',
+    shadowColor: '#4ade80',
     shadowOpacity: 0.38,
     shadowRadius: 20,
     shadowOffset: { width: 0, height: 8 },
@@ -254,13 +254,13 @@ const styles = StyleSheet.create({
     width: 96,
     height: 3,
     borderRadius: 999,
-    backgroundColor: 'rgba(245, 236, 224, 0.18)',
+    backgroundColor: 'rgba(255, 255, 255, 0.18)',
     overflow: 'hidden',
   },
   barFill: {
     width: '100%',
     height: '100%',
     borderRadius: 999,
-    backgroundColor: '#f5b44b',
+    backgroundColor: '#86efac',
   },
 });

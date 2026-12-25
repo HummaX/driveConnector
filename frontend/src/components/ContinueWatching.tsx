@@ -27,10 +27,10 @@ export const ContinueWatching: React.FC<ContinueWatchingProps> = ({
     <section className="space-y-3">
       <div className="flex items-center justify-between gap-2">
         <h2 className="font-display text-base font-bold text-white flex items-center gap-2">
-          <History className="w-4 h-4 text-amber-400" />
+          <History className="w-4 h-4 text-green-300" />
           <span>Continue Watching</span>
         </h2>
-        <span className="px-2.5 py-0.5 rounded-full bg-white/[0.04] border border-white/10 text-[10px] font-mono text-stone-400">
+        <span className="px-2.5 py-0.5 rounded-full bg-white/[0.04] border border-white/10 text-[10px] font-mono text-zinc-400">
           Synced Session
         </span>
       </div>
@@ -50,15 +50,15 @@ export const ContinueWatching: React.FC<ContinueWatchingProps> = ({
             <div
               key={item.item_id}
               onClick={() => onResume(item)}
-              className="cinema-card group relative shrink-0 w-56 sm:w-64 rounded-2xl bg-[#141210]/95 border border-white/10 hover:border-amber-400/45 overflow-hidden cursor-pointer"
+              className="cinema-card group relative shrink-0 w-56 sm:w-64 rounded-2xl bg-[#121416]/95 border border-white/10 hover:border-green-300/45 overflow-hidden cursor-pointer"
             >
-              <div className="relative aspect-video bg-[#0a0908] flex items-center justify-center">
+              <div className="relative aspect-video bg-[#090a0b] flex items-center justify-center">
                 {poster ? (
                   <img src={poster} alt={displayTitle} className="card-poster w-full h-full object-cover" />
                 ) : (
-                  <Film className="w-7 h-7 text-stone-600" />
+                  <Film className="w-7 h-7 text-zinc-600" />
                 )}
-                <div className="absolute inset-0 bg-gradient-to-t from-[#0a0908]/90 via-transparent to-transparent" />
+                <div className="absolute inset-0 bg-gradient-to-t from-[#090a0b]/90 via-transparent to-transparent" />
 
                 {fromCloud && (
                   <span
@@ -82,7 +82,7 @@ export const ContinueWatching: React.FC<ContinueWatchingProps> = ({
                   <X className="w-3 h-3" />
                 </button>
 
-                <span className="dc-poster-overlay-pill absolute bottom-2 left-2 px-2 py-0.5 rounded-md bg-black/80 text-[10px] font-mono text-amber-200 border border-amber-400/20">
+                <span className="dc-poster-overlay-pill absolute bottom-2 left-2 px-2 py-0.5 rounded-md bg-black/80 text-[10px] font-mono text-green-200 border border-green-300/20">
                   {remainingMin > 0 ? `${remainingMin}m left` : `At ${formatDuration(pos) || '0:00'}`}
                 </span>
 

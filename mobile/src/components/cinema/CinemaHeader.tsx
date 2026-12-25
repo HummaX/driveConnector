@@ -82,10 +82,10 @@ export const CinemaHeader: React.FC<CinemaHeaderProps> = ({
                 setTimeout(() => searchInputRef.current?.focus(), 60);
               }
             }}
-            style={[styles.userBtn, showSearchBar && { borderColor: '#f5b44b', backgroundColor: 'rgba(245,180,75,0.16)' }]}
+            style={[styles.userBtn, showSearchBar && { borderColor: '#86efac', backgroundColor: 'rgba(134,239,172,0.16)' }]}
             accessibilityLabel="Toggle library search"
           >
-            <Search size={17} color={showSearchBar ? '#f5b44b' : '#cbd5e1'} />
+            <Search size={17} color={showSearchBar ? '#86efac' : '#cbd5e1'} />
           </TouchableOpacity>
 
           {canVault && onOpenVault ? (
@@ -120,7 +120,7 @@ export const CinemaHeader: React.FC<CinemaHeaderProps> = ({
       {/* Collapsible Inline Search Bar */}
       {showSearchBar && (
         <View style={styles.searchBox}>
-          <Search size={15} color="#f5b44b" />
+          <Search size={15} color="#86efac" />
           <TextInput
             ref={searchInputRef}
             value={search}
@@ -159,7 +159,7 @@ export const CinemaHeader: React.FC<CinemaHeaderProps> = ({
               style={[styles.segmentBtn, active && styles.segmentBtnActive]}
               activeOpacity={0.8}
             >
-              <Icon size={12} color={active ? '#0a0908' : '#94a3b8'} />
+              <Icon size={12} color={active ? '#090a0b' : '#94a3b8'} />
               <Text numberOfLines={1} style={[styles.chipText, active && styles.chipTextActive]}>
                 {label}
               </Text>
@@ -171,12 +171,12 @@ export const CinemaHeader: React.FC<CinemaHeaderProps> = ({
             const nextIdx = (SORT_CYCLE.indexOf(sortBy) + 1) % SORT_CYCLE.length;
             setSortBy(SORT_CYCLE[nextIdx]);
           }}
-          style={[styles.segmentBtn, sortBy !== 'newest' && { backgroundColor: 'rgba(245,180,75,0.18)' }]}
+          style={[styles.segmentBtn, sortBy !== 'newest' && { backgroundColor: 'rgba(134,239,172,0.18)' }]}
           activeOpacity={0.8}
           accessibilityLabel="Change sort order"
         >
-          <ArrowUpDown size={11.5} color={sortBy !== 'newest' ? '#f5b44b' : '#94a3b8'} />
-          <Text numberOfLines={1} style={[styles.chipText, sortBy !== 'newest' && { color: '#fcd34d' }]}>
+          <ArrowUpDown size={11.5} color={sortBy !== 'newest' ? '#86efac' : '#94a3b8'} />
+          <Text numberOfLines={1} style={[styles.chipText, sortBy !== 'newest' && { color: '#bbf7d0' }]}>
             {SORT_LABELS[sortBy]}
           </Text>
         </TouchableOpacity>

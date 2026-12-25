@@ -192,7 +192,7 @@ export const RgActiveVideo: React.FC<RgActiveVideoProps> = ({
                 </Text>
                 {loungeMode && (
                   <View style={sheetStyles.loungeMetaPill}>
-                    <Shuffle size={10} color="#fde68a" />
+                    <Shuffle size={10} color="#dcfce7" />
                     <Text style={sheetStyles.loungeMetaText}>LOUNGE · 12S</Text>
                   </View>
                 )}

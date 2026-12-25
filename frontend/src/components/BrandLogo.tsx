@@ -4,23 +4,23 @@ interface BrandLogoProps {
   className?: string;
 }
 
-/** Lumio Atelier warm-gold cinema prism mark. */
+/** Crisp Lumio matte-black & fresh light-green prism emblem. */
 export const BrandLogo: React.FC<BrandLogoProps> = ({ className = 'w-5 h-5' }) => {
   const uid = useId().replace(/:/g, '');
-  const gradA = `lumioGoldA-${uid}`;
-  const gradB = `lumioGoldB-${uid}`;
+  const gradA = `lumioMintA-${uid}`;
+  const gradB = `lumioMintB-${uid}`;
   return (
     <svg viewBox="0 0 64 64" className={className} fill="none" aria-hidden="true">
       <defs>
         <linearGradient id={gradA} x1="10%" y1="6%" x2="90%" y2="94%">
-          <stop offset="0%" stopColor="#fef3c7" />
-          <stop offset="48%" stopColor="#f5b44b" />
-          <stop offset="100%" stopColor="#d97706" />
+          <stop offset="0%" stopColor="#dcfce7" />
+          <stop offset="48%" stopColor="#86efac" />
+          <stop offset="100%" stopColor="#22c55e" />
         </linearGradient>
         <linearGradient id={gradB} x1="12%" y1="84%" x2="94%" y2="18%">
-          <stop offset="0%" stopColor="#b45309" />
-          <stop offset="52%" stopColor="#f59e0b" />
-          <stop offset="100%" stopColor="#fde68a" />
+          <stop offset="0%" stopColor="#15803d" />
+          <stop offset="52%" stopColor="#4ade80" />
+          <stop offset="100%" stopColor="#bbf7d0" />
         </linearGradient>
       </defs>
       <path
@@ -35,7 +35,7 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({ className = 'w-5 h-5' }) =
       />
       <path
         d="M19.2 14.0 C19.2 11.7 21.7 10.2 23.7 11.4 L50.4 26.8 C52.4 28.0 52.4 30.9 50.4 32.1 L23.7 47.5 C21.7 48.7 19.2 47.2 19.2 44.9 Z"
-        stroke="rgba(255,248,232,0.52)"
+        stroke="rgba(255,255,255,0.48)"
         strokeWidth="1.25"
         strokeLinejoin="round"
       />

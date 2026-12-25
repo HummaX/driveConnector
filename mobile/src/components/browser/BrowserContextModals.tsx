@@ -73,7 +73,7 @@ export const BrowserContextModals: React.FC<BrowserContextModalsProps> = ({
                   <Text style={styles.sheetTitle} numberOfLines={1}>{currentHost || 'Site Info'}</Text>
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 1 }}>
                     {isHttps ? <Lock size={11} color="#34d399" /> : <Globe size={11} color="#f59e0b" />}
-                    <Text style={{ color: isHttps ? '#6ee7b7' : '#fcd34d', fontSize: 11, fontWeight: '700' }}>
+                    <Text style={{ color: isHttps ? '#6ee7b7' : '#bbf7d0', fontSize: 11, fontWeight: '700' }}>
                       {isHttps ? 'Connection is secure (HTTPS)' : 'Not secure (HTTP)'}
                     </Text>
                   </View>
@@ -85,7 +85,7 @@ export const BrowserContextModals: React.FC<BrowserContextModalsProps> = ({
             </View>
 
             <View style={styles.shieldToggleRow}>
-              <Play size={16} color="#f5b44b" />
+              <Play size={16} color="#86efac" />
               <View style={{ flex: 1 }}>
                 <Text style={styles.shieldToggleText}>App Player on this site</Text>
                 <Text style={styles.shieldToggleSub}>
@@ -123,7 +123,7 @@ export const BrowserContextModals: React.FC<BrowserContextModalsProps> = ({
                 } catch {}
               }}
             >
-              <Share2 size={16} color="#fcd34d" />
+              <Share2 size={16} color="#bbf7d0" />
               <Text style={[styles.shieldToggleText, { flex: 1 }]}>Share / Copy URL</Text>
             </TouchableOpacity>
 
@@ -196,7 +196,7 @@ export const BrowserContextModals: React.FC<BrowserContextModalsProps> = ({
                         try { await Share.share({ message: u }); } catch {}
                       }}
                     >
-                      <Share2 size={18} color="#fcd34d" />
+                      <Share2 size={18} color="#bbf7d0" />
                       <Text style={mStyles.menuRowText}>Share / Copy link</Text>
                     </TouchableOpacity>
 
@@ -221,7 +221,7 @@ export const BrowserContextModals: React.FC<BrowserContextModalsProps> = ({
                         }
                       }}
                     >
-                      {sendingToCloud ? <ActivityIndicator size="small" color="#f5b44b" /> : <Cloud size={18} color="#f5b44b" />}
+                      {sendingToCloud ? <ActivityIndicator size="small" color="#86efac" /> : <Cloud size={18} color="#86efac" />}
                       <Text style={mStyles.menuRowText}>Send to Server (yt-dlp)</Text>
                     </TouchableOpacity>
                   </>

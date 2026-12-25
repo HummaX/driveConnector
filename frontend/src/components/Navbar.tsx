@@ -40,14 +40,14 @@ const TopbarActivityBtn: React.FC = React.memo(() => {
       title={isLive ? 'Activity Queue (Live)' : 'Activity Queue'}
       className={`inline-flex items-center gap-2 h-9 px-3 rounded-full text-xs font-semibold border transition ${
         activeCount > 0
-          ? 'bg-amber-400/15 border-amber-400/45 text-amber-200'
-          : 'bg-white/[0.04] hover:bg-white/[0.08] border-white/10 text-stone-300 hover:text-white'
+          ? 'bg-green-300/15 border-green-300/45 text-green-200'
+          : 'bg-white/[0.04] hover:bg-white/[0.08] border-white/10 text-zinc-300 hover:text-white'
       }`}
     >
-      <Activity className={`w-3.5 h-3.5 ${activeCount > 0 ? 'animate-pulse text-amber-300' : 'text-stone-400'}`} />
+      <Activity className={`w-3.5 h-3.5 ${activeCount > 0 ? 'animate-pulse text-green-300' : 'text-zinc-400'}`} />
       <span className="hidden lg:inline">Queue</span>
       {activeCount > 0 && (
-        <span className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-amber-400 text-[#0a0908] font-mono text-[10px] font-extrabold">
+        <span className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-green-300 text-[#090a0b] font-mono text-[10px] font-extrabold">
           {activeCount}
         </span>
       )}
@@ -65,13 +65,13 @@ const MobileTransfersIconBtn: React.FC = React.memo(() => {
       aria-label="Open transfer queue"
       className={`relative w-9 h-9 rounded-full flex items-center justify-center border transition ${
         activeCount > 0
-          ? 'bg-amber-400/15 border-amber-400/45 text-amber-300'
-          : 'bg-white/[0.05] border-white/10 text-stone-300'
+          ? 'bg-green-300/15 border-green-300/45 text-green-300'
+          : 'bg-white/[0.05] border-white/10 text-zinc-300'
       }`}
     >
       <Activity className={`w-4 h-4 ${activeCount > 0 ? 'animate-pulse' : ''}`} />
       {activeCount > 0 && (
-        <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-amber-400 text-[#0a0908] font-mono text-[9px] font-extrabold flex items-center justify-center">
+        <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-green-300 text-[#090a0b] font-mono text-[9px] font-extrabold flex items-center justify-center">
           {activeCount}
         </span>
       )}
@@ -87,11 +87,11 @@ const MobileMiniTransferBar: React.FC = React.memo(() => {
     <button
       type="button"
       onClick={openTransfers}
-      className="md:hidden fixed bottom-[calc(5.2rem+env(safe-area-inset-bottom))] inset-x-4 z-40 dc-surface bg-[#141210]/95 backdrop-blur-2xl border border-amber-400/30 rounded-2xl px-4 py-2.5 text-left shadow-2xl space-y-1.5"
+      className="md:hidden fixed bottom-[calc(5.2rem+env(safe-area-inset-bottom))] inset-x-4 z-40 dc-surface bg-[#121416]/95 backdrop-blur-2xl border border-green-300/30 rounded-2xl px-4 py-2.5 text-left shadow-2xl space-y-1.5"
     >
       <div className="flex items-center justify-between gap-2 text-[11px]">
         <span className="font-semibold text-white truncate">{activeSummary.title}</span>
-        <span className="font-mono text-stone-300 shrink-0">
+        <span className="font-mono text-zinc-300 shrink-0">
           {Math.round(activeSummary.pct)}%
           {activeSummary.speedText ? ` · ${activeSummary.speedText}` : ''}
         </span>
@@ -202,12 +202,12 @@ export const Navbar: React.FC<NavbarProps> = React.memo(({
               }}
               className="group flex items-center gap-2.5 shrink-0 focus:outline-none"
             >
-              <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-amber-300/20 via-amber-500/15 to-orange-600/20 border border-amber-400/35 flex items-center justify-center shadow-lg shadow-amber-950/30 group-hover:scale-105 transition">
+              <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-green-300/20 via-green-400/15 to-emerald-500/20 border border-green-300/35 flex items-center justify-center shadow-lg shadow-green-950/30 group-hover:scale-105 transition">
                 <BrandLogo className="w-5 h-5" />
               </div>
               <div className="flex flex-col leading-none">
                 <span className="font-display text-lg font-bold tracking-tight text-white">Lumio</span>
-                <span className="text-[9px] font-mono uppercase tracking-[0.22em] text-amber-300/80 mt-0.5">
+                <span className="text-[9px] font-mono uppercase tracking-[0.22em] text-green-300/80 mt-0.5">
                   Atelier
                 </span>
               </div>
@@ -226,7 +226,7 @@ export const Navbar: React.FC<NavbarProps> = React.memo(({
                     className={`h-8 px-3.5 rounded-full inline-flex items-center gap-2 text-xs font-semibold transition ${
                       isActive
                         ? 'btn-cinema shadow-sm'
-                        : 'text-stone-300 hover:text-white hover:bg-white/[0.06]'
+                        : 'text-zinc-300 hover:text-white hover:bg-white/[0.06]'
                     }`}
                   >
                     <TabIcon className="w-3.5 h-3.5" />
@@ -241,7 +241,7 @@ export const Navbar: React.FC<NavbarProps> = React.memo(({
                     e.preventDefault();
                     onOpenDrive();
                   }}
-                  className="h-8 px-3.5 rounded-full inline-flex items-center gap-2 text-xs font-semibold text-stone-300 hover:text-white hover:bg-white/[0.06] transition"
+                  className="h-8 px-3.5 rounded-full inline-flex items-center gap-2 text-xs font-semibold text-zinc-300 hover:text-white hover:bg-white/[0.06] transition"
                 >
                   <Cloud className="w-3.5 h-3.5 text-sky-400" />
                   <span>Drive</span>
@@ -255,13 +255,13 @@ export const Navbar: React.FC<NavbarProps> = React.memo(({
             type="button"
             onClick={onOpenSearch}
             aria-label="Open quick search"
-            className="hidden lg:flex flex-1 max-w-sm h-9 px-3.5 rounded-full bg-white/[0.04] hover:bg-white/[0.08] border border-white/10 hover:border-amber-400/35 items-center justify-between gap-2 text-xs text-stone-400 transition"
+            className="hidden lg:flex flex-1 max-w-sm h-9 px-3.5 rounded-full bg-white/[0.04] hover:bg-white/[0.08] border border-white/10 hover:border-green-300/35 items-center justify-between gap-2 text-xs text-zinc-400 transition"
           >
             <span className="inline-flex items-center gap-2 min-w-0">
-              <Search className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+              <Search className="w-3.5 h-3.5 text-green-300 shrink-0" />
               <span className="truncate">Find films, series, or actions...</span>
             </span>
-            <kbd className="px-1.5 py-0.5 rounded-md bg-white/[0.07] border border-white/10 text-[10px] font-mono text-stone-300 shrink-0">
+            <kbd className="px-1.5 py-0.5 rounded-md bg-white/[0.07] border border-white/10 text-[10px] font-mono text-zinc-300 shrink-0">
               ⌘K
             </kbd>
           </button>
@@ -272,7 +272,7 @@ export const Navbar: React.FC<NavbarProps> = React.memo(({
               type="button"
               onClick={onOpenSearch}
               aria-label="Quick search"
-              className="lg:hidden w-9 h-9 rounded-full bg-white/[0.04] hover:bg-white/[0.08] border border-white/10 flex items-center justify-center text-stone-300 hover:text-white transition"
+              className="lg:hidden w-9 h-9 rounded-full bg-white/[0.04] hover:bg-white/[0.08] border border-white/10 flex items-center justify-center text-zinc-300 hover:text-white transition"
             >
               <Search className="w-4 h-4" />
             </button>
@@ -304,10 +304,10 @@ export const Navbar: React.FC<NavbarProps> = React.memo(({
                         }}
                         className="w-full px-3 py-2.5 rounded-xl hover:bg-white/[0.07] flex items-center gap-3 text-left text-xs font-medium text-white transition"
                       >
-                        <Upload className="w-4 h-4 text-amber-300 shrink-0" />
+                        <Upload className="w-4 h-4 text-green-300 shrink-0" />
                         <div>
                           <p className="font-semibold">Upload Files</p>
-                          <p className="text-[10.5px] text-stone-400">Stream directly to server</p>
+                          <p className="text-[10.5px] text-zinc-400">Stream directly to server</p>
                         </div>
                       </button>
                     )}
@@ -323,7 +323,7 @@ export const Navbar: React.FC<NavbarProps> = React.memo(({
                         <Link2 className="w-4 h-4 text-sky-300 shrink-0" />
                         <div>
                           <p className="font-semibold">Paste Link or Magnet</p>
-                          <p className="text-[10.5px] text-stone-400">Direct URL, HLS, or torrent</p>
+                          <p className="text-[10.5px] text-zinc-400">Direct URL, HLS, or torrent</p>
                         </div>
                       </button>
                     )}
@@ -337,10 +337,10 @@ export const Navbar: React.FC<NavbarProps> = React.memo(({
                         }}
                         className="w-full px-3 py-2.5 rounded-xl hover:bg-white/[0.07] flex items-center gap-3 text-left text-xs font-medium text-white disabled:opacity-50 transition"
                       >
-                        <Sparkles className="w-4 h-4 text-amber-300 shrink-0" />
+                        <Sparkles className="w-4 h-4 text-green-300 shrink-0" />
                         <div>
                           <p className="font-semibold">{enrichingLibrary ? 'Matching Artwork...' : 'Refresh Artwork'}</p>
-                          <p className="text-[10.5px] text-stone-400">Auto-match posters &amp; ratings</p>
+                          <p className="text-[10.5px] text-zinc-400">Auto-match posters &amp; ratings</p>
                         </div>
                       </button>
                     )}
@@ -356,7 +356,7 @@ export const Navbar: React.FC<NavbarProps> = React.memo(({
                         <FolderSearch className="w-4 h-4 text-emerald-300 shrink-0" />
                         <div>
                           <p className="font-semibold">Scan Server Storage</p>
-                          <p className="text-[10.5px] text-stone-400">Index newly added local files</p>
+                          <p className="text-[10.5px] text-zinc-400">Index newly added local files</p>
                         </div>
                       </button>
                     )}
@@ -372,9 +372,9 @@ export const Navbar: React.FC<NavbarProps> = React.memo(({
               onClick={onToggleTheme}
               aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
               title={theme === 'dark' ? 'Light Paper Theme' : 'Warm Obsidian Theme'}
-              className="w-9 h-9 rounded-full bg-white/[0.04] hover:bg-white/[0.09] border border-white/10 flex items-center justify-center text-stone-300 hover:text-white transition"
+              className="w-9 h-9 rounded-full bg-white/[0.04] hover:bg-white/[0.09] border border-white/10 flex items-center justify-center text-zinc-300 hover:text-white transition"
             >
-              {theme === 'dark' ? <Sun className="w-4 h-4 text-amber-300" /> : <Moon className="w-4 h-4 text-amber-700" />}
+              {theme === 'dark' ? <Sun className="w-4 h-4 text-green-300" /> : <Moon className="w-4 h-4 text-green-700" />}
             </button>
 
             {user && (
@@ -389,20 +389,20 @@ export const Navbar: React.FC<NavbarProps> = React.memo(({
                   aria-label="Account menu"
                   className="h-9 pl-1.5 pr-2.5 rounded-full bg-white/[0.04] hover:bg-white/[0.09] border border-white/10 inline-flex items-center gap-2 transition"
                 >
-                  <span className="w-6 h-6 rounded-full bg-gradient-to-br from-amber-300/30 to-orange-500/30 border border-amber-400/45 flex items-center justify-center text-[11px] font-bold text-amber-100">
+                  <span className="w-6 h-6 rounded-full bg-gradient-to-br from-green-300/30 to-emerald-400/30 border border-green-300/45 flex items-center justify-center text-[11px] font-bold text-green-100">
                     {initial}
                   </span>
                   <span className="hidden xl:inline text-xs font-semibold text-white max-w-[90px] truncate">
                     {displayLabel}
                   </span>
-                  <ChevronDown className="w-3 h-3 text-stone-400" />
+                  <ChevronDown className="w-3 h-3 text-zinc-400" />
                 </button>
 
                 {accountMenuOpen && (
                   <div className="dc-glass-popover absolute right-0 mt-2 w-56 rounded-2xl p-1.5 space-y-0.5 z-50">
                     <div className="px-3 py-2 border-b border-white/10 mb-1">
                       <p className="text-xs font-bold text-white truncate">{displayLabel}</p>
-                      <p className="text-[10px] font-mono uppercase tracking-wider text-amber-300/80">
+                      <p className="text-[10px] font-mono uppercase tracking-wider text-green-300/80">
                         {user.role || 'member'}
                       </p>
                     </div>
@@ -413,9 +413,9 @@ export const Navbar: React.FC<NavbarProps> = React.memo(({
                           setAccountMenuOpen(false);
                           onOpenDevices();
                         }}
-                        className="w-full px-3 py-2 rounded-xl hover:bg-white/[0.07] flex items-center gap-2.5 text-xs font-medium text-stone-200 hover:text-white transition"
+                        className="w-full px-3 py-2 rounded-xl hover:bg-white/[0.07] flex items-center gap-2.5 text-xs font-medium text-zinc-200 hover:text-white transition"
                       >
-                        <Smartphone className="w-3.5 h-3.5 text-amber-300" />
+                        <Smartphone className="w-3.5 h-3.5 text-green-300" />
                         <span>Devices &amp; Playback</span>
                       </button>
                     )}
@@ -426,9 +426,9 @@ export const Navbar: React.FC<NavbarProps> = React.memo(({
                           setAccountMenuOpen(false);
                           onNavigateAdmin();
                         }}
-                        className="w-full px-3 py-2 rounded-xl hover:bg-white/[0.07] flex items-center gap-2.5 text-xs font-medium text-stone-200 hover:text-white transition"
+                        className="w-full px-3 py-2 rounded-xl hover:bg-white/[0.07] flex items-center gap-2.5 text-xs font-medium text-zinc-200 hover:text-white transition"
                       >
-                        <SlidersHorizontal className="w-3.5 h-3.5 text-amber-300" />
+                        <SlidersHorizontal className="w-3.5 h-3.5 text-green-300" />
                         <span>Admin Studio</span>
                       </button>
                     )}
@@ -464,7 +464,7 @@ export const Navbar: React.FC<NavbarProps> = React.memo(({
             }}
             className="flex items-center gap-2.5 min-w-0"
           >
-            <div className="w-8 h-8 rounded-xl bg-amber-400/15 border border-amber-400/35 flex items-center justify-center shrink-0">
+            <div className="w-8 h-8 rounded-xl bg-green-300/15 border border-green-300/35 flex items-center justify-center shrink-0">
               <BrandLogo className="w-5 h-5" />
             </div>
             <span className="font-display text-base font-bold tracking-tight text-white">Lumio</span>
@@ -475,7 +475,7 @@ export const Navbar: React.FC<NavbarProps> = React.memo(({
               type="button"
               onClick={onOpenSearch}
               aria-label="Search"
-              className="w-9 h-9 rounded-full bg-white/[0.05] border border-white/10 flex items-center justify-center text-stone-200"
+              className="w-9 h-9 rounded-full bg-white/[0.05] border border-white/10 flex items-center justify-center text-zinc-200"
             >
               <Search className="w-4 h-4" />
             </button>
@@ -484,7 +484,7 @@ export const Navbar: React.FC<NavbarProps> = React.memo(({
               type="button"
               onClick={() => setMobileAccountOpen(true)}
               aria-label="Account and settings"
-              className="w-9 h-9 rounded-full bg-amber-400/15 border border-amber-400/40 flex items-center justify-center text-xs font-bold text-amber-100"
+              className="w-9 h-9 rounded-full bg-green-300/15 border border-green-300/40 flex items-center justify-center text-xs font-bold text-green-100"
             >
               {initial}
             </button>
@@ -505,11 +505,11 @@ export const Navbar: React.FC<NavbarProps> = React.memo(({
             if (e.target === e.currentTarget) setMobileAccountOpen(false);
           }}
         >
-          <div className="dc-modal-panel dc-surface w-full rounded-t-3xl bg-[#141210] border-t border-amber-400/25 p-5 pb-[calc(1.4rem+env(safe-area-inset-bottom))] space-y-2.5 shadow-2xl">
+          <div className="dc-modal-panel dc-surface w-full rounded-t-3xl bg-[#121416] border-t border-green-300/25 p-5 pb-[calc(1.4rem+env(safe-area-inset-bottom))] space-y-2.5 shadow-2xl">
             <div className="flex items-center justify-between pb-2.5 border-b border-white/10">
               <div>
                 <p className="font-display text-base font-bold text-white">{displayLabel}</p>
-                <p className="text-[11px] font-mono uppercase tracking-wider text-amber-300/80">
+                <p className="text-[11px] font-mono uppercase tracking-wider text-green-300/80">
                   {user?.role || 'member'}
                 </p>
               </div>
@@ -517,7 +517,7 @@ export const Navbar: React.FC<NavbarProps> = React.memo(({
                 type="button"
                 aria-label="Close account menu"
                 onClick={() => setMobileAccountOpen(false)}
-                className="p-2 rounded-xl bg-white/5 text-stone-300"
+                className="p-2 rounded-xl bg-white/5 text-zinc-300"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -532,7 +532,7 @@ export const Navbar: React.FC<NavbarProps> = React.memo(({
               className="w-full min-h-[46px] px-3.5 rounded-xl bg-white/5 text-left flex items-center justify-between text-sm font-medium text-white"
             >
               <span className="flex items-center gap-3">
-                {theme === 'dark' ? <Sun className="w-4 h-4 text-amber-300" /> : <Moon className="w-4 h-4 text-amber-700" />}
+                {theme === 'dark' ? <Sun className="w-4 h-4 text-green-300" /> : <Moon className="w-4 h-4 text-green-700" />}
                 <span>{theme === 'dark' ? 'Switch to Light Paper' : 'Switch to Warm Obsidian'}</span>
               </span>
             </button>
@@ -546,7 +546,7 @@ export const Navbar: React.FC<NavbarProps> = React.memo(({
                 }}
                 className="w-full min-h-[46px] px-3.5 rounded-xl bg-white/5 text-left flex items-center gap-3 text-sm font-medium text-white"
               >
-                <Smartphone className="w-4 h-4 text-amber-300" />
+                <Smartphone className="w-4 h-4 text-green-300" />
                 <span>Devices &amp; Playback</span>
               </button>
             )}
@@ -560,7 +560,7 @@ export const Navbar: React.FC<NavbarProps> = React.memo(({
                 }}
                 className="w-full min-h-[46px] px-3.5 rounded-xl bg-white/5 text-left flex items-center gap-3 text-sm font-medium text-white"
               >
-                <SlidersHorizontal className="w-4 h-4 text-amber-300" />
+                <SlidersHorizontal className="w-4 h-4 text-green-300" />
                 <span>Admin Studio</span>
               </button>
             )}
@@ -570,7 +570,7 @@ export const Navbar: React.FC<NavbarProps> = React.memo(({
                 href={ANDROID_APK_DOWNLOAD_URL}
                 download
                 onClick={() => setMobileAccountOpen(false)}
-                className="w-full min-h-[46px] px-3.5 rounded-xl bg-amber-400/10 border border-amber-400/30 text-left flex items-center gap-3 text-sm font-medium text-amber-200"
+                className="w-full min-h-[46px] px-3.5 rounded-xl bg-green-300/10 border border-green-300/30 text-left flex items-center gap-3 text-sm font-medium text-green-200"
               >
                 <Download className="w-4 h-4" />
                 <span>Get the Android App</span>
@@ -605,14 +605,14 @@ export const Navbar: React.FC<NavbarProps> = React.memo(({
             if (e.target === e.currentTarget) setMobileAddOpen(false);
           }}
         >
-          <div className="dc-modal-panel dc-surface w-full rounded-t-3xl bg-[#141210] border-t border-amber-400/25 p-5 pb-[calc(1.4rem+env(safe-area-inset-bottom))] space-y-2.5 shadow-2xl">
+          <div className="dc-modal-panel dc-surface w-full rounded-t-3xl bg-[#121416] border-t border-green-300/25 p-5 pb-[calc(1.4rem+env(safe-area-inset-bottom))] space-y-2.5 shadow-2xl">
             <div className="flex items-center justify-between pb-2.5 border-b border-white/10">
               <span className="font-display text-base font-bold text-white">Add to Lumio</span>
               <button
                 type="button"
                 aria-label="Close add menu"
                 onClick={() => setMobileAddOpen(false)}
-                className="p-2 rounded-xl bg-white/5 text-stone-300"
+                className="p-2 rounded-xl bg-white/5 text-zinc-300"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -626,7 +626,7 @@ export const Navbar: React.FC<NavbarProps> = React.memo(({
                 }}
                 className="w-full min-h-[46px] px-3.5 rounded-xl bg-white/5 text-left flex items-center gap-3 text-sm font-medium text-white"
               >
-                <Upload className="w-4 h-4 text-amber-300" />
+                <Upload className="w-4 h-4 text-green-300" />
                 <span>Upload Video Files</span>
               </button>
             )}
@@ -676,7 +676,7 @@ export const Navbar: React.FC<NavbarProps> = React.memo(({
       {/* ─── MOBILE FLOATING OBSIDIAN DOCK (< md) ─── */}
       <nav
         aria-label="Mobile navigation"
-        className="md:hidden fixed bottom-[calc(0.75rem+env(safe-area-inset-bottom))] inset-x-3.5 z-40 dc-floating-dock rounded-full px-1.5 py-1.5 flex items-center justify-around gap-1 text-[11px] font-medium text-stone-400"
+        className="md:hidden fixed bottom-[calc(0.75rem+env(safe-area-inset-bottom))] inset-x-3.5 z-40 dc-floating-dock rounded-full px-1.5 py-1.5 flex items-center justify-around gap-1 text-[11px] font-medium text-zinc-400"
       >
         {tabItems.map((tab) => {
           const isActive = activeTab === tab.id;
@@ -689,11 +689,11 @@ export const Navbar: React.FC<NavbarProps> = React.memo(({
               onClick={() => onSelectTab(tab.id)}
               className={`flex-1 flex items-center justify-center gap-1.5 h-11 rounded-full transition ${
                 isActive
-                  ? 'bg-amber-400/18 text-amber-200 border border-amber-400/40 font-semibold'
+                  ? 'bg-green-300/18 text-green-200 border border-green-300/40 font-semibold'
                   : 'hover:text-white'
               }`}
             >
-              <TabIcon className={`w-[17px] h-[17px] ${isActive ? 'text-amber-300' : ''}`} />
+              <TabIcon className={`w-[17px] h-[17px] ${isActive ? 'text-green-300' : ''}`} />
               <span className="truncate">{tab.label}</span>
             </button>
           );

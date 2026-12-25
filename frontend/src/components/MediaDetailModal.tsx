@@ -117,9 +117,9 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="dc-modal-panel w-full sm:max-w-xl rounded-t-3xl sm:rounded-none sm:rounded-l-3xl bg-[#141210]/98 backdrop-blur-2xl border-t sm:border-t-0 sm:border-l border-amber-400/25 shadow-2xl overflow-hidden max-h-[92dvh] sm:max-h-none sm:h-full flex flex-col">
+      <div className="dc-modal-panel w-full sm:max-w-xl rounded-t-3xl sm:rounded-none sm:rounded-l-3xl bg-[#121416]/98 backdrop-blur-2xl border-t sm:border-t-0 sm:border-l border-green-300/25 shadow-2xl overflow-hidden max-h-[92dvh] sm:max-h-none sm:h-full flex flex-col">
         {/* Atmospheric Banner */}
-        <div className="dc-on-dark relative p-5 sm:p-6 bg-[#12100d] border-b border-amber-400/15 flex items-end gap-4 sm:gap-5 overflow-hidden">
+        <div className="dc-on-dark relative p-5 sm:p-6 bg-[#111315] border-b border-green-300/15 flex items-end gap-4 sm:gap-5 overflow-hidden">
           {video.poster_url && (
             <div
               className="absolute inset-0 bg-cover bg-center opacity-25 blur-xl scale-110 pointer-events-none"

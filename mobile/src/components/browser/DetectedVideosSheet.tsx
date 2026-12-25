@@ -141,7 +141,7 @@ export const DetectedVideosSheet: React.FC<DetectedVideosSheetProps> = ({
                     ) : isSaved ? (
                       <CircleCheck size={14} color="#34d399" />
                     ) : (
-                      <Cloud size={14} color="#f5b44b" />
+                      <Cloud size={14} color="#86efac" />
                     )}
                     <Text style={mStyles.mediaSecondaryBtnText}>{isSaved ? 'Saved' : 'Cloud'}</Text>
                   </TouchableOpacity>
@@ -173,7 +173,7 @@ export const DetectedVideosSheet: React.FC<DetectedVideosSheetProps> = ({
               }
             }}
           >
-            {ingestingUrl === activeTab.url ? <ActivityIndicator size="small" color="#f5b44b" /> : <Cloud size={15} color="#f5b44b" />}
+            {ingestingUrl === activeTab.url ? <ActivityIndicator size="small" color="#86efac" /> : <Cloud size={15} color="#86efac" />}
             <Text style={mStyles.extractPageBtnText}>
               {ingestedUrls[activeTab.url] ? 'Queued Current Page on Server' : 'Extract Current Page on Server (yt-dlp)'}
             </Text>

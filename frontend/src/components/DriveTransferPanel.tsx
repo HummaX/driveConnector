@@ -695,7 +695,7 @@ export const DriveTransferPanel: React.FC<{
                         }}
                         className="flex-1 flex items-center gap-2 min-w-0 text-left"
                       >
-                        <Folder className="w-4 h-4 text-amber-300 shrink-0" />
+                        <Folder className="w-4 h-4 text-green-300 shrink-0" />
                         <span className="text-white font-medium truncate">{it.name}</span>
                       </button>
                     ) : (
@@ -827,7 +827,7 @@ export const DriveTransferPanel: React.FC<{
                     onClick={() => setDstPath((prev) => [...prev, { id: it.id, name: it.name }])}
                     className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-black/25 border border-white/5 hover:border-white/20 text-left transition"
                   >
-                    <Folder className="w-4 h-4 text-amber-300 shrink-0" />
+                    <Folder className="w-4 h-4 text-green-300 shrink-0" />
                     <span className="text-white font-medium truncate">{it.name}</span>
                   </button>
                 ) : (
@@ -877,7 +877,7 @@ export const DriveTransferPanel: React.FC<{
               type="button"
               onClick={() => setMode('move')}
               className={`px-3 py-1 rounded-lg text-[11px] font-semibold transition ${
-                mode === 'move' ? 'bg-amber-400 text-black' : 'text-neutral-300 hover:text-white'
+                mode === 'move' ? 'bg-green-300 text-black' : 'text-neutral-300 hover:text-white'
               }`}
             >
               Move (Trash source)

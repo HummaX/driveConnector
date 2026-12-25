@@ -69,7 +69,7 @@ export const DriveMediaPlayerModal: React.FC<DriveMediaPlayerModalProps> = ({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="px-4 sm:px-6 h-14 border-b border-white/10 bg-[#0a0908]/90 flex items-center justify-between gap-3">
+      <div className="px-4 sm:px-6 h-14 border-b border-white/10 bg-[#090a0b]/90 flex items-center justify-between gap-3">
         <div className="min-w-0">
           <h2 className="text-sm font-bold text-white truncate">{item.name}</h2>
           <p className="text-[11px] font-mono text-slate-400">
@@ -83,7 +83,7 @@ export const DriveMediaPlayerModal: React.FC<DriveMediaPlayerModalProps> = ({
               download={item.name}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-semibold text-white transition"
             >
-              <Download className="w-3.5 h-3.5 text-amber-300" />
+              <Download className="w-3.5 h-3.5 text-green-300" />
               <span className="hidden sm:inline">Download</span>
             </a>
           )}
@@ -106,7 +106,7 @@ export const DriveMediaPlayerModal: React.FC<DriveMediaPlayerModalProps> = ({
           </div>
         ) : !urls ? (
           <div className="flex items-center gap-2.5 text-xs font-mono text-slate-300">
-            <Loader2 className="w-5 h-5 animate-spin text-amber-400" />
+            <Loader2 className="w-5 h-5 animate-spin text-green-300" />
             <span>Connecting to Google Drive stream...</span>
           </div>
         ) : isVid ? (
@@ -126,12 +126,12 @@ export const DriveMediaPlayerModal: React.FC<DriveMediaPlayerModalProps> = ({
             className="max-w-full max-h-[calc(100vh-5.5rem)] object-contain rounded-2xl shadow-2xl"
           />
         ) : isAud ? (
-          <div className="w-full max-w-md rounded-2xl bg-[#141210] border border-white/15 p-6 space-y-4 text-center">
+          <div className="w-full max-w-md rounded-2xl bg-[#121416] border border-white/15 p-6 space-y-4 text-center">
             <p className="text-sm font-bold text-white truncate">{item.name}</p>
             <audio src={urls.stream_url} controls autoPlay className="w-full" />
           </div>
         ) : (
-          <div className="max-w-md rounded-2xl bg-[#141210] border border-white/15 p-6 text-center space-y-3">
+          <div className="max-w-md rounded-2xl bg-[#121416] border border-white/15 p-6 text-center space-y-3">
             <p className="text-sm font-semibold text-white">Preview not available for this file type</p>
             <a
               href={urls.download_url}

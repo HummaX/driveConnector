@@ -1,5 +1,5 @@
 import React from 'react';
-import { Database, FolderSearch, Trash2 } from 'lucide-react';
+import { Database, FolderSearch, RefreshCw, Trash2 } from 'lucide-react';
 import { api } from '../../api/client';
 import { StorageBreakdown } from '../../types';
 import { formatBytes } from '../../utils/format';
@@ -25,45 +25,53 @@ export const AdminStorageCard: React.FC<AdminStorageCardProps> = ({
   const dbPct = Math.min(100, (Number(storage?.db_bytes || 0) / storageTotal) * 100);
 
   return (
-    <section className="dc-surface rounded-2xl bg-white/[0.03] border border-white/10 p-4 sm:p-5 space-y-4 flex flex-col justify-between">
+    <section className="dc-bento-card rounded-2xl p-5 space-y-4 flex flex-col justify-between">
       <div className="space-y-4">
-        <div className="flex items-center justify-between gap-2 pb-3 border-b border-white/10">
-          <div className="flex items-center gap-2">
-            <Database className="w-4 h-4 text-accent" />
-            <h2 className="text-sm font-bold text-white">Storage Analytics &amp; Cache</h2>
+        <div className="flex items-center justify-between gap-2 pb-3 border-b border-white/[0.08]">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-xl bg-green-300/12 border border-green-300/30 flex items-center justify-center shrink-0">
+              <Database className="w-4 h-4 text-green-300" />
+            </div>
+            <div>
+              <h2 className="font-display text-sm font-bold text-white">Storage &amp; Maintenance</h2>
+              <p className="text-[11px] text-zinc-400">
+                {Number(storage?.video_count || 0)} indexed media files
+              </p>
+            </div>
           </div>
           <button
             type="button"
             onClick={onRefreshStorage}
-            className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/15 text-[11px] font-mono text-white border border-white/10 transition"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/[0.05] hover:bg-white/[0.1] text-[11px] font-mono text-zinc-200 border border-white/10 transition"
           >
-            Refresh
+            <RefreshCw className="w-3 h-3" />
+            <span>Sync</span>
           </button>
         </div>
 
-        <div className="h-3 rounded-full bg-white/10 overflow-hidden flex">
+        <div className="h-3 rounded-full bg-white/[0.08] overflow-hidden flex">
           <div className="h-full bg-accent-fill transition-all duration-300" style={{ width: `${videosPct}%` }} />
-          <div className="h-full bg-neutral-400 transition-all duration-300" style={{ width: `${metaPct}%` }} />
-          <div className="h-full bg-neutral-600 transition-all duration-300" style={{ width: `${dbPct}%` }} />
+          <div className="h-full bg-zinc-400 transition-all duration-300" style={{ width: `${metaPct}%` }} />
+          <div className="h-full bg-zinc-600 transition-all duration-300" style={{ width: `${dbPct}%` }} />
         </div>
 
-        <div className="space-y-1.5 text-xs font-mono text-neutral-300">
-          <div className="flex justify-between">
-            <span>Videos ({Number(storage?.video_count || 0)} files)</span>
-            <span>{formatBytes(storage?.videos_bytes)}</span>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs font-mono">
+          <div className="p-3 rounded-xl bg-white/[0.03] border border-white/[0.07]">
+            <p className="text-[10px] uppercase text-green-300/90">Media Files</p>
+            <p className="font-bold text-white mt-0.5">{formatBytes(storage?.videos_bytes)}</p>
           </div>
-          <div className="flex justify-between">
-            <span>Posters, Audio &amp; Sprites</span>
-            <span>{formatBytes(storage?.metadata_bytes)}</span>
+          <div className="p-3 rounded-xl bg-white/[0.03] border border-white/[0.07]">
+            <p className="text-[10px] uppercase text-zinc-400">Artwork &amp; Audio</p>
+            <p className="font-bold text-zinc-100 mt-0.5">{formatBytes(storage?.metadata_bytes)}</p>
           </div>
-          <div className="flex justify-between">
-            <span>Database &amp; Index</span>
-            <span>{formatBytes(storage?.db_bytes)}</span>
+          <div className="p-3 rounded-xl bg-white/[0.03] border border-white/[0.07]">
+            <p className="text-[10px] uppercase text-zinc-500">Database</p>
+            <p className="font-bold text-zinc-200 mt-0.5">{formatBytes(storage?.db_bytes)}</p>
           </div>
         </div>
       </div>
 
-      <div className="pt-3 border-t border-white/10 flex flex-wrap items-center justify-between gap-2">
+      <div className="pt-3 border-t border-white/[0.08] grid grid-cols-2 gap-2">
         <button
           type="button"
           onClick={async () => {
@@ -75,10 +83,10 @@ export const AdminStorageCard: React.FC<AdminStorageCardProps> = ({
               onNotify(err instanceof Error ? err.message : 'Local scan failed', 'error');
             }
           }}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium bg-white/10 hover:bg-white/15 text-white border border-white/15 transition"
+          className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl text-xs font-semibold bg-green-300/12 hover:bg-green-300/20 text-green-200 border border-green-300/30 transition"
         >
           <FolderSearch className="w-3.5 h-3.5" />
-          <span>Scan Local Storage</span>
+          <span>Scan Storage</span>
         </button>
         <button
           type="button"
@@ -96,10 +104,10 @@ export const AdminStorageCard: React.FC<AdminStorageCardProps> = ({
               onNotify(err instanceof Error ? err.message : 'Deduplication failed', 'error');
             }
           }}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-white/10 hover:bg-white/20 text-white border border-white/15 transition"
+          className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl text-xs font-semibold bg-white/[0.05] hover:bg-white/[0.1] text-zinc-200 border border-white/10 transition"
         >
           <Trash2 className="w-3.5 h-3.5" />
-          <span>Remove Duplicates</span>
+          <span>Deduplicate</span>
         </button>
         <button
           type="button"
@@ -118,10 +126,10 @@ export const AdminStorageCard: React.FC<AdminStorageCardProps> = ({
               onNotify(err instanceof Error ? err.message : 'Clear cache failed', 'error');
             }
           }}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-white/10 hover:bg-white/20 text-white border border-white/15 transition"
+          className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl text-xs font-semibold bg-white/[0.05] hover:bg-white/[0.1] text-zinc-200 border border-white/10 transition"
         >
           <Trash2 className="w-3.5 h-3.5" />
-          <span>Clear Cloud Cache</span>
+          <span>Clear Cache</span>
         </button>
         <button
           type="button"
@@ -140,10 +148,10 @@ export const AdminStorageCard: React.FC<AdminStorageCardProps> = ({
               onNotify(err instanceof Error ? err.message : 'Clear cloud catalog failed', 'error');
             }
           }}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-white/10 hover:bg-white/20 text-white border border-white/15 transition"
+          className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl text-xs font-semibold bg-rose-500/10 hover:bg-rose-500/20 text-rose-200 border border-rose-400/25 transition"
         >
           <Trash2 className="w-3.5 h-3.5" />
-          <span>Clear Cloud Catalog</span>
+          <span>Purge Cloud Index</span>
         </button>
       </div>
     </section>

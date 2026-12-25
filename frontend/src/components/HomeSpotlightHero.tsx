@@ -51,7 +51,7 @@ export const HomeSpotlightHero: React.FC<HomeSpotlightHeroProps> = React.memo(({
       <div className="space-y-2.5">
         <div className="flex items-center justify-between gap-2 px-0.5">
           <div className="flex items-center gap-2">
-            <span className="w-2 h-2 rounded-full bg-amber-400 shadow-[0_0_8px_rgba(245,180,75,0.8)]" />
+            <span className="w-2 h-2 rounded-full bg-green-300 shadow-[0_0_8px_rgba(134,239,172,0.8)]" />
             <h2 className="font-display text-sm sm:text-base font-bold text-white tracking-tight">
               {quickQueue.length > 0 ? 'Pick Up Where You Left Off' : 'Queued for Tonight'}
             </h2>
@@ -60,7 +60,7 @@ export const HomeSpotlightHero: React.FC<HomeSpotlightHeroProps> = React.memo(({
             <button
               type="button"
               onClick={onOpenLibrary}
-              className="inline-flex items-center gap-1 text-xs font-semibold text-amber-300 hover:text-amber-200 transition"
+              className="inline-flex items-center gap-1 text-xs font-semibold text-green-300 hover:text-green-200 transition"
             >
               <span>Browse Catalog ({libraryVideos.length})</span>
               <ArrowUpRight className="w-3.5 h-3.5" />
@@ -78,23 +78,23 @@ export const HomeSpotlightHero: React.FC<HomeSpotlightHeroProps> = React.memo(({
                 return (
                   <div
                     key={item.item_id}
-                    className="dc-bento-card group relative flex items-center gap-3 p-2.5 rounded-2xl hover:border-amber-400/40 transition"
+                    className="dc-bento-card group relative flex items-center gap-3 p-2.5 rounded-2xl hover:border-green-300/40 transition"
                   >
                     <button
                       type="button"
                       onClick={() => onResumeItem?.(item)}
                       className="flex items-center gap-3 min-w-0 flex-1 text-left"
                     >
-                      <div className="relative w-20 aspect-video rounded-xl bg-[#0a0908] overflow-hidden shrink-0 border border-white/10">
+                      <div className="relative w-20 aspect-video rounded-xl bg-[#090a0b] overflow-hidden shrink-0 border border-white/10">
                         {item.poster_url ? (
                           <img src={item.poster_url} alt={item.title} className="w-full h-full object-cover" />
                         ) : (
                           <div className="w-full h-full flex items-center justify-center">
-                            <Play className="w-3.5 h-3.5 text-amber-300" />
+                            <Play className="w-3.5 h-3.5 text-green-300" />
                           </div>
                         )}
                         <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 flex items-center justify-center transition">
-                          <Play className="w-4 h-4 text-amber-300 fill-current" />
+                          <Play className="w-4 h-4 text-green-300 fill-current" />
                         </div>
                         {pct > 0 && (
                           <div className="absolute bottom-0 inset-x-0 h-[3px] bg-white/20">
@@ -106,8 +106,8 @@ export const HomeSpotlightHero: React.FC<HomeSpotlightHeroProps> = React.memo(({
                         <p className="text-xs font-semibold text-white truncate">
                           {formatDisplayTitle(item.title)}
                         </p>
-                        <p className="text-[10.5px] font-mono text-stone-400 flex items-center gap-1 mt-1">
-                          <Clock className="w-2.5 h-2.5 text-amber-400" />
+                        <p className="text-[10.5px] font-mono text-zinc-400 flex items-center gap-1 mt-1">
+                          <Clock className="w-2.5 h-2.5 text-green-300" />
                           <span>{formatDuration(item.position_seconds)}</span>
                           {item.duration_seconds > 0 && <span>/ {formatDuration(item.duration_seconds)}</span>}
                         </p>
@@ -118,7 +118,7 @@ export const HomeSpotlightHero: React.FC<HomeSpotlightHeroProps> = React.memo(({
                         type="button"
                         onClick={() => onRemoveContinue(item.item_id)}
                         aria-label={`Remove ${item.title} from resume list`}
-                        className="p-1.5 rounded-lg text-stone-500 hover:text-white hover:bg-white/10 transition shrink-0"
+                        className="p-1.5 rounded-lg text-zinc-500 hover:text-white hover:bg-white/10 transition shrink-0"
                       >
                         <X className="w-3.5 h-3.5" />
                       </button>
@@ -131,26 +131,26 @@ export const HomeSpotlightHero: React.FC<HomeSpotlightHeroProps> = React.memo(({
                   key={vid.video_id}
                   type="button"
                   onClick={() => onPlayVideo(vid, 0)}
-                  className="dc-bento-card group flex items-center gap-3 p-2.5 rounded-2xl hover:border-amber-400/40 text-left transition"
+                  className="dc-bento-card group flex items-center gap-3 p-2.5 rounded-2xl hover:border-green-300/40 text-left transition"
                 >
-                  <div className="relative w-16 aspect-[4/3] rounded-xl bg-[#0a0908] overflow-hidden shrink-0 border border-white/10">
+                  <div className="relative w-16 aspect-[4/3] rounded-xl bg-[#090a0b] overflow-hidden shrink-0 border border-white/10">
                     {vid.poster_url ? (
                       <img src={vid.poster_url} alt={vid.title} className="w-full h-full object-cover" />
                     ) : (
                       <div className="w-full h-full flex items-center justify-center">
-                        <Play className="w-3.5 h-3.5 text-amber-300" />
+                        <Play className="w-3.5 h-3.5 text-green-300" />
                       </div>
                     )}
                   </div>
                   <div className="min-w-0 flex-1">
                     <p className="text-xs font-semibold text-white truncate">{formatDisplayTitle(vid.title)}</p>
-                    <p className="text-[10.5px] font-mono text-stone-400 mt-0.5 truncate">
+                    <p className="text-[10.5px] font-mono text-zinc-400 mt-0.5 truncate">
                       {[vid.release_year, inferResolutionTag(vid), formatDuration(vid.duration_seconds)]
                         .filter(Boolean)
                         .join(' · ')}
                     </p>
                   </div>
-                  <Play className="w-3.5 h-3.5 text-stone-500 group-hover:text-amber-300 shrink-0 transition" />
+                  <Play className="w-3.5 h-3.5 text-zinc-500 group-hover:text-green-300 shrink-0 transition" />
                 </button>
               ))}
         </div>
@@ -198,17 +198,17 @@ export const HomeSpotlightHero: React.FC<HomeSpotlightHeroProps> = React.memo(({
             className="absolute inset-0 pointer-events-none"
             style={{
               background:
-                'linear-gradient(12deg, rgba(10,9,8,0.98) 12%, rgba(16,14,12,0.82) 48%, rgba(20,17,14,0.28) 100%)',
+                'linear-gradient(12deg, rgba(9,10,11,0.98) 12%, rgba(16,18,20,0.82) 48%, rgba(22,25,29,0.28) 100%)',
             }}
           />
 
           <div className="relative z-10 flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-400/15 border border-amber-300/40 text-[10px] font-mono font-bold uppercase tracking-[0.2em] text-amber-200 backdrop-blur-md">
-                <Sparkles className="w-3 h-3 text-amber-300" />
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-green-300/15 border border-green-300/40 text-[10px] font-mono font-bold uppercase tracking-[0.2em] text-green-200 backdrop-blur-md">
+                <Sparkles className="w-3 h-3 text-green-300" />
                 <span>Tonight&apos;s Feature</span>
               </span>
-              <span className="px-2.5 py-1 rounded-full bg-white/10 border border-white/15 text-[10px] font-mono uppercase tracking-wider text-stone-200 backdrop-blur-md">
+              <span className="px-2.5 py-1 rounded-full bg-white/10 border border-white/15 text-[10px] font-mono uppercase tracking-wider text-zinc-200 backdrop-blur-md">
                 {isSeries ? 'Series' : 'Film'}
               </span>
               {fromCloud && (
@@ -226,10 +226,10 @@ export const HomeSpotlightHero: React.FC<HomeSpotlightHeroProps> = React.memo(({
               <h1 className="font-display text-3xl sm:text-5xl lg:text-[3.4rem] font-bold tracking-tight text-white leading-[1.02] line-clamp-2">
                 {title}
               </h1>
-              {meta && <p className="text-xs sm:text-sm font-mono text-amber-100/85">{meta}</p>}
+              {meta && <p className="text-xs sm:text-sm font-mono text-green-100/85">{meta}</p>}
             </div>
 
-            <p className="text-xs sm:text-sm text-stone-300/90 leading-relaxed line-clamp-2 max-w-xl">
+            <p className="text-xs sm:text-sm text-zinc-300/90 leading-relaxed line-clamp-2 max-w-xl">
               {featuredVideo.overview || 'Ready for instant direct playback with adaptive quality and resume sync across all your screens.'}
             </p>
 
@@ -244,7 +244,7 @@ export const HomeSpotlightHero: React.FC<HomeSpotlightHeroProps> = React.memo(({
                   <span>{canResume ? `Resume · ${formatDuration(pos)}` : 'Watch Now'}</span>
                 </button>
               ) : (
-                <span className="inline-flex items-center h-12 px-5 rounded-full bg-amber-500/15 border border-amber-400/35 text-xs font-mono font-bold uppercase tracking-wider text-amber-200">
+                <span className="inline-flex items-center h-12 px-5 rounded-full bg-green-400/15 border border-green-300/35 text-xs font-mono font-bold uppercase tracking-wider text-green-200">
                   {featuredVideo.status === 'FAILED' ? 'Unavailable' : 'Preparing Stream'}
                 </span>
               )}
@@ -253,7 +253,7 @@ export const HomeSpotlightHero: React.FC<HomeSpotlightHeroProps> = React.memo(({
                 onClick={() => onInspectVideo(featuredVideo)}
                 className="inline-flex items-center gap-2 h-12 px-5 rounded-full bg-white/10 hover:bg-white/16 border border-white/20 text-xs sm:text-sm font-semibold text-white backdrop-blur-xl transition"
               >
-                <Info className="w-4 h-4 text-amber-300" />
+                <Info className="w-4 h-4 text-green-300" />
                 <span>Details</span>
               </button>
             </div>
@@ -292,12 +292,12 @@ export const HomeSpotlightHero: React.FC<HomeSpotlightHeroProps> = React.memo(({
           className="absolute inset-0 pointer-events-none"
           style={{
             background:
-              'linear-gradient(12deg, rgba(10,9,8,0.98) 12%, rgba(16,14,12,0.82) 52%, rgba(20,17,14,0.34) 100%)',
+              'linear-gradient(12deg, rgba(9,10,11,0.98) 12%, rgba(16,18,20,0.82) 52%, rgba(22,25,29,0.34) 100%)',
           }}
         />
         <div className="relative z-10">
-          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-400/15 border border-amber-300/40 text-[10px] font-mono font-bold uppercase tracking-[0.2em] text-amber-200">
-            <Sparkles className="w-3 h-3 text-amber-300" />
+          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-green-300/15 border border-green-300/40 text-[10px] font-mono font-bold uppercase tracking-[0.2em] text-green-200">
+            <Sparkles className="w-3 h-3 text-green-300" />
             <span>Curated Discovery</span>
           </span>
         </div>
@@ -305,9 +305,9 @@ export const HomeSpotlightHero: React.FC<HomeSpotlightHeroProps> = React.memo(({
           <h1 className="font-display text-3xl sm:text-5xl font-bold tracking-tight text-white leading-tight line-clamp-2">
             {catTitle}
           </h1>
-          {catMeta && <p className="text-xs sm:text-sm font-mono text-amber-100/85">{catMeta}</p>}
+          {catMeta && <p className="text-xs sm:text-sm font-mono text-green-100/85">{catMeta}</p>}
           {fallbackCatalog.description && (
-            <p className="text-xs sm:text-sm text-stone-300/90 line-clamp-2">{fallbackCatalog.description}</p>
+            <p className="text-xs sm:text-sm text-zinc-300/90 line-clamp-2">{fallbackCatalog.description}</p>
           )}
           {onSelectCatalog && (
             <div className="pt-1">

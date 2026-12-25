@@ -76,9 +76,9 @@ export const TransfersDrawer: React.FC<TransfersDrawerProps> = ({
         compactBottom
           ? 'bottom-[calc(1rem+env(safe-area-inset-bottom))]'
           : 'bottom-[calc(4.5rem+env(safe-area-inset-bottom))] sm:bottom-5'
-      } inset-x-3 sm:inset-x-auto sm:right-4 z-50 sm:w-80 max-w-full rounded-2xl bg-[#141210]/95 backdrop-blur-2xl border border-amber-400/25 shadow-2xl overflow-hidden flex flex-col`}
+      } inset-x-3 sm:inset-x-auto sm:right-4 z-50 sm:w-80 max-w-full rounded-2xl bg-[#121416]/95 backdrop-blur-2xl border border-green-300/25 shadow-2xl overflow-hidden flex flex-col`}
     >
-      <div className="px-3.5 py-2.5 border-b border-amber-400/15 flex items-center justify-between bg-amber-500/[0.05]">
+      <div className="px-3.5 py-2.5 border-b border-green-300/15 flex items-center justify-between bg-green-400/[0.05]">
         <div className="flex items-center gap-2">
           <Activity className="w-3.5 h-3.5 text-accent" />
           <h2 className="text-xs font-semibold text-white">Active Transfers</h2>

@@ -77,7 +77,7 @@ export const ServerStatusModal: React.FC<ServerStatusModalProps> = ({
           <View style={styles.header}>
             <View style={styles.headerLeft}>
               <View style={styles.headerIcon}>
-                <Server size={16} color="#f5b44b" />
+                <Server size={16} color="#86efac" />
               </View>
               <View>
                 <Text style={styles.title}>Server &amp; VPN Status</Text>
@@ -189,8 +189,8 @@ export const ServerStatusModal: React.FC<ServerStatusModalProps> = ({
                     )}
                   </View>
                   <View style={[styles.trafficCell, styles.trafficOut]}>
-                    <Text style={[styles.kvLabel, { color: '#fcd34d' }]}>↑ Out</Text>
-                    <Text numberOfLines={1} style={[styles.trafficVal, { color: '#fde68a' }]}>
+                    <Text style={[styles.kvLabel, { color: '#bbf7d0' }]}>↑ Out</Text>
+                    <Text numberOfLines={1} style={[styles.trafficVal, { color: '#dcfce7' }]}>
                       {formatBytes(vpn?.traffic?.tx_bytes)}
                     </Text>
                     {Number(vpn?.traffic?.tx_rate_bps || 0) > 0 && (
@@ -207,7 +207,7 @@ export const ServerStatusModal: React.FC<ServerStatusModalProps> = ({
             <View style={styles.sectionCard}>
               <View style={styles.sectionTop}>
                 <View style={styles.sectionTitleRow}>
-                  <HardDrive size={16} color="#f5b44b" />
+                  <HardDrive size={16} color="#86efac" />
                   <Text style={styles.sectionTitle}>Server Disk Space</Text>
                 </View>
                 <Text style={styles.freeHeadline}>
@@ -221,7 +221,7 @@ export const ServerStatusModal: React.FC<ServerStatusModalProps> = ({
                     styles.diskFill,
                     {
                       width: totalBytes > 0 ? `${Math.max(2, usedPct)}%` : '0%',
-                      backgroundColor: usedPct >= 90 ? '#ef4444' : '#f8c668',
+                      backgroundColor: usedPct >= 90 ? '#ef4444' : '#4ade80',
                     },
                   ]}
                 />
@@ -255,7 +255,7 @@ export const ServerStatusModal: React.FC<ServerStatusModalProps> = ({
             <View style={styles.sectionCard}>
               <View style={styles.sectionTop}>
                 <View style={styles.sectionTitleRow}>
-                  <Activity size={16} color="#fcd34d" />
+                  <Activity size={16} color="#bbf7d0" />
                   <Text style={styles.sectionTitle}>Server Telemetry</Text>
                 </View>
                 <View style={styles.ssePill}>
@@ -341,9 +341,9 @@ const styles = StyleSheet.create({
   },
   card: {
     borderRadius: 24,
-    backgroundColor: '#141210',
+    backgroundColor: '#121416',
     borderWidth: 1,
-    borderColor: 'rgba(245,180,75,0.25)',
+    borderColor: 'rgba(134,239,172,0.25)',
     maxHeight: '86%',
     overflow: 'hidden',
   },
@@ -354,16 +354,16 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 14,
     borderBottomWidth: 1,
-    borderBottomColor: 'rgba(245,180,75,0.14)',
+    borderBottomColor: 'rgba(134,239,172,0.14)',
   },
   headerLeft: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   headerIcon: {
     width: 34,
     height: 34,
     borderRadius: 11,
-    backgroundColor: 'rgba(245,180,75,0.16)',
+    backgroundColor: 'rgba(134,239,172,0.16)',
     borderWidth: 1,
-    borderColor: 'rgba(245,180,75,0.35)',
+    borderColor: 'rgba(134,239,172,0.35)',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -373,7 +373,7 @@ const styles = StyleSheet.create({
     width: 32,
     height: 32,
     borderRadius: 16,
-    backgroundColor: 'rgba(245,236,224,0.12)',
+    backgroundColor: 'rgba(255,255,255,0.12)',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -381,9 +381,9 @@ const styles = StyleSheet.create({
   body: { padding: 14, gap: 12, paddingBottom: 18 },
   sectionCard: {
     borderRadius: 17,
-    backgroundColor: '#1d1916',
+    backgroundColor: '#1a1d20',
     borderWidth: 1,
-    borderColor: 'rgba(245,236,224,0.16)',
+    borderColor: 'rgba(255,255,255,0.16)',
     padding: 13,
     gap: 10,
   },
@@ -414,7 +414,7 @@ const styles = StyleSheet.create({
   },
   statusDot: { width: 6, height: 6, borderRadius: 3 },
   statusPillText: { fontSize: 11, fontWeight: '800' },
-  freeHeadline: { color: '#fcd34d', fontSize: 12.5, fontFamily: FONTS.extrabold, ...TABULAR_NUMS },
+  freeHeadline: { color: '#bbf7d0', fontSize: 12.5, fontFamily: FONTS.extrabold, ...TABULAR_NUMS },
   diskTrack: {
     height: 7,
     borderRadius: 999,
@@ -468,7 +468,7 @@ const styles = StyleSheet.create({
   },
   trafficOut: {
     backgroundColor: 'rgba(14,165,233,0.09)',
-    borderColor: 'rgba(245,180,75,0.22)',
+    borderColor: 'rgba(134,239,172,0.22)',
   },
   trafficVal: { color: '#f4f4f5', fontSize: 12, fontWeight: '800' },
   trafficRate: { color: '#a1a1aa', fontSize: 10, fontWeight: '600' },
@@ -493,20 +493,20 @@ const styles = StyleSheet.create({
     flex: 1,
     height: 42,
     borderRadius: 13,
-    backgroundColor: '#f5b44b',
+    backgroundColor: '#86efac',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 7,
   },
-  refreshText: { color: '#0a0908', fontSize: 13, fontWeight: '800' },
+  refreshText: { color: '#090a0b', fontSize: 13, fontWeight: '800' },
   closeFooterBtn: {
     height: 42,
     paddingHorizontal: 18,
     borderRadius: 13,
-    backgroundColor: '#1d1916',
+    backgroundColor: '#1a1d20',
     borderWidth: 1,
-    borderColor: 'rgba(245,236,224,0.18)',
+    borderColor: 'rgba(255,255,255,0.18)',
     alignItems: 'center',
     justifyContent: 'center',
   },

@@ -2,11 +2,11 @@ import { StyleSheet } from 'react-native';
 
 export const mediaModalStyles = StyleSheet.create({
   menuCard: {
-    backgroundColor: '#141210',
+    backgroundColor: '#121416',
     borderTopLeftRadius: 22,
     borderTopRightRadius: 22,
     borderTopWidth: 1,
-    borderColor: 'rgba(245,180,75,0.2)',
+    borderColor: 'rgba(134,239,172,0.2)',
     paddingVertical: 10,
     paddingHorizontal: 8,
   },
@@ -33,11 +33,11 @@ export const mediaModalStyles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
-    backgroundColor: '#141210',
+    backgroundColor: '#121416',
     borderRadius: 14,
     padding: 12,
     borderWidth: 1,
-    borderColor: 'rgba(245,236,224,0.14)',
+    borderColor: 'rgba(255,255,255,0.14)',
   },
   listRowTitle: {
     color: '#f8fafc',
@@ -50,15 +50,15 @@ export const mediaModalStyles = StyleSheet.create({
     marginTop: 2,
   },
   mediaRow: {
-    backgroundColor: '#141210',
+    backgroundColor: '#121416',
     borderRadius: 14,
     padding: 12,
     gap: 6,
     borderWidth: 1,
-    borderColor: 'rgba(245,236,224,0.16)',
+    borderColor: 'rgba(255,255,255,0.16)',
   },
   mediaRowRecommended: {
-    borderColor: 'rgba(245,180,75,0.52)',
+    borderColor: 'rgba(134,239,172,0.52)',
     backgroundColor: '#0c1b2e',
   },
   mediaMetaRow: {
@@ -84,13 +84,13 @@ export const mediaModalStyles = StyleSheet.create({
     fontWeight: '900',
   },
   qualityTag: {
-    backgroundColor: 'rgba(245,180,75,0.16)',
+    backgroundColor: 'rgba(134,239,172,0.16)',
     paddingHorizontal: 6,
     paddingVertical: 2,
     borderRadius: 5,
   },
   qualityTagText: {
-    color: '#fcd34d',
+    color: '#bbf7d0',
     fontSize: 10,
     fontWeight: '800',
   },
@@ -162,12 +162,12 @@ export const mediaModalStyles = StyleSheet.create({
     paddingVertical: 11,
     paddingHorizontal: 14,
     borderRadius: 12,
-    backgroundColor: 'rgba(245,180,75,0.14)',
+    backgroundColor: 'rgba(134,239,172,0.14)',
     borderWidth: 1,
-    borderColor: 'rgba(245,180,75,0.42)',
+    borderColor: 'rgba(134,239,172,0.42)',
   },
   extractPageBtnText: {
-    color: '#fde68a',
+    color: '#dcfce7',
     fontSize: 12.5,
     fontWeight: '700',
   },

@@ -9,8 +9,8 @@ import { LinearFade } from '../ui/LinearFade';
 import { cinemaStyles as styles } from './cinemaStyles';
 import { cinemaModalStyles as mStyles } from './cinemaModalStyles';
 
-const CARD_FADE_COLORS = ['rgba(10,9,8,0)', 'rgba(10,9,8,0.78)'] as const;
-const HERO_MAG_FADE = ['rgba(10,9,8,0.08)', 'rgba(10,9,8,0.58)', 'rgba(10,9,8,0.97)'] as const;
+const CARD_FADE_COLORS = ['rgba(9,10,11,0)', 'rgba(9,10,11,0.78)'] as const;
+const HERO_MAG_FADE = ['rgba(9,10,11,0.08)', 'rgba(9,10,11,0.58)', 'rgba(9,10,11,0.97)'] as const;
 const CARD_FADE_STYLE = { top: '55%' } as const;
 
 export const ShelfSpacer = React.memo(() => <View style={{ width: 12 }} />);
@@ -67,7 +67,7 @@ export const VideoCardItem = React.memo(
     const dur = Number(item.duration_seconds || 0);
     const pct = dur > 0 ? Math.min(100, Math.round((pos / dur) * 100)) : 0;
     const isCloud = item.status === 'REMOTE_ONLY';
-    const dotColor = isOffline ? '#34d399' : isCloud ? '#f5b44b' : '#f8c668';
+    const dotColor = isOffline ? '#34d399' : isCloud ? '#86efac' : '#4ade80';
     const topTag = isOffline ? 'OFFLINE' : item.resolution_tag || null;
     return (
       <TouchableOpacity
@@ -142,7 +142,7 @@ export const CinemaHeroCard = React.memo(
         {/* Top-Left Minimal Spotlight Tag */}
         <View style={mStyles.heroTopRow}>
           <View style={mStyles.heroPill}>
-            <Sparkles size={10} color="#f5b44b" />
+            <Sparkles size={10} color="#86efac" />
             <Text style={styles.heroEyebrow}>NOW FEATURING</Text>
           </View>
           <Text style={mStyles.heroMetaPill}>
@@ -160,7 +160,7 @@ export const CinemaHeroCard = React.memo(
           </Text>
           <View style={mStyles.heroBtnRow}>
             <TouchableOpacity onPress={() => onPlay(video)} style={mStyles.heroPlayBtn} activeOpacity={0.85}>
-              <Play size={15} color="#0a0908" fill="#0a0908" />
+              <Play size={15} color="#090a0b" fill="#090a0b" />
               <Text style={mStyles.heroPlayText}>{isOffline ? 'Play Offline' : heroPos > 10 ? 'Resume Watching' : 'Watch Now'}</Text>
             </TouchableOpacity>
             <TouchableOpacity onPress={() => onDetail(video)} style={mStyles.heroDetailBtn} accessibilityLabel="Inspect details">

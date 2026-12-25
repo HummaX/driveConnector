@@ -151,9 +151,9 @@ const CinemaScreenInner: React.FC<CinemaScreenProps> = ({
                 lib.setRefreshing(true);
                 lib.loadVideos();
               }}
-              tintColor="#f5b44b"
-              colors={['#f5b44b']}
-              progressBackgroundColor="#141210"
+              tintColor="#86efac"
+              colors={['#86efac']}
+              progressBackgroundColor="#121416"
             />
           }
           ListEmptyComponent={
@@ -210,7 +210,7 @@ const CinemaScreenInner: React.FC<CinemaScreenProps> = ({
       )}
 
       <TouchableOpacity onPress={() => searchInputRef.current?.focus()} style={styles.thumbSearchBtn} activeOpacity={0.85} accessibilityLabel="Focus library search">
-        <Search size={16} color="#f5b44b" />
+        <Search size={16} color="#86efac" />
       </TouchableOpacity>
 
       <CinemaQuickPreviewModal

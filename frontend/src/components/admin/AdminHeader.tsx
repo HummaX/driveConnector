@@ -17,32 +17,30 @@ export const AdminHeader: React.FC<AdminHeaderProps> = ({
   onRefresh,
 }) => (
   <header className="sticky top-0 z-40 dc-topbar">
-    <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-2.5 sm:py-3 flex flex-nowrap items-center justify-between gap-2">
-      <div className="flex items-center gap-2.5 min-w-0">
-        <a
-          href="/"
-          onClick={(e) => {
-            e.preventDefault();
-            onBackToCinema();
-          }}
-          className="group flex items-center gap-2.5 focus:outline-none min-w-0"
-        >
-          <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-amber-400/15 border border-amber-400/35 flex items-center justify-center shadow-lg shrink-0">
-            <BrandLogo className="w-5 h-5 sm:w-6 sm:h-6" />
+    <div className="max-w-[1440px] mx-auto px-3 sm:px-6 lg:px-8 h-16 flex flex-nowrap items-center justify-between gap-2">
+      <a
+        href="/"
+        onClick={(e) => {
+          e.preventDefault();
+          onBackToCinema();
+        }}
+        className="group flex items-center gap-3 focus:outline-none min-w-0"
+      >
+        <div className="w-9 h-9 rounded-xl bg-green-300/12 border border-green-300/35 flex items-center justify-center shrink-0">
+          <BrandLogo className="w-5 h-5" />
+        </div>
+        <div className="min-w-0">
+          <div className="flex items-center gap-2">
+            <span className="font-display text-base sm:text-lg font-bold tracking-tight text-white truncate">
+              Lumio
+            </span>
+            <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-green-300/15 text-green-300 border border-green-300/35 font-mono shrink-0">
+              Admin
+            </span>
           </div>
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5">
-              <span className="font-display text-base sm:text-lg font-bold tracking-tight text-white truncate">
-                Lumio
-              </span>
-              <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-400/15 text-amber-200 border border-amber-400/35 font-mono shrink-0">
-                Studio Admin
-              </span>
-            </div>
-            <p className="text-[11px] text-stone-400 hidden sm:block">Telemetry, Permissions, VPN &amp; Storage</p>
-          </div>
-        </a>
-      </div>
+          <p className="text-[11px] text-zinc-400 hidden sm:block">System Control, Access &amp; Telemetry</p>
+        </div>
+      </a>
 
       <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
         <a
@@ -51,17 +49,17 @@ export const AdminHeader: React.FC<AdminHeaderProps> = ({
             e.preventDefault();
             onBackToCinema();
           }}
-          aria-label="Back to Showcase"
-          className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-full text-xs font-semibold bg-white/5 hover:bg-white/10 text-stone-200 border border-white/10 transition"
+          aria-label="Back to App"
+          className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full text-xs font-semibold bg-white/[0.05] hover:bg-white/[0.1] text-zinc-200 border border-white/10 transition"
         >
           <ArrowLeft className="w-3.5 h-3.5" />
-          <span className="hidden sm:inline">Showcase</span>
+          <span className="hidden sm:inline">Back to App</span>
         </a>
         <button
           type="button"
           onClick={onRefresh}
-          aria-label="Refresh telemetry"
-          className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-full text-xs font-medium bg-white/5 hover:bg-white/10 text-stone-200 border border-white/10 transition"
+          aria-label="Sync telemetry"
+          className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full text-xs font-semibold bg-green-300/12 hover:bg-green-300/20 text-green-200 border border-green-300/35 transition"
         >
           <RefreshCw className="w-3.5 h-3.5" />
           <span className="hidden sm:inline">Sync</span>
@@ -69,11 +67,11 @@ export const AdminHeader: React.FC<AdminHeaderProps> = ({
         <button
           type="button"
           onClick={onToggleTheme}
-          aria-label="Toggle dark or light mode"
-          className="inline-flex items-center gap-1.5 min-h-[38px] bg-white/5 hover:bg-white/10 border border-white/10 rounded-full px-3 py-1.5 text-xs text-stone-200 transition"
+          aria-label="Toggle theme"
+          className="inline-flex items-center gap-1.5 h-9 px-3 rounded-full bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-xs font-medium text-zinc-200 transition"
         >
-          {theme === 'dark' ? <Sun className="w-3.5 h-3.5 text-amber-300" /> : <Moon className="w-3.5 h-3.5 text-amber-700" />}
-          <span>{theme === 'dark' ? 'Paper' : 'Obsidian'}</span>
+          {theme === 'dark' ? <Sun className="w-3.5 h-3.5 text-green-300" /> : <Moon className="w-3.5 h-3.5 text-green-700" />}
+          <span className="hidden sm:inline">{theme === 'dark' ? 'Light' : 'Dark'}</span>
         </button>
       </div>
     </div>

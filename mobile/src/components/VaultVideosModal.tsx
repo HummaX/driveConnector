@@ -41,9 +41,9 @@ import { PosterSkeletonGrid } from './ui/PosterSkeletonGrid';
 import { MIDNIGHT } from '../theme/palette';
 import { FONTS, TABULAR_NUMS } from '../theme/typography';
 
-const CARD_TOP_SCRIM = ['rgba(10, 9, 8, 0.52)', 'rgba(10, 9, 8, 0)'] as const;
+const CARD_TOP_SCRIM = ['rgba(9, 10, 11, 0.52)', 'rgba(9, 10, 11, 0)'] as const;
 const CARD_TOP_SCRIM_STYLE = { bottom: '68%' } as const;
-const CARD_BOTTOM_SCRIM = ['rgba(10, 9, 8, 0)', 'rgba(10, 9, 8, 0.65)', 'rgba(10, 9, 8, 0.95)'] as const;
+const CARD_BOTTOM_SCRIM = ['rgba(9, 10, 11, 0)', 'rgba(9, 10, 11, 0.65)', 'rgba(9, 10, 11, 0.95)'] as const;
 const CARD_BOTTOM_SCRIM_STYLE = { top: '42%' } as const;
 
 type VaultFilter = 'all' | 'ready' | 'offline' | 'favorites';
@@ -433,7 +433,7 @@ export const VaultVideosModal: React.FC<VaultVideosModalProps> = ({
                 onRefresh={() => loadVaultVideos(true)}
                 tintColor="#c084fc"
                 colors={['#c084fc']}
-                progressBackgroundColor="#141210"
+                progressBackgroundColor="#121416"
               />
             }
             ListEmptyComponent={
@@ -588,7 +588,7 @@ export const VaultVideosModal: React.FC<VaultVideosModalProps> = ({
                   style={styles.sheetPrimaryBtn}
                   activeOpacity={0.85}
                 >
-                  <Play size={15} color="#0a0908" fill="#0a0908" />
+                  <Play size={15} color="#090a0b" fill="#090a0b" />
                   <Text style={styles.sheetPrimaryText}>Play Video</Text>
                 </TouchableOpacity>
 
@@ -597,7 +597,7 @@ export const VaultVideosModal: React.FC<VaultVideosModalProps> = ({
                   style={styles.sheetBtn}
                   activeOpacity={0.84}
                 >
-                  <Download size={16} color="#f5b44b" />
+                  <Download size={16} color="#86efac" />
                   <Text style={styles.sheetBtnText}>Save Offline to Phone</Text>
                 </TouchableOpacity>
 
@@ -608,7 +608,7 @@ export const VaultVideosModal: React.FC<VaultVideosModalProps> = ({
                     style={styles.sheetBtn}
                     activeOpacity={0.84}
                   >
-                    <CloudUpload size={16} color="#fcd34d" />
+                    <CloudUpload size={16} color="#bbf7d0" />
                     <Text style={styles.sheetBtnText}>
                       {uploadingDriveId === actionItem.video_id
                         ? 'Starting Google Drive Upload...'
@@ -694,7 +694,7 @@ const styles = StyleSheet.create({
     paddingBottom: 10,
     gap: 10,
     borderBottomWidth: 1,
-    borderBottomColor: 'rgba(245, 236, 224, 0.1)',
+    borderBottomColor: 'rgba(255, 255, 255, 0.1)',
   },
   headerRow: {
     flexDirection: 'row',
@@ -791,7 +791,7 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     padding: 4,
     borderWidth: 1,
-    borderColor: 'rgba(245, 236, 224, 0.14)',
+    borderColor: 'rgba(255, 255, 255, 0.14)',
     gap: 4,
   },
   segmentBtn: {
@@ -866,10 +866,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 6.5,
     paddingVertical: 2.5,
     borderRadius: 7,
-    backgroundColor: 'rgba(245, 180, 75, 0.88)',
+    backgroundColor: 'rgba(134, 239, 172, 0.88)',
   },
   statusBadgeText: {
-    color: '#0a0908',
+    color: '#090a0b',
     fontSize: 8.5,
     fontFamily: FONTS.extrabold,
   },
@@ -890,7 +890,7 @@ const styles = StyleSheet.create({
     width: 27,
     height: 27,
     borderRadius: 14,
-    backgroundColor: 'rgba(10, 9, 8, 0.68)',
+    backgroundColor: 'rgba(9, 10, 11, 0.68)',
     borderWidth: 1,
     borderColor: 'rgba(248, 250, 252, 0.16)',
     alignItems: 'center',
@@ -929,9 +929,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 6,
     paddingVertical: 2,
     borderRadius: 6,
-    backgroundColor: 'rgba(10, 9, 8, 0.78)',
+    backgroundColor: 'rgba(9, 10, 11, 0.78)',
     borderWidth: 1,
-    borderColor: 'rgba(245, 236, 224, 0.22)',
+    borderColor: 'rgba(255, 255, 255, 0.22)',
   },
   durPillText: {
     color: MIDNIGHT.textPrimary,
@@ -1009,7 +1009,7 @@ const styles = StyleSheet.create({
     width: 40,
     height: 4,
     borderRadius: 2,
-    backgroundColor: 'rgba(245, 236, 224, 0.34)',
+    backgroundColor: 'rgba(255, 255, 255, 0.34)',
   },
   sheetHeader: {
     flexDirection: 'row',
@@ -1047,7 +1047,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#c084fc',
   },
   sheetPrimaryText: {
-    color: '#0a0908',
+    color: '#090a0b',
     fontSize: 13.5,
     fontFamily: FONTS.extrabold,
   },

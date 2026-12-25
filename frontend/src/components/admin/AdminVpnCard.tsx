@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { Shield, Upload } from 'lucide-react';
+import { RefreshCw, Shield, Upload } from 'lucide-react';
 import { api } from '../../api/client';
 import { VpnStatus, WireguardStatus } from '../../types';
 import { formatBytes, formatUptime } from '../../utils/format';
@@ -24,108 +24,104 @@ export const AdminVpnCard: React.FC<AdminVpnCardProps> = ({
   const wgInputRef = useRef<HTMLInputElement>(null);
 
   return (
-    <section id="vpn" className="dc-surface rounded-2xl bg-white/[0.03] border border-white/10 p-4 sm:p-5 space-y-4">
-      <div className="flex items-center justify-between gap-2 pb-3 border-b border-white/10">
-        <div className="flex items-center gap-2 min-w-0">
-          <Shield className="w-4 h-4 text-accent shrink-0" />
-          <h2 className="text-sm font-bold text-white truncate">WireGuard VPN &amp; Engine</h2>
+    <section id="vpn" className="dc-bento-card rounded-2xl p-5 space-y-4">
+      <div className="flex items-center justify-between gap-2 pb-3 border-b border-white/[0.08]">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="w-8 h-8 rounded-xl bg-green-300/12 border border-green-300/30 flex items-center justify-center shrink-0">
+            <Shield className="w-4 h-4 text-green-300" />
+          </div>
+          <div className="min-w-0">
+            <h2 className="font-display text-sm font-bold text-white truncate">WireGuard VPN Tunnel</h2>
+            <p className="text-[11px] text-zinc-400 truncate">
+              {vpn?.connected ? `Protected · ${formatUptime(vpn.connected_seconds)}` : 'Tunnel inactive'}
+            </p>
+          </div>
         </div>
         <button
           type="button"
           onClick={() => onRefreshVpn(true)}
-          className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/15 text-[11px] font-mono text-white border border-white/10 transition"
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/[0.05] hover:bg-white/[0.1] text-[11px] font-mono text-zinc-200 border border-white/10 transition"
         >
-          Refresh
+          <RefreshCw className="w-3 h-3" />
+          <span>Check</span>
         </button>
       </div>
 
-      <div className="p-3.5 rounded-xl bg-white/[0.03] border border-white/10 space-y-3">
-        <div className="flex items-center gap-2 min-w-0">
-          <span
-            className={`w-2.5 h-2.5 rounded-full shrink-0 ${
-              vpn?.connected ? 'bg-accent-fill' : 'border border-neutral-400'
-            }`}
-          />
-          <p className="text-xs font-semibold text-white truncate">
-            {vpn?.connected ? `VPN Connected (${formatUptime(vpn.connected_seconds)})` : 'VPN: Disconnected'}
+      <div className="grid grid-cols-2 gap-2.5 text-xs">
+        <div className="p-3 rounded-xl bg-white/[0.03] border border-white/[0.07]">
+          <p className="text-[10px] font-mono uppercase text-zinc-500">Provider</p>
+          <p className="font-mono font-semibold text-white truncate mt-0.5">{vpn?.vpn_name || '--'}</p>
+        </div>
+        <div className="p-3 rounded-xl bg-white/[0.03] border border-white/[0.07]">
+          <p className="text-[10px] font-mono uppercase text-zinc-500">Region</p>
+          <p className="font-mono font-semibold text-white truncate mt-0.5">
+            {[vpn?.city, vpn?.country].filter(Boolean).join(', ') || '--'}
           </p>
         </div>
-        <div className="grid grid-cols-2 gap-3 pt-2.5 border-t border-white/10 text-xs">
-          <div>
-            <p className="text-[10px] font-mono uppercase text-neutral-500">Provider</p>
-            <p className="font-mono text-white truncate">{vpn?.vpn_name || '--'}</p>
-          </div>
-          <div>
-            <p className="text-[10px] font-mono uppercase text-neutral-500">Location</p>
-            <p className="font-mono text-white truncate">
-              {[vpn?.city, vpn?.country].filter(Boolean).join(', ') || '--'}
-            </p>
-          </div>
-          <div>
-            <p className="text-[10px] font-mono uppercase text-neutral-500">Public IP</p>
-            <p className="font-mono text-neutral-200 truncate">{vpn?.ip || '--'}</p>
-          </div>
-          <div>
-            <p className="text-[10px] font-mono uppercase text-neutral-500">Engine</p>
-            <p className="font-mono text-neutral-200 truncate">
-              {vpn?.engines?.torrent_engine ? 'Ready' : 'Offline'}
-            </p>
-          </div>
+        <div className="p-3 rounded-xl bg-white/[0.03] border border-white/[0.07]">
+          <p className="text-[10px] font-mono uppercase text-zinc-500">Egress IP</p>
+          <p className="font-mono text-zinc-200 truncate mt-0.5">{vpn?.ip || '--'}</p>
         </div>
+        <div className="p-3 rounded-xl bg-white/[0.03] border border-white/[0.07]">
+          <p className="text-[10px] font-mono uppercase text-zinc-500">Download Engine</p>
+          <p className={`font-mono font-semibold mt-0.5 ${vpn?.engines?.torrent_engine ? 'text-green-300' : 'text-zinc-400'}`}>
+            {vpn?.engines?.torrent_engine ? 'Online' : 'Offline'}
+          </p>
+        </div>
+      </div>
 
-        <div className="pt-2.5 border-t border-white/10 space-y-1.5">
-          <div className="flex items-center justify-between gap-2 text-[10px] font-mono uppercase text-neutral-500">
-            <span>VPN Data Used</span>
-            <span className="truncate">
-              {vpn?.traffic?.interface ? `${vpn.traffic.interface} · ` : ''}
-              {vpn?.traffic?.session_total_bytes &&
-              vpn.traffic.session_total_bytes !== vpn.traffic.total_bytes
-                ? `Session ${formatBytes(vpn.traffic.session_total_bytes)}`
-                : vpn?.traffic?.source === 'stored'
-                ? 'Saved Total'
-                : 'Lifetime'}
-            </span>
+      <div className="space-y-2">
+        <div className="flex items-center justify-between gap-2 text-[10px] font-mono uppercase text-zinc-500">
+          <span>VPN Data Used</span>
+          <span className="truncate">
+            {vpn?.traffic?.interface ? `${vpn.traffic.interface} · ` : ''}
+            {vpn?.traffic?.session_total_bytes &&
+            vpn.traffic.session_total_bytes !== vpn.traffic.total_bytes
+              ? `Session ${formatBytes(vpn.traffic.session_total_bytes)}`
+              : vpn?.traffic?.source === 'stored'
+              ? 'Saved Total'
+              : 'Lifetime'}
+          </span>
+        </div>
+        <div className="grid grid-cols-3 gap-2 text-xs">
+          <div className="p-2.5 rounded-xl bg-white/[0.03] border border-white/[0.07]">
+            <p className="text-[10px] font-mono uppercase text-zinc-500">Total</p>
+            <p className="font-mono font-bold text-white truncate mt-0.5">
+              {formatBytes(vpn?.traffic?.total_bytes)}
+            </p>
           </div>
-          <div className="grid grid-cols-3 gap-2.5 text-xs">
-            <div className="px-2.5 py-2 rounded-lg bg-white/[0.03] border border-white/10">
-              <p className="text-[10px] font-mono uppercase text-neutral-500">Total</p>
-              <p className="font-mono font-semibold text-white truncate">
-                {formatBytes(vpn?.traffic?.total_bytes)}
+          <div className="p-2.5 rounded-xl bg-green-300/10 border border-green-300/25">
+            <p className="text-[10px] font-mono uppercase text-green-300/80">In (↓)</p>
+            <p className="font-mono font-bold text-green-200 truncate mt-0.5">
+              {formatBytes(vpn?.traffic?.rx_bytes)}
+            </p>
+            {Number(vpn?.traffic?.rx_rate_bps || 0) > 0 && (
+              <p className="text-[10px] font-mono text-green-300/80 truncate">
+                {formatBps(vpn?.traffic?.rx_rate_bps)}
               </p>
-            </div>
-            <div className="px-2.5 py-2 rounded-lg bg-emerald-500/10 border border-emerald-400/20">
-              <p className="text-[10px] font-mono uppercase text-emerald-300/80">In (↓)</p>
-              <p className="font-mono font-semibold text-emerald-200 truncate">
-                {formatBytes(vpn?.traffic?.rx_bytes)}
+            )}
+          </div>
+          <div className="p-2.5 rounded-xl bg-white/[0.04] border border-white/10">
+            <p className="text-[10px] font-mono uppercase text-zinc-400">Out (↑)</p>
+            <p className="font-mono font-bold text-zinc-100 truncate mt-0.5">
+              {formatBytes(vpn?.traffic?.tx_bytes)}
+            </p>
+            {Number(vpn?.traffic?.tx_rate_bps || 0) > 0 && (
+              <p className="text-[10px] font-mono text-zinc-400 truncate">
+                {formatBps(vpn?.traffic?.tx_rate_bps)}
               </p>
-              {Number(vpn?.traffic?.rx_rate_bps || 0) > 0 && (
-                <p className="text-[10px] font-mono text-emerald-300/80 truncate">
-                  {formatBps(vpn?.traffic?.rx_rate_bps)}
-                </p>
-              )}
-            </div>
-            <div className="px-2.5 py-2 rounded-lg bg-sky-500/10 border border-sky-400/20">
-              <p className="text-[10px] font-mono uppercase text-sky-300/80">Out (↑)</p>
-              <p className="font-mono font-semibold text-sky-200 truncate">
-                {formatBytes(vpn?.traffic?.tx_bytes)}
-              </p>
-              {Number(vpn?.traffic?.tx_rate_bps || 0) > 0 && (
-                <p className="text-[10px] font-mono text-sky-300/80 truncate">
-                  {formatBps(vpn?.traffic?.tx_rate_bps)}
-                </p>
-              )}
-            </div>
+            )}
           </div>
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-xl bg-white/[0.03] border border-white/10">
+      <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-xl bg-white/[0.03] border border-white/[0.08]">
         <div className="min-w-0 flex-1">
-          <p className="text-xs font-medium text-neutral-200">WireGuard Config (wg0.conf)</p>
-          <p className="text-[11px] font-mono text-neutral-400 truncate">
+          <p className="text-xs font-semibold text-white">WireGuard Profile (wg0.conf)</p>
+          <p className="text-[11px] font-mono text-zinc-400 truncate mt-0.5">
             {wireguard?.configured
-              ? `Configured (${wireguard.original_endpoint || wireguard.endpoint || wireguard.vpn_name || 'active'})`
-              : wireguard?.message || 'Not uploaded'}
+              ? `Active (${wireguard.original_endpoint || wireguard.endpoint || wireguard.vpn_name || 'ready'})`
+              : wireguard?.message || 'No profile uploaded yet'}
           </p>
         </div>
         <input
@@ -139,7 +135,7 @@ export const AdminVpnCard: React.FC<AdminVpnCardProps> = ({
             setUploadingWg(true);
             try {
               const res = await api.uploadWireguardConfig(file);
-              onNotify(res.message || 'WireGuard config uploaded', 'success');
+              onNotify(res.message || 'WireGuard profile updated', 'success');
               await Promise.all([onRefreshWireguard(), onRefreshVpn(true)]);
             } catch (err: unknown) {
               onNotify(err instanceof Error ? err.message : 'WireGuard upload failed', 'error');
@@ -153,7 +149,7 @@ export const AdminVpnCard: React.FC<AdminVpnCardProps> = ({
           type="button"
           disabled={uploadingWg}
           onClick={() => wgInputRef.current?.click()}
-          className="btn-accent inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold transition disabled:opacity-60"
+          className="btn-accent inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-bold transition disabled:opacity-60"
         >
           <Upload className="w-3.5 h-3.5" />
           <span>{uploadingWg ? 'Uploading...' : 'Upload .conf'}</span>

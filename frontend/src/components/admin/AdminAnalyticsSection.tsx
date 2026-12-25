@@ -83,7 +83,7 @@ export const AdminAnalyticsSection: React.FC<AdminAnalyticsSectionProps> = ({
                 </div>
                 <div className="h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
                   <div
-                    className="h-full rounded-full bg-white transition-all"
+                    className="h-full rounded-full bg-accent-fill transition-all"
                     style={{ width: `${Math.max(pct, used > 0 ? 3 : 0)}%` }}
                   />
                 </div>

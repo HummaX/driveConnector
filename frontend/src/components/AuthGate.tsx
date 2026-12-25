@@ -161,22 +161,22 @@ export const AuthGate: React.FC<AuthGateProps> = ({
 
   return (
     <div
-      className="dc-on-dark fixed inset-0 z-[90] bg-[#0a0908] flex items-stretch justify-center overflow-y-auto dc-backdrop"
+      className="dc-on-dark fixed inset-0 z-[90] bg-[#090a0b] flex items-stretch justify-center overflow-y-auto dc-backdrop"
       style={{
         backgroundImage:
-          'radial-gradient(ellipse 68% 48% at 14% 12%, rgba(245, 180, 75, 0.16), transparent 62%), radial-gradient(ellipse 58% 46% at 86% 88%, rgba(217, 119, 6, 0.12), transparent 60%)',
+          'radial-gradient(ellipse 68% 48% at 14% 12%, rgba(134, 239, 172, 0.16), transparent 62%), radial-gradient(ellipse 58% 46% at 86% 88%, rgba(74, 222, 128, 0.12), transparent 60%)',
       }}
     >
       <div className="w-full max-w-5xl mx-auto grid grid-cols-1 lg:grid-cols-12 items-center gap-10 p-5 sm:p-10">
         {/* Left Editorial Atelier Manifesto (Desktop) */}
         <div className="hidden lg:flex lg:col-span-6 flex-col justify-between space-y-10 pr-6">
           <div className="flex items-center gap-3">
-            <div className="w-12 h-12 rounded-2xl bg-amber-400/15 border border-amber-400/35 flex items-center justify-center shadow-lg shadow-amber-950/40">
-              {mode === 'admin' ? <Shield className="w-6 h-6 text-amber-300" /> : <BrandLogo className="w-7 h-7" />}
+            <div className="w-12 h-12 rounded-2xl bg-green-300/15 border border-green-300/35 flex items-center justify-center shadow-lg shadow-green-950/40">
+              {mode === 'admin' ? <Shield className="w-6 h-6 text-green-300" /> : <BrandLogo className="w-7 h-7" />}
             </div>
             <div>
               <p className="font-display text-2xl font-bold text-white tracking-tight leading-none">Lumio</p>
-              <p className="text-[10px] font-mono uppercase tracking-[0.24em] text-amber-300/80 mt-1">
+              <p className="text-[10px] font-mono uppercase tracking-[0.24em] text-green-300/80 mt-1">
                 Private Cinema Atelier
               </p>
             </div>
@@ -186,7 +186,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
             <h2 className="font-display text-4xl xl:text-5xl font-bold text-white leading-[1.06] tracking-tight">
               {mode === 'admin' ? 'Command every stream, role & tunnel.' : 'Cinema, curated entirely by you.'}
             </h2>
-            <p className="text-sm text-stone-300 leading-relaxed max-w-md">
+            <p className="text-sm text-zinc-300 leading-relaxed max-w-md">
               {mode === 'admin'
                 ? 'Audit active sessions, configure VPN routing, manage team permissions, and oversee server storage from one calm workspace.'
                 : 'Stream full-bitrate films from your private server, organize Google Drive in its own workspace, and protect personal clips inside your Vault.'}
@@ -199,9 +199,9 @@ export const AuthGate: React.FC<AuthGateProps> = ({
               { k: 'Drive Atelier', v: 'Full File Ops' },
               { k: 'Private Vault', v: 'Signed Media' },
             ].map((item) => (
-              <div key={item.k} className="rounded-2xl bg-[#141210]/90 border border-amber-400/15 p-3.5">
+              <div key={item.k} className="rounded-2xl bg-[#121416]/90 border border-green-300/15 p-3.5">
                 <p className="font-display text-sm font-bold text-white">{item.k}</p>
-                <p className="text-[11px] font-mono text-stone-400 mt-0.5">{item.v}</p>
+                <p className="text-[11px] font-mono text-zinc-400 mt-0.5">{item.v}</p>
               </div>
             ))}
           </div>
@@ -209,18 +209,18 @@ export const AuthGate: React.FC<AuthGateProps> = ({
 
         {/* Right Sign-In Form Panel */}
         <div className="lg:col-span-6 flex justify-center">
-          <div className="dc-auth-card w-full max-w-md rounded-3xl bg-[#141210]/95 backdrop-blur-2xl border border-amber-400/20 shadow-2xl shadow-black/70 p-6 sm:p-8 space-y-6">
+          <div className="dc-auth-card w-full max-w-md rounded-3xl bg-[#121416]/95 backdrop-blur-2xl border border-green-300/20 shadow-2xl shadow-black/70 p-6 sm:p-8 space-y-6">
             <div className="space-y-2">
-              <div className="lg:hidden w-12 h-12 rounded-2xl bg-amber-400/15 border border-amber-400/35 flex items-center justify-center mb-3">
-                {mode === 'admin' ? <Shield className="w-5 h-5 text-amber-300" /> : <BrandLogo className="w-7 h-7" />}
+              <div className="lg:hidden w-12 h-12 rounded-2xl bg-green-300/15 border border-green-300/35 flex items-center justify-center mb-3">
+                {mode === 'admin' ? <Shield className="w-5 h-5 text-green-300" /> : <BrandLogo className="w-7 h-7" />}
               </div>
-              <p className="text-[10px] font-mono uppercase tracking-[0.22em] text-amber-300">
+              <p className="text-[10px] font-mono uppercase tracking-[0.22em] text-green-300">
                 {mode === 'admin' ? 'Studio Operations' : 'Browser Pairing'}
               </p>
               <h1 className="font-display text-2xl sm:text-3xl font-bold text-white tracking-tight">
                 {mode === 'admin' ? 'Admin Sign-In' : 'Pair This Browser'}
               </h1>
-              <p className="text-xs text-stone-400 leading-relaxed">
+              <p className="text-xs text-zinc-400 leading-relaxed">
                 {mode === 'admin'
                   ? 'Enter your administrator credentials to open the Lumio Studio Console.'
                   : 'Open Lumio on your phone → Settings → Login on Browser, then enter your 6-digit pairing key.'}
@@ -230,9 +230,9 @@ export const AuthGate: React.FC<AuthGateProps> = ({
             {mode === 'code' ? (
               <form onSubmit={handleCodeSubmit} className="space-y-5">
                 <div className="space-y-2">
-                  <div className="flex items-center justify-between text-xs text-stone-400">
-                    <span className="flex items-center gap-1.5 font-medium text-stone-200">
-                      <KeyRound className="w-3.5 h-3.5 text-amber-300" />
+                  <div className="flex items-center justify-between text-xs text-zinc-400">
+                    <span className="flex items-center gap-1.5 font-medium text-zinc-200">
+                      <KeyRound className="w-3.5 h-3.5 text-green-300" />
                       6-Digit Pairing Key
                     </span>
                     <span className="font-mono text-[11px]">One-time · 3 min</span>
@@ -255,7 +255,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                         onPaste={handleDigitPaste}
                         onKeyDown={(e) => handleDigitKeyDown(idx, e)}
                         aria-label={`Code digit ${idx + 1}`}
-                        className="h-14 text-center text-xl font-mono font-bold rounded-2xl bg-[#0a0908] border border-amber-400/20 text-white focus:outline-none focus:border-amber-400 transition"
+                        className="h-14 text-center text-xl font-mono font-bold rounded-2xl bg-[#090a0b] border border-green-300/20 text-white focus:outline-none focus:border-green-300 transition"
                       />
                     ))}
                   </div>
@@ -275,8 +275,8 @@ export const AuthGate: React.FC<AuthGateProps> = ({
 
                 {isAndroidBrowser() && (
                   <div className="pt-4 border-t border-white/10 space-y-2 text-center">
-                    <p className="text-[11px] text-stone-400 flex items-center justify-center gap-1.5">
-                      <Smartphone className="w-3.5 h-3.5 text-amber-300" />
+                    <p className="text-[11px] text-zinc-400 flex items-center justify-center gap-1.5">
+                      <Smartphone className="w-3.5 h-3.5 text-green-300" />
                       <span>Need the mobile companion? Grab the latest Android APK</span>
                     </p>
                     <a
@@ -285,7 +285,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                       rel="noopener noreferrer"
                       className="w-full py-2.5 px-4 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-bold text-white inline-flex items-center justify-center gap-2 transition"
                     >
-                      <Download className="w-4 h-4 text-amber-300" />
+                      <Download className="w-4 h-4 text-green-300" />
                       <span>Download Lumio for Android</span>
                     </a>
                   </div>
@@ -294,7 +294,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
             ) : (
               <form onSubmit={handleAdminSubmit} className="space-y-4">
                 <div className="space-y-1.5">
-                  <label htmlFor="auth-username-input" className="block text-xs font-medium text-stone-300">
+                  <label htmlFor="auth-username-input" className="block text-xs font-medium text-zinc-300">
                     Administrator Username
                   </label>
                   <input
@@ -308,12 +308,12 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                     value={username}
                     onChange={(e) => setUsername(e.target.value)}
                     placeholder="e.g. admin"
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#0a0908] border border-amber-400/20 text-sm text-white placeholder-stone-500 focus:outline-none focus:border-amber-400"
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#090a0b] border border-green-300/20 text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-green-300"
                   />
                 </div>
 
                 <div className="space-y-1.5">
-                  <label htmlFor="auth-password-input" className="block text-xs font-medium text-stone-300">
+                  <label htmlFor="auth-password-input" className="block text-xs font-medium text-zinc-300">
                     Password
                   </label>
                   <input
@@ -325,7 +325,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="Enter your password"
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#0a0908] border border-amber-400/20 text-sm text-white placeholder-stone-500 focus:outline-none focus:border-amber-400"
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#090a0b] border border-green-300/20 text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-green-300"
                   />
                 </div>
 
@@ -345,7 +345,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                   <button
                     type="button"
                     onClick={onBackToHome}
-                    className="w-full py-2 rounded-xl text-xs font-medium text-stone-400 hover:text-white flex items-center justify-center gap-1.5 transition"
+                    className="w-full py-2 rounded-xl text-xs font-medium text-zinc-400 hover:text-white flex items-center justify-center gap-1.5 transition"
                   >
                     <ArrowLeft className="w-3.5 h-3.5" />
                     Return to Lumio

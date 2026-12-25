@@ -136,7 +136,7 @@ export const CinemaDetailModal: React.FC<CinemaDetailModalProps> = ({
                       },
                     ]}
                   >
-                    <Text style={[styles.secondaryBtnText, { color: video.status === 'FAILED' ? '#fda4af' : '#fcd34d' }]}>
+                    <Text style={[styles.secondaryBtnText, { color: video.status === 'FAILED' ? '#fda4af' : '#bbf7d0' }]}>
                       {video.status === 'FAILED'
                         ? 'Download Failed — Unavailable'
                         : video.status === 'PROCESSING'
@@ -191,8 +191,8 @@ export const CinemaDetailModal: React.FC<CinemaDetailModalProps> = ({
                     }}
                     style={mStyles.smallBtn}
                   >
-                    <CloudUpload size={13} color="#f5b44b" />
-                    <Text style={[mStyles.smallBtnText, { color: '#fcd34d' }]}>To Drive</Text>
+                    <CloudUpload size={13} color="#86efac" />
+                    <Text style={[mStyles.smallBtnText, { color: '#bbf7d0' }]}>To Drive</Text>
                   </TouchableOpacity>
                 )}
 

@@ -39,7 +39,7 @@ export const BlockedRedirectToast: React.FC<BlockedRedirectToastProps> = ({
     >
       <View style={styles.card}>
         <View style={styles.iconCircle}>
-          <ShieldCheck size={16} color="#f5b44b" />
+          <ShieldCheck size={16} color="#86efac" />
         </View>
         <View style={styles.textCol}>
           <Text style={styles.eyebrow}>POPUP BLOCKED</Text>
@@ -84,7 +84,7 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     backgroundColor: 'rgba(11, 17, 36, 0.96)',
     borderWidth: 1,
-    borderColor: 'rgba(245, 180, 75, 0.38)',
+    borderColor: 'rgba(134, 239, 172, 0.38)',
     shadowColor: '#000',
     shadowOpacity: 0.48,
     shadowRadius: 14,
@@ -95,9 +95,9 @@ const styles = StyleSheet.create({
     width: 32,
     height: 32,
     borderRadius: 16,
-    backgroundColor: 'rgba(245, 180, 75, 0.16)',
+    backgroundColor: 'rgba(134, 239, 172, 0.16)',
     borderWidth: 1,
-    borderColor: 'rgba(245, 180, 75, 0.36)',
+    borderColor: 'rgba(134, 239, 172, 0.36)',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -107,7 +107,7 @@ const styles = StyleSheet.create({
     gap: 1,
   },
   eyebrow: {
-    color: '#f5b44b',
+    color: '#86efac',
     fontSize: 9.5,
     fontWeight: '800',
     letterSpacing: 0.7,
@@ -140,9 +140,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: 10,
-    backgroundColor: 'rgba(245, 180, 75, 0.2)',
+    backgroundColor: 'rgba(134, 239, 172, 0.2)',
     borderWidth: 1,
-    borderColor: 'rgba(245, 180, 75, 0.42)',
+    borderColor: 'rgba(134, 239, 172, 0.42)',
   },
   allowText: {
     color: '#e0f2fe',

@@ -37,8 +37,8 @@ export const SeriesDetailModal: React.FC<SeriesDetailModalProps> = ({ series, on
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="dc-modal-panel w-full sm:max-w-xl rounded-t-3xl sm:rounded-none sm:rounded-l-3xl bg-[#141210]/98 backdrop-blur-2xl border-t sm:border-t-0 sm:border-l border-amber-400/25 shadow-2xl overflow-hidden max-h-[92dvh] sm:max-h-none sm:h-full flex flex-col">
-        <div className="dc-on-dark relative p-5 sm:p-6 bg-[#12100d] border-b border-amber-400/15 flex items-end gap-4 overflow-hidden">
+      <div className="dc-modal-panel w-full sm:max-w-xl rounded-t-3xl sm:rounded-none sm:rounded-l-3xl bg-[#121416]/98 backdrop-blur-2xl border-t sm:border-t-0 sm:border-l border-green-300/25 shadow-2xl overflow-hidden max-h-[92dvh] sm:max-h-none sm:h-full flex flex-col">
+        <div className="dc-on-dark relative p-5 sm:p-6 bg-[#111315] border-b border-green-300/15 flex items-end gap-4 overflow-hidden">
           {series.posterUrl && (
             <div
               className="absolute inset-0 bg-cover bg-center opacity-25 blur-xl scale-110 pointer-events-none"
@@ -135,7 +135,7 @@ export const SeriesDetailModal: React.FC<SeriesDetailModalProps> = ({ series, on
                         ? 'bg-white/10 group-hover:bg-white group-hover:text-[#09090b] text-white'
                         : isFailed
                         ? 'bg-rose-500/15 text-rose-300 border border-rose-400/25'
-                        : 'bg-amber-500/15 text-amber-300 border border-amber-400/25'
+                        : 'bg-green-400/15 text-green-300 border border-green-300/25'
                     }`}
                   >
                     {playable ? <Play className="w-4 h-4 fill-current" /> : <Film className="w-4 h-4" />}
@@ -154,7 +154,7 @@ export const SeriesDetailModal: React.FC<SeriesDetailModalProps> = ({ series, on
                         </span>
                       )}
                       {isPending && (
-                        <span className="inline-flex items-center px-1.5 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-400/35 text-[10px] font-bold uppercase shrink-0">
+                        <span className="inline-flex items-center px-1.5 py-0.5 rounded-full bg-green-400/20 text-green-300 border border-green-300/35 text-[10px] font-bold uppercase shrink-0">
                           {ep.status === 'PROCESSING' ? 'Processing' : 'Downloading'}
                         </span>
                       )}

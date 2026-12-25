@@ -749,7 +749,7 @@ export default function App() {
                     />
                   ) : (
                     <View style={styles.miniPosterFallback}>
-                      <Play size={14} color="#f5b44b" fill="#f5b44b" />
+                      <Play size={14} color="#86efac" fill="#86efac" />
                     </View>
                   )}
                   <View style={{ flex: 1 }}>
@@ -803,8 +803,8 @@ export default function App() {
                 >
                   <House
                     size={19}
-                    color={activeTab === 'cinema' ? '#f5b44b' : '#64748b'}
-                    fill={activeTab === 'cinema' ? 'rgba(245,180,75,0.22)' : 'none'}
+                    color={activeTab === 'cinema' ? '#86efac' : '#64748b'}
+                    fill={activeTab === 'cinema' ? 'rgba(134,239,172,0.22)' : 'none'}
                     strokeWidth={activeTab === 'cinema' ? 2.25 : 1.8}
                   />
                   {activeTab === 'cinema' && (
@@ -843,8 +843,8 @@ export default function App() {
                 >
                   <Cloud
                     size={19}
-                    color={activeTab === 'drive' ? '#f5b44b' : '#64748b'}
-                    fill={activeTab === 'drive' ? 'rgba(245,180,75,0.22)' : 'none'}
+                    color={activeTab === 'drive' ? '#86efac' : '#64748b'}
+                    fill={activeTab === 'drive' ? 'rgba(134,239,172,0.22)' : 'none'}
                     strokeWidth={activeTab === 'drive' ? 2.25 : 1.8}
                   />
                   {activeTab === 'drive' && (
@@ -883,8 +883,8 @@ export default function App() {
                 >
                   <Globe
                     size={19}
-                    color={activeTab === 'browser' ? '#f8c668' : '#64748b'}
-                    fill={activeTab === 'browser' ? 'rgba(248,198,104,0.22)' : 'none'}
+                    color={activeTab === 'browser' ? '#4ade80' : '#64748b'}
+                    fill={activeTab === 'browser' ? 'rgba(74,222,128,0.22)' : 'none'}
                     strokeWidth={activeTab === 'browser' ? 2.25 : 1.8}
                   />
                   {activeTab === 'browser' && (
@@ -1034,10 +1034,10 @@ export default function App() {
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: '#0a0908' },
+  root: { flex: 1, backgroundColor: '#090a0b' },
   content: { flex: 1 },
   tabBarOuter: {
-    backgroundColor: '#0a0908',
+    backgroundColor: '#090a0b',
     paddingHorizontal: 16,
     paddingTop: 6,
     paddingBottom: 10,
@@ -1046,10 +1046,10 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: '#141210',
+    backgroundColor: '#121416',
     borderRadius: 999,
     borderWidth: 1,
-    borderColor: 'rgba(245,180,75,0.24)',
+    borderColor: 'rgba(134,239,172,0.24)',
     paddingVertical: 6,
     paddingHorizontal: 8,
     gap: 4,
@@ -1071,18 +1071,18 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: 'transparent',
   },
-  tabWrapHome: { flex: 1.55, backgroundColor: 'rgba(245,180,75,0.16)', borderColor: 'rgba(245,180,75,0.4)' },
+  tabWrapHome: { flex: 1.55, backgroundColor: 'rgba(134,239,172,0.16)', borderColor: 'rgba(134,239,172,0.4)' },
   tabWrapDiscover: { flex: 1.65, backgroundColor: 'rgba(99,102,241,0.18)', borderColor: 'rgba(129,140,248,0.42)' },
-  tabWrapDrive: { flex: 1.5, backgroundColor: 'rgba(245,180,75,0.16)', borderColor: 'rgba(245,180,75,0.42)' },
+  tabWrapDrive: { flex: 1.5, backgroundColor: 'rgba(134,239,172,0.16)', borderColor: 'rgba(134,239,172,0.42)' },
   tabWrapRg: { flex: 1.4, backgroundColor: 'rgba(244,63,94,0.16)', borderColor: 'rgba(251,113,133,0.4)' },
-  tabWrapBrowser: { flex: 1.5, backgroundColor: 'rgba(248,198,104,0.16)', borderColor: 'rgba(248,198,104,0.42)' },
+  tabWrapBrowser: { flex: 1.5, backgroundColor: 'rgba(74,222,128,0.16)', borderColor: 'rgba(74,222,128,0.42)' },
   tabWrapDownloads: { flex: 1.55, backgroundColor: 'rgba(52,211,153,0.16)', borderColor: 'rgba(52,211,153,0.4)' },
   tabLabel: { fontSize: 11.5, color: '#64748b', fontFamily: FONTS.bold, letterSpacing: 0.1 },
-  tabLabelHome: { color: '#fde68a', fontFamily: FONTS.extrabold },
+  tabLabelHome: { color: '#dcfce7', fontFamily: FONTS.extrabold },
   tabLabelDiscover: { color: '#c7d2fe', fontFamily: FONTS.extrabold },
-  tabLabelDrive: { color: '#fcd34d', fontFamily: FONTS.extrabold },
+  tabLabelDrive: { color: '#bbf7d0', fontFamily: FONTS.extrabold },
   tabLabelRg: { color: '#fecdd3', fontFamily: FONTS.extrabold },
-  tabLabelBrowser: { color: '#fde68a', fontFamily: FONTS.extrabold },
+  tabLabelBrowser: { color: '#dcfce7', fontFamily: FONTS.extrabold },
   tabLabelDownloads: { color: '#a7f3d0', fontFamily: FONTS.extrabold },
   badge: {
     position: 'absolute',
@@ -1091,36 +1091,36 @@ const styles = StyleSheet.create({
     minWidth: 16,
     height: 16,
     borderRadius: 8,
-    backgroundColor: '#f8c668',
+    backgroundColor: '#4ade80',
     borderWidth: 1.5,
-    borderColor: '#141210',
+    borderColor: '#121416',
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 3,
   },
-  badgeText: { color: '#0a0908', fontSize: 9.5, fontFamily: FONTS.extrabold, ...TABULAR_NUMS },
+  badgeText: { color: '#090a0b', fontSize: 9.5, fontFamily: FONTS.extrabold, ...TABULAR_NUMS },
   toast: {
     position: 'absolute',
     bottom: 92,
     alignSelf: 'center',
-    backgroundColor: '#191613',
+    backgroundColor: '#16191c',
     borderWidth: 1,
-    borderColor: 'rgba(245,180,75,0.34)',
+    borderColor: 'rgba(134,239,172,0.34)',
     borderRadius: 999,
     paddingHorizontal: 16,
     paddingVertical: 9,
     maxWidth: '90%',
     elevation: 8,
   },
-  toastText: { color: '#faf7f2', fontSize: 12, fontFamily: FONTS.semibold },
+  toastText: { color: '#f4f6f8', fontSize: 12, fontFamily: FONTS.semibold },
   readyBanner: {
     position: 'absolute',
     top: 10,
     left: 14,
     right: 14,
-    backgroundColor: '#191613',
+    backgroundColor: '#16191c',
     borderWidth: 1,
-    borderColor: 'rgba(245,180,75,0.38)',
+    borderColor: 'rgba(134,239,172,0.38)',
     borderRadius: 16,
     paddingLeft: 14,
     paddingRight: 10,
@@ -1139,25 +1139,25 @@ const styles = StyleSheet.create({
   readyDismissBtn: {
     padding: 4,
   },
-  readyBannerEyebrow: { color: '#f8c668', fontSize: 10, fontFamily: FONTS.extrabold, letterSpacing: 0.6 },
+  readyBannerEyebrow: { color: '#4ade80', fontSize: 10, fontFamily: FONTS.extrabold, letterSpacing: 0.6 },
   readyBannerTitle: { color: '#f8fafc', fontSize: 13, fontFamily: FONTS.bold },
   readyWatchBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    backgroundColor: '#f5b44b',
+    backgroundColor: '#86efac',
     paddingHorizontal: 11,
     paddingVertical: 7,
     borderRadius: 10,
   },
-  readyWatchText: { color: '#0a0908', fontSize: 11, fontFamily: FONTS.extrabold },
+  readyWatchText: { color: '#090a0b', fontSize: 11, fontFamily: FONTS.extrabold },
   miniPlayerBar: {
     marginHorizontal: 12,
     marginBottom: 4,
-    backgroundColor: '#191613',
+    backgroundColor: '#16191c',
     borderRadius: 16,
     borderWidth: 1,
-    borderColor: 'rgba(245,180,75,0.36)',
+    borderColor: 'rgba(134,239,172,0.36)',
     paddingHorizontal: 10,
     paddingVertical: 7,
     flexDirection: 'row',
@@ -1174,13 +1174,13 @@ const styles = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: 9,
-    backgroundColor: '#0a0908',
+    backgroundColor: '#090a0b',
   },
   miniPosterFallback: {
     width: 36,
     height: 36,
     borderRadius: 9,
-    backgroundColor: 'rgba(245,180,75,0.16)',
+    backgroundColor: 'rgba(134,239,172,0.16)',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1190,7 +1190,7 @@ const styles = StyleSheet.create({
     width: 28,
     height: 28,
     borderRadius: 14,
-    backgroundColor: '#f5b44b',
+    backgroundColor: '#86efac',
     alignItems: 'center',
     justifyContent: 'center',
     paddingLeft: 1,
