@@ -472,6 +472,7 @@ class SubtitleQueueManager:
                 self._publish_sse(app, first_job)
 
                 # NEVER pass --high-mem; COLAB_CLI_ASSIGN_RETRIES=0 enforced inside run_colab_cmd
+                timed_out = False
                 try:
                     rc, out, err = await run_colab_cmd(
                         ["new", "-s", session_name, "--gpu", tier],
@@ -481,6 +482,14 @@ class SubtitleQueueManager:
                     )
                 except Exception as exc:
                     rc, out, err = 1, "", str(exc)
+                    timed_out = "timed out" in err.lower()
+
+                if timed_out:
+                    # Best-effort stop in case Colab assigned the VM right as our CLI timed out
+                    try:
+                        await run_colab_cmd(["stop", "-s", session_name], env=env, config_path=cfg_path, timeout=20.0)
+                    except Exception:
+                        pass
 
                 combined = f"{out}\n{err}".strip()
                 if rc == 0:

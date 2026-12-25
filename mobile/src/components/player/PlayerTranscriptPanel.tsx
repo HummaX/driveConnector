@@ -25,6 +25,7 @@ import {
 } from 'lucide-react-native';
 import { SubtitleSourceRef, SubtitleTrackInfo, TranscriptCue } from '../../types';
 import { api } from '../../services/api';
+import { useServerTransfers } from '../../services/transferStream';
 import { loadCachedTranscript, saveCachedTranscript } from '../../services/transcriptCache';
 import { formatDuration } from '../../utils/format';
 
@@ -179,9 +180,34 @@ export const PlayerTranscriptPanel: React.FC<PlayerTranscriptPanelProps> = ({
     }
   }, [visible, source, fetchTracks]);
 
-  // Poll inline while a GPU transcript job is running so transcript auto-loads immediately when finished
+  // Live SSE progress subscription while a GPU subtitle job is active for this video
+  const { transfers: liveSseTransfers } = useServerTransfers(visible && Boolean(activeJob));
+  const liveJobSnapshot = useMemo(() => {
+    if (!activeJob) return null;
+    const match = liveSseTransfers.find(
+      (t) => t.video_id === activeJob.job_id || t.id === activeJob.job_id
+    );
+    if (!match) return activeJob;
+    return {
+      ...activeJob,
+      status: match.status || activeJob.status,
+      stage: match.stage || activeJob.stage,
+      percentage: match.percentage ?? activeJob.percentage,
+    };
+  }, [activeJob, liveSseTransfers]);
+
+  // Auto-load finished transcript immediately when SSE reports completion (with gentle fallback check)
   useEffect(() => {
     if (!visible || !activeJob || !source) return;
+    if (liveJobSnapshot?.status === 'LOCAL_READY' || liveJobSnapshot?.status === 'READY') {
+      fetchTracks();
+      return;
+    }
+    if (liveJobSnapshot?.status === 'FAILED' || liveJobSnapshot?.status === 'CANCELLED') {
+      setActiveJob(null);
+      onFlashBanner?.(liveJobSnapshot.stage || 'Subtitle job ended');
+      return;
+    }
     const id = setInterval(() => {
       api
         .listSubtitles(source.sourceType, source.sourceId)
@@ -195,9 +221,9 @@ export const PlayerTranscriptPanel: React.FC<PlayerTranscriptPanelProps> = ({
           }
         })
         .catch(() => {});
-    }, 3000);
+    }, 5000);
     return () => clearInterval(id);
-  }, [visible, activeJob, source, tracks.length, loadTrackCues]);
+  }, [visible, activeJob, liveJobSnapshot?.status, liveJobSnapshot?.stage, source, tracks.length, loadTrackCues, fetchTracks, onFlashBanner]);
 
   // Sync active captions toggle to video overlay
   useEffect(() => {
@@ -464,16 +490,16 @@ export const PlayerTranscriptPanel: React.FC<PlayerTranscriptPanelProps> = ({
         </View>
       ) : cues.length === 0 ? (
         <View style={s.centerBox}>
-          {activeJob ? (
+          {liveJobSnapshot ? (
             <>
               <ActivityIndicator size="small" color="#86efac" />
               <Text style={s.emptyTitle}>
-                {activeJob.stage || 'Transcribing on Colab GPU...'}
+                {liveJobSnapshot.stage || 'Transcribing on Colab GPU...'}
               </Text>
               <Text style={s.emptySub}>
-                {Math.round(Number(activeJob.percentage || 0))}%
-                {activeJob.gpu_tier ? ` · ${activeJob.gpu_tier}` : ''}
-                {activeJob.engine ? ` · ${activeJob.engine}` : ''}
+                {Math.round(Number(liveJobSnapshot.percentage || 0))}%
+                {liveJobSnapshot.gpu_tier ? ` · ${liveJobSnapshot.gpu_tier}` : ''}
+                {liveJobSnapshot.engine ? ` · ${liveJobSnapshot.engine}` : ''}
               </Text>
             </>
           ) : (

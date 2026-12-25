@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Modal,
@@ -12,6 +12,7 @@ import {
 import { Captions, Cpu, Sparkles, Trash2, X } from 'lucide-react-native';
 import { SubtitleTrackInfo } from '../types';
 import { api } from '../services/api';
+import { useServerTransfers } from '../services/transferStream';
 
 interface GenerateSubtitlesSheetProps {
   visible: boolean;
@@ -71,11 +72,28 @@ export const GenerateSubtitlesSheet: React.FC<GenerateSubtitlesSheetProps> = ({
     if (visible) loadExisting();
   }, [visible, loadExisting]);
 
+  const { transfers: liveSseTransfers } = useServerTransfers(visible && Boolean(activeJob));
+  const liveJob = useMemo(() => {
+    if (!activeJob) return null;
+    const hit = liveSseTransfers.find((t) => t.video_id === activeJob.job_id || t.id === activeJob.job_id);
+    if (!hit) return activeJob;
+    return {
+      ...activeJob,
+      status: hit.status || activeJob.status,
+      stage: hit.stage || activeJob.stage,
+      percentage: hit.percentage ?? activeJob.percentage,
+    };
+  }, [activeJob, liveSseTransfers]);
+
   useEffect(() => {
     if (!visible || !activeJob) return;
-    const id = setInterval(loadExisting, 3000);
+    if (liveJob?.status === 'LOCAL_READY' || liveJob?.status === 'READY' || liveJob?.status === 'FAILED' || liveJob?.status === 'CANCELLED') {
+      loadExisting();
+      return;
+    }
+    const id = setInterval(loadExisting, 5000);
     return () => clearInterval(id);
-  }, [visible, activeJob, loadExisting]);
+  }, [visible, activeJob, liveJob?.status, loadExisting]);
 
   if (!visible) return null;
 
@@ -120,26 +138,26 @@ export const GenerateSubtitlesSheet: React.FC<GenerateSubtitlesSheetProps> = ({
           </View>
 
           <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: 12, paddingBottom: 16 }}>
-            {activeJob && (
+            {liveJob && (
               <View style={s.progressBox}>
                 <View style={s.rowBetween}>
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, flex: 1 }}>
                     <ActivityIndicator size="small" color="#86efac" />
                     <Text numberOfLines={1} style={s.progressStage}>
-                      {activeJob.stage || 'Running on Colab GPU...'}
+                      {liveJob.stage || 'Running on Colab GPU...'}
                     </Text>
                   </View>
-                  <Text style={s.progressPct}>{Math.round(Number(activeJob.percentage || 0))}%</Text>
+                  <Text style={s.progressPct}>{Math.round(Number(liveJob.percentage || 0))}%</Text>
                 </View>
                 <View style={s.track}>
-                  <View style={[s.fill, { width: `${Math.min(100, Math.max(5, Number(activeJob.percentage || 0)))}%` }]} />
+                  <View style={[s.fill, { width: `${Math.min(100, Math.max(5, Number(liveJob.percentage || 0)))}%` }]} />
                 </View>
                 <View style={s.rowBetween}>
                   <Text style={s.metaText}>
-                    {activeJob.gpu_tier ? `GPU: ${activeJob.gpu_tier}` : 'Auto GPU ladder'}
-                    {activeJob.engine ? ` · ${activeJob.engine}` : ''}
+                    {liveJob.gpu_tier ? `GPU: ${liveJob.gpu_tier}` : 'Auto GPU ladder'}
+                    {liveJob.engine ? ` · ${liveJob.engine}` : ''}
                   </Text>
-                  <TouchableOpacity onPress={() => api.cancelSubtitleJob(activeJob.job_id).then(loadExisting).catch(() => {})}>
+                  <TouchableOpacity onPress={() => api.cancelSubtitleJob(liveJob.job_id).then(loadExisting).catch(() => {})}>
                     <Text style={{ color: '#fca5a5', fontSize: 11, fontWeight: '700' }}>Cancel</Text>
                   </TouchableOpacity>
                 </View>
